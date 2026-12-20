@@ -248,6 +248,25 @@ def test_reserve_is_not_calculated_when_mandatory_expenses_are_zero():
     assert "no_reserve" not in {item.code for item in result.findings}
 
 
+def test_reserve_is_not_calculated_from_debt_payments_without_living_costs():
+    result = diagnose(
+        base(
+            income=100_000,
+            essential_expenses=0,
+            discretionary_expenses=20_000,
+            debt_payment=10_000,
+            savings=30_000,
+        )
+    )
+
+    assert result.reserve_months is None
+    finding = next(
+        item for item in result.findings if item.code == "reserve_basis_missing"
+    )
+    assert "обязательных расходов" in finding.evidence.lower()
+    assert "no_reserve" not in {item.code for item in result.findings}
+
+
 
 def test_overflow_in_derived_financial_calculations_is_rejected():
     import pytest
