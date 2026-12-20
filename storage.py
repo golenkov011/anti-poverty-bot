@@ -60,28 +60,43 @@ def get_user(user_id: int) -> UserAnswers:
         )
 
 
+def _save_user_record(conn, answers: UserAnswers):
+    conn.execute(
+        "INSERT OR REPLACE INTO user_answers "
+        "(user_id, income, essential_expenses, discretionary_expenses, "
+        "debt_payment, savings, has_overdue, tracks_expenses, has_budget, "
+        "impulse_spending, income_stability, current_step) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            answers.user_id,
+            answers.income,
+            answers.essential_expenses,
+            answers.discretionary_expenses,
+            answers.debt_payment,
+            answers.savings,
+            int(answers.has_overdue),
+            int(answers.tracks_expenses),
+            int(answers.has_budget),
+            int(answers.impulse_spending),
+            answers.income_stability,
+            answers.current_step,
+        ),
+    )
+
+
 def save_user(answers: UserAnswers):
     with get_db() as conn:
+        _save_user_record(conn, answers)
+        conn.commit()
+
+
+def complete_diagnostic(answers: UserAnswers):
+    """Atomically save the completed profile and remove its unfinished progress."""
+    with get_db() as conn:
+        _save_user_record(conn, answers)
         conn.execute(
-            "INSERT OR REPLACE INTO user_answers "
-            "(user_id, income, essential_expenses, discretionary_expenses, "
-            "debt_payment, savings, has_overdue, tracks_expenses, has_budget, "
-            "impulse_spending, income_stability, current_step) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                answers.user_id,
-                answers.income,
-                answers.essential_expenses,
-                answers.discretionary_expenses,
-                answers.debt_payment,
-                answers.savings,
-                int(answers.has_overdue),
-                int(answers.tracks_expenses),
-                int(answers.has_budget),
-                int(answers.impulse_spending),
-                answers.income_stability,
-                answers.current_step,
-            ),
+            "DELETE FROM diagnostic_progress WHERE user_id = ?",
+            (answers.user_id,),
         )
         conn.commit()
 
