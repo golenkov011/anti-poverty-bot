@@ -378,6 +378,20 @@ async def p_stability(message: Message, state: FSMContext):
     answers = data["user_answers"]
     answers.income_stability = stability
     answers.current_step = "complete"
+
+    # Calculate first: invalid data must never replace the last completed profile.
+    try:
+        result = diagnose(answers)
+    except (TypeError, ValueError, OverflowError):
+        logging.exception(
+            "Cannot calculate diagnostic for user %s", answers.user_id
+        )
+        await message.answer(
+            "Не удалось рассчитать результат из-за некорректных данных. "
+            "Сохранённый предыдущий профиль не изменён. Обратись в поддержку."
+        )
+        return
+
     try:
         complete_diagnostic(answers)
     except sqlite3.Error:
@@ -390,7 +404,6 @@ async def p_stability(message: Message, state: FSMContext):
         )
         return
 
-    result = diagnose(answers)
     result_text = (
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
         f"Уровень риска: {result.level}\n"
