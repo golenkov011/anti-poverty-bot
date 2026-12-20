@@ -193,10 +193,8 @@ def test_invalid_binary_answer_does_not_advance_or_save(
 
 
 def test_invalid_stability_answer_does_not_complete_profile(monkeypatch):
-    saved_users = []
-    deleted = []
-    monkeypatch.setattr(bot_module, "save_user", saved_users.append)
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+    completed_users = []
+    monkeypatch.setattr(bot_module, "complete_diagnostic", completed_users.append)
 
     async def scenario():
         state = make_state()
@@ -207,8 +205,7 @@ def test_invalid_stability_answer_does_not_complete_profile(monkeypatch):
         await p_stability(msg, state)
         assert await state.get_state() == DiagnosticForm.stability.state
         assert "Ответь Стабильный или Нестабильный" in msg.answers[-1][0]
-        assert saved_users == []
-        assert deleted == []
+        assert completed_users == []
 
     run(scenario())
 
