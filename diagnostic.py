@@ -28,8 +28,8 @@ class DiagnosticResult:
 
 def _validate_money(value: float) -> float:
     """Validate financial inputs; never let invalid values corrupt risk calculations."""
-    if isinstance(value, bool):
-        raise ValueError("Financial values must be numeric, not boolean")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("Financial values must be numeric, not boolean or text")
     try:
         amount = float(value)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -45,6 +45,19 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     discretionary = _validate_money(answers.discretionary_expenses)
     debt_payment = _validate_money(answers.debt_payment)
     savings = _validate_money(answers.savings)
+
+    boolean_fields = (
+        answers.has_overdue,
+        answers.tracks_expenses,
+        answers.has_budget,
+        answers.impulse_spending,
+    )
+    if any(type(value) is not bool for value in boolean_fields):
+        raise ValueError("Diagnostic yes/no answers must be boolean")
+
+    stability = str(answers.income_stability).strip().casefold()
+    if stability not in {"stable", "unstable", "стабильный", "нестабильный", "нестабильная"}:
+        raise ValueError("Income stability must be a supported stable/unstable value")
 
     balance = income - essential - discretionary - debt_payment
     debt_ratio = (
@@ -236,7 +249,6 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
             )
         )
 
-    stability = str(answers.income_stability).strip().lower()
     if stability in {"unstable", "нестабильный", "нестабильная"}:
         score += 1
         findings.append(
