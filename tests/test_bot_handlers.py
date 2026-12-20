@@ -300,3 +300,30 @@ def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch)
         assert await state.get_state() is None
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("handler", "initial_state", "next_state", "answer_text"),
+    [
+        (p_income, DiagnosticForm.income, DiagnosticForm.essential, "50000"),
+        (p_overdue, DiagnosticForm.overdue, DiagnosticForm.tracking, "Нет"),
+    ],
+)
+def test_state_advances_before_telegram_prompt_is_sent(
+    handler, initial_state, next_state, answer_text, monkeypatch
+):
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: None)
+
+    class FailingMessage(FakeMessage):
+        async def answer(self, text, **kwargs):
+            raise RuntimeError("simulated Telegram send failure")
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(initial_state)
+        await state.update_data(user_answers=UserAnswers(user_id=101))
+        with pytest.raises(RuntimeError, match="simulated Telegram send failure"):
+            await handler(FailingMessage(answer_text), state)
+        assert await state.get_state() == next_state.state
+
+    run(scenario())
