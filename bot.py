@@ -417,11 +417,16 @@ async def p_stability(message: Message, state: FSMContext):
         if result.reserve_months is not None
         else "не рассчитан: не указаны обязательные расходы"
     )
+    debt_display = (
+        format_percent(result.debt_ratio)
+        if result.debt_ratio is not None
+        else "не рассчитывается (доход равен нулю)"
+    )
     result_text = (
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
         f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\n"
         f"Баланс: {format_amount(result.balance)} руб/мес\n"
-        f"Долговая нагрузка: {format_percent(result.debt_ratio)}\n"
+        f"Долговая нагрузка: {debt_display}\n"
         f"Резерв: {reserve_display}\n\n"
         f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     )
