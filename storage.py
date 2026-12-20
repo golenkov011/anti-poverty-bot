@@ -1,4 +1,5 @@
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -10,6 +11,47 @@ DB_PATH = "users_data.db"
 
 class ProgressDataError(ValueError):
     """Saved diagnostic progress exists but cannot be safely restored."""
+
+
+def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
+    """Reject malformed field types and unsafe financial values before restoration."""
+    if type(payload.get("user_id")) is not int or payload["user_id"] != row_user_id:
+        raise ValueError("Progress user_id does not match its database key")
+
+    numeric_fields = (
+        "income",
+        "essential_expenses",
+        "discretionary_expenses",
+        "debt_payment",
+        "savings",
+    )
+    for field in numeric_fields:
+        value = payload.get(field)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise ValueError(f"Progress field {field} is not a finite non-negative number")
+
+    boolean_fields = (
+        "has_overdue",
+        "tracks_expenses",
+        "has_budget",
+        "impulse_spending",
+    )
+    for field in boolean_fields:
+        if type(payload.get(field)) is not bool:
+            raise ValueError(f"Progress field {field} is not boolean")
+
+    if payload.get("income_stability") not in {
+        "stable", "unstable", "стабильный", "нестабильный"
+    }:
+        raise ValueError("Progress income_stability is invalid")
+
+    if not isinstance(row_step, str) or not row_step:
+        raise ValueError("Progress step is missing or invalid")
 
 
 @contextmanager
@@ -133,13 +175,9 @@ def get_progress(user_id: int):
         payload = json.loads(row["answers_json"])
         if not isinstance(payload, dict):
             raise ValueError("Progress payload must be a JSON object")
+        _validate_progress_payload(payload, user_id, row["current_step"])
         payload["current_step"] = row["current_step"]
-        answers = UserAnswers(**payload)
-        if answers.user_id != user_id:
-            raise ValueError("Progress user_id does not match its database key")
-        if not isinstance(answers.current_step, str) or not answers.current_step:
-            raise ValueError("Progress step is missing or invalid")
-        return answers
+        return UserAnswers(**payload)
     except (json.JSONDecodeError, TypeError, ValueError, KeyError) as exc:
         raise ProgressDataError(
             f"Saved diagnostic progress for user {user_id} is invalid"
