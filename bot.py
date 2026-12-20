@@ -208,8 +208,8 @@ async def process_number(
     if next_step not in STEP_CONFIG:
         raise ValueError(f"Unknown diagnostic step: {next_step}")
     save_progress(answers, next_step)
-    await message.answer(next_text)
     await state.set_state(next_state)
+    await message.answer(next_text)
 
 
 @router.message(DiagnosticForm.income)
@@ -262,8 +262,8 @@ async def p_overdue(message: Message, state: FSMContext):
     answers.has_overdue = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "tracking")
-    await message.answer(STEP_CONFIG["tracking"][1])
     await state.set_state(DiagnosticForm.tracking)
+    await message.answer(STEP_CONFIG["tracking"][1])
 
 
 @router.message(DiagnosticForm.tracking)
@@ -276,8 +276,8 @@ async def p_tracking(message: Message, state: FSMContext):
     answers.tracks_expenses = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "budget")
-    await message.answer(STEP_CONFIG["budget"][1])
     await state.set_state(DiagnosticForm.budget)
+    await message.answer(STEP_CONFIG["budget"][1])
 
 
 @router.message(DiagnosticForm.budget)
@@ -290,8 +290,8 @@ async def p_budget(message: Message, state: FSMContext):
     answers.has_budget = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "impulse")
-    await message.answer(STEP_CONFIG["impulse"][1])
     await state.set_state(DiagnosticForm.impulse)
+    await message.answer(STEP_CONFIG["impulse"][1])
 
 
 @router.message(DiagnosticForm.impulse)
