@@ -43,20 +43,25 @@ async def start_diag(message: Message, state: FSMContext):
     await message.answer("Вопрос 1/10: Какой твой среднемесячный доход? (введи число, например 50000)")
     await state.set_state(DiagnosticForm.income)
 
+def parse_money(value: object) -> float:
+    """Parse a non-negative finite amount entered by a user."""
+    if not isinstance(value, str):
+        raise ValueError("Amount must be text")
+    normalized = (
+        "".join(value.lower().split())
+        .replace(",", ".")
+        .replace("₽", "")
+        .replace("руб", "")
+    )
+    amount = float(normalized)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("Amount must be finite and non-negative")
+    return amount
+
+
 async def process_number(message: Message, state: FSMContext, field: str, next_state: State, next_text: str):
-    raw_value = message.text if isinstance(message.text, str) else ""
     try:
-        normalized = (
-            raw_value.strip()
-            .lower()
-            .replace(" ", "")
-            .replace(",", ".")
-            .replace("₽", "")
-            .replace("руб", "")
-        )
-        val = float(normalized)
-        if not math.isfinite(val) or val < 0:
-            raise ValueError
+        val = parse_money(message.text)
     except ValueError:
         return await message.answer("Введи конечное число не меньше нуля. Пример: 50000")
     data = await state.get_data()
