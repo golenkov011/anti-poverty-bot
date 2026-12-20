@@ -100,6 +100,15 @@ async def cmd_start(message: Message, state: FSMContext):
 async def cmd_info(message: Message):
     await message.answer("10 вопросов -> анализ данных -> план действий.")
 
+@router.message(Command("cancel"))
+async def cmd_cancel(message: Message, state: FSMContext):
+    await state.clear()
+    delete_progress(message.from_user.id)
+    await message.answer(
+        "Текущая диагностика отменена. Нажми кнопку, чтобы начать заново.",
+        reply_markup=get_kb("Начать диагностику"),
+    )
+
 
 @router.message(F.text == "Начать диагностику")
 async def start_diag(message: Message, state: FSMContext):
