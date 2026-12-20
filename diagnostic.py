@@ -23,7 +23,7 @@ class Finding:
 @dataclass
 class DiagnosticResult:
     balance: float
-    debt_ratio: float
+    debt_ratio: Optional[float]
     reserve_months: Optional[float]
     risk_score: int
     level: str
@@ -66,15 +66,14 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         raise ValueError("Income stability must be a supported stable/unstable value")
 
     balance = income - essential - discretionary - debt_payment
-    debt_ratio = (
-        debt_payment / income
-        if income > 0
-        else (1.0 if debt_payment > 0 else 0.0)
-    )
+    # A debt burden percentage is undefined when monthly income is zero.
+    debt_ratio = debt_payment / income if income > 0 else None
     reserve_base = essential + debt_payment
     reserve_months = savings / reserve_base if reserve_base > 0 else None
 
-    derived_values = (balance, debt_ratio, reserve_base)
+    derived_values = (balance, reserve_base)
+    if debt_ratio is not None:
+        derived_values += (debt_ratio,)
     if not all(math.isfinite(value) for value in derived_values):
         raise ValueError("Financial values exceed the supported calculation range")
     if reserve_months is not None and not math.isfinite(reserve_months):
@@ -114,7 +113,22 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
             )
         )
 
-    if debt_ratio >= 0.5:
+    if income <= 0 and debt_payment > 0:
+        score += 4
+        findings.append(
+            Finding(
+                "high_debt",
+                "Высокая долговая нагрузка",
+                "high",
+                "Есть обязательные платежи по долгам при нулевом доходе",
+                [
+                    "Не брать новые долги",
+                    "Связаться с кредиторами и уточнить варианты изменения графика платежей",
+                    "Составить список долгов, ставок и обязательных платежей",
+                ],
+            )
+        )
+    elif debt_ratio is not None and debt_ratio >= 0.5:
         score += 4
         if balance < 0:
             debt_actions = [
@@ -137,7 +151,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 debt_actions,
             )
         )
-    elif debt_ratio >= 0.3:
+    elif debt_ratio is not None and debt_ratio >= 0.3:
         score += 2
         findings.append(
             Finding(
