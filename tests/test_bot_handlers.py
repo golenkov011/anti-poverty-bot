@@ -135,7 +135,7 @@ def test_start_resumes_saved_progress(monkeypatch):
 
     async def scenario():
         state = make_state()
-        await state.set_state(DiagnosticForm.income)
+        # A restarted process has no in-memory FSM state; SQLite is the source of progress.
         msg = FakeMessage("Начать диагностику")
         await start_diag(msg, state)
         assert await state.get_state() == DiagnosticForm.discretionary.state
@@ -361,5 +361,29 @@ def test_impulse_handler_sets_next_state_before_sending_prompt(monkeypatch):
         with pytest.raises(RuntimeError, match="simulated Telegram send failure"):
             await p_impulse(FailingMessage("Нет"), state)
         assert await state.get_state() == DiagnosticForm.stability.state
+
+    run(scenario())
+
+
+
+def test_repeated_start_button_does_not_restart_active_diagnostic(monkeypatch):
+    progress_reads = []
+    monkeypatch.setattr(
+        bot_module, "get_progress",
+        lambda user_id: progress_reads.append(user_id),
+    )
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.debt)
+        await state.update_data(user_answers=UserAnswers(user_id=101, income=70_000))
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.debt.state
+        assert "уже идёт" in msg.answers[-1][0].lower()
+        assert progress_reads == []
+        data = await state.get_data()
+        assert data["user_answers"].income == 70_000
 
     run(scenario())
