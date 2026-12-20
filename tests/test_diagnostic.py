@@ -185,3 +185,23 @@ def test_high_debt_without_negative_balance_avoids_unconditional_restructuring_c
     debt_finding = next(f for f in result.findings if f.code == "high_debt")
     assert any("досрочное погашение" in action for action in debt_finding.actions)
     assert not any("изменения графика" in action for action in debt_finding.actions)
+
+
+
+def test_short_plan_covers_cash_flow_debt_reserve_and_income_stability():
+    result = diagnose(
+        base(
+            income=70_000,
+            essential_expenses=20_000,
+            discretionary_expenses=5_000,
+            debt_payment=80_000,
+            savings=0,
+            income_stability="нестабильный",
+        )
+    )
+    plan = [action.lower() for action in result.plan]
+    assert len(plan) <= 6
+    assert any("обязательные расходы" in action for action in plan)
+    assert any("новые долги" in action for action in plan)
+    assert any("резерв" in action for action in plan)
+    assert any("консервативной оценке дохода" in action for action in plan)
