@@ -484,3 +484,27 @@ def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch
         assert "предыдущий профиль не изменён" in msg.answers[-1][0].lower()
 
     run(scenario())
+
+
+
+def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
+    completed = []
+    monkeypatch.setattr(bot_module, "complete_diagnostic", completed.append)
+
+    async def scenario():
+        state = make_state()
+        answers = UserAnswers(user_id=101, income=0, debt_payment=10_000)
+        await state.set_state(DiagnosticForm.stability)
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("Нестабильный")
+
+        await p_stability(msg, state)
+
+        report = msg.answers[-1][0]
+        assert "Уровень риска: высокий" in report
+        assert "Долговая нагрузка: не рассчитывается (доход равен нулю)" in report
+        assert "Долговая нагрузка: 100%" not in report
+        assert completed[0].income == 0
+        assert completed[0].debt_payment == 10_000
+
+    run(scenario())
