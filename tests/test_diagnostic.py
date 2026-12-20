@@ -43,7 +43,7 @@ def test_unstable_income_in_low_risk_profile_still_has_action_plan():
     assert result.balance == 45_000.50
     assert "unstable_income" in {item.code for item in result.findings}
     assert result.plan
-    assert any("консервативной оценке дохода" in action for action in result.plan)
+    assert any("консервативной оценки дохода" in action for action in result.plan)
     assert any("обязательные платежи" in action for action in result.plan)
 
 
