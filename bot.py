@@ -9,6 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from storage import (
+    complete_diagnostic,
     delete_progress,
     get_progress,
     get_user,
@@ -317,8 +318,7 @@ async def p_stability(message: Message, state: FSMContext):
     answers = data["user_answers"]
     answers.income_stability = stability
     answers.current_step = "complete"
-    save_user(answers)
-    delete_progress(answers.user_id)
+    complete_diagnostic(answers)
 
     result = diagnose(answers)
     result_text = (
