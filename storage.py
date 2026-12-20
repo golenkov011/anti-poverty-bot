@@ -178,7 +178,7 @@ def get_progress(user_id: int):
         _validate_progress_payload(payload, user_id, row["current_step"])
         payload["current_step"] = row["current_step"]
         return UserAnswers(**payload)
-    except (json.JSONDecodeError, TypeError, ValueError, KeyError) as exc:
+    except (json.JSONDecodeError, TypeError, ValueError, KeyError, OverflowError) as exc:
         raise ProgressDataError(
             f"Saved diagnostic progress for user {user_id} is invalid"
         ) from exc
