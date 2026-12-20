@@ -91,18 +91,18 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
 
     if debt_ratio >= 0.5:
         score += 3
-        debt_actions = [
-            "Не брать новые долги",
-            "Составить список долгов, ставок и обязательных платежей",
-        ]
         if balance < 0:
-            debt_actions.append(
-                "Связаться с кредиторами и уточнить варианты изменения графика платежей"
-            )
+            debt_actions = [
+                "Не брать новые долги",
+                "Связаться с кредиторами и уточнить варианты изменения графика платежей",
+                "Составить список долгов, ставок и обязательных платежей",
+            ]
         else:
-            debt_actions.append(
-                "Оценить досрочное погашение только без ущерба обязательным расходам и резерву"
-            )
+            debt_actions = [
+                "Не брать новые долги",
+                "Составить список долгов, ставок и обязательных платежей",
+                "Оценить досрочное погашение только без ущерба обязательным расходам и резерву",
+            ]
         findings.append(
             Finding(
                 "high_debt",
@@ -261,9 +261,14 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
             critical_order.get(finding.code, 10),
         ),
     )
+    # Round-robin selection keeps the short plan representative of all top risks.
     plan: List[str] = []
-    for finding in priority:
-        for action in finding.actions:
+    max_actions = max((len(finding.actions) for finding in priority), default=0)
+    for action_index in range(max_actions):
+        for finding in priority:
+            if action_index >= len(finding.actions):
+                continue
+            action = finding.actions[action_index]
             if action not in plan:
                 plan.append(action)
             if len(plan) >= 6:
