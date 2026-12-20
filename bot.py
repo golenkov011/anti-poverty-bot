@@ -168,7 +168,7 @@ async def start_diag(message: Message, state: FSMContext):
     if progress is not None:
         answers = progress
         step = progress.current_step
-        prompt = "Продолжим диагностику с сохранённого шага.\\n" + STEP_CONFIG[step][1]
+        prompt = "Продолжим диагностику с сохранённого шага.\n" + STEP_CONFIG[step][1]
     else:
         answers = UserAnswers(user_id=user_id)
         step = "income"
