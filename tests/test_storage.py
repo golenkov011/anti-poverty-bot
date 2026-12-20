@@ -202,3 +202,49 @@ def test_complete_diagnostic_rolls_back_profile_if_progress_cleanup_fails(
     monkeypatch.setattr(storage, "get_db", original_get_db)
     assert storage.get_user(6543) == previous
     assert storage.get_progress(6543).income == 70_000
+
+
+def test_corrupt_progress_json_raises_specific_error_without_deleting_row(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (4321, "{broken json", "income"),
+        )
+        conn.commit()
+
+    try:
+        storage.get_progress(4321)
+        assert False, "Expected ProgressDataError"
+    except storage.ProgressDataError:
+        pass
+
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id = ?",
+            (4321,),
+        ).fetchone()
+    assert row is not None
+    assert row["answers_json"] == "{broken json"
+
+
+def test_progress_with_mismatched_user_id_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (111, '{"user_id": 222}', "income"),
+        )
+        conn.commit()
+
+    try:
+        storage.get_progress(111)
+        assert False, "Expected ProgressDataError"
+    except storage.ProgressDataError:
+        pass
