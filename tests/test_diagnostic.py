@@ -300,3 +300,17 @@ def test_supported_english_and_russian_stability_values_are_accepted():
     for value in ("stable", "unstable", "стабильный", "нестабильный", "нестабильная"):
         result = diagnose(base(income_stability=value))
         assert result.level in {"low", "medium", "high"}
+
+
+def test_each_critical_financial_signal_prevents_low_risk_label():
+    profiles = [
+        base(income=50_000, essential_expenses=60_000,
+             discretionary_expenses=0, debt_payment=0, savings=100_000),
+        base(income=100_000, essential_expenses=10_000,
+             discretionary_expenses=0, debt_payment=50_000, savings=100_000),
+        base(has_overdue=True),
+    ]
+
+    for answers in profiles:
+        result = diagnose(answers)
+        assert result.level in {"medium", "high"}
