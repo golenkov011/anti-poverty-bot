@@ -45,3 +45,54 @@ def test_saving_again_replaces_previous_user_record(tmp_path, monkeypatch):
     storage.save_user(UserAnswers(user_id=789, income=200))
 
     assert storage.get_user(789).income == 200
+
+
+def test_progress_survives_reload_without_overwriting_completed_profile(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    completed = UserAnswers(user_id=321, income=90_000, current_step="complete")
+    storage.save_user(completed)
+
+    partial = UserAnswers(
+        user_id=321,
+        income=70_000,
+        essential_expenses=20_000,
+        income_stability="нестабильный",
+    )
+    storage.save_progress(partial, "discretionary")
+
+    restored = storage.get_progress(321)
+
+    assert restored == UserAnswers(
+        user_id=321,
+        income=70_000,
+        essential_expenses=20_000,
+        income_stability="нестабильный",
+        current_step="discretionary",
+    )
+    assert storage.get_user(321) == completed
+
+
+def test_progress_is_isolated_by_user_id(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    storage.save_progress(UserAnswers(user_id=1, income=10), "essential")
+    storage.save_progress(UserAnswers(user_id=2, income=20), "debt")
+
+    assert storage.get_progress(1).income == 10
+    assert storage.get_progress(1).current_step == "essential"
+    assert storage.get_progress(2).income == 20
+    assert storage.get_progress(2).current_step == "debt"
+
+
+def test_delete_progress_does_not_delete_completed_profile(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    completed = UserAnswers(user_id=654, income=55_000, current_step="complete")
+    storage.save_user(completed)
+    storage.save_progress(UserAnswers(user_id=654, income=60_000), "savings")
+
+    storage.delete_progress(654)
+
+    assert storage.get_progress(654) is None
+    assert storage.get_user(654) == completed
