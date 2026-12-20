@@ -166,6 +166,7 @@ async def process_number(
     state: FSMContext,
     field: str,
     next_state: State,
+    next_step: str,
     next_text: str,
 ):
     try:
@@ -179,7 +180,8 @@ async def process_number(
     answers = data["user_answers"]
     setattr(answers, field, value)
     await state.update_data(user_answers=answers)
-    next_step = next_state.state.rsplit(":", 1)[-1]
+    if next_step not in STEP_CONFIG:
+        raise ValueError(f"Unknown diagnostic step: {next_step}")
     save_progress(answers, next_step)
     await message.answer(next_text)
     await state.set_state(next_state)
@@ -189,7 +191,7 @@ async def process_number(
 async def p_income(message: Message, state: FSMContext):
     await process_number(
         message, state, "income", DiagnosticForm.essential,
-        STEP_CONFIG["essential"][1],
+        "essential", STEP_CONFIG["essential"][1],
     )
 
 
@@ -197,7 +199,7 @@ async def p_income(message: Message, state: FSMContext):
 async def p_essential(message: Message, state: FSMContext):
     await process_number(
         message, state, "essential_expenses", DiagnosticForm.discretionary,
-        STEP_CONFIG["discretionary"][1],
+        "discretionary", STEP_CONFIG["discretionary"][1],
     )
 
 
@@ -205,7 +207,7 @@ async def p_essential(message: Message, state: FSMContext):
 async def p_discretionary(message: Message, state: FSMContext):
     await process_number(
         message, state, "discretionary_expenses", DiagnosticForm.debt,
-        STEP_CONFIG["debt"][1],
+        "debt", STEP_CONFIG["debt"][1],
     )
 
 
@@ -213,7 +215,7 @@ async def p_discretionary(message: Message, state: FSMContext):
 async def p_debt(message: Message, state: FSMContext):
     await process_number(
         message, state, "debt_payment", DiagnosticForm.savings,
-        STEP_CONFIG["savings"][1],
+        "savings", STEP_CONFIG["savings"][1],
     )
 
 
@@ -221,7 +223,7 @@ async def p_debt(message: Message, state: FSMContext):
 async def p_savings(message: Message, state: FSMContext):
     await process_number(
         message, state, "savings", DiagnosticForm.overdue,
-        STEP_CONFIG["overdue"][1],
+        "overdue", STEP_CONFIG["overdue"][1],
     )
 
 
