@@ -20,7 +20,7 @@ from storage import (
     save_progress,
     save_user,
 )
-from diagnostic import diagnose
+from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import UserAnswers
 
 logging.basicConfig(level=logging.INFO)
@@ -419,9 +419,9 @@ async def p_stability(message: Message, state: FSMContext):
     )
     result_text = (
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
-        f"Уровень риска: {result.level}\n"
+        f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\n"
         f"Баланс: {format_amount(result.balance)} руб/мес\n"
-        f"Долговая нагрузка: {format_percent(result.debt_ratio)}%\n"
+        f"Долговая нагрузка: {format_percent(result.debt_ratio)}\n"
         f"Резерв: {reserve_display}\n\n"
         f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     )
