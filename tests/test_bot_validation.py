@@ -54,3 +54,13 @@ def test_parse_money_rejects_invalid_or_negative_values(raw):
 def test_parse_money_rejects_non_text_values(raw):
     with pytest.raises(ValueError):
         parse_money(raw)
+
+
+def test_format_percent_handles_extremely_large_finite_ratio():
+    from bot import format_percent
+
+    formatted = format_percent(1e300)
+
+    assert formatted.endswith("%")
+    assert "inf" not in formatted.lower()
+    assert "e+" not in formatted.lower()
