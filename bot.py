@@ -415,7 +415,7 @@ async def p_stability(message: Message, state: FSMContext):
     reserve_display = (
         f"{round(result.reserve_months, 1)} мес."
         if result.reserve_months is not None
-        else "не рассчитан: не указаны обязательные расходы"
+        else "не рассчитан: обязательные расходы не указаны или равны нулю"
     )
     debt_display = (
         format_percent(result.debt_ratio)
