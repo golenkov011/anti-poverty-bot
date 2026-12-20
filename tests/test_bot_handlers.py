@@ -57,15 +57,13 @@ def run(coro):
 
 def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
     saved_progress = []
-    deleted_progress = []
-    saved_users = []
+    completed_users = []
     monkeypatch.setattr(bot_module, "get_progress", lambda user_id: None)
     monkeypatch.setattr(
         bot_module, "save_progress",
         lambda answers, step: saved_progress.append((step, answers.current_step)),
     )
-    monkeypatch.setattr(bot_module, "delete_progress", deleted_progress.append)
-    monkeypatch.setattr(bot_module, "save_user", saved_users.append)
+    monkeypatch.setattr(bot_module, "complete_diagnostic", completed_users.append)
 
     async def scenario():
         state = make_state()
@@ -98,15 +96,14 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
         final_message = FakeMessage("Нестабильный")
         await p_stability(final_message, state)
         assert await state.get_state() is None
-        assert len(saved_users) == 1
-        profile = saved_users[0]
+        assert len(completed_users) == 1
+        profile = completed_users[0]
         assert profile.income == 100000.50
         assert profile.essential_expenses == 30000
         assert profile.discretionary_expenses == 10000
         assert profile.debt_payment == 15000
         assert profile.savings == 50000
         assert profile.income_stability == "нестабильный"
-        assert deleted_progress == [101]
         assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[-1][0]
         assert "1. Планировать расходы исходя из консервативной оценки дохода" in final_message.answers[-1][0]
         assert len(saved_progress) == 10
@@ -291,16 +288,15 @@ def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
 
 
 def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch):
-    saved_users = []
-    monkeypatch.setattr(bot_module, "save_user", saved_users.append)
-    monkeypatch.setattr(bot_module, "delete_progress", lambda user_id: None)
+    completed_users = []
+    monkeypatch.setattr(bot_module, "complete_diagnostic", completed_users.append)
 
     async def scenario():
         state = make_state()
         await state.set_state(DiagnosticForm.stability)
         await state.update_data(user_answers=UserAnswers(user_id=101))
         await p_stability(FakeMessage("  НЕСТАБИЛЬНЫЙ  "), state)
-        assert saved_users[0].income_stability == "нестабильный"
+        assert completed_users[0].income_stability == "нестабильный"
         assert await state.get_state() is None
 
     run(scenario())
