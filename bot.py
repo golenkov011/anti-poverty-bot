@@ -2,6 +2,7 @@ import logging
 import math
 import re
 import sqlite3
+from decimal import Decimal
 from dataclasses import replace
 
 from aiogram import Router, F
@@ -111,6 +112,12 @@ def format_amount(value: float) -> str:
     """Format a money amount with Russian separators and no redundant decimals."""
     formatted = f"{value:,.2f}".replace(",", " ").replace(".", ",")
     return formatted.rstrip("0").rstrip(",")
+
+
+def format_percent(value: float) -> str:
+    """Format a ratio as a percentage without overflowing binary floats."""
+    percentage = Decimal(str(value)) * Decimal("100")
+    return f"{percentage:,.0f}%".replace(",", " ")
 
 
 def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
@@ -414,7 +421,7 @@ async def p_stability(message: Message, state: FSMContext):
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
         f"Уровень риска: {result.level}\n"
         f"Баланс: {format_amount(result.balance)} руб/мес\n"
-        f"Долговая нагрузка: {round(result.debt_ratio * 100)}%\n"
+        f"Долговая нагрузка: {format_percent(result.debt_ratio)}%\n"
         f"Резерв: {reserve_display}\n\n"
         f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     )
