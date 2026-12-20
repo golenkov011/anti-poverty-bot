@@ -68,8 +68,10 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     balance = income - essential - discretionary - debt_payment
     # A debt burden percentage is undefined when monthly income is zero.
     debt_ratio = debt_payment / income if income > 0 else None
+    # A reserve estimate needs verified essential living costs.
+    # Debt payments alone are not a sufficient basis for estimating runway.
     reserve_base = essential + debt_payment
-    reserve_months = savings / reserve_base if reserve_base > 0 else None
+    reserve_months = savings / reserve_base if essential > 0 else None
 
     derived_values = (balance, reserve_base)
     if debt_ratio is not None:
