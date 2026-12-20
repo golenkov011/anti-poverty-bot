@@ -4,6 +4,7 @@ These tests use aiogram's real FSMContext/MemoryStorage but fake Telegram messag
 so they exercise our handlers without contacting Telegram.
 """
 import asyncio
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -385,5 +386,49 @@ def test_repeated_start_button_does_not_restart_active_diagnostic(monkeypatch):
         assert progress_reads == []
         data = await state.get_data()
         assert data["user_answers"].income == 70_000
+
+    run(scenario())
+
+
+
+def test_database_save_failure_does_not_advance_numeric_question(monkeypatch):
+    def fail_save(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(bot_module, "save_progress", fail_save)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.income)
+        original = UserAnswers(user_id=101)
+        await state.update_data(user_answers=original)
+        msg = FakeMessage("50000")
+        await p_income(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.income.state
+        assert "не удалось сохранить ответ" in msg.answers[-1][0].lower()
+        data = await state.get_data()
+        assert data["user_answers"].income == 0
+
+    run(scenario())
+
+
+def test_database_completion_failure_keeps_final_question_active(monkeypatch):
+    def fail_complete(answers):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(bot_module, "complete_diagnostic", fail_complete)
+
+    async def scenario():
+        state = make_state()
+        answers = UserAnswers(user_id=101, income=50_000)
+        await state.set_state(DiagnosticForm.stability)
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("Нестабильный")
+        await p_stability(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.stability.state
+        assert "ошибки базы данных" in msg.answers[-1][0].lower()
+        assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" not in msg.answers[-1][0]
 
     run(scenario())
