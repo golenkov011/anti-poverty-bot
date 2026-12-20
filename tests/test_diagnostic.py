@@ -20,12 +20,15 @@ def base(**overrides):
     return UserAnswers(**data)
 
 
-def test_healthy_profile_has_low_risk():
+def test_healthy_profile_has_low_risk_and_preventive_plan():
     result = diagnose(base())
     assert result.balance == 30_000
     assert result.level == "low"
     assert result.debt_ratio == 0.1
     assert result.findings == []
+    assert result.plan
+    assert len(result.plan) <= 6
+    assert any("резерв" in action.lower() for action in result.plan)
 
 
 def test_unstable_income_in_low_risk_profile_still_has_action_plan():
