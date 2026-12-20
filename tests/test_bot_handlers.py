@@ -29,6 +29,7 @@ from bot import (
     parse_yes_no,
     start_diag,
 )
+from storage import ProgressDataError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
@@ -325,5 +326,43 @@ def test_state_advances_before_telegram_prompt_is_sent(
         with pytest.raises(RuntimeError, match="simulated Telegram send failure"):
             await handler(FailingMessage(answer_text), state)
         assert await state.get_state() == next_state.state
+
+    run(scenario())
+
+
+def test_corrupt_saved_progress_is_reported_without_automatic_deletion(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(
+        bot_module, "get_progress",
+        lambda user_id: (_ for _ in ()).throw(ProgressDataError("bad saved data")),
+    )
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+        assert "не удалось безопасно восстановить" in msg.answers[-1][0].lower()
+        assert " /cancel" in msg.answers[-1][0]
+        assert await state.get_state() is None
+        assert deleted == []
+
+    run(scenario())
+
+
+def test_impulse_handler_sets_next_state_before_sending_prompt(monkeypatch):
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: None)
+
+    class FailingMessage(FakeMessage):
+        async def answer(self, text, **kwargs):
+            raise RuntimeError("simulated Telegram send failure")
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.impulse)
+        await state.update_data(user_answers=UserAnswers(user_id=101))
+        with pytest.raises(RuntimeError, match="simulated Telegram send failure"):
+            await p_impulse(FailingMessage("Нет"), state)
+        assert await state.get_state() == DiagnosticForm.stability.state
 
     run(scenario())
