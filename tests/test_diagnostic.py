@@ -205,3 +205,38 @@ def test_short_plan_covers_cash_flow_debt_reserve_and_income_stability():
     assert any("новые долги" in action for action in plan)
     assert any("резерв" in action for action in plan)
     assert any("консервативной оценке дохода" in action for action in plan)
+
+
+
+def test_zero_income_remains_high_risk_even_with_large_savings():
+    result = diagnose(
+        base(
+            income=0,
+            essential_expenses=0,
+            discretionary_expenses=0,
+            debt_payment=0,
+            savings=5_000_000,
+        )
+    )
+    assert result.level == "high"
+    assert result.risk_score >= 8
+    assert result.reserve_months is None
+    assert "reserve_basis_missing" in {item.code for item in result.findings}
+
+
+def test_reserve_is_not_calculated_when_mandatory_expenses_are_zero():
+    result = diagnose(
+        base(
+            income=100_000,
+            essential_expenses=0,
+            discretionary_expenses=20_000,
+            debt_payment=0,
+            savings=50_000,
+        )
+    )
+    assert result.reserve_months is None
+    finding = next(
+        item for item in result.findings if item.code == "reserve_basis_missing"
+    )
+    assert "регулярных трат" in finding.actions[0]
+    assert "no_reserve" not in {item.code for item in result.findings}
