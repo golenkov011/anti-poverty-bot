@@ -144,6 +144,13 @@ async def cmd_cancel(message: Message, state: FSMContext):
 
 @router.message(F.text == "Начать диагностику")
 async def start_diag(message: Message, state: FSMContext):
+    # Prevent a second button press from restarting or duplicating the active question.
+    if await state.get_state() is not None:
+        await message.answer(
+            "Диагностика уже идёт. Ответь на текущий вопрос или отправь /cancel."
+        )
+        return
+
     user_id = message.from_user.id
     try:
         progress = get_progress(user_id)
