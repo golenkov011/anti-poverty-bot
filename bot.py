@@ -141,22 +141,25 @@ def parse_money(value: object) -> float:
     if not isinstance(value, str):
         raise ValueError("Amount must be text")
 
-    normalized = "".join(value.lower().split()).replace(",", ".")
-    if normalized.endswith("руб."):
-        normalized = normalized[:-4]
-    elif normalized.endswith("руб"):
-        normalized = normalized[:-3]
-    elif normalized.endswith("₽"):
-        normalized = normalized[:-1]
+    normalized = value.strip().lower()
+    for suffix in ("руб.", "руб", "₽"):
+        if normalized.endswith(suffix):
+            normalized = normalized[:-len(suffix)].strip()
+            break
 
-    if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", normalized):
+    # Spaces are allowed only as correct thousands separators.
+    grouped = r"\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3})+"
+    plain = r"\\d+"
+    decimal = r"(?:[,.]\\d*)?"
+    leading_decimal = r"[,.]\\d+"
+    if not re.fullmatch(rf"(?:{grouped}|{plain}){decimal}|{leading_decimal}", normalized):
         raise ValueError("Amount has an invalid format")
 
-    amount = float(normalized)
+    amount_text = re.sub(r"[ \\u00a0\\u202f]", "", normalized).replace(",", ".")
+    amount = float(amount_text)
     if not math.isfinite(amount) or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
     return amount
-
 
 async def process_number(
     message: Message,
