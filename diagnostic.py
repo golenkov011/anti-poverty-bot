@@ -296,7 +296,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     summary = (
         "Критичных сигналов не выявлено. Продолжай поддерживать учёт и планирование."
         if not findings
-        else f"Уровень риска: {RISK_LEVEL_LABELS[level]}. Найдено проблем: {len(findings)}."
+        else f"Уровень риска: {RISK_LEVEL_LABELS[level]}. Найдено финансовых сигналов: {len(findings)}."
     )
 
     severity_order = {"high": 0, "medium": 1, "low": 2}
