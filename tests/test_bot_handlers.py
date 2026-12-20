@@ -25,6 +25,8 @@ from bot import (
     p_savings,
     p_stability,
     p_tracking,
+    parse_income_stability,
+    parse_yes_no,
     start_diag,
 )
 from aiogram.fsm.context import FSMContext
@@ -225,5 +227,80 @@ def test_start_command_clears_memory_state_but_preserves_saved_progress(monkeypa
         assert await state.get_state() is None
         assert "Привет" in msg.answers[-1][0]
         assert deleted == []
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("да", True), (" ДА ", True), ("Нет", False), (" нет ", False)],
+)
+def test_parse_yes_no_is_case_and_whitespace_insensitive(raw, expected):
+    assert parse_yes_no(raw) is expected
+
+
+def test_parse_yes_no_rejects_other_values():
+    assert parse_yes_no("maybe") is None
+    assert parse_yes_no(None) is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("стабильный", "стабильный"),
+        (" СТАБИЛЬНЫЙ ", "стабильный"),
+        ("нестабильный", "нестабильный"),
+        (" НЕСТАБИЛЬНЫЙ ", "нестабильный"),
+    ],
+)
+def test_parse_income_stability_normalizes_case_and_whitespace(raw, expected):
+    assert parse_income_stability(raw) == expected
+
+
+def test_parse_income_stability_rejects_other_values():
+    assert parse_income_stability("иногда") is None
+    assert parse_income_stability(None) is None
+
+
+@pytest.mark.parametrize(
+    ("handler", "state_name", "field"),
+    [
+        (p_overdue, DiagnosticForm.overdue, "has_overdue"),
+        (p_tracking, DiagnosticForm.tracking, "tracks_expenses"),
+        (p_budget, DiagnosticForm.budget, "has_budget"),
+        (p_impulse, DiagnosticForm.impulse, "impulse_spending"),
+    ],
+)
+def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
+    handler, state_name, field, monkeypatch
+):
+    saved = []
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+
+    async def scenario():
+        state = make_state()
+        answers = UserAnswers(user_id=101)
+        await state.set_state(state_name)
+        await state.update_data(user_answers=answers)
+        await handler(FakeMessage("  дА  "), state)
+        assert getattr(answers, field) is True
+        assert await state.get_state() != state_name.state
+        assert saved
+
+    run(scenario())
+
+
+def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch):
+    saved_users = []
+    monkeypatch.setattr(bot_module, "save_user", saved_users.append)
+    monkeypatch.setattr(bot_module, "delete_progress", lambda user_id: None)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.stability)
+        await state.update_data(user_answers=UserAnswers(user_id=101))
+        await p_stability(FakeMessage("  НЕСТАБИЛЬНЫЙ  "), state)
+        assert saved_users[0].income_stability == "нестабильный"
+        assert await state.get_state() is None
 
     run(scenario())
