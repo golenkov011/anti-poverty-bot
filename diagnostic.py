@@ -26,7 +26,7 @@ class DiagnosticResult:
     plan: List[str]
 
 
-def _clamp_money(value: float) -> float:
+def _validate_money(value: float) -> float:
     """Validate financial inputs; never let invalid values corrupt risk calculations."""
     if isinstance(value, bool):
         raise ValueError("Financial values must be numeric, not boolean")
@@ -40,11 +40,11 @@ def _clamp_money(value: float) -> float:
 
 
 def diagnose(answers: UserAnswers) -> DiagnosticResult:
-    income = _clamp_money(answers.income)
-    essential = _clamp_money(answers.essential_expenses)
-    discretionary = _clamp_money(answers.discretionary_expenses)
-    debt_payment = _clamp_money(answers.debt_payment)
-    savings = _clamp_money(answers.savings)
+    income = _validate_money(answers.income)
+    essential = _validate_money(answers.essential_expenses)
+    discretionary = _validate_money(answers.discretionary_expenses)
+    debt_payment = _validate_money(answers.debt_payment)
+    savings = _validate_money(answers.savings)
 
     balance = income - essential - discretionary - debt_payment
     debt_ratio = (
