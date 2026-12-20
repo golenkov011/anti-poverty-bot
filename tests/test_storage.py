@@ -311,3 +311,18 @@ def test_progress_rejects_invalid_financial_field_types_and_values(tmp_path, mon
                 (user_id,),
             ).fetchone()
         assert row is not None
+
+
+def test_progress_accepts_all_supported_income_stability_variants(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+
+    for index, stability in enumerate(
+        ("stable", "unstable", "стабильный", "нестабильный", "нестабильная", " НЕСТАБИЛЬНАЯ "),
+        start=1,
+    ):
+        answers = UserAnswers(user_id=9000 + index, income_stability=stability)
+        storage.save_progress(answers, "stability")
+        restored = storage.get_progress(9000 + index)
+        assert restored is not None
+        assert restored.income_stability == stability
