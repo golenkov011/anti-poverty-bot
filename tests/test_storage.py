@@ -125,3 +125,80 @@ def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, 
     )
     storage.save_progress(UserAnswers(user_id=777, income=43_000), "essential")
     assert storage.get_progress(777).income == 43_000
+
+
+def test_complete_diagnostic_atomically_replaces_profile_and_clears_progress(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    previous = UserAnswers(user_id=987, income=50_000, current_step="complete")
+    storage.save_user(previous)
+    storage.save_progress(
+        UserAnswers(user_id=987, income=60_000, essential_expenses=20_000),
+        "discretionary",
+    )
+
+    completed = UserAnswers(
+        user_id=987,
+        income=80_000,
+        essential_expenses=25_000,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+    storage.complete_diagnostic(completed)
+
+    assert storage.get_user(987) == completed
+    assert storage.get_progress(987) is None
+
+
+def test_complete_diagnostic_rolls_back_profile_if_progress_cleanup_fails(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    previous = UserAnswers(user_id=6543, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    storage.save_progress(UserAnswers(user_id=6543, income=70_000), "debt")
+
+    original_get_db = storage.get_db
+
+    class FailingConnection:
+        def __init__(self, conn):
+            self.conn = conn
+            self.row_factory = conn.row_factory
+
+        def execute(self, query, params=()):
+            if query.startswith("DELETE FROM diagnostic_progress"):
+                raise sqlite3.OperationalError("simulated cleanup failure")
+            return self.conn.execute(query, params)
+
+        def commit(self):
+            self.conn.commit()
+
+        def close(self):
+            self.conn.close()
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def failing_get_db():
+        conn = sqlite3.connect(storage.DB_PATH)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield FailingConnection(conn)
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(storage, "get_db", failing_get_db)
+    try:
+        storage.complete_diagnostic(
+            UserAnswers(user_id=6543, income=99_000, current_step="complete")
+        )
+        assert False, "Expected the simulated cleanup failure"
+    except sqlite3.OperationalError:
+        pass
+
+    monkeypatch.setattr(storage, "get_db", original_get_db)
+    assert storage.get_user(6543) == previous
+    assert storage.get_progress(6543).income == 70_000
