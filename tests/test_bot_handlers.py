@@ -163,16 +163,16 @@ def test_cancel_clears_only_unfinished_progress(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("handler", "state_name", "valid_values"),
+    ("handler", "state_name"),
     [
-        (p_overdue, DiagnosticForm.overdue, {"Да", "Нет"}),
-        (p_tracking, DiagnosticForm.tracking, {"Да", "Нет"}),
-        (p_budget, DiagnosticForm.budget, {"Да", "Нет"}),
-        (p_impulse, DiagnosticForm.impulse, {"Да", "Нет"}),
+        (p_overdue, DiagnosticForm.overdue),
+        (p_tracking, DiagnosticForm.tracking),
+        (p_budget, DiagnosticForm.budget),
+        (p_impulse, DiagnosticForm.impulse),
     ],
 )
 def test_invalid_binary_answer_does_not_advance_or_save(
-    handler, state_name, valid_values, monkeypatch
+    handler, state_name, monkeypatch
 ):
     saved = []
     monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
