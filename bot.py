@@ -1,4 +1,5 @@
 import logging
+import math
 from aiogram import Router, F
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.filters import Command
@@ -42,12 +43,21 @@ async def start_diag(message: Message, state: FSMContext):
     await state.set_state(DiagnosticForm.income)
 
 async def process_number(message: Message, state: FSMContext, field: str, next_state: State, next_text: str):
+    raw_value = message.text if isinstance(message.text, str) else ""
     try:
-        val = float(message.text.replace(" ", "").replace(",", ".").replace("₽", "").replace("руб", ""))
-        if val < 0:
+        normalized = (
+            raw_value.strip()
+            .lower()
+            .replace(" ", "")
+            .replace(",", ".")
+            .replace("₽", "")
+            .replace("руб", "")
+        )
+        val = float(normalized)
+        if not math.isfinite(val) or val < 0:
             raise ValueError
     except ValueError:
-        return await message.answer("Введи положительное число. Пример: 50000")
+        return await message.answer("Введи конечное число не меньше нуля. Пример: 50000")
     data = await state.get_data()
     setattr(data["user_answers"], field, val)
     await state.update_data(user_answers=data["user_answers"])
