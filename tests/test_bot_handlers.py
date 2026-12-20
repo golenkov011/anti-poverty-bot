@@ -279,7 +279,9 @@ def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
         await state.set_state(state_name)
         await state.update_data(user_answers=answers)
         await handler(FakeMessage("  дА  "), state)
-        assert getattr(answers, field) is True
+        updated = (await state.get_data())["user_answers"]
+        assert getattr(updated, field) is True
+        assert getattr(answers, field) is False
         assert await state.get_state() != state_name.state
         assert saved
 
@@ -430,5 +432,32 @@ def test_database_completion_failure_keeps_final_question_active(monkeypatch):
         assert await state.get_state() == DiagnosticForm.stability.state
         assert "ошибки базы данных" in msg.answers[-1][0].lower()
         assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" not in msg.answers[-1][0]
+
+    run(scenario())
+
+
+
+def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch):
+    completed = []
+    monkeypatch.setattr(
+        bot_module, "diagnose",
+        lambda answers: (_ for _ in ()).throw(ValueError("invalid financial profile")),
+    )
+    monkeypatch.setattr(
+        bot_module, "complete_diagnostic", completed.append
+    )
+
+    async def scenario():
+        state = make_state()
+        original = UserAnswers(user_id=101, income=50_000)
+        await state.set_state(DiagnosticForm.stability)
+        await state.update_data(user_answers=original)
+        msg = FakeMessage("Нестабильный")
+        await p_stability(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.stability.state
+        assert completed == []
+        assert original.income_stability == "stable"
+        assert "предыдущий профиль не изменён" in msg.answers[-1][0].lower()
 
     run(scenario())
