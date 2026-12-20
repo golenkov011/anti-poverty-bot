@@ -369,6 +369,26 @@ def test_impulse_handler_sets_next_state_before_sending_prompt(monkeypatch):
 
 
 
+
+def test_unknown_saved_step_is_rejected_without_overwriting_progress(monkeypatch):
+    progress = UserAnswers(user_id=101, income=75_000, current_step="unknown-step")
+    deleted = []
+    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+
+        assert await state.get_state() is None
+        assert "не удалось безопасно восстановить" in msg.answers[-1][0].lower()
+        assert " /cancel" in msg.answers[-1][0]
+        assert deleted == []
+
+    run(scenario())
+
+
 def test_repeated_start_button_does_not_restart_active_diagnostic(monkeypatch):
     progress_reads = []
     monkeypatch.setattr(
