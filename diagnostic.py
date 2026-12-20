@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import math
-from typing import List
+from typing import List, Optional
 
 from models import UserAnswers
 
@@ -18,7 +18,7 @@ class Finding:
 class DiagnosticResult:
     balance: float
     debt_ratio: float
-    reserve_months: float
+    reserve_months: Optional[float]
     risk_score: int
     level: str
     findings: List[Finding]
@@ -53,13 +53,13 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         else (1.0 if debt_payment > 0 else 0.0)
     )
     reserve_base = essential + debt_payment
-    reserve_months = savings / max(reserve_base, 1.0)
+    reserve_months = savings / reserve_base if reserve_base > 0 else None
 
     findings: List[Finding] = []
     score = 0
 
     if income <= 0:
-        score += 6
+        score += 8
         findings.append(
             Finding(
                 "no_income",
@@ -185,7 +185,19 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
             )
         )
 
-    if reserve_months < 0.25:
+    if reserve_months is None:
+        findings.append(
+            Finding(
+                "reserve_basis_missing",
+                "Не удалось оценить срок финансового резерва",
+                "low",
+                "Обязательные расходы и платежи по долгам указаны как нулевые",
+                [
+                    "Проверить, что в обязательных расходах учтены жильё, питание, транспорт и другие регулярные траты"
+                ],
+            )
+        )
+    elif reserve_months < 0.25:
         score += 2
         reserve_actions = (
             ["Сначала стабилизировать ежемесячный баланс; затем формировать небольшой резерв"]
