@@ -107,6 +107,9 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
         assert profile.savings == 50000
         assert profile.income_stability == "нестабильный"
         assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[-1][0]
+        assert "Уровень риска: низкий" in final_message.answers[-1][0]
+        assert "Долговая нагрузка: 15%" in final_message.answers[-1][0]
+        assert "15%%" not in final_message.answers[-1][0]
         assert "1. Планировать расходы исходя из консервативной оценки дохода" in final_message.answers[-1][0]
         assert len(saved_progress) == 10
 
