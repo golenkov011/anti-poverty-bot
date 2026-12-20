@@ -1,0 +1,173 @@
+"""Handler-level tests for the Telegram diagnostic flow.
+
+These tests use aiogram's real FSMContext/MemoryStorage but fake Telegram messages,
+so they exercise our handlers without contacting Telegram.
+"""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+aiogram = pytest.importorskip("aiogram")
+
+import bot as bot_module
+from bot import (
+    DiagnosticForm,
+    cmd_cancel,
+    cmd_start,
+    p_budget,
+    p_debt,
+    p_discretionary,
+    p_essential,
+    p_impulse,
+    p_income,
+    p_overdue,
+    p_savings,
+    p_stability,
+    p_tracking,
+    start_diag,
+)
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import StorageKey
+from models import UserAnswers
+
+
+class FakeMessage:
+    def __init__(self, text="", user_id=101):
+        self.text = text
+        self.from_user = SimpleNamespace(id=user_id)
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append((text, kwargs))
+
+
+def make_state(user_id=101):
+    storage = MemoryStorage()
+    key = StorageKey(bot_id=1, chat_id=user_id, user_id=user_id)
+    return FSMContext(storage=storage, key=key)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
+    saved_progress = []
+    deleted_progress = []
+    saved_users = []
+    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: None)
+    monkeypatch.setattr(
+        bot_module, "save_progress",
+        lambda answers, step: saved_progress.append((step, answers.current_step)),
+    )
+    monkeypatch.setattr(bot_module, "delete_progress", deleted_progress.append)
+    monkeypatch.setattr(bot_module, "save_user", saved_users.append)
+
+    async def scenario():
+        state = make_state()
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+        assert await state.get_state() == DiagnosticForm.income.state
+        assert "Вопрос 1/10" in msg.answers[-1][0]
+
+        numeric_handlers = [
+            (p_income, "100000.50", DiagnosticForm.essential),
+            (p_essential, "30000", DiagnosticForm.discretionary),
+            (p_discretionary, "10000", DiagnosticForm.debt),
+            (p_debt, "15000", DiagnosticForm.savings),
+            (p_savings, "50000", DiagnosticForm.overdue),
+        ]
+        for handler, value, expected_state in numeric_handlers:
+            await handler(FakeMessage(value), state)
+            assert await state.get_state() == expected_state.state
+
+        binary_handlers = [
+            (p_overdue, "Нет", DiagnosticForm.tracking),
+            (p_tracking, "Да", DiagnosticForm.budget),
+            (p_budget, "Да", DiagnosticForm.impulse),
+            (p_impulse, "Нет", DiagnosticForm.stability),
+        ]
+        for handler, value, expected_state in binary_handlers:
+            await handler(FakeMessage(value), state)
+            assert await state.get_state() == expected_state.state
+
+        final_message = FakeMessage("Нестабильный")
+        await p_stability(final_message, state)
+        assert await state.get_state() is None
+        assert len(saved_users) == 1
+        profile = saved_users[0]
+        assert profile.income == 100000.50
+        assert profile.essential_expenses == 30000
+        assert profile.discretionary_expenses == 10000
+        assert profile.debt_payment == 15000
+        assert profile.savings == 50000
+        assert profile.income_stability == "нестабильный"
+        assert deleted_progress == [101]
+        assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[-1][0]
+        assert len(saved_progress) == 6
+
+    run(scenario())
+
+
+def test_invalid_numeric_answer_does_not_advance_or_save(monkeypatch):
+    saved = []
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.income)
+        await state.update_data(user_answers=UserAnswers(user_id=101))
+        msg = FakeMessage("сто тысяч")
+        await p_income(msg, state)
+        assert await state.get_state() == DiagnosticForm.income.state
+        assert "конечное число" in msg.answers[-1][0]
+        assert saved == []
+
+    run(scenario())
+
+
+def test_start_resumes_saved_progress(monkeypatch):
+    progress = UserAnswers(user_id=101, income=75000, current_step="discretionary")
+    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.income)
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+        assert await state.get_state() == DiagnosticForm.discretionary.state
+        assert "Продолжим диагностику" in msg.answers[-1][0]
+        data = await state.get_data()
+        assert data["user_answers"] == progress
+
+    run(scenario())
+
+
+def test_cancel_clears_only_unfinished_progress(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.debt)
+        msg = FakeMessage("/cancel")
+        await cmd_cancel(msg, state)
+        assert await state.get_state() is None
+        assert deleted == [101]
+        assert "отменена" in msg.answers[-1][0]
+
+    run(scenario())
+
+
+def test_start_command_clears_memory_state_but_not_saved_progress():
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.savings)
+        msg = FakeMessage("/start")
+        await cmd_start(msg, state)
+        assert await state.get_state() is None
+        assert "Привет" in msg.answers[-1][0]
+
+    run(scenario())
