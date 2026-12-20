@@ -2,6 +2,7 @@ import logging
 import math
 import re
 import sqlite3
+from dataclasses import replace
 
 from aiogram import Router, F
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
@@ -257,7 +258,7 @@ async def process_number(
         )
 
     data = await state.get_data()
-    answers = data["user_answers"]
+    answers = replace(data["user_answers"])
     setattr(answers, field, value)
     if next_step not in STEP_CONFIG:
         raise ValueError(f"Unknown diagnostic step: {next_step}")
@@ -314,7 +315,7 @@ async def p_overdue(message: Message, state: FSMContext):
     if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    answers = data["user_answers"]
+    answers = replace(data["user_answers"])
     answers.has_overdue = answer
     if not await persist_progress(message, answers, "tracking"):
         return
@@ -329,7 +330,7 @@ async def p_tracking(message: Message, state: FSMContext):
     if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    answers = data["user_answers"]
+    answers = replace(data["user_answers"])
     answers.tracks_expenses = answer
     if not await persist_progress(message, answers, "budget"):
         return
@@ -344,7 +345,7 @@ async def p_budget(message: Message, state: FSMContext):
     if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    answers = data["user_answers"]
+    answers = replace(data["user_answers"])
     answers.has_budget = answer
     if not await persist_progress(message, answers, "impulse"):
         return
@@ -359,7 +360,7 @@ async def p_impulse(message: Message, state: FSMContext):
     if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    answers = data["user_answers"]
+    answers = replace(data["user_answers"])
     answers.impulse_spending = answer
     if not await persist_progress(message, answers, "stability"):
         return
@@ -375,7 +376,7 @@ async def p_stability(message: Message, state: FSMContext):
         return await message.answer("Ответь Стабильный или Нестабильный")
 
     data = await state.get_data()
-    answers = data["user_answers"]
+    answers = replace(data["user_answers"])
     answers.income_stability = stability
     answers.current_step = "complete"
 
