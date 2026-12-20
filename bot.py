@@ -13,6 +13,7 @@ from storage import (
     delete_progress,
     get_progress,
     get_user,
+    ProgressDataError,
     save_progress,
     save_user,
 )
@@ -144,12 +145,23 @@ async def cmd_cancel(message: Message, state: FSMContext):
 @router.message(F.text == "Начать диагностику")
 async def start_diag(message: Message, state: FSMContext):
     user_id = message.from_user.id
-    progress = get_progress(user_id)
+    try:
+        progress = get_progress(user_id)
+        if progress is not None and progress.current_step not in STEP_CONFIG:
+            raise ProgressDataError("Saved diagnostic step is unknown")
+    except ProgressDataError:
+        logging.exception("Cannot restore diagnostic progress for user %s", user_id)
+        await message.answer(
+            "Не удалось безопасно восстановить незавершённую диагностику. "
+            "Сохранённые данные не удалены. Если хочешь начать заново, "
+            "отправь /cancel, затем нажми «Начать диагностику»."
+        )
+        return
 
-    if progress is not None and progress.current_step in STEP_CONFIG:
+    if progress is not None:
         answers = progress
         step = progress.current_step
-        prompt = "Продолжим диагностику с сохранённого шага.\n" + STEP_CONFIG[step][1]
+        prompt = "Продолжим диагностику с сохранённого шага.\\n" + STEP_CONFIG[step][1]
     else:
         answers = UserAnswers(user_id=user_id)
         step = "income"
@@ -159,6 +171,7 @@ async def start_diag(message: Message, state: FSMContext):
     await state.update_data(user_answers=answers)
     await state.set_state(STEP_CONFIG[step][0])
     await message.answer(prompt)
+
 
 
 def parse_money(value: object) -> float:
@@ -304,8 +317,8 @@ async def p_impulse(message: Message, state: FSMContext):
     answers.impulse_spending = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "stability")
-    await message.answer(STEP_CONFIG["stability"][1])
     await state.set_state(DiagnosticForm.stability)
+    await message.answer(STEP_CONFIG["stability"][1])
 
 
 @router.message(DiagnosticForm.stability)
