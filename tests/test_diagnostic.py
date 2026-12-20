@@ -113,3 +113,75 @@ def test_action_plan_is_limited_and_has_no_duplicates():
     )
     assert 1 <= len(result.plan) <= 6
     assert len(result.plan) == len(set(result.plan))
+
+
+
+def test_zero_income_is_a_high_risk_finding_even_without_expenses():
+    result = diagnose(
+        base(
+            income=0,
+            essential_expenses=0,
+            discretionary_expenses=0,
+            debt_payment=0,
+            savings=0,
+        )
+    )
+    assert result.level == "low" or result.level == "medium"
+    assert "no_income" in {finding.code for finding in result.findings}
+    assert result.plan
+    assert any("источник дохода" in action for action in result.plan)
+
+
+def test_overdue_actions_are_not_dropped_from_critical_plan():
+    result = diagnose(
+        base(
+            income=50_000,
+            essential_expenses=40_000,
+            discretionary_expenses=20_000,
+            debt_payment=30_000,
+            savings=0,
+            has_overdue=True,
+            tracks_expenses=False,
+            has_budget=False,
+            impulse_spending=True,
+            income_stability="нестабильный",
+        )
+    )
+    assert any("кредитор" in action.lower() for action in result.plan)
+    assert any("просроч" in finding.title.lower() for finding in result.findings)
+
+
+def test_invalid_financial_values_are_rejected():
+    import math
+    import pytest
+
+    for value in (-1, float("nan"), float("inf"), -float("inf"), True, "не число"):
+        with pytest.raises(ValueError):
+            diagnose(base(income=value))
+
+
+def test_zero_savings_and_no_debt_produce_zero_months_of_reserve():
+    result = diagnose(
+        base(
+            savings=0,
+            essential_expenses=50_000,
+            debt_payment=0,
+        )
+    )
+    assert result.reserve_months == 0
+    assert "no_reserve" in {finding.code for finding in result.findings}
+
+
+def test_high_debt_without_negative_balance_avoids_unconditional_restructuring_claim():
+    result = diagnose(
+        base(
+            income=200_000,
+            essential_expenses=40_000,
+            discretionary_expenses=20_000,
+            debt_payment=100_000,
+            savings=100_000,
+        )
+    )
+    debt_finding = next(f for f in result.findings if f.code == "high_debt")
+    assert any("досрочное погашение" in action for action in debt_finding.actions)
+    assert not any("изменения графика" in action for action in debt_finding.actions)
