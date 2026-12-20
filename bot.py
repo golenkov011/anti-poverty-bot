@@ -405,12 +405,17 @@ async def p_stability(message: Message, state: FSMContext):
         )
         return
 
+    reserve_display = (
+        f"{round(result.reserve_months, 1)} мес."
+        if result.reserve_months is not None
+        else "не рассчитан: не указаны обязательные расходы"
+    )
     result_text = (
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
         f"Уровень риска: {result.level}\n"
         f"Баланс: {format_amount(result.balance)} руб/мес\n"
         f"Долговая нагрузка: {round(result.debt_ratio * 100)}%\n"
-        f"Резерв: {round(result.reserve_months, 1) if result.reserve_months is not None else 'не рассчитан — нет обязательных расходов'} мес.\n\n"
+        f"Резерв: {reserve_display}\n\n"
         f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     )
     for index, action in enumerate(result.plan, 1):
