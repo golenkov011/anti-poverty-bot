@@ -79,6 +79,12 @@ STEP_CONFIG = {
 }
 
 
+def format_amount(value: float) -> str:
+    """Format a money amount with Russian separators and no redundant decimals."""
+    formatted = f"{value:,.2f}".replace(",", " ").replace(".", ",")
+    return formatted.rstrip("0").rstrip(",")
+
+
 def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[[KeyboardButton(text=button)] for button in buttons],
