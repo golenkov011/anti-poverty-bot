@@ -248,3 +248,65 @@ def test_progress_with_mismatched_user_id_is_rejected(tmp_path, monkeypatch):
         assert False, "Expected ProgressDataError"
     except storage.ProgressDataError:
         pass
+
+
+
+def test_progress_rejects_invalid_financial_field_types_and_values(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    valid = {
+        "user_id": 700,
+        "income": 70_000,
+        "essential_expenses": 20_000,
+        "discretionary_expenses": 5_000,
+        "debt_payment": 10_000,
+        "savings": 15_000,
+        "has_overdue": False,
+        "tracks_expenses": True,
+        "has_budget": True,
+        "impulse_spending": False,
+        "income_stability": "нестабильный",
+    }
+    invalid_payloads = []
+    for field, value in [
+        ("income", "70000"),
+        ("essential_expenses", True),
+        ("discretionary_expenses", -1),
+        ("debt_payment", float("inf")),
+        ("savings", float("nan")),
+        ("has_overdue", 0),
+        ("tracks_expenses", "yes"),
+        ("has_budget", 1),
+        ("impulse_spending", None),
+        ("income_stability", "sometimes"),
+        ("user_id", True),
+    ]:
+        invalid = dict(valid)
+        invalid["user_id"] = 700 + len(invalid_payloads)
+        invalid[field] = value
+        invalid_payloads.append(invalid)
+
+    for index, payload in enumerate(invalid_payloads):
+        user_id = payload["user_id"]
+        with storage.get_db() as conn:
+            conn.execute(
+                "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+                "VALUES (?, ?, ?)",
+                (user_id, json.dumps(payload), "income"),
+            )
+            conn.commit()
+
+        try:
+            storage.get_progress(user_id)
+            assert False, f"Expected invalid progress to be rejected: {payload}"
+        except storage.ProgressDataError:
+            pass
+
+        with storage.get_db() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM diagnostic_progress WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        assert row is not None
