@@ -59,7 +59,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     score = 0
 
     if income <= 0:
-        score += 3
+        score += 6
         findings.append(
             Finding(
                 "no_income",
