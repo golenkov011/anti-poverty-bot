@@ -8,6 +8,10 @@ from models import UserAnswers
 DB_PATH = "users_data.db"
 
 
+class ProgressDataError(ValueError):
+    """Saved diagnostic progress exists but cannot be safely restored."""
+
+
 @contextmanager
 def get_db():
     conn = sqlite3.connect(DB_PATH)
@@ -124,9 +128,22 @@ def get_progress(user_id: int):
         ).fetchone()
     if row is None:
         return None
-    payload = json.loads(row["answers_json"])
-    payload["current_step"] = row["current_step"]
-    return UserAnswers(**payload)
+
+    try:
+        payload = json.loads(row["answers_json"])
+        if not isinstance(payload, dict):
+            raise ValueError("Progress payload must be a JSON object")
+        payload["current_step"] = row["current_step"]
+        answers = UserAnswers(**payload)
+        if answers.user_id != user_id:
+            raise ValueError("Progress user_id does not match its database key")
+        if not isinstance(answers.current_step, str) or not answers.current_step:
+            raise ValueError("Progress step is missing or invalid")
+        return answers
+    except (json.JSONDecodeError, TypeError, ValueError, KeyError) as exc:
+        raise ProgressDataError(
+            f"Saved diagnostic progress for user {user_id} is invalid"
+        ) from exc
 
 
 def delete_progress(user_id: int):
