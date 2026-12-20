@@ -272,6 +272,7 @@ def test_progress_rejects_invalid_financial_field_types_and_values(tmp_path, mon
     invalid_payloads = []
     for field, value in [
         ("income", "70000"),
+        ("income", 10 ** 10000),
         ("essential_expenses", True),
         ("discretionary_expenses", -1),
         ("debt_payment", float("inf")),
