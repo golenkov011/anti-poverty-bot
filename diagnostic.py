@@ -312,6 +312,14 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         if len(plan) >= 6:
             break
 
+    # A healthy profile still receives preventive guidance, not an empty section.
+    if not plan:
+        plan = [
+            "Раз в неделю проверять расходы и сверять их с месячным бюджетом",
+            "Поддерживать резерв и не использовать его для необязательных покупок",
+            "Пересматривать финансовый план при изменении доходов или обязательных расходов",
+        ]
+
     return DiagnosticResult(
         balance=balance,
         debt_ratio=debt_ratio,
