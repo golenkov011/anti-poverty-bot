@@ -1,4 +1,4 @@
-from diagnostic import diagnose
+from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import UserAnswers
 
 
@@ -314,3 +314,28 @@ def test_each_critical_financial_signal_prevents_low_risk_label():
     for answers in profiles:
         result = diagnose(answers)
         assert result.level in {"medium", "high"}
+
+
+
+def test_risk_level_and_summary_are_displayed_in_russian():
+    assert RISK_LEVEL_LABELS == {
+        "low": "низкий",
+        "medium": "средний",
+        "high": "высокий",
+    }
+
+    low = diagnose(base())
+    medium = diagnose(base(debt_payment=35_000))
+    high = diagnose(base(has_overdue=True, debt_payment=60_000))
+
+    assert "Уровень риска: низкий" in low.summary
+    assert "Уровень риска: средний" in medium.summary
+    assert "Уровень риска: высокий" in high.summary
+    assert all(
+        english_level not in result.summary
+        for english_level, result in (
+            ("low", low),
+            ("medium", medium),
+            ("high", high),
+        )
+    )
