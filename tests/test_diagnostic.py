@@ -325,7 +325,7 @@ def test_risk_level_and_summary_are_displayed_in_russian():
     }
 
     low = diagnose(base())
-    medium = diagnose(base(debt_payment=50_000))
+    medium = diagnose(base(debt_payment=50_000, discretionary_expenses=0))
     high = diagnose(base(has_overdue=True, debt_payment=60_000))
 
     assert "Уровень риска: низкий" in low.summary
