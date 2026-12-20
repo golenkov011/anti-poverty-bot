@@ -354,8 +354,11 @@ def test_risk_level_and_summary_are_displayed_in_russian():
     high = diagnose(base(has_overdue=True, debt_payment=60_000))
 
     assert "Уровень риска: низкий" in low.summary
+    assert "финансовых сигналов" not in low.summary
     assert "Уровень риска: средний" in medium.summary
     assert "Уровень риска: высокий" in high.summary
+    assert "Найдено финансовых сигналов:" in high.summary
+    assert "Найдено проблем:" not in high.summary
     assert all(
         english_level not in result.summary
         for english_level, result in (
