@@ -1,4 +1,3 @@
-import math
 import pytest
 
 from bot import parse_money
@@ -13,7 +12,9 @@ from bot import parse_money
         ("50\u202f000", 50_000.0),
         ("12 500,75 ₽", 12_500.75),
         ("12 500 руб", 12_500.0),
+        ("12 500,75 руб.", 12_500.75),
         ("0", 0.0),
+        (".5", 0.5),
     ],
 )
 def test_parse_money_accepts_common_russian_formats(raw, expected):
@@ -30,6 +31,11 @@ def test_parse_money_accepts_common_russian_formats(raw, expected):
         "inf",
         "-inf",
         "1 000,00,50",
+        "1руб2",
+        "1_000",
+        "1e3",
+        "1.000,50",
+        "100 руб ₽",
         "abc",
     ],
 )
