@@ -240,3 +240,30 @@ def test_reserve_is_not_calculated_when_mandatory_expenses_are_zero():
     )
     assert "регулярных трат" in finding.actions[0]
     assert "no_reserve" not in {item.code for item in result.findings}
+
+
+
+def test_overflow_in_derived_financial_calculations_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError, match="supported calculation range"):
+        diagnose(
+            base(
+                income=1.0,
+                essential_expenses=1.7e308,
+                discretionary_expenses=0,
+                debt_payment=1.7e308,
+                savings=1,
+            )
+        )
+
+    with pytest.raises(ValueError, match="supported calculation range"):
+        diagnose(
+            base(
+                income=1e-308,
+                essential_expenses=0,
+                discretionary_expenses=0,
+                debt_payment=1.7e308,
+                savings=1,
+            )
+        )
