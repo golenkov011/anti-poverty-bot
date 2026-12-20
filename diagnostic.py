@@ -55,6 +55,12 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     reserve_base = essential + debt_payment
     reserve_months = savings / reserve_base if reserve_base > 0 else None
 
+    derived_values = (balance, debt_ratio, reserve_base)
+    if not all(math.isfinite(value) for value in derived_values):
+        raise ValueError("Financial values exceed the supported calculation range")
+    if reserve_months is not None and not math.isfinite(reserve_months):
+        raise ValueError("Calculated reserve is outside the supported numeric range")
+
     findings: List[Finding] = []
     score = 0
 
