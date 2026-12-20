@@ -267,3 +267,36 @@ def test_overflow_in_derived_financial_calculations_is_rejected():
                 savings=1,
             )
         )
+
+
+def test_numeric_text_is_rejected_as_financial_input():
+    import pytest
+
+    with pytest.raises(ValueError, match="numeric"):
+        diagnose(base(income="100000"))
+
+
+def test_non_boolean_yes_no_answers_are_rejected():
+    import pytest
+
+    for field in (
+        "has_overdue",
+        "tracks_expenses",
+        "has_budget",
+        "impulse_spending",
+    ):
+        with pytest.raises(ValueError, match="boolean"):
+            diagnose(base(**{field: "нет"}))
+
+
+def test_unknown_income_stability_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError, match="Income stability"):
+        diagnose(base(income_stability="иногда"))
+
+
+def test_supported_english_and_russian_stability_values_are_accepted():
+    for value in ("stable", "unstable", "стабильный", "нестабильный", "нестабильная"):
+        result = diagnose(base(income_stability=value))
+        assert result.level in {"low", "medium", "high"}
