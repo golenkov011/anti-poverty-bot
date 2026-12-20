@@ -79,6 +79,30 @@ STEP_CONFIG = {
 }
 
 
+def parse_yes_no(value: object):
+    """Return a boolean for Russian yes/no answers, or None if invalid."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().casefold()
+    if normalized == "да":
+        return True
+    if normalized == "нет":
+        return False
+    return None
+
+
+def parse_income_stability(value: object):
+    """Normalize Russian income-stability answers, or return None if invalid."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().casefold()
+    if normalized == "стабильный":
+        return "стабильный"
+    if normalized == "нестабильный":
+        return "нестабильный"
+    return None
+
+
 def format_amount(value: float) -> str:
     """Format a money amount with Russian separators and no redundant decimals."""
     formatted = f"{value:,.2f}".replace(",", " ").replace(".", ",")
@@ -229,11 +253,12 @@ async def p_savings(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.overdue)
 async def p_overdue(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
     answers = data["user_answers"]
-    answers.has_overdue = message.text == "Да"
+    answers.has_overdue = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "tracking")
     await message.answer(STEP_CONFIG["tracking"][1])
@@ -242,11 +267,12 @@ async def p_overdue(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.tracking)
 async def p_tracking(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
     answers = data["user_answers"]
-    answers.tracks_expenses = message.text == "Да"
+    answers.tracks_expenses = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "budget")
     await message.answer(STEP_CONFIG["budget"][1])
@@ -255,11 +281,12 @@ async def p_tracking(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.budget)
 async def p_budget(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
     answers = data["user_answers"]
-    answers.has_budget = message.text == "Да"
+    answers.has_budget = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "impulse")
     await message.answer(STEP_CONFIG["impulse"][1])
@@ -268,11 +295,12 @@ async def p_budget(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.impulse)
 async def p_impulse(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
     answers = data["user_answers"]
-    answers.impulse_spending = message.text == "Да"
+    answers.impulse_spending = answer
     await state.update_data(user_answers=answers)
     save_progress(answers, "stability")
     await message.answer(STEP_CONFIG["stability"][1])
@@ -281,12 +309,13 @@ async def p_impulse(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.stability)
 async def p_stability(message: Message, state: FSMContext):
-    if message.text not in ["Стабильный", "Нестабильный"]:
+    stability = parse_income_stability(message.text)
+    if stability is None:
         return await message.answer("Ответь Стабильный или Нестабильный")
 
     data = await state.get_data()
     answers = data["user_answers"]
-    answers.income_stability = message.text.lower()
+    answers.income_stability = stability
     answers.current_step = "complete"
     save_user(answers)
     delete_progress(answers.user_id)
