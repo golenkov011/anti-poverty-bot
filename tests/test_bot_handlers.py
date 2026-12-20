@@ -162,7 +162,61 @@ def test_cancel_clears_only_unfinished_progress(monkeypatch):
     run(scenario())
 
 
-def test_start_command_clears_memory_state_but_not_saved_progress():
+@pytest.mark.parametrize(
+    ("handler", "state_name", "valid_values"),
+    [
+        (p_overdue, DiagnosticForm.overdue, {"Да", "Нет"}),
+        (p_tracking, DiagnosticForm.tracking, {"Да", "Нет"}),
+        (p_budget, DiagnosticForm.budget, {"Да", "Нет"}),
+        (p_impulse, DiagnosticForm.impulse, {"Да", "Нет"}),
+    ],
+)
+def test_invalid_binary_answer_does_not_advance_or_save(
+    handler, state_name, valid_values, monkeypatch
+):
+    saved = []
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(state_name)
+        answers = UserAnswers(user_id=101)
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("maybe")
+        await handler(msg, state)
+        assert await state.get_state() == state_name.state
+        assert "Ответь Да или Нет" in msg.answers[-1][0]
+        assert saved == []
+        assert await state.get_data() == {"user_answers": answers}
+
+    run(scenario())
+
+
+def test_invalid_stability_answer_does_not_complete_profile(monkeypatch):
+    saved_users = []
+    deleted = []
+    monkeypatch.setattr(bot_module, "save_user", saved_users.append)
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.stability)
+        answers = UserAnswers(user_id=101)
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("Иногда")
+        await p_stability(msg, state)
+        assert await state.get_state() == DiagnosticForm.stability.state
+        assert "Ответь Стабильный или Нестабильный" in msg.answers[-1][0]
+        assert saved_users == []
+        assert deleted == []
+
+    run(scenario())
+
+
+def test_start_command_clears_memory_state_but_preserves_saved_progress(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
     async def scenario():
         state = make_state()
         await state.set_state(DiagnosticForm.savings)
@@ -170,5 +224,6 @@ def test_start_command_clears_memory_state_but_not_saved_progress():
         await cmd_start(msg, state)
         assert await state.get_state() is None
         assert "Привет" in msg.answers[-1][0]
+        assert deleted == []
 
     run(scenario())
