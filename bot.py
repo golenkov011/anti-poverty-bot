@@ -290,8 +290,8 @@ async def p_stability(message: Message, state: FSMContext):
     result_text = (
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
         f"Уровень риска: {result.level}\n"
-        f"Баланс: {int(result.balance)} руб/мес\n"
-        f"Долговая нагрузка: {int(result.debt_ratio * 100)}%\n"
+        f"Баланс: {format_amount(result.balance)} руб/мес\n"
+        f"Долговая нагрузка: {round(result.debt_ratio * 100)}%\n"
         f"Резерв: {round(result.reserve_months, 1)} мес.\n\n"
         f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     )
