@@ -1,8 +1,12 @@
+import json
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import asdict
+
 from models import UserAnswers
 
 DB_PATH = "users_data.db"
+
 
 @contextmanager
 def get_db():
@@ -13,14 +17,31 @@ def get_db():
     finally:
         conn.close()
 
+
 def init_db():
     with get_db() as conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS user_answers (user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS user_answers ("
+            "user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, "
+            "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
+            "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
+            "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
+            "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
+            "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS diagnostic_progress ("
+            "user_id INTEGER PRIMARY KEY, answers_json TEXT NOT NULL, "
+            "current_step TEXT NOT NULL)"
+        )
         conn.commit()
+
 
 def get_user(user_id: int) -> UserAnswers:
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM user_answers WHERE user_id = ?", (user_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM user_answers WHERE user_id = ?", (user_id,)
+        ).fetchone()
         if row is None:
             return UserAnswers(user_id=user_id)
         return UserAnswers(
@@ -35,16 +56,67 @@ def get_user(user_id: int) -> UserAnswers:
             has_budget=bool(row["has_budget"]),
             impulse_spending=bool(row["impulse_spending"]),
             income_stability=row["income_stability"] or "stable",
-            current_step=row["current_step"] or "start"
+            current_step=row["current_step"] or "start",
         )
+
 
 def save_user(answers: UserAnswers):
     with get_db() as conn:
-        conn.execute("INSERT OR REPLACE INTO user_answers (user_id, income, essential_expenses, discretionary_expenses, debt_payment, savings, has_overdue, tracks_expenses, has_budget, impulse_spending, income_stability, current_step) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
-            answers.user_id, answers.income, answers.essential_expenses,
-            answers.discretionary_expenses, answers.debt_payment, answers.savings,
-            int(answers.has_overdue), int(answers.tracks_expenses),
-            int(answers.has_budget), int(answers.impulse_spending),
-            answers.income_stability, answers.current_step
-        ))
+        conn.execute(
+            "INSERT OR REPLACE INTO user_answers "
+            "(user_id, income, essential_expenses, discretionary_expenses, "
+            "debt_payment, savings, has_overdue, tracks_expenses, has_budget, "
+            "impulse_spending, income_stability, current_step) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                answers.user_id,
+                answers.income,
+                answers.essential_expenses,
+                answers.discretionary_expenses,
+                answers.debt_payment,
+                answers.savings,
+                int(answers.has_overdue),
+                int(answers.tracks_expenses),
+                int(answers.has_budget),
+                int(answers.impulse_spending),
+                answers.income_stability,
+                answers.current_step,
+            ),
+        )
+        conn.commit()
+
+
+def save_progress(answers: UserAnswers, current_step: str):
+    """Persist an unfinished diagnostic separately from the last completed profile."""
+    payload = asdict(answers)
+    payload["current_step"] = current_step
+    with get_db() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO diagnostic_progress "
+            "(user_id, answers_json, current_step) VALUES (?, ?, ?)",
+            (answers.user_id, json.dumps(payload, ensure_ascii=False), current_step),
+        )
+        conn.commit()
+
+
+def get_progress(user_id: int):
+    """Return unfinished answers, or None when no diagnostic is in progress."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json, current_step FROM diagnostic_progress "
+            "WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    payload = json.loads(row["answers_json"])
+    payload["current_step"] = row["current_step"]
+    return UserAnswers(**payload)
+
+
+def delete_progress(user_id: int):
+    with get_db() as conn:
+        conn.execute(
+            "DELETE FROM diagnostic_progress WHERE user_id = ?", (user_id,)
+        )
         conn.commit()
