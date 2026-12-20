@@ -1,6 +1,7 @@
 import logging
 import math
 import re
+import sqlite3
 
 from aiogram import Router, F
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
@@ -118,6 +119,22 @@ def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
     )
 
 
+async def persist_progress(message: Message, answers: UserAnswers, next_step: str) -> bool:
+    """Save progress before advancing the in-memory conversation state."""
+    try:
+        save_progress(answers, next_step)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot save diagnostic progress for user %s", answers.user_id
+        )
+        await message.answer(
+            "Не удалось сохранить ответ из-за временной ошибки базы данных. "
+            "Текущий вопрос не изменён — повтори ответ немного позже."
+        )
+        return False
+    return True
+
+
 @router.message(Command("start"))
 async def cmd_start(message: Message, state: FSMContext):
     # The FSM state is in RAM; saved progress remains in SQLite and can be resumed.
@@ -134,8 +151,18 @@ async def cmd_info(message: Message):
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext):
+    try:
+        delete_progress(message.from_user.id)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot cancel diagnostic progress for user %s", message.from_user.id
+        )
+        await message.answer(
+            "Не удалось отменить диагностику из-за ошибки базы данных. "
+            "Сохранённый прогресс не удалён; попробуй ещё раз позже."
+        )
+        return
     await state.clear()
-    delete_progress(message.from_user.id)
     await message.answer(
         "Текущая диагностика отменена. Нажми кнопку, чтобы начать заново.",
         reply_markup=get_kb("Начать диагностику"),
@@ -156,6 +183,13 @@ async def start_diag(message: Message, state: FSMContext):
         progress = get_progress(user_id)
         if progress is not None and progress.current_step not in STEP_CONFIG:
             raise ProgressDataError("Saved diagnostic step is unknown")
+    except sqlite3.Error:
+        logging.exception("Cannot read diagnostic progress for user %s", user_id)
+        await message.answer(
+            "Временная ошибка базы данных. Сохранённые ответы не удалены. "
+            "Попробуй нажать кнопку ещё раз позже."
+        )
+        return
     except ProgressDataError:
         logging.exception("Cannot restore diagnostic progress for user %s", user_id)
         await message.answer(
@@ -173,7 +207,8 @@ async def start_diag(message: Message, state: FSMContext):
         answers = UserAnswers(user_id=user_id)
         step = "income"
         prompt = STEP_CONFIG[step][1]
-        save_progress(answers, step)
+        if not await persist_progress(message, answers, step):
+            return
 
     await state.update_data(user_answers=answers)
     await state.set_state(STEP_CONFIG[step][0])
@@ -224,10 +259,11 @@ async def process_number(
     data = await state.get_data()
     answers = data["user_answers"]
     setattr(answers, field, value)
-    await state.update_data(user_answers=answers)
     if next_step not in STEP_CONFIG:
         raise ValueError(f"Unknown diagnostic step: {next_step}")
-    save_progress(answers, next_step)
+    if not await persist_progress(message, answers, next_step):
+        return
+    await state.update_data(user_answers=answers)
     await state.set_state(next_state)
     await message.answer(next_text)
 
@@ -280,8 +316,9 @@ async def p_overdue(message: Message, state: FSMContext):
     data = await state.get_data()
     answers = data["user_answers"]
     answers.has_overdue = answer
+    if not await persist_progress(message, answers, "tracking"):
+        return
     await state.update_data(user_answers=answers)
-    save_progress(answers, "tracking")
     await state.set_state(DiagnosticForm.tracking)
     await message.answer(STEP_CONFIG["tracking"][1])
 
@@ -294,8 +331,9 @@ async def p_tracking(message: Message, state: FSMContext):
     data = await state.get_data()
     answers = data["user_answers"]
     answers.tracks_expenses = answer
+    if not await persist_progress(message, answers, "budget"):
+        return
     await state.update_data(user_answers=answers)
-    save_progress(answers, "budget")
     await state.set_state(DiagnosticForm.budget)
     await message.answer(STEP_CONFIG["budget"][1])
 
@@ -308,8 +346,9 @@ async def p_budget(message: Message, state: FSMContext):
     data = await state.get_data()
     answers = data["user_answers"]
     answers.has_budget = answer
+    if not await persist_progress(message, answers, "impulse"):
+        return
     await state.update_data(user_answers=answers)
-    save_progress(answers, "impulse")
     await state.set_state(DiagnosticForm.impulse)
     await message.answer(STEP_CONFIG["impulse"][1])
 
@@ -322,8 +361,9 @@ async def p_impulse(message: Message, state: FSMContext):
     data = await state.get_data()
     answers = data["user_answers"]
     answers.impulse_spending = answer
+    if not await persist_progress(message, answers, "stability"):
+        return
     await state.update_data(user_answers=answers)
-    save_progress(answers, "stability")
     await state.set_state(DiagnosticForm.stability)
     await message.answer(STEP_CONFIG["stability"][1])
 
@@ -338,7 +378,17 @@ async def p_stability(message: Message, state: FSMContext):
     answers = data["user_answers"]
     answers.income_stability = stability
     answers.current_step = "complete"
-    complete_diagnostic(answers)
+    try:
+        complete_diagnostic(answers)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot complete diagnostic for user %s", answers.user_id
+        )
+        await message.answer(
+            "Не удалось сохранить итог диагностики из-за ошибки базы данных. "
+            "Ответы сохранены на предыдущем шаге; повтори последний ответ позже."
+        )
+        return
 
     result = diagnose(answers)
     result_text = (
