@@ -126,7 +126,7 @@ def test_zero_income_is_a_high_risk_finding_even_without_expenses():
             savings=0,
         )
     )
-    assert result.level == "low" or result.level == "medium"
+    assert result.level == "high"
     assert "no_income" in {finding.code for finding in result.findings}
     assert result.plan
     assert any("источник дохода" in action for action in result.plan)
