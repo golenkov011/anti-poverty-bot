@@ -28,7 +28,8 @@ def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=b)] for b in buttons], resize_keyboard=True)
 
 @router.message(Command("start"))
-async def cmd_start(message: Message):
+async def cmd_start(message: Message, state: FSMContext):
+    await state.clear()
     await message.answer("Привет! Я проанализирую твои финансы. Нажми кнопку ниже.", reply_markup=get_kb("Начать диагностику"))
 
 @router.message(Command("info"))
