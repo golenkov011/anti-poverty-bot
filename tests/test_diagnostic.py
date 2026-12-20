@@ -77,14 +77,17 @@ def test_no_tracking_budget_and_impulse_are_detected():
     assert {"no_tracking", "no_budget", "impulse"}.issubset(codes)
 
 
-def test_zero_income_without_debt_has_zero_debt_ratio():
+def test_zero_income_makes_debt_ratio_not_calculable_without_debt():
     result = diagnose(base(income=0, debt_payment=0))
-    assert result.debt_ratio == 0
+    assert result.debt_ratio is None
 
 
-def test_zero_income_with_debt_payment_has_maximum_debt_ratio():
+def test_zero_income_with_debt_payment_keeps_high_debt_finding():
     result = diagnose(base(income=0, debt_payment=1))
-    assert result.debt_ratio == 1
+    assert result.debt_ratio is None
+    assert result.level == "high"
+    debt_finding = next(item for item in result.findings if item.code == "high_debt")
+    assert "нулевом доходе" in debt_finding.evidence
 
 
 def test_negative_cash_flow_does_not_recommend_accelerated_debt_payment():
