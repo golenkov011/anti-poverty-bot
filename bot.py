@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from aiogram import Router, F
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.filters import Command
@@ -44,15 +45,21 @@ async def start_diag(message: Message, state: FSMContext):
     await state.set_state(DiagnosticForm.income)
 
 def parse_money(value: object) -> float:
-    """Parse a non-negative finite amount entered by a user."""
+    """Parse a non-negative finite amount in a common Russian number format."""
     if not isinstance(value, str):
         raise ValueError("Amount must be text")
-    normalized = (
-        "".join(value.lower().split())
-        .replace(",", ".")
-        .replace("₽", "")
-        .replace("руб", "")
-    )
+
+    normalized = "".join(value.lower().split()).replace(",", ".")
+    if normalized.endswith("руб."):
+        normalized = normalized[:-4]
+    elif normalized.endswith("руб"):
+        normalized = normalized[:-3]
+    elif normalized.endswith("₽"):
+        normalized = normalized[:-1]
+
+    if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", normalized):
+        raise ValueError("Amount has an invalid format")
+
     amount = float(normalized)
     if not math.isfinite(amount) or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
@@ -139,10 +146,10 @@ async def p_stability(message: Message, state: FSMContext):
     answers.income_stability = message.text.lower()
     save_user(answers)
     result = diagnose(answers)
-    
+
     text = f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\nУровень риска: {result.level}\nБаланс: {int(result.balance)} руб/мес\nДолговая нагрузка: {int(result.debt_ratio*100)}%\nРезерв: {round(result.reserve_months, 1)} мес.\n\n{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     for i, action in enumerate(result.plan, 1):
         text += f"{i}. {action}\n"
-        
+
     await message.answer(text, reply_markup=get_kb("Начать диагностику"))
     await state.clear()
