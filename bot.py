@@ -148,14 +148,14 @@ def parse_money(value: object) -> float:
             break
 
     # Spaces are allowed only as correct thousands separators.
-    grouped = r"\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3})+"
-    plain = r"\\d+"
-    decimal = r"(?:[,.]\\d*)?"
-    leading_decimal = r"[,.]\\d+"
+    grouped = r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+"
+    plain = r"\d+"
+    decimal = r"(?:[,.]\d*)?"
+    leading_decimal = r"[,.]\d+"
     if not re.fullmatch(rf"(?:{grouped}|{plain}){decimal}|{leading_decimal}", normalized):
         raise ValueError("Amount has an invalid format")
 
-    amount_text = re.sub(r"[ \\u00a0\\u202f]", "", normalized).replace(",", ".")
+    amount_text = re.sub(r"[ \u00a0\u202f]", "", normalized).replace(",", ".")
     amount = float(amount_text)
     if not math.isfinite(amount) or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
