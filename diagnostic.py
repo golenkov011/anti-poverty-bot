@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import List
+
 from models import UserAnswers
+
 
 @dataclass
 class Finding:
@@ -9,6 +11,7 @@ class Finding:
     severity: str
     evidence: str
     actions: List[str]
+
 
 @dataclass
 class DiagnosticResult:
@@ -21,72 +24,224 @@ class DiagnosticResult:
     summary: str
     plan: List[str]
 
-def _clamp_money(v: float) -> float:
-    return max(0.0, float(v))
 
-def diagnose(a: UserAnswers) -> DiagnosticResult:
-    income = _clamp_money(a.income)
-    essential = _clamp_money(a.essential_expenses)
-    discretionary = _clamp_money(a.discretionary_expenses)
-    debt_payment = _clamp_money(a.debt_payment)
-    savings = _clamp_money(a.savings)
-    
+def _clamp_money(value: float) -> float:
+    """Treat negative entered amounts as zero for diagnostic calculations."""
+    return max(0.0, float(value))
+
+
+def diagnose(answers: UserAnswers) -> DiagnosticResult:
+    income = _clamp_money(answers.income)
+    essential = _clamp_money(answers.essential_expenses)
+    discretionary = _clamp_money(answers.discretionary_expenses)
+    debt_payment = _clamp_money(answers.debt_payment)
+    savings = _clamp_money(answers.savings)
+
     balance = income - essential - discretionary - debt_payment
-    debt_ratio = debt_payment / income if income else 1.0
-    reserve_months = savings / max(essential + debt_payment, 1.0)
-    
+    debt_ratio = (
+        debt_payment / income
+        if income > 0
+        else (1.0 if debt_payment > 0 else 0.0)
+    )
+    reserve_base = essential + debt_payment
+    reserve_months = savings / max(reserve_base, 1.0)
+
     findings: List[Finding] = []
     score = 0
-    
+
     if balance < 0:
         score += 3
-        findings.append(Finding("negative_balance", "Расходы выше доходов", "high", f"Баланс: {balance:,.0f}", ["Остановить необязательные покупки на 14 дней", "Разделить расходы на обязательные и временные", "Найти статью для сокращения"]))
+        findings.append(
+            Finding(
+                "negative_balance",
+                "Расходы выше доходов",
+                "high",
+                f"Баланс: {balance:,.0f}",
+                [
+                    "В первую очередь обеспечить обязательные расходы",
+                    "Разделить расходы на обязательные и временно сокращаемые",
+                    "Найти безопасную статью для сокращения расходов",
+                ],
+            )
+        )
+
     if debt_ratio >= 0.5:
         score += 3
-        findings.append(Finding("high_debt", "Высокая долговая нагрузка", "high", f"Долги: {debt_ratio:.0%}", ["Не брать новые долги", "Составить таблицу всех долгов", "Планировать досрочное погашение"]))
+        debt_actions = [
+            "Не брать новые долги",
+            "Составить список долгов, ставок и обязательных платежей",
+        ]
+        if balance < 0:
+            debt_actions.append(
+                "Связаться с кредиторами и уточнить варианты изменения графика платежей"
+            )
+        else:
+            debt_actions.append(
+                "Оценить досрочное погашение только без ущерба обязательным расходам и резерву"
+            )
+        findings.append(
+            Finding(
+                "high_debt",
+                "Высокая долговая нагрузка",
+                "high",
+                f"Платежи по долгам: {debt_ratio:.0%} дохода",
+                debt_actions,
+            )
+        )
     elif debt_ratio >= 0.3:
         score += 2
-        findings.append(Finding("moderate_debt", "Заметная долговая нагрузка", "medium", f"Долги: {debt_ratio:.0%}", ["Не наращивать платежи", "Сравнить стоимость долгов"]))
-    if a.has_overdue:
+        findings.append(
+            Finding(
+                "moderate_debt",
+                "Заметная долговая нагрузка",
+                "medium",
+                f"Платежи по долгам: {debt_ratio:.0%} дохода",
+                [
+                    "Не наращивать долговые платежи за счёт обязательных расходов",
+                    "Сравнить процентные ставки и полную стоимость долгов",
+                ],
+            )
+        )
+
+    if answers.has_overdue:
         score += 3
-        findings.append(Finding("overdue", "Есть просрочки", "high", "Пользователь указал просрочку", ["Составить список просрочек", "Связаться с кредиторами", "Не добавлять новые платежи"]))
-    if not a.tracks_expenses:
+        findings.append(
+            Finding(
+                "overdue",
+                "Есть просрочки",
+                "high",
+                "Пользователь указал просроченные платежи",
+                [
+                    "Уточнить у кредиторов текущую сумму и статус задолженности",
+                    "Связаться с кредиторами и запросить доступные варианты урегулирования",
+                    "Не брать новый долг для закрытия старого без расчёта полной стоимости",
+                ],
+            )
+        )
+
+    if not answers.tracks_expenses:
         score += 2
-        findings.append(Finding("no_tracking", "Нет учёта расходов", "medium", "Расходы не фиксируются", ["14 дней фиксировать каждый расход", "Разделить на обязательные и необязательные"]))
-    if not a.has_budget:
+        findings.append(
+            Finding(
+                "no_tracking",
+                "Нет учёта расходов",
+                "medium",
+                "Расходы не фиксируются",
+                [
+                    "14 дней фиксировать каждый расход",
+                    "Разделить расходы на обязательные и необязательные",
+                ],
+            )
+        )
+
+    if not answers.has_budget:
         score += 1
-        findings.append(Finding("no_budget", "Нет бюджета", "low", "Нет месячного плана", ["Собрать простой бюджет на месяц"]))
-    if a.impulse_spending:
+        findings.append(
+            Finding(
+                "no_budget",
+                "Нет бюджета",
+                "low",
+                "Нет месячного плана",
+                ["Составить простой план обязательных расходов на месяц"],
+            )
+        )
+
+    if answers.impulse_spending:
         score += 2
-        findings.append(Finding("impulse", "Импульсивные покупки", "medium", "Покупки без плана", ["Ввести правило паузы для крупных покупок", "Отмечать эмоциональные траты"]))
+        findings.append(
+            Finding(
+                "impulse",
+                "Импульсивные покупки",
+                "medium",
+                "Покупки иногда совершаются без плана",
+                [
+                    "Ввести паузу перед необязательными покупками",
+                    "Отмечать обстоятельства и эмоции, сопровождающие незапланированные траты",
+                ],
+            )
+        )
+
     if reserve_months < 0.25:
         score += 2
-        findings.append(Finding("no_reserve", "Нет резерва", "medium", f"Резерв: {reserve_months:.1f} мес.", ["Начать формировать небольшой ликвидный резерв"]))
+        reserve_actions = (
+            ["Сначала стабилизировать ежемесячный баланс; затем формировать небольшой резерв"]
+            if balance < 0
+            else ["Начать формировать небольшой доступный резерв регулярными посильными суммами"]
+        )
+        findings.append(
+            Finding(
+                "no_reserve",
+                "Почти нет финансового резерва",
+                "medium",
+                f"Резерв: {reserve_months:.1f} мес.",
+                reserve_actions,
+            )
+        )
     elif reserve_months < 1:
         score += 1
-        findings.append(Finding("small_reserve", "Малый резерв", "low", f"Резерв: {reserve_months:.1f} мес.", ["Определить цель и пополнять регулярно"]))
-    if a.income_stability == "unstable":
+        reserve_actions = (
+            ["После устранения ежемесячного дефицита постепенно пополнять резерв"]
+            if balance < 0
+            else ["Определить цель резерва и пополнять его посильными суммами"]
+        )
+        findings.append(
+            Finding(
+                "small_reserve",
+                "Небольшой финансовый резерв",
+                "low",
+                f"Резерв: {reserve_months:.1f} мес.",
+                reserve_actions,
+            )
+        )
+
+    stability = str(answers.income_stability).strip().lower()
+    if stability in {"unstable", "нестабильный", "нестабильная"}:
         score += 1
-        findings.append(Finding("unstable_income", "Нестабильный доход", "medium", "Доход нестабилен", ["Планировать расходы консервативно", "Отделить обязательные платежи"]))
-        
+        findings.append(
+            Finding(
+                "unstable_income",
+                "Нестабильный доход",
+                "medium",
+                "Доход нестабилен",
+                [
+                    "Планировать расходы исходя из консервативной оценки дохода",
+                    "В первую очередь резервировать деньги на обязательные платежи",
+                ],
+            )
+        )
+
     if score >= 8:
         level = "high"
     elif score >= 4:
         level = "medium"
     else:
         level = "low"
-    
-    summary = "Критичных сигналов нет. Поддерживай учёт." if not findings else f"Уровень риска: {level}. Найдено проблем: {len(findings)}."
-    
-    priority = sorted(findings, key=lambda x: {"high": 0, "medium": 1, "low": 2}[x.severity])
-    plan = []
-    for f in priority:
-        for action in f.actions:
+
+    summary = (
+        "Критичных сигналов не выявлено. Продолжай поддерживать учёт и планирование."
+        if not findings
+        else f"Уровень риска: {level}. Найдено проблем: {len(findings)}."
+    )
+
+    severity_order = {"high": 0, "medium": 1, "low": 2}
+    priority = sorted(findings, key=lambda finding: severity_order[finding.severity])
+    plan: List[str] = []
+    for finding in priority:
+        for action in finding.actions:
             if action not in plan:
                 plan.append(action)
             if len(plan) >= 6:
                 break
         if len(plan) >= 6:
             break
-        
-    return DiagnosticResult(balance, debt_ratio, reserve_months, score, level, findings, summary, plan)
+
+    return DiagnosticResult(
+        balance=balance,
+        debt_ratio=debt_ratio,
+        reserve_months=reserve_months,
+        risk_score=score,
+        level=level,
+        findings=findings,
+        summary=summary,
+        plan=plan,
+    )
