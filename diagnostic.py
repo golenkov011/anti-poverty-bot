@@ -4,6 +4,12 @@ from typing import List, Optional
 
 from models import UserAnswers
 
+RISK_LEVEL_LABELS = {
+    "low": "низкий",
+    "medium": "средний",
+    "high": "высокий",
+}
+
 
 @dataclass
 class Finding:
@@ -274,7 +280,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     summary = (
         "Критичных сигналов не выявлено. Продолжай поддерживать учёт и планирование."
         if not findings
-        else f"Уровень риска: {level}. Найдено проблем: {len(findings)}."
+        else f"Уровень риска: {RISK_LEVEL_LABELS[level]}. Найдено проблем: {len(findings)}."
     )
 
     severity_order = {"high": 0, "medium": 1, "low": 2}
