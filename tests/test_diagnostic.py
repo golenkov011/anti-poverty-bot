@@ -28,6 +28,25 @@ def test_healthy_profile_has_low_risk():
     assert result.findings == []
 
 
+def test_unstable_income_in_low_risk_profile_still_has_action_plan():
+    result = diagnose(
+        base(
+            income=100_000.50,
+            essential_expenses=30_000,
+            discretionary_expenses=10_000,
+            debt_payment=15_000,
+            savings=50_000,
+            income_stability="нестабильный",
+        )
+    )
+    assert result.level == "low"
+    assert result.balance == 45_000.50
+    assert "unstable_income" in {item.code for item in result.findings}
+    assert result.plan
+    assert any("консервативной оценке дохода" in action for action in result.plan)
+    assert any("обязательные платежи" in action for action in result.plan)
+
+
 def test_negative_balance_is_detected():
     result = diagnose(base(essential_expenses=80_000, discretionary_expenses=30_000))
     assert any(item.code == "negative_balance" for item in result.findings)
