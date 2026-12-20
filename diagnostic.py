@@ -93,7 +93,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         )
 
     if balance < 0:
-        score += 3
+        score += 4
         findings.append(
             Finding(
                 "negative_balance",
@@ -109,7 +109,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         )
 
     if debt_ratio >= 0.5:
-        score += 3
+        score += 4
         if balance < 0:
             debt_actions = [
                 "Не брать новые долги",
@@ -147,7 +147,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         )
 
     if answers.has_overdue:
-        score += 3
+        score += 4
         findings.append(
             Finding(
                 "overdue",
