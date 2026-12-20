@@ -45,8 +45,9 @@ def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
         if type(payload.get(field)) is not bool:
             raise ValueError(f"Progress field {field} is not boolean")
 
-    if payload.get("income_stability") not in {
-        "stable", "unstable", "стабильный", "нестабильный"
+    stability = payload.get("income_stability")
+    if not isinstance(stability, str) or stability.strip().casefold() not in {
+        "stable", "unstable", "стабильный", "нестабильный", "нестабильная"
     }:
         raise ValueError("Progress income_stability is invalid")
 
