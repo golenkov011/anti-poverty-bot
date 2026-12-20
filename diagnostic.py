@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 from typing import List
 
 from models import UserAnswers
@@ -26,8 +27,16 @@ class DiagnosticResult:
 
 
 def _clamp_money(value: float) -> float:
-    """Treat negative entered amounts as zero for diagnostic calculations."""
-    return max(0.0, float(value))
+    """Validate financial inputs; never let invalid values corrupt risk calculations."""
+    if isinstance(value, bool):
+        raise ValueError("Financial values must be numeric, not boolean")
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Financial values must be numeric") from exc
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("Financial values must be finite and non-negative")
+    return amount
 
 
 def diagnose(answers: UserAnswers) -> DiagnosticResult:
@@ -48,6 +57,21 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
 
     findings: List[Finding] = []
     score = 0
+
+    if income <= 0:
+        score += 3
+        findings.append(
+            Finding(
+                "no_income",
+                "Нет подтверждённого ежемесячного дохода",
+                "high",
+                "Указанный ежемесячный доход равен нулю",
+                [
+                    "Определить ближайший доступный источник дохода и сроки его поступления",
+                    "До появления дохода приоритизировать жильё, питание и другие жизненно важные расходы",
+                ],
+            )
+        )
 
     if balance < 0:
         score += 3
@@ -224,7 +248,19 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     )
 
     severity_order = {"high": 0, "medium": 1, "low": 2}
-    priority = sorted(findings, key=lambda finding: severity_order[finding.severity])
+    critical_order = {
+        "no_income": 0,
+        "overdue": 1,
+        "negative_balance": 2,
+        "high_debt": 3,
+    }
+    priority = sorted(
+        findings,
+        key=lambda finding: (
+            severity_order[finding.severity],
+            critical_order.get(finding.code, 10),
+        ),
+    )
     plan: List[str] = []
     for finding in priority:
         for action in finding.actions:
