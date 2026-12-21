@@ -146,6 +146,15 @@ async def _buy(message: Message, plan: str):
         await message.answer("Продажи заблокированы: не настроен ответственный администратор для возвратов.")
         return
     user_id = message.from_user.id
+    active_subscription = get_subscription(user_id)
+    if active_subscription is not None:
+        await message.answer(
+            f"У тебя уже активен тариф «{active_subscription['plan']}» до "
+            f"{active_subscription['expires_at']} UTC. "
+            "Чтобы избежать двойного списания, второй тариф пока нельзя купить. "
+            "При необходимости отключи автопродление: /cancel_subscription."
+        )
+        return
     if not has_accepted_terms(user_id, TERMS_VERSION):
         await message.answer("Сначала ознакомься с условиями: /terms, затем отправь /accept_terms.")
         return
