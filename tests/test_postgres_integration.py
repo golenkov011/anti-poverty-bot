@@ -196,6 +196,40 @@ def test_postgres_delete_user_removes_profile_and_progress(postgres_user_id):
     assert storage.get_user(postgres_user_id) == UserAnswers(user_id=postgres_user_id)
 
 
+def test_postgres_delete_user_rolls_back_if_second_delete_fails(
+    postgres_user_id, monkeypatch
+):
+    import psycopg
+
+    profile = UserAnswers(
+        user_id=postgres_user_id,
+        income=61000,
+        current_step="complete",
+    )
+    progress = UserAnswers(user_id=postgres_user_id, income=62000)
+    storage.save_user(profile)
+    storage.save_progress(progress, "income")
+
+    real_execute = storage._execute
+
+    def fail_profile_delete(conn, query, params=()):
+        if query.startswith("DELETE FROM user_answers"):
+            raise psycopg.OperationalError("simulated profile deletion failure")
+        return real_execute(conn, query, params)
+
+    monkeypatch.setattr(storage, "_execute", fail_profile_delete)
+
+    with pytest.raises(storage.StorageError, match="PostgreSQL operation failed"):
+        storage.delete_user(postgres_user_id)
+
+    assert storage.get_user(postgres_user_id) == profile
+    assert storage.get_progress(postgres_user_id) == UserAnswers(
+        user_id=postgres_user_id,
+        income=62000,
+        current_step="income",
+    )
+
+
 def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
     completed = UserAnswers(
         user_id=postgres_user_id,
