@@ -247,8 +247,16 @@ def _migrate_postgres_money_schema(conn):
         )
         _execute(
             conn,
+            f"UPDATE user_answers SET {new_field} = 0 WHERE {new_field} IS NULL",
+        )
+        _execute(
+            conn,
             f"ALTER TABLE user_answers ALTER COLUMN {new_field} TYPE BIGINT "
             f"USING ((({new_field}::text)::numeric * 100)::BIGINT)",
+        )
+        _execute(
+            conn,
+            f"ALTER TABLE user_answers ALTER COLUMN {new_field} SET NOT NULL",
         )
         _execute(
             conn,
