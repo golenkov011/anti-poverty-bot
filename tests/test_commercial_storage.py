@@ -196,3 +196,44 @@ def test_premium_plan_supports_90_day_horizon(commercial_db):
     assert 85 <= (latest_due - datetime.now(timezone.utc)).days <= 91
     with pytest.raises(ValueError):
         add_plan_tasks(321, ["bad"], horizon_days=120)
+
+
+
+def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_path = str(tmp_path / "legacy-commercial.sqlite3")
+    monkeypatch.setattr(storage, "DB_PATH", db_path)
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE subscriptions (user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, "
+            "status TEXT NOT NULL, starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
+            "telegram_charge_id TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO subscriptions VALUES (1,'helper','active','2026-01-01',"
+            "'2027-01-01','charge-old','2026-01-01')"
+        )
+        conn.execute(
+            "CREATE TABLE payments (charge_id TEXT PRIMARY KEY,payload TEXT NOT NULL,"
+            "user_id BIGINT NOT NULL,plan TEXT NOT NULL,currency TEXT NOT NULL,"
+            "amount BIGINT NOT NULL,created_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO payments VALUES ('charge-old','payload-old',1,'helper','XTR',300,'2026-01-01')"
+        )
+    init_commercial_db()
+    with sqlite3.connect(db_path) as conn:
+        subscription_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(subscriptions)")
+        }
+        payment_columns = {row[1] for row in conn.execute("PRAGMA table_info(payments)")}
+        assert "auto_renew" in subscription_columns
+        assert "status" in payment_columns
+        assert conn.execute(
+            "SELECT plan FROM subscriptions WHERE user_id=1"
+        ).fetchone()[0] == "helper"
+        assert conn.execute(
+            "SELECT status FROM payments WHERE charge_id='charge-old'"
+        ).fetchone()[0] == "paid"
