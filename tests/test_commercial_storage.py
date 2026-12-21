@@ -3,7 +3,9 @@ from datetime import timedelta
 import pytest
 
 import storage
+import commercial_storage
 from commercial_storage import (
+    delete_account_data,
     accept_terms,
     activate_subscription,
     add_plan_tasks,
@@ -363,3 +365,109 @@ def test_ai_usage_additive_migration_preserves_existing_counters(tmp_path, monke
         ).fetchone()
     assert {"input_tokens", "output_tokens", "cost_kopecks"} <= columns
     assert row == (4, 0, 0, 0)
+
+
+def _seed_account_data():
+    storage.init_db()
+    with storage.get_db() as conn:
+        conn.execute("INSERT INTO user_answers (user_id) VALUES (123)")
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id,answers_json,current_step) "
+            "VALUES (123,'{}','income')"
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,updated_at) "
+            "VALUES (123,'helper','active','2026-01-01','2027-01-01','charge-123',1,'2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES ('charge-123','payload-123',123,'helper','XTR',300,'paid','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO payment_intents "
+            "(payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES ('pending-123',123,'helper','XTR',300,'pending','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at) "
+            "VALUES ('task-123',123,'Task','2027-01-01','open','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) "
+            "VALUES (123,1,'2027-01-01','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO ai_consents (user_id,consented_at) VALUES (123,'2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO terms_acceptances (user_id,accepted_at,version) "
+            "VALUES (123,'2026-01-01','v1')"
+        )
+        conn.execute(
+            "INSERT INTO ai_usage (user_id,period,request_count) VALUES (123,'2026-01',1)"
+        )
+        conn.execute(
+            "INSERT INTO financial_snapshots "
+            "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
+            "VALUES ('snapshot-123',123,'2026-01-01',100000,50000,'medium')"
+        )
+        conn.commit()
+
+
+def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
+    _seed_account_data()
+
+    delete_account_data(123)
+
+    with storage.get_db() as conn:
+        for table in (
+            "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
+            "ai_consents", "ai_usage", "terms_acceptances", "payment_intents",
+            "financial_snapshots",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
+            ).fetchone()[0] == 0
+        subscription = conn.execute(
+            "SELECT status,auto_renew FROM subscriptions WHERE user_id=123"
+        ).fetchone()
+        assert tuple(subscription) == ("cancelled", 0)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM payments WHERE user_id=123"
+        ).fetchone()[0] == 1
+
+
+def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monkeypatch):
+    _seed_account_data()
+    original_execute = commercial_storage._execute
+
+    def fail_before_profile_delete(conn, query, params=()):
+        if query.startswith("DELETE FROM user_answers"):
+            raise sqlite3.OperationalError("simulated failure")
+        return original_execute(conn, query, params)
+
+    import sqlite3
+    monkeypatch.setattr(commercial_storage, "_execute", fail_before_profile_delete)
+
+    with pytest.raises(sqlite3.OperationalError, match="simulated failure"):
+        delete_account_data(123)
+
+    with storage.get_db() as conn:
+        for table in (
+            "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
+            "ai_consents", "ai_usage", "terms_acceptances", "payment_intents",
+            "financial_snapshots",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
+            ).fetchone()[0] == 1
+        subscription = conn.execute(
+            "SELECT status,auto_renew FROM subscriptions WHERE user_id=123"
+        ).fetchone()
+        assert tuple(subscription) == ("active", 1)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM payments WHERE user_id=123"
+        ).fetchone()[0] == 1
