@@ -56,7 +56,7 @@ def test_healthy_profile_has_low_risk_and_preventive_plan():
     result = diagnose(base())
     assert result.balance == 30_000
     assert result.level == "low"
-    assert result.debt_ratio == 0.1
+    assert result.debt_ratio == Decimal('0.1')
     assert result.findings == []
     assert result.plan
     assert len(result.plan) <= 6
