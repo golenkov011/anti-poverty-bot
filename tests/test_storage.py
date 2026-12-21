@@ -261,7 +261,7 @@ def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, 
         "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
     )
     connection.execute(
-        "INSERT INTO user_answers (user_id, income, current_step) VALUES (777, 42000, 'complete')"
+        "INSERT INTO user_answers (user_id, income, current_step) VALUES (777, 42000.01, 'complete')"
     )
     connection.commit()
     connection.close()
@@ -269,10 +269,10 @@ def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, 
     storage.init_db()
 
     assert storage.get_user(777) == UserAnswers(
-        user_id=777, income=42_000, current_step="complete"
+        user_id=777, income=42_000.01, current_step="complete"
     )
     storage.save_progress(UserAnswers(user_id=777, income=43_000), "essential")
-    assert storage.get_progress(777).income == 43_000
+    assert storage.get_progress(777).income_kopecks == 4_300_000
 
 
 def test_complete_diagnostic_atomically_replaces_profile_and_clears_progress(
