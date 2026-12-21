@@ -261,10 +261,9 @@ async def successful_payment(message: Message):
             "Сохрани идентификатор платежа и напиши /paysupport."
         )
         return
-    expiration = getattr(payment, "subscription_expiration_date", None)
-    expires_at = (
-        datetime.fromtimestamp(expiration, tz=timezone.utc)
-        if expiration else datetime.now(timezone.utc) + timedelta(days=30)
+    expires_at = datetime.fromtimestamp(
+        payment.subscription_expiration_date,
+        tz=timezone.utc,
     )
     try:
         activated = activate_subscription(
