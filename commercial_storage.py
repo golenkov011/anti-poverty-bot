@@ -214,6 +214,17 @@ def get_subscription(user_id: int):
     return row
 
 
+def get_subscription_for_cancellation(user_id: int):
+    """Return an active auto-renewing subscription even when its access has expired."""
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT * FROM subscriptions "
+            "WHERE user_id=? AND status='active' AND auto_renew=1",
+            (user_id,),
+        ).fetchone()
+
+
 def record_financial_snapshot(user_id: int, answers, result) -> None:
     with get_db() as conn:
         _execute(
