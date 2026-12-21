@@ -6,8 +6,8 @@ MAX_MONEY_KOPECKS = 9_000_000_000_000_000_000
 
 def _rubles_to_kopecks(value) -> int:
     """Compatibility boundary: convert an exact ruble value to integer kopecks."""
-    if isinstance(value, bool):
-        raise ValueError("Money must not be boolean")
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise ValueError("Money must be a numeric value, not text or boolean")
     try:
         amount = Decimal(str(value))
     except (InvalidOperation, ValueError, TypeError) as exc:
