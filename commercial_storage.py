@@ -458,7 +458,8 @@ def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int) -> b
         # and PostgreSQL's transaction-scoped advisory lock prevent concurrent
         # callers from passing the same global quota/budget check.
         if _backend() == "postgres":
-            conn.execute(
+            _execute(
+                conn,
                 "SELECT pg_advisory_xact_lock(hashtext(?)::bigint)",
                 (f"antibednost-ai-reservations:{period}",),
             )
@@ -602,10 +603,12 @@ def mark_payment_refunded(charge_id: str) -> bool:
         ).fetchone()
         if payment is None or payment["status"] != "paid":
             return False
-        _execute(
+        updated = _execute(
             conn, "UPDATE payments SET status='refunded' WHERE charge_id=? AND status='paid'",
             (charge_id,),
         )
+        if updated.rowcount != 1:
+            return False
         # A refund of an older charge must not cancel a newer active entitlement.
         # Only the charge that currently backs the subscription may revoke access.
         _execute(
