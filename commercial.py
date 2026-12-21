@@ -393,13 +393,13 @@ async def ask_ai(message: Message):
         return
     plan = subscription["plan"]
     limit = PLANS.get(plan, PLANS["helper"])["quota"]
-    if not consume_ai_quota(message.from_user.id, limit):
-        await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
-        return
     try:
         profile = get_user(message.from_user.id)
         if profile.current_step != "complete":
             await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
+            return
+        if not consume_ai_quota(message.from_user.id, limit):
+            await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
             return
         result = diagnose(profile)
         summary = {
