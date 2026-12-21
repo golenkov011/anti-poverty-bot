@@ -96,6 +96,55 @@ def test_high_debt_and_overdue_raise_risk():
     assert result.level == "high"
 
 
+def test_debt_thresholds_are_exact_at_fifty_percent():
+    below = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=100.00,
+            debt_payment=499.99,
+            savings=500.00,
+        )
+    )
+    at_threshold = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=100.00,
+            debt_payment=500.00,
+            savings=500.00,
+        )
+    )
+
+    assert "high_debt" not in {finding.code for finding in below.findings}
+    assert "high_debt" in {finding.code for finding in at_threshold.findings}
+
+
+def test_reserve_quarter_month_threshold_is_exact():
+    below = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=0,
+            debt_payment=0,
+            savings=24.99,
+        )
+    )
+    at_threshold = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=0,
+            debt_payment=0,
+            savings=25.00,
+        )
+    )
+
+    assert "no_reserve" in {finding.code for finding in below.findings}
+    assert "no_reserve" not in {finding.code for finding in at_threshold.findings}
+    assert "small_reserve" in {finding.code for finding in at_threshold.findings}
+
+
 def test_unstable_income_in_russian_is_detected():
     result = diagnose(base(income_stability="нестабильный"))
     assert "unstable_income" in {item.code for item in result.findings}
