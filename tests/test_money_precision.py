@@ -1,6 +1,6 @@
 import pytest
 
-from bot import format_amount, format_months, format_percent, parse_money
+from bot import format_amount, format_kopecks, format_months, format_percent, parse_money
 
 
 @pytest.mark.parametrize(
@@ -114,3 +114,18 @@ def test_model_rejects_sub_kopeck_and_text_compatibility_values():
         UserAnswers(user_id=100, income=1.001)
     with pytest.raises(ValueError):
         UserAnswers(user_id=101, income="1000")
+
+
+
+@pytest.mark.parametrize(
+    ("kopecks", "expected"),
+    [
+        (0, "0"),
+        (1, "0,01"),
+        (10, "0,1"),
+        (123_456_789, "1 234 567,89"),
+        (-1, "-0,01"),
+    ],
+)
+def test_format_kopecks_formats_integer_minor_units(kopecks, expected):
+    assert format_kopecks(kopecks) == expected
