@@ -14,6 +14,7 @@ from aiogram.fsm.state import State, StatesGroup
 from storage import (
     complete_diagnostic,
     delete_progress,
+    delete_user,
     get_progress,
     get_user,
     ProgressDataError,
@@ -25,6 +26,10 @@ from models import UserAnswers
 
 logging.basicConfig(level=logging.INFO)
 router = Router()
+
+
+class AccountActions(StatesGroup):
+    delete_confirmation = State()
 
 
 class DiagnosticForm(StatesGroup):
@@ -156,6 +161,50 @@ async def cmd_start(message: Message, state: FSMContext):
 @router.message(Command("info"))
 async def cmd_info(message: Message):
     await message.answer("10 вопросов -> анализ данных -> план действий.")
+
+@router.message(Command("delete_me"))
+async def cmd_delete_me(message: Message, state: FSMContext):
+    """Ask for explicit confirmation before deleting the user's stored records."""
+    await state.clear()
+    await state.set_state(AccountActions.delete_confirmation)
+    await message.answer(
+        "Ты запросил удаление своих данных из «Моего Финансового Помощника». "
+        "Будут удалены сохранённый финансовый профиль и незавершённая диагностика. "
+        "Для подтверждения отправь УДАЛИТЬ. Для отмены отправь ОТМЕНА. "
+        "Это не удаляет сообщения из истории Telegram."
+    )
+
+
+@router.message(AccountActions.delete_confirmation)
+async def confirm_delete_me(message: Message, state: FSMContext):
+    answer = (message.text or "").strip().casefold()
+    if answer in {"отмена", "отменить"}:
+        await state.clear()
+        await message.answer("Удаление отменено. Сохранённые данные не изменены.")
+        return
+    if answer not in {"удалить", "удалить мои данные"}:
+        await message.answer("Отправь УДАЛИТЬ для подтверждения или ОТМЕНА для отмены.")
+        return
+
+    try:
+        delete_user(message.from_user.id)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot delete financial records for user %s", message.from_user.id
+        )
+        await message.answer(
+            "Не удалось удалить данные из-за временной ошибки хранилища. "
+            "Ничего не подтверждаю как удалённое. Повтори УДАЛИТЬ позже."
+        )
+        return
+
+    await state.clear()
+    await message.answer(
+        "Сохранённый финансовый профиль и незавершённая диагностика удалены. "
+        "История сообщений в Telegram и технические журналы платформы "
+        "этой командой не удаляются."
+    )
+
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext):
