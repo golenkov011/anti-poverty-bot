@@ -33,6 +33,7 @@ from commercial_storage import (
 def commercial_db(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "commercial.sqlite3"))
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
     init_commercial_db()
 
 
@@ -253,3 +254,16 @@ def test_yandex_ai_configuration_requires_api_key_and_folder(monkeypatch):
     assert not ai_is_configured()
     monkeypatch.setenv("AI_PROJECT_ID", "test-folder")
     assert ai_is_configured()
+
+
+
+def test_ai_global_monthly_limit_is_a_hard_ceiling(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "2")
+    assert consume_ai_quota(1001, 10)
+    assert consume_ai_quota(1002, 10)
+    assert not consume_ai_quota(1003, 10)
+
+
+def test_ai_usage_is_disabled_when_global_limit_is_zero(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "0")
+    assert not consume_ai_quota(1001, 10)
