@@ -210,7 +210,7 @@ def test_short_plan_covers_cash_flow_debt_reserve_and_income_stability():
     assert any("обязательные расходы" in action for action in plan)
     assert any("новые долги" in action for action in plan)
     assert any("резерв" in action for action in plan)
-    assert any("консервативной оценке дохода" in action for action in plan)
+    assert any("консервативной оценки дохода" in action for action in plan)
 
 
 
