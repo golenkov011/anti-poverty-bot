@@ -1,35 +1,60 @@
-"""Privacy-conscious OpenAI-compatible AI adapter.
+"""Opt-in AI adapter. Yandex AI Studio is the default Russian-market provider.
 
-AI is opt-in and disabled unless an explicit provider URL, key and model are set.
-Only derived budget indicators are sent; Telegram IDs and raw profile records are not.
+No request is sent until the user consents and an administrator configures credentials.
+Only derived budget indicators and the user's question are sent; no Telegram ID is sent.
 """
 import os
 
 from openai import AsyncOpenAI
 
 
+def _provider_config():
+    provider = os.getenv("AI_PROVIDER", "yandex").strip().casefold()
+    api_key = os.getenv("AI_API_KEY", "").strip()
+    model = os.getenv("AI_MODEL", "").strip()
+    if provider == "yandex":
+        project_id = os.getenv("AI_PROJECT_ID", "").strip()
+        base_url = os.getenv(
+            "AI_BASE_URL", "https://ai.api.cloud.yandex.net/v1"
+        ).strip()
+        if not model and project_id:
+            model = f"gpt://{project_id}/yandexgpt-5.1"
+        return provider, api_key, base_url, model, project_id
+    if provider == "openai_compatible":
+        base_url = os.getenv("AI_BASE_URL", "").strip()
+        return provider, api_key, base_url, model, ""
+    return provider, "", "", "", ""
+
+
 def ai_is_configured() -> bool:
-    return all(
-        os.getenv(name, "").strip()
-        for name in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL")
+    provider, api_key, base_url, model, project_id = _provider_config()
+    return bool(
+        api_key
+        and base_url
+        and model
+        and (project_id if provider == "yandex" else True)
     )
 
 
 async def answer_financial_question(question: str, profile_summary: dict) -> str:
     if not ai_is_configured():
         raise RuntimeError(
-            "ИИ пока не подключён: администратору нужно настроить AI_API_KEY, "
-            "AI_BASE_URL и AI_MODEL."
+            "ИИ не настроен: проверь AI_PROVIDER, AI_API_KEY, AI_PROJECT_ID и AI_MODEL."
         )
-    client = AsyncOpenAI(
-        api_key=os.environ["AI_API_KEY"],
-        base_url=os.environ["AI_BASE_URL"],
-        timeout=20.0,
-        max_retries=1,
-    )
+    provider, api_key, base_url, model, project_id = _provider_config()
+    client_args = {
+        "api_key": api_key,
+        "base_url": base_url,
+        "timeout": 20.0,
+        "max_retries": 1,
+    }
+    # Yandex AI Studio's OpenAI-compatible API requires the cloud folder ID.
+    if provider == "yandex":
+        client_args["project"] = project_id
+    client = AsyncOpenAI(**client_args)
     try:
         response = await client.chat.completions.create(
-            model=os.environ["AI_MODEL"],
+            model=model,
             temperature=0.2,
             max_tokens=550,
             messages=[
