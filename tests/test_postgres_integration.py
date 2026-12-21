@@ -29,6 +29,7 @@ def postgres_user_id(monkeypatch):
         )
 
     monkeypatch.setenv("STORAGE_BACKEND", "postgres")
+    monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
     monkeypatch.setenv("DATABASE_URL", database_url)
 
     # Negative IDs are valid BIGINT keys and avoid collision with Telegram IDs.
