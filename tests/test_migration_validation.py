@@ -74,6 +74,7 @@ def test_validate_progress_row_checks_json_and_user_id():
         ("{broken", "debt"),
         ('{"user_id":456}', "debt"),
         ('{"user_id":123}', ""),
+        ('{"user_id":123}', "unknown-step"),
     ],
 )
 def test_validate_progress_row_rejects_corrupt_or_mismatched_data(payload, step):
