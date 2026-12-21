@@ -1,7 +1,7 @@
 import logging
 import re
 import sqlite3
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 from dataclasses import replace
 
 from aiogram import Router, F
@@ -315,13 +315,14 @@ def parse_money(value: object) -> int:
         raise ValueError("Amount has an invalid format") from exc
     if not amount.is_finite() or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
-    scaled = amount * 100
-    if scaled != scaled.to_integral_value():
-        raise ValueError("Amount contains fractions of a kopeck")
-    result = int(scaled)
-    if result > MAX_MONEY_KOPECKS:
+    if amount > Decimal(MAX_MONEY_KOPECKS) / Decimal(100):
         raise ValueError("Amount exceeds the supported database range")
-    return result
+    with localcontext() as context:
+        context.prec = max(28, len(amount.as_tuple().digits) + 4)
+        scaled = amount * 100
+        if scaled != scaled.to_integral_value():
+            raise ValueError("Amount contains fractions of a kopeck")
+        return int(scaled)
 
 async def process_number(
     message: Message,
