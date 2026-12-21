@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 
 MAX_MONEY_KOPECKS = 9_000_000_000_000_000_000
 
@@ -14,13 +14,14 @@ def _rubles_to_kopecks(value) -> int:
         raise ValueError("Money must be a valid numeric amount") from exc
     if not amount.is_finite() or amount < 0:
         raise ValueError("Money must be finite and non-negative")
-    scaled = amount * 100
-    if scaled != scaled.to_integral_value():
-        raise ValueError("Money cannot contain fractions of a kopeck")
-    result = int(scaled)
-    if result > MAX_MONEY_KOPECKS:
+    if amount > Decimal(MAX_MONEY_KOPECKS) / Decimal(100):
         raise ValueError("Money exceeds the supported database range")
-    return result
+    with localcontext() as context:
+        context.prec = max(28, len(amount.as_tuple().digits) + 4)
+        scaled = amount * 100
+        if scaled != scaled.to_integral_value():
+            raise ValueError("Money cannot contain fractions of a kopeck")
+        return int(scaled)
 
 
 @dataclass(init=False)
