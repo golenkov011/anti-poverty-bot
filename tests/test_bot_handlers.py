@@ -15,6 +15,9 @@ import bot as bot_module
 from bot import (
     DiagnosticForm,
     cmd_cancel,
+    cmd_delete_me,
+    confirm_delete_me,
+    AccountActions,
     cmd_start,
     p_budget,
     p_debt,
@@ -506,5 +509,70 @@ def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
         assert "Долговая нагрузка: 100%" not in report
         assert completed[0].income == 0
         assert completed[0].debt_payment == 10_000
+
+    run(scenario())
+
+
+def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(bot_module, "delete_user", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.debt)
+        await state.update_data(user_answers=UserAnswers(user_id=101, income=70000))
+        prompt = FakeMessage("/delete_me")
+        await cmd_delete_me(prompt, state)
+
+        assert await state.get_state() == AccountActions.delete_confirmation.state
+        assert deleted == []
+        assert "УДАЛИТЬ" in prompt.answers[-1][0]
+
+        invalid = FakeMessage("да")
+        await confirm_delete_me(invalid, state)
+        assert deleted == []
+        assert await state.get_state() == AccountActions.delete_confirmation.state
+
+        confirm = FakeMessage("УДАЛИТЬ")
+        await confirm_delete_me(confirm, state)
+        assert deleted == [101]
+        assert await state.get_state() is None
+        assert "удалены" in confirm.answers[-1][0].lower()
+
+    run(scenario())
+
+
+def test_delete_me_cancel_preserves_records(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(bot_module, "delete_user", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        await cmd_delete_me(FakeMessage("/delete_me"), state)
+        msg = FakeMessage("ОТМЕНА")
+        await confirm_delete_me(msg, state)
+
+        assert deleted == []
+        assert await state.get_state() is None
+        assert "отменено" in msg.answers[-1][0].lower()
+
+    run(scenario())
+
+
+def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
+    def fail_delete(user_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(bot_module, "delete_user", fail_delete)
+
+    async def scenario():
+        state = make_state()
+        await cmd_delete_me(FakeMessage("/delete_me"), state)
+        msg = FakeMessage("УДАЛИТЬ")
+        await confirm_delete_me(msg, state)
+
+        assert await state.get_state() == AccountActions.delete_confirmation.state
+        assert "не удалось удалить" in msg.answers[-1][0].lower()
+        assert "удалены" not in msg.answers[-1][0].lower()
 
     run(scenario())
