@@ -8,7 +8,9 @@ from commercial_storage import (
     activate_subscription,
     add_plan_tasks,
     complete_task,
+    can_spend_ai_budget,
     consume_ai_quota,
+    record_ai_cost,
     create_payment_intent,
     get_payment_intent,
     get_subscription,
@@ -268,3 +270,48 @@ def test_ai_global_monthly_limit_is_a_hard_ceiling(commercial_db, monkeypatch):
 def test_ai_usage_is_disabled_when_global_limit_is_zero(commercial_db, monkeypatch):
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "0")
     assert not consume_ai_quota(1001, 10)
+
+
+def test_ai_ruble_budget_is_required_and_enforced(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+    assert can_spend_ai_budget(100)
+    assert not can_spend_ai_budget(101)
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "0")
+    assert not can_spend_ai_budget(1)
+
+
+def test_ai_cost_accounting_updates_monthly_usage(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    assert consume_ai_quota(2001, 5)
+    record_ai_cost(2001, 1200, 250, 18)
+    from storage import get_db
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT input_tokens,output_tokens,cost_kopecks FROM ai_usage WHERE user_id=?",
+            (2001,),
+        ).fetchone()
+    assert row["input_tokens"] == 1200
+    assert row["output_tokens"] == 250
+    assert row["cost_kopecks"] == 18
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "0.17")
+    assert not can_spend_ai_budget(1)
+
+
+def test_yandex_defaults_to_low_cost_flash_model(monkeypatch):
+    from ai_assistant import _provider_config, estimate_max_cost_kopecks
+    monkeypatch.setenv("AI_PROVIDER", "yandex")
+    monkeypatch.setenv("AI_API_KEY", "test-key-not-a-real-secret")
+    monkeypatch.setenv("AI_PROJECT_ID", "test-folder")
+    monkeypatch.setenv("AI_BASE_URL", "")
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    assert _provider_config()[3] == "gpt://test-folder/aliceai-llm-flash"
+    assert estimate_max_cost_kopecks("Как составить бюджет?", {"balance_rub": 1000}) > 0
+
+
+def test_unknown_ai_model_fails_closed(monkeypatch):
+    from ai_assistant import ai_is_configured
+    monkeypatch.setenv("AI_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("AI_API_KEY", "test-key-not-a-real-secret")
+    monkeypatch.setenv("AI_BASE_URL", "https://example.invalid/v1")
+    monkeypatch.setenv("AI_MODEL", "unpriced-model")
+    assert not ai_is_configured()
