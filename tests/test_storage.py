@@ -267,6 +267,80 @@ def test_sqlite_migration_rejects_sub_kopeck_legacy_data_without_loss(
     assert row[0] == 1.001
 
 
+def test_sqlite_migration_refuses_unexpected_columns_without_data_loss(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
+    _create_legacy_sqlite_user_table("users_data.db", 42_000)
+    connection = sqlite3.connect("users_data.db")
+    connection.execute("ALTER TABLE user_answers ADD COLUMN custom_note TEXT")
+    connection.execute(
+        "UPDATE user_answers SET custom_note = 'preserve me' WHERE user_id = 778"
+    )
+    connection.commit()
+    connection.close()
+
+    try:
+        storage.init_db()
+        assert False, "Expected migration to reject an unexpected column"
+    except storage.StorageError as exc:
+        assert "unexpected columns" in str(exc)
+
+    connection = sqlite3.connect("users_data.db")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(user_answers)")}
+    row = connection.execute(
+        "SELECT income, custom_note FROM user_answers WHERE user_id = 778"
+    ).fetchone()
+    connection.close()
+    assert "income" in columns
+    assert "income_kopecks" not in columns
+    assert row == (42_000, "preserve me")
+
+
+def test_sqlite_migration_refuses_custom_indexes_and_triggers_without_data_loss(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
+    _create_legacy_sqlite_user_table("users_data.db", 42_000)
+    connection = sqlite3.connect("users_data.db")
+    connection.execute(
+        "CREATE INDEX custom_income_index ON user_answers(income)"
+    )
+    connection.execute(
+        "CREATE TRIGGER custom_user_answers_trigger "
+        "AFTER UPDATE ON user_answers BEGIN SELECT 1; END"
+    )
+    connection.commit()
+    connection.close()
+
+    try:
+        storage.init_db()
+        assert False, "Expected migration to reject custom schema objects"
+    except storage.StorageError as exc:
+        assert "custom indexes or triggers" in str(exc)
+
+    connection = sqlite3.connect("users_data.db")
+    objects = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE tbl_name = 'user_answers' "
+            "AND type IN ('index', 'trigger')"
+        )
+    }
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(user_answers)")}
+    row = connection.execute(
+        "SELECT income FROM user_answers WHERE user_id = 778"
+    ).fetchone()
+    connection.close()
+    assert "custom_income_index" in objects
+    assert "custom_user_answers_trigger" in objects
+    assert "income" in columns
+    assert "income_kopecks" not in columns
+    assert row == (42_000,)
+
+
 def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
