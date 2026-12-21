@@ -131,8 +131,10 @@ def test_postgres_legacy_money_migration_rejects_sub_kopeck_values_and_rolls_bac
             conn.execute("ROLLBACK TO SAVEPOINT postgres_money_migration_test")
             conn.execute("RELEASE SAVEPOINT postgres_money_migration_test")
 
+        # Rolling back the savepoint restores the original canonical schema,
+        # so verify no fixture row remains using its canonical column names.
         row = conn.execute(
-            "SELECT income FROM user_answers WHERE user_id = %s",
+            "SELECT income_kopecks FROM user_answers WHERE user_id = %s",
             (-70001,),
         ).fetchone()
         assert row is None
