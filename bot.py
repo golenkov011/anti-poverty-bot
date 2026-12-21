@@ -28,6 +28,9 @@ from commercial_storage import (
     get_subscription_for_cancellation,
     mark_subscription_cancelled,
     record_financial_snapshot,
+    accept_privacy_consent,
+    has_privacy_consent,
+    revoke_privacy_consent,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -38,6 +41,10 @@ router.message.filter(F.chat.type == "private")
 
 class AccountActions(StatesGroup):
     delete_confirmation = State()
+
+
+class PrivacyActions(StatesGroup):
+    revoke_confirmation = State()
 
 
 class DiagnosticForm(StatesGroup):
@@ -170,19 +177,111 @@ async def persist_progress(message: Message, answers: UserAnswers, next_step: st
     return True
 
 
+PRIVACY_NOTICE_TEXT = (
+    "УВЕДОМЛЕНИЕ О ДАННЫХ (версия 2026-12-22)\n\n"
+    "Для финансовой диагностики бот обрабатывает ваш Telegram user ID, "
+    "ответы о доходах, расходах, долгах, сбережениях и финансовых привычках, "
+    "а также незавершённые ответы и результаты диагностики. Эти сведения "
+    "сохраняются в прикладной базе данных бота и используются для расчёта "
+    "диагностики, плана действий и сохранения прогресса.\n\n"
+    "Сообщения передаются через Telegram. Для работы приложения используется "
+    "внешний хостинг-провайдер. Точная страна размещения рабочего сервера, "
+    "полный список инфраструктурных обработчиков и сроки хранения сейчас "
+    "не подтверждены. Поэтому не отправляйте боту номера карт, пароли, "
+    "паспортные данные, коды подтверждения или иные лишние сведения.\n\n"
+    "Команда /privacy повторно показывает это уведомление. Команда "
+    "/revoke_privacy отзывает согласие и удаляет из прикладной базы финансовый "
+    "профиль, незавершённую диагностику, результаты, задачи, напоминания, "
+    "AI-учёт и ожидающие платёжные намерения. Платёжная история и запись "
+    "подписки могут сохраняться для учёта; отмена подписки выполняется отдельно. "
+    "Команда /delete_me запускает отдельную процедуру удаления аккаунта. "
+    "Удаление в базе бота не удаляет историю сообщений Telegram и журналы "
+    "внешних платформ.\n\n"
+    "Это предварительное техническое уведомление, а не окончательная "
+    "политика конфиденциальности или юридическое заключение. До внешнего "
+    "пилота должны быть определены оператор данных, контакт для обращений, "
+    "правовые основания, сроки хранения, инфраструктурные регионы и "
+    "окончательная политика."
+)
+
+
 @router.message(Command("start"))
 async def cmd_start(message: Message, state: FSMContext):
-    # The FSM state is in RAM; saved progress remains in SQLite and can be resumed.
+    # The FSM state is in RAM; saved progress remains in the database and can be resumed.
     await state.clear()
     await message.answer(
-        "Привет! Я проанализирую твои финансы. Нажми кнопку ниже.",
-        reply_markup=get_kb("Начать диагностику"),
+        "Привет! Перед сбором финансовых ответов ознакомься с уведомлением "
+        "командой /privacy. Чтобы разрешить обработку данных для диагностики, "
+        "отправь /accept_privacy. Начать можно будет только после согласия."
+    )
+    await message.answer(PRIVACY_NOTICE_TEXT)
+
+
+@router.message(Command("privacy"))
+async def cmd_privacy(message: Message):
+    await message.answer(PRIVACY_NOTICE_TEXT)
+
+
+@router.message(Command("accept_privacy"))
+async def cmd_accept_privacy(message: Message):
+    accept_privacy_consent(message.from_user.id)
+    await message.answer(
+        "Согласие на обработку данных для финансовой диагностики сохранено "
+        "(версия 2026-12-22). Теперь можно нажать «Начать диагностику». "
+        "Отозвать согласие и удалить финансовые данные можно через /revoke_privacy."
+    )
+
+
+@router.message(Command("revoke_privacy"))
+async def cmd_revoke_privacy(message: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(PrivacyActions.revoke_confirmation)
+    await message.answer(
+        "Отзыв согласия удалит из прикладной базы финансовый профиль, "
+        "незавершённую диагностику, результаты, задачи, напоминания и связанные "
+        "данные ИИ. Платёжная история и запись подписки сохраняются; подписка "
+        "не отменяется этой командой. Для подтверждения отправь ОТКАЗ. "
+        "Для отмены отправь ОТМЕНА."
+    )
+
+
+@router.message(PrivacyActions.revoke_confirmation)
+async def confirm_privacy_revoke(message: Message, state: FSMContext):
+    answer = (message.text or "").strip().casefold()
+    if answer in {"отмена", "отменить"}:
+        await state.clear()
+        await message.answer("Отзыв согласия отменён. Данные не изменены.")
+        return
+    if answer not in {"отказ", "отозвать"}:
+        await message.answer("Отправь ОТКАЗ для подтверждения или ОТМЕНА для отмены.")
+        return
+    try:
+        revoke_privacy_consent(message.from_user.id)
+    except Exception:
+        logging.exception("Cannot revoke financial-data consent")
+        await message.answer(
+            "Не удалось завершить отзыв согласия из-за ошибки хранилища. "
+            "Состояние данных не подтверждено; попробуй позже или обратись в поддержку."
+        )
+        return
+    await state.clear()
+    await message.answer(
+        "Согласие отозвано. Финансовый профиль, незавершённая диагностика, "
+        "результаты, задачи, напоминания и связанные данные ИИ удалены из "
+        "прикладной базы. Платёжная история и запись подписки сохранены; "
+        "подписка не отменена. История чата Telegram и журналы внешних "
+        "платформ этой командой не удаляются. Для новой диагностики потребуется "
+        "снова прочитать /privacy и отправить /accept_privacy."
     )
 
 
 @router.message(Command("info"))
 async def cmd_info(message: Message):
-    await message.answer("10 вопросов -> анализ данных -> план действий. Для удаления сохранённых финансовых данных: /delete_me.")
+    await message.answer(
+        "10 вопросов -> анализ данных -> план действий. "
+        "Уведомление: /privacy; согласие: /accept_privacy; "
+        "отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
+    )
 
 @router.message(Command("delete_me"))
 async def cmd_delete_me(message: Message, state: FSMContext):
@@ -267,6 +366,13 @@ async def cmd_cancel(message: Message, state: FSMContext):
 
 @router.message(F.text == "Начать диагностику")
 async def start_diag(message: Message, state: FSMContext):
+    if not has_privacy_consent(message.from_user.id):
+        await state.clear()
+        await message.answer(
+            "Перед началом диагностики необходимо прочитать /privacy и отправить "
+            "/accept_privacy. До этого финансовые ответы не собираются."
+        )
+        return
     # Prevent a second button press from restarting or duplicating the active question.
     if await state.get_state() is not None:
         await message.answer(
