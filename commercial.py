@@ -16,14 +16,16 @@ from aiogram.types import (
     PreCheckoutQuery,
 )
 
-from ai_assistant import ai_is_configured, answer_financial_question
+from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
 from commercial_storage import (
     accept_terms,
     activate_subscription,
     add_plan_tasks,
     advance_reminder,
     complete_task,
+    can_spend_ai_budget,
     consume_ai_quota,
+    record_ai_cost,
     create_payment_intent,
     get_due_reminders,
     get_financial_snapshots,
@@ -54,13 +56,13 @@ PLANS = {
         "title": "Антибедность — Помощник",
         "description": "Сопровождение на 30 дней: ИИ-диалог, план действий и контроль прогресса.",
         "env_price": "PLAN_HELPER_STARS",
-        "quota": 20,
+        "quota": 10,
     },
     "premium": {
         "title": "Антибедность — Премиум",
         "description": "Расширенное сопровождение: ИИ-диалог, план и контроль прогресса.",
         "env_price": "PLAN_PREMIUM_STARS",
-        "quota": 100,
+        "quota": 30,
     },
 }
 
@@ -514,9 +516,13 @@ async def ask_ai(message: Message):
         global_ai_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
     except ValueError:
         global_ai_limit = 0
-    if global_ai_limit <= 0:
+    try:
+        monthly_budget = float(os.getenv("AI_MONTHLY_BUDGET_RUB", "0"))
+    except ValueError:
+        monthly_budget = 0
+    if global_ai_limit <= 0 or monthly_budget <= 0:
         await message.answer(
-            "ИИ пока выключен: владелец не утвердил месячный лимит расходов на модели."
+            "ИИ пока выключен: владелец не утвердил месячный бюджет и лимит запросов."
         )
         return
     if not ai_is_configured():
@@ -528,9 +534,6 @@ async def ask_ai(message: Message):
         profile = get_user(message.from_user.id)
         if profile.current_step != "complete":
             await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
-            return
-        if not consume_ai_quota(message.from_user.id, limit):
-            await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
             return
         result = diagnose(profile)
         summary = {
@@ -545,7 +548,18 @@ async def ask_ai(message: Message):
             "income_stability": profile.income_stability,
             "risk_level": result.level,
         }
-        answer = await answer_financial_question(_redact_question(question), summary)
+        safe_question = _redact_question(question)[:800]
+        reserve_kopecks = estimate_max_cost_kopecks(safe_question, summary)
+        if not can_spend_ai_budget(reserve_kopecks):
+            await message.answer("Месячный бюджет ИИ исчерпан или недостаточен для следующего запроса.")
+            return
+        if not consume_ai_quota(message.from_user.id, limit):
+            await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
+            return
+        answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
+            safe_question, summary
+        )
+        record_ai_cost(message.from_user.id, input_tokens, output_tokens, cost_kopecks)
     except Exception:
         logging.exception("AI assistant request failed")
         await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
