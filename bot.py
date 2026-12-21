@@ -13,7 +13,6 @@ from aiogram.fsm.state import State, StatesGroup
 from storage import (
     complete_diagnostic,
     delete_progress,
-    delete_user,
     get_progress,
     get_user,
     ProgressDataError,
@@ -24,9 +23,8 @@ from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import MAX_MONEY_KOPECKS, UserAnswers
 from commercial_storage import (
     add_plan_tasks,
-    delete_nonfinancial_commercial_data,
+    delete_account_data,
     get_subscription,
-    mark_subscription_cancelled,
     record_financial_snapshot,
 )
 
@@ -220,17 +218,18 @@ async def confirm_delete_me(message: Message, state: FSMContext):
             )
             if not cancelled:
                 raise RuntimeError("Telegram did not confirm subscription cancellation")
-            mark_subscription_cancelled(message.from_user.id)
-        delete_nonfinancial_commercial_data(message.from_user.id)
-        delete_user(message.from_user.id)
+        # Database changes are committed together; Telegram cancellation is external
+        # and may already have succeeded if the database transaction subsequently fails.
+        delete_account_data(message.from_user.id)
     except Exception:
         logging.exception(
             "Cannot cancel subscription or delete financial records"
         )
         await message.answer(
-            "Не удалось завершить удаление или отключить автопродление. "
-            "Ничего не подтверждаю как удалённое. Повтори УДАЛИТЬ позже "
-            "или обратись в /paysupport."
+            "Не удалось завершить удаление данных. Удаление в базе не подтверждено. "
+            "Если у тебя была активная подписка, автопродление могло уже отключиться "
+            "в Telegram. Проверь статус подписки и повтори УДАЛИТЬ позже; "
+            "если проблема повторится, обратись в /paysupport."
         )
         return
 
