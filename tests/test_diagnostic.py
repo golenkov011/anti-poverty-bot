@@ -20,6 +20,38 @@ def base(**overrides):
     return UserAnswers(**data)
 
 
+def test_cash_flow_keeps_exact_kopeck_precision():
+    from decimal import Decimal
+
+    result = diagnose(
+        base(
+            income=1_000.01,
+            essential_expenses=100.02,
+            discretionary_expenses=0.03,
+            debt_payment=0.04,
+            savings=500.00,
+        )
+    )
+
+    assert result.balance == Decimal("899.92")
+
+
+def test_debt_threshold_uses_exact_decimal_ratio():
+    result = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=100.00,
+            debt_payment=300.00,
+            savings=500.00,
+        )
+    )
+
+    assert result.debt_ratio == 0.3
+    assert "moderate_debt" in {finding.code for finding in result.findings}
+    assert "high_debt" not in {finding.code for finding in result.findings}
+
+
 def test_healthy_profile_has_low_risk_and_preventive_plan():
     result = diagnose(base())
     assert result.balance == 30_000
