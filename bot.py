@@ -22,6 +22,7 @@ from storage import (
 )
 from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import MAX_MONEY_KOPECKS, UserAnswers
+from commercial_storage import add_plan_tasks, delete_nonfinancial_commercial_data
 
 logging.basicConfig(level=logging.INFO)
 router = Router()
@@ -202,6 +203,7 @@ async def confirm_delete_me(message: Message, state: FSMContext):
         return
 
     try:
+        delete_nonfinancial_commercial_data(message.from_user.id)
         delete_user(message.from_user.id)
     except sqlite3.Error:
         logging.exception(
@@ -488,6 +490,15 @@ async def p_stability(message: Message, state: FSMContext):
             "Ответы сохранены на предыдущем шаге; повтори последний ответ позже."
         )
         return
+
+    try:
+        add_plan_tasks(message.from_user.id, result.plan)
+    except sqlite3.Error:
+        logging.exception("Cannot create action plan tasks")
+        await message.answer(
+            "Диагностика сохранена, но список задач временно не удалось создать. "
+            "Попробуй открыть план позже или обратись в поддержку."
+        )
 
     reserve_display = (
         f"{format_months(result.reserve_months)} мес."
