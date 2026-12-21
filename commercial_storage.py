@@ -29,7 +29,7 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS payments ("
             "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id BIGINT NOT NULL, "
             "plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL, "
-            "created_at TEXT NOT NULL)",
+            "status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS subscriptions ("
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
@@ -378,3 +378,31 @@ def mark_subscription_cancelled(user_id: int) -> None:
             (_iso(utc_now()), user_id),
         )
         conn.commit()
+
+def get_payment_by_charge_id(charge_id: str):
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT charge_id,user_id,plan,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+
+
+def mark_payment_refunded(charge_id: str) -> bool:
+    with get_db() as conn:
+        payment = _execute(
+            conn, "SELECT user_id FROM payments WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if payment is None:
+            return False
+        _execute(
+            conn, "UPDATE payments SET status='refunded' WHERE charge_id=?",
+            (charge_id,),
+        )
+        _execute(
+            conn,
+            "UPDATE subscriptions SET status='cancelled',updated_at=? WHERE user_id=?",
+            (_iso(utc_now()), payment["user_id"]),
+        )
+        conn.commit()
+        return True
