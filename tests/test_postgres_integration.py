@@ -24,7 +24,9 @@ from commercial_storage import (
     complete_task,
     create_payment_intent,
     get_subscription,
+    get_financial_snapshots,
     init_commercial_db,
+    record_financial_snapshot,
     list_tasks,
     task_progress,
 )
@@ -129,6 +131,7 @@ def postgres_user_id(monkeypatch):
             for table in (
                 "user_reminders", "ai_consents", "ai_usage",
                 "terms_acceptances", "subscriptions", "payments", "payment_intents",
+                "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
             conn.execute(
@@ -515,3 +518,18 @@ def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
     assert len(tasks) == 2
     assert complete_task(user_id, tasks[0]["task_id"])
     assert task_progress(user_id) == (1, 2)
+    from models import UserAnswers
+    from types import SimpleNamespace
+    record_financial_snapshot(
+        user_id,
+        UserAnswers(user_id=user_id, income=72000),
+        SimpleNamespace(
+            balance_kopecks=1200000,
+            debt_ratio=None,
+            reserve_months=None,
+            level="medium",
+        ),
+    )
+    snapshots = get_financial_snapshots(user_id)
+    assert len(snapshots) == 1
+    assert snapshots[0]["balance_kopecks"] == 1200000
