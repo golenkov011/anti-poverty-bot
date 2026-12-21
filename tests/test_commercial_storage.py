@@ -404,6 +404,44 @@ def test_ai_usage_additive_migration_preserves_existing_counters(tmp_path, monke
     assert row == (4, 0, 0, 0)
 
 
+def test_subscription_refund_linkage_migrates_legacy_commercial_schema(
+    tmp_path, monkeypatch
+):
+    db_path = str(tmp_path / "legacy-commercial.sqlite3")
+    monkeypatch.setattr(storage, "DB_PATH", db_path)
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE subscriptions ("
+            "user_id INTEGER PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
+            "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
+            "telegram_charge_id TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE payments ("
+            "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id INTEGER NOT NULL, "
+            "plan TEXT NOT NULL, currency TEXT NOT NULL, amount INTEGER NOT NULL, "
+            "created_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO payments VALUES "
+            "('legacy-charge','legacy-payload',777,'helper','XTR',300,'2026-12-01')"
+        )
+        conn.execute(
+            "INSERT INTO subscriptions VALUES "
+            "(777,'helper','active','2026-12-01','2027-01-01','legacy-charge','2026-12-01')"
+        )
+
+    init_commercial_db()
+
+    payment = get_payment_by_charge_id("legacy-charge")
+    subscription = get_subscription(777)
+    assert payment["status"] == "paid"
+    assert subscription["last_payment_charge_id"] == "legacy-charge"
+    assert subscription["auto_renew"] == 1
+
+
 def _seed_account_data():
     storage.init_db()
     with storage.get_db() as conn:
