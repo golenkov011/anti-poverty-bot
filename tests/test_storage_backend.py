@@ -81,3 +81,23 @@ def test_postgres_connection_failure_is_normalized(monkeypatch):
 
     with pytest.raises(storage.StorageError, match="PostgreSQL operation failed"):
         storage.get_user(987654321)
+
+
+def test_delete_user_removes_profile_and_progress_from_sqlite(monkeypatch, tmp_path):
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "test.sqlite3"))
+    storage.init_db()
+
+    from models import UserAnswers
+
+    answers = UserAnswers(user_id=4242, income=50000, current_step="complete")
+    storage.save_user(answers)
+    storage.save_progress(
+        UserAnswers(user_id=4242, income=60000, essential_expenses=20000),
+        "debt",
+    )
+
+    storage.delete_user(4242)
+
+    assert storage.get_progress(4242) is None
+    assert storage.get_user(4242) == UserAnswers(user_id=4242)
