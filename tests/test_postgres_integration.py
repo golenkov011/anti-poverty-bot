@@ -178,6 +178,24 @@ def test_postgres_complete_diagnostic_rolls_back_if_progress_delete_fails(
     )
 
 
+def test_postgres_delete_user_removes_profile_and_progress(postgres_user_id):
+    profile = UserAnswers(
+        user_id=postgres_user_id,
+        income=61000,
+        current_step="complete",
+    )
+    storage.save_user(profile)
+    storage.save_progress(
+        UserAnswers(user_id=postgres_user_id, income=62000),
+        "income",
+    )
+
+    storage.delete_user(postgres_user_id)
+
+    assert storage.get_progress(postgres_user_id) is None
+    assert storage.get_user(postgres_user_id) == UserAnswers(user_id=postgres_user_id)
+
+
 def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
     completed = UserAnswers(
         user_id=postgres_user_id,
