@@ -22,7 +22,12 @@ from storage import (
 )
 from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import MAX_MONEY_KOPECKS, UserAnswers
-from commercial_storage import add_plan_tasks, delete_nonfinancial_commercial_data
+from commercial_storage import (
+    add_plan_tasks,
+    delete_nonfinancial_commercial_data,
+    get_subscription,
+    mark_subscription_cancelled,
+)
 
 logging.basicConfig(level=logging.INFO)
 router = Router()
@@ -205,15 +210,24 @@ async def confirm_delete_me(message: Message, state: FSMContext):
         return
 
     try:
+        subscription = get_subscription(message.from_user.id)
+        if subscription and subscription["auto_renew"]:
+            await message.bot.edit_user_star_subscription(
+                user_id=message.from_user.id,
+                telegram_payment_charge_id=subscription["telegram_charge_id"],
+                is_canceled=True,
+            )
+            mark_subscription_cancelled(message.from_user.id)
         delete_nonfinancial_commercial_data(message.from_user.id)
         delete_user(message.from_user.id)
-    except sqlite3.Error:
+    except Exception:
         logging.exception(
-            "Cannot delete financial records"
+            "Cannot cancel subscription or delete financial records"
         )
         await message.answer(
-            "Не удалось удалить данные из-за временной ошибки хранилища. "
-            "Ничего не подтверждаю как удалённое. Повтори УДАЛИТЬ позже."
+            "Не удалось завершить удаление или отключить автопродление. "
+            "Ничего не подтверждаю как удалённое. Повтори УДАЛИТЬ позже "
+            "или обратись в /paysupport."
         )
         return
 
