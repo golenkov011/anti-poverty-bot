@@ -5,7 +5,6 @@ until a verified Telegram successful_payment update is received.
 """
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
