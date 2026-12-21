@@ -119,6 +119,11 @@ def format_amount(value: float) -> str:
     return formatted.rstrip("0").rstrip(",")
 
 
+def format_kopecks(value: int) -> str:
+    """Format canonical integer kopecks as a ruble amount."""
+    return format_amount(Decimal(value) / Decimal(100))
+
+
 def format_percent(value: float) -> str:
     """Format a ratio as a whole percentage using half-up rounding."""
     percentage = (Decimal(str(value)) * Decimal("100")).to_integral_value(
@@ -494,7 +499,7 @@ async def p_stability(message: Message, state: FSMContext):
     result_text = (
         f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
         f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\n"
-        f"Баланс: {format_amount(result.balance)} руб/мес\n"
+        f"Баланс: {format_kopecks(result.balance_kopecks)} руб/мес\n"
         f"Долговая нагрузка: {debt_display}\n"
         f"Резерв: {reserve_display}\n\n"
         f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
