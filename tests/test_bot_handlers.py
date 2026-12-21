@@ -136,6 +136,30 @@ def test_invalid_numeric_answer_does_not_advance_or_save(monkeypatch):
     run(scenario())
 
 
+@pytest.mark.parametrize("invalid_amount", ["1,001", "1.0001", "50 00,50"])
+def test_sub_kopeck_or_malformed_amount_does_not_advance_or_save(
+    invalid_amount, monkeypatch
+):
+    saved = []
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+
+    async def scenario():
+        state = make_state()
+        original = UserAnswers(user_id=101)
+        await state.set_state(DiagnosticForm.income)
+        await state.update_data(user_answers=original)
+        msg = FakeMessage(invalid_amount)
+
+        await p_income(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.income.state
+        assert "конечное число" in msg.answers[-1][0]
+        assert saved == []
+        assert (await state.get_data())["user_answers"] == original
+
+    run(scenario())
+
+
 def test_start_resumes_saved_progress(monkeypatch):
     progress = UserAnswers(user_id=101, income=75000, current_step="discretionary")
     monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
