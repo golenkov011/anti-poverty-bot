@@ -1,6 +1,6 @@
 import pytest
 
-from bot import parse_money
+from bot import format_amount, format_months, format_percent, parse_money
 
 
 @pytest.mark.parametrize(
@@ -49,3 +49,44 @@ def test_parse_money_does_not_round_sub_kopeck_values():
     for raw in ("1,001", "1.009", "0,001"):
         with pytest.raises(ValueError):
             parse_money(raw)
+
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1000, "1 000"),
+        (1000.5, "1 000,5"),
+        (0.01, "0,01"),
+        (1.005, "1,01"),
+        (1.004, "1"),
+    ],
+)
+def test_format_amount_uses_decimal_half_up_rounding(value, expected):
+    assert format_amount(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("ratio", "expected"),
+    [
+        (0.144, "14%"),
+        (0.145, "15%"),
+        (0.155, "16%"),
+        (0.5, "50%"),
+    ],
+)
+def test_format_percent_uses_half_up_rounding(ratio, expected):
+    assert format_percent(ratio) == expected
+
+
+@pytest.mark.parametrize(
+    ("months", "expected"),
+    [
+        (0.04, "0.0"),
+        (0.05, "0.1"),
+        (1.25, "1.3"),
+        (2.24, "2.2"),
+    ],
+)
+def test_format_months_uses_half_up_rounding(months, expected):
+    assert format_months(months) == expected
