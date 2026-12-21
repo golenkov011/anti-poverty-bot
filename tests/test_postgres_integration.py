@@ -58,6 +58,8 @@ def postgres_user_id(monkeypatch):
 
 
 def test_postgres_money_columns_use_bigint(postgres_user_id):
+    # Repeated startup must leave the canonical schema unchanged.
+    storage.init_db()
     expected_columns = {
         "income_kopecks",
         "essential_expenses_kopecks",
