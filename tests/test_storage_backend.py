@@ -66,3 +66,18 @@ def test_sqlite_query_keeps_sqlite_placeholders(monkeypatch):
     storage._execute(conn, "SELECT * FROM user_answers WHERE user_id = ?", (42,))
 
     assert conn.query == "SELECT * FROM user_answers WHERE user_id = ?"
+
+
+def test_postgres_connection_failure_is_normalized(monkeypatch):
+    import psycopg
+
+    monkeypatch.setenv("STORAGE_BACKEND", "postgres")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unavailable.invalid/db")
+
+    def fail_connect(*args, **kwargs):
+        raise psycopg.OperationalError("simulated database outage")
+
+    monkeypatch.setattr(psycopg, "connect", fail_connect)
+
+    with pytest.raises(storage.StorageError, match="PostgreSQL operation failed"):
+        storage.get_user(987654321)
