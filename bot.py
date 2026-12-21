@@ -26,6 +26,7 @@ from commercial_storage import (
     delete_account_data,
     get_subscription,
     get_subscription_for_cancellation,
+    mark_subscription_cancelled,
     record_financial_snapshot,
 )
 
@@ -219,8 +220,9 @@ async def confirm_delete_me(message: Message, state: FSMContext):
             )
             if not cancelled:
                 raise RuntimeError("Telegram did not confirm subscription cancellation")
-        # Database changes are committed together; Telegram cancellation is external
-        # and may already have succeeded if the database transaction subsequently fails.
+            # Persist the external cancellation before the all-or-nothing data deletion.
+            # A retry then skips the Telegram call if the database deletion fails.
+            mark_subscription_cancelled(message.from_user.id)
         delete_account_data(message.from_user.id)
     except Exception:
         logging.exception(
