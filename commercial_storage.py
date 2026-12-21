@@ -50,6 +50,8 @@ def init_commercial_db() -> None:
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS ai_consents ("
             "user_id BIGINT PRIMARY KEY, consented_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS privacy_acceptances ("
+            "user_id BIGINT PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS terms_acceptances ("
             "user_id BIGINT PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS ai_usage ("
@@ -553,6 +555,49 @@ def has_accepted_terms(user_id: int, version: str = "2026-12-21") -> bool:
             (user_id, version),
         ).fetchone()
     return row is not None
+
+
+PRIVACY_NOTICE_VERSION = "2026-12-22"
+
+
+def accept_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> None:
+    """Record the user's acceptance of the current financial-data notice."""
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) VALUES (?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET accepted_at=excluded.accepted_at,"
+            "version=excluded.version",
+            (user_id, _iso(utc_now()), version),
+        )
+        conn.commit()
+
+
+def has_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> bool:
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT user_id FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, version),
+        ).fetchone()
+    return row is not None
+
+
+def revoke_privacy_consent(user_id: int) -> None:
+    """Withdraw diagnostic-data consent and erase related product data atomically.
+
+    Payment ledger and subscription records are retained; subscription cancellation
+    remains a separate action. Telegram chat history and provider logs are outside
+    this application's database and cannot be removed by this function.
+    """
+    with get_db() as conn:
+        for table in (
+            "privacy_acceptances", "user_answers", "diagnostic_progress",
+            "financial_snapshots", "action_tasks", "user_reminders",
+            "ai_consents", "ai_usage", "payment_intents",
+        ):
+            _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+        conn.commit()
 
 
 def delete_account_data(user_id: int) -> None:
