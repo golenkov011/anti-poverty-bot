@@ -129,7 +129,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         )
     elif income > 0 and debt_payment * 2 >= income:
         score += 4
-        if balance < 0:
+        if balance_kopecks < 0:
             debt_actions = [
                 "Не брать новые долги",
                 "Связаться с кредиторами и уточнить варианты изменения графика платежей",
@@ -239,7 +239,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         score += 2
         reserve_actions = (
             ["Сначала стабилизировать ежемесячный баланс; затем формировать небольшой резерв"]
-            if balance < 0
+            if balance_kopecks < 0
             else ["Начать формировать небольшой доступный резерв регулярными посильными суммами"]
         )
         findings.append(
@@ -255,7 +255,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         score += 1
         reserve_actions = (
             ["После устранения ежемесячного дефицита постепенно пополнять резерв"]
-            if balance < 0
+            if balance_kopecks < 0
             else ["Определить цель резерва и пополнять его посильными суммами"]
         )
         findings.append(
