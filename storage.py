@@ -221,8 +221,9 @@ def _migrate_postgres_money_schema(conn):
         invalid = _execute(
             conn,
             f"SELECT COUNT(*) AS count FROM user_answers "
-            f"WHERE {field} IS NOT NULL AND ({field}::text)::numeric * 100 "
-            f"<> TRUNC(({field}::text)::numeric * 100)",
+            f"WHERE {field} IS NOT NULL AND ({field} < 0 OR "
+            f"({field}::text)::numeric * 100 "
+            f"<> TRUNC(({field}::text)::numeric * 100))",
         ).fetchone()["count"]
         if invalid:
             raise StorageError(
