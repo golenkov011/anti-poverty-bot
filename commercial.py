@@ -20,6 +20,7 @@ from commercial_storage import (
     consume_ai_quota,
     create_payment_intent,
     get_due_reminders,
+    get_financial_snapshots,
     get_payment_intent,
     get_subscription,
     has_accepted_terms,
@@ -309,11 +310,33 @@ async def mark_task_done(message: Message):
 @router.message(Command("progress"))
 async def show_progress(message: Message):
     done, total = task_progress(message.from_user.id)
-    if not total:
+    snapshots = get_financial_snapshots(message.from_user.id, 2)
+    if not total and not snapshots:
         await message.answer("Прогресс появится после прохождения диагностики.")
         return
-    percent = round(done * 100 / total)
-    await message.answer(f"Твой прогресс: {done} из {total} задач ({percent}%).")
+    lines = []
+    if total:
+        percent = round(done * 100 / total)
+        lines.append(f"Выполнение плана: {done} из {total} задач ({percent}%).")
+    if snapshots:
+        latest = snapshots[0]
+        balance = latest["balance_kopecks"] / 100
+        lines.append(
+            f"Последняя проверка ({latest['recorded_at'][:10]}): "
+            f"месячный баланс {balance:,.2f} ₽; уровень риска: {latest['risk_level']}."
+        )
+        if len(snapshots) > 1:
+            previous = snapshots[1]
+            delta = (latest["balance_kopecks"] - previous["balance_kopecks"]) / 100
+            direction = "увеличился" if delta > 0 else "уменьшился" if delta < 0 else "не изменился"
+            lines.append(
+                f"Изменение баланса относительно предыдущей диагностики: "
+                f"{direction} на {abs(delta):,.2f} ₽/мес."
+            )
+        else:
+            lines.append("Для сравнения динамики пройди повторную диагностику позже.")
+    lines.append("Подробный список шагов: /plan.")
+    await message.answer("\\n".join(lines))
 
 
 @router.message(Command("reminders"))
