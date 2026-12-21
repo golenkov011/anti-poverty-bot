@@ -510,6 +510,15 @@ async def ask_ai(message: Message):
     if not has_ai_consent(message.from_user.id):
         await message.answer("Перед обращением к внешнему ИИ нужно согласие: /ai_consent.")
         return
+    try:
+        global_ai_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
+    except ValueError:
+        global_ai_limit = 0
+    if global_ai_limit <= 0:
+        await message.answer(
+            "ИИ пока выключен: владелец не утвердил месячный лимит расходов на модели."
+        )
+        return
     if not ai_is_configured():
         await message.answer("ИИ-провайдер пока не подключён. Администратор завершает настройку.")
         return
