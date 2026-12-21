@@ -5,7 +5,7 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from storage import init_db, get_user, save_user
-from diagnostic import diagnose
+from diagnostic import diagnose, normalize_income_stability, risk_level_label
 from models import UserAnswers
 
 logging.basicConfig(level=logging.INFO)
@@ -120,11 +120,11 @@ async def p_stability(message: Message, state: FSMContext):
         return await message.answer("Ответь Стабильный или Нестабильный")
     data = await state.get_data()
     answers = data["user_answers"]
-    answers.income_stability = message.text.lower()
+    answers.income_stability = normalize_income_stability(message.text)
     save_user(answers)
     result = diagnose(answers)
     
-    text = f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\nУровень риска: {result.level}\nБаланс: {int(result.balance)} руб/мес\nДолговая нагрузка: {int(result.debt_ratio*100)}%\nРезерв: {round(result.reserve_months, 1)} мес.\n\n{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
+    text = f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\nУровень риска: {risk_level_label(result.level)}\nБаланс: {int(result.balance)} руб/мес\nДолговая нагрузка: {int(result.debt_ratio*100)}%\nРезерв: {round(result.reserve_months, 1)} мес.\n\n{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
     for i, action in enumerate(result.plan, 1):
         text += f"{i}. {action}\n"
         
