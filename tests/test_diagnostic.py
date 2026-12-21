@@ -47,7 +47,7 @@ def test_debt_threshold_uses_exact_decimal_ratio():
         )
     )
 
-    assert result.debt_ratio == 0.3
+    assert result.debt_ratio == Decimal('0.3')
     assert "moderate_debt" in {finding.code for finding in result.findings}
     assert "high_debt" not in {finding.code for finding in result.findings}
 
