@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import UserAnswers
 
@@ -21,8 +23,6 @@ def base(**overrides):
 
 
 def test_cash_flow_keeps_exact_kopeck_precision():
-    from decimal import Decimal
-
     result = diagnose(
         base(
             income=1_000.01,
