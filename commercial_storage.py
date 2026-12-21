@@ -210,6 +210,13 @@ def record_financial_snapshot(user_id: int, answers, result) -> None:
                 str(result.level),
             ),
         )
+        _execute(
+            conn,
+            "DELETE FROM financial_snapshots WHERE user_id=? AND snapshot_id NOT IN "
+            "(SELECT snapshot_id FROM financial_snapshots WHERE user_id=? "
+            "ORDER BY recorded_at DESC LIMIT 12)",
+            (user_id, user_id),
+        )
         conn.commit()
 
 
