@@ -222,6 +222,7 @@ def _migrate_postgres_money_schema(conn):
             conn,
             f"SELECT COUNT(*) AS count FROM user_answers "
             f"WHERE {field} IS NOT NULL AND ({field} < 0 OR "
+            f"{field} > 90000000000000000 OR "
             f"({field}::text)::numeric * 100 "
             f"<> TRUNC(({field}::text)::numeric * 100))",
         ).fetchone()["count"]
@@ -235,8 +236,16 @@ def _migrate_postgres_money_schema(conn):
         _execute(conn, f"ALTER TABLE user_answers RENAME COLUMN {field} TO {new_field}")
         _execute(
             conn,
+            f"ALTER TABLE user_answers ALTER COLUMN {new_field} DROP DEFAULT",
+        )
+        _execute(
+            conn,
             f"ALTER TABLE user_answers ALTER COLUMN {new_field} TYPE BIGINT "
             f"USING ((({new_field}::text)::numeric * 100)::BIGINT)",
+        )
+        _execute(
+            conn,
+            f"ALTER TABLE user_answers ALTER COLUMN {new_field} SET DEFAULT 0",
         )
 
 
