@@ -30,7 +30,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Создайте файл `.env` и добавьте токен:
+Создайте файл `.env` на основе [`.env.example`](.env.example) и добавьте токен:
 
 ```env
 BOT_TOKEN=your_telegram_bot_token
