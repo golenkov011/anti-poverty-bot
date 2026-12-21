@@ -539,7 +539,7 @@ def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
 
 def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
     deleted = []
-    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(bot_module, "get_subscription_for_cancellation", lambda user_id: None)
     monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
 
     async def scenario():
@@ -588,7 +588,7 @@ def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
     def fail_delete(user_id):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(bot_module, "get_subscription_for_cancellation", lambda user_id: None)
     monkeypatch.setattr(bot_module, "delete_account_data", fail_delete)
 
     async def scenario():
