@@ -605,3 +605,45 @@ def test_progress_accepts_all_supported_income_stability_variants(tmp_path, monk
         restored = storage.get_progress(9000 + index)
         assert restored is not None
         assert restored.income_stability == stability
+
+
+def test_sqlite_migration_refuses_table_level_unique_constraints_without_data_loss(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
+    connection = sqlite3.connect("users_data.db")
+    connection.execute(
+        "CREATE TABLE user_answers ("
+        "user_id INTEGER PRIMARY KEY, income REAL UNIQUE DEFAULT 0, "
+        "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
+        "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
+        "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
+        "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
+        "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
+    )
+    connection.execute(
+        "INSERT INTO user_answers (user_id, income, current_step) "
+        "VALUES (779, 42000.01, 'complete')"
+    )
+    connection.commit()
+    connection.close()
+
+    try:
+        storage.init_db()
+        assert False, "Expected migration to reject an implicit UNIQUE index"
+    except storage.StorageError as exc:
+        assert "implicit unique constraints" in str(exc)
+
+    connection = sqlite3.connect("users_data.db")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(user_answers)")}
+    row = connection.execute(
+        "SELECT income FROM user_answers WHERE user_id = 779"
+    ).fetchone()
+    indexes = connection.execute("PRAGMA index_list('user_answers')").fetchall()
+    connection.close()
+
+    assert "income" in columns
+    assert "income_kopecks" not in columns
+    assert row == (42000.01,)
+    assert any(index[2] == 1 for index in indexes)
