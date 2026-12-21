@@ -3,11 +3,18 @@
 These tests are intentionally skipped unless BOTH opt-in variables are set.
 Never point POSTGRES_TEST_DATABASE_URL at production or the live bot database.
 """
+import asyncio
 import os
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
+from aiogram.fsm.storage.memory import MemoryStorage
+
+import bot as bot_module
 from models import UserAnswers
 import storage
 
@@ -184,3 +191,53 @@ def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
 
     assert storage.get_progress(postgres_user_id) is None
     assert storage.get_user(postgres_user_id) == completed
+
+
+
+def test_postgres_saved_progress_restores_through_bot_handler(postgres_user_id):
+    """A fresh in-memory FSM resumes the user's actual PostgreSQL progress."""
+
+    class FakeMessage:
+        def __init__(self):
+            self.from_user = SimpleNamespace(id=postgres_user_id)
+            self.answers = []
+
+        async def answer(self, text, **kwargs):
+            self.answers.append((text, kwargs))
+
+    async def scenario():
+        progress = UserAnswers(
+            user_id=postgres_user_id,
+            income=74000,
+            essential_expenses=26000,
+            discretionary_expenses=8000,
+            current_step="discretionary",
+        )
+        storage.save_progress(progress, "discretionary")
+
+        # A fresh MemoryStorage represents a restarted bot process.
+        state = FSMContext(
+            storage=MemoryStorage(),
+            key=StorageKey(
+                bot_id=1,
+                chat_id=postgres_user_id,
+                user_id=postgres_user_id,
+            ),
+        )
+        message = FakeMessage()
+
+        await bot_module.start_diag(message, state)
+
+        assert await state.get_state() == bot_module.DiagnosticForm.discretionary.state
+        assert "Продолжим диагностику" in message.answers[-1][0]
+        assert "Вопрос 3/10" in message.answers[-1][0]
+        restored = (await state.get_data())["user_answers"]
+        assert restored == UserAnswers(
+            user_id=postgres_user_id,
+            income=74000,
+            essential_expenses=26000,
+            discretionary_expenses=8000,
+            current_step="discretionary",
+        )
+
+    asyncio.run(scenario())
