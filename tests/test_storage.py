@@ -180,6 +180,73 @@ def test_delete_progress_does_not_delete_completed_profile(tmp_path, monkeypatch
     assert storage.get_user(654) == completed
 
 
+def _create_legacy_sqlite_user_table(path, income_value):
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE user_answers ("
+        "user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, "
+        "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
+        "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
+        "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
+        "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
+        "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
+    )
+    connection.execute(
+        "INSERT INTO user_answers (user_id, income, current_step) VALUES (778, ?, 'complete')",
+        (income_value,),
+    )
+    connection.commit()
+    connection.close()
+
+
+def test_legacy_sqlite_schema_is_not_migrated_without_explicit_opt_in(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ALLOW_LEGACY_MONEY_MIGRATION", raising=False)
+    _create_legacy_sqlite_user_table("users_data.db", 42_000)
+
+    try:
+        storage.init_db()
+        assert False, "Expected migration to require explicit opt-in"
+    except storage.StorageError as exc:
+        assert "ALLOW_LEGACY_MONEY_MIGRATION=1" in str(exc)
+
+    connection = sqlite3.connect("users_data.db")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(user_answers)")}
+    row = connection.execute(
+        "SELECT income FROM user_answers WHERE user_id = 778"
+    ).fetchone()
+    connection.close()
+    assert "income" in columns
+    assert "income_kopecks" not in columns
+    assert row[0] == 42_000
+
+
+def test_sqlite_migration_rejects_sub_kopeck_legacy_data_without_loss(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
+    _create_legacy_sqlite_user_table("users_data.db", 1.001)
+
+    try:
+        storage.init_db()
+        assert False, "Expected sub-kopeck legacy value to be rejected"
+    except storage.StorageError as exc:
+        assert "cannot be converted exactly" in str(exc)
+
+    connection = sqlite3.connect("users_data.db")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(user_answers)")}
+    row = connection.execute(
+        "SELECT income FROM user_answers WHERE user_id = 778"
+    ).fetchone()
+    connection.close()
+    assert "income" in columns
+    assert "income_kopecks" not in columns
+    assert row[0] == 1.001
+
+
 def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
