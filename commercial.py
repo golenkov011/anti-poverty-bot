@@ -355,13 +355,17 @@ async def admin_refund(message: Message):
     if payment is None or payment["user_id"] != user_id or payment["status"] != "paid":
         await message.answer("Оплаченная транзакция с такими данными не найдена.")
         return
-    current_charge = (
+    linked_subscription_charge = (
         payment["subscription_status"] == "active"
-        and payment["last_payment_charge_id"] == charge_id
+        and charge_id in {
+            payment["last_payment_charge_id"],
+            payment["telegram_charge_id"],
+        }
     )
-    # Telegram's cancellation API requires the original subscription charge,
-    # not necessarily the most recent recurring charge being refunded.
-    if current_charge and payment["auto_renew"]:
+    # Telegram's cancellation API requires the original subscription charge.
+    # Refunding that original charge disables renewal, but does not revoke a
+    # later paid period; only last_payment_charge_id controls current access.
+    if linked_subscription_charge and payment["auto_renew"]:
         try:
             cancelled = await message.bot.edit_user_star_subscription(
                 user_id=user_id,
