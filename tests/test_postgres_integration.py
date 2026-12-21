@@ -67,12 +67,15 @@ def test_postgres_money_columns_use_bigint(postgres_user_id):
     }
     with storage.get_db() as conn:
         rows = conn.execute(
-            "SELECT column_name, data_type FROM information_schema.columns "
+            "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
             "WHERE table_schema = 'public' AND table_name = 'user_answers'"
         ).fetchall()
 
-    types = {row["column_name"]: row["data_type"] for row in rows}
-    assert all(types.get(column) == "bigint" for column in expected_columns)
+    types = {
+        row["column_name"]: (row["data_type"], row["is_nullable"])
+        for row in rows
+    }
+    assert all(types.get(column) == ("bigint", "NO") for column in expected_columns)
 
 
 def test_postgres_completed_profile_round_trip_and_upsert(postgres_user_id):
