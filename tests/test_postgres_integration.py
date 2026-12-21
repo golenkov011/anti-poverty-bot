@@ -52,10 +52,28 @@ def postgres_user_id(monkeypatch):
             )
 
 
+def test_postgres_money_columns_use_bigint(postgres_user_id):
+    expected_columns = {
+        "income_kopecks",
+        "essential_expenses_kopecks",
+        "discretionary_expenses_kopecks",
+        "debt_payment_kopecks",
+        "savings_kopecks",
+    }
+    with storage.get_db() as conn:
+        rows = conn.execute(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'user_answers'"
+        ).fetchall()
+
+    types = {row["column_name"]: row["data_type"] for row in rows}
+    assert all(types.get(column) == "bigint" for column in expected_columns)
+
+
 def test_postgres_completed_profile_round_trip_and_upsert(postgres_user_id):
     original = UserAnswers(
         user_id=postgres_user_id,
-        income=72000.5,
+        income=72000.51,
         essential_expenses=25000,
         discretionary_expenses=7000,
         debt_payment=12000,
@@ -69,7 +87,9 @@ def test_postgres_completed_profile_round_trip_and_upsert(postgres_user_id):
     )
 
     storage.save_user(original)
-    assert storage.get_user(postgres_user_id) == original
+    restored = storage.get_user(postgres_user_id)
+    assert restored == original
+    assert restored.income_kopecks == 7_200_051
 
     updated = UserAnswers(
         user_id=postgres_user_id,
