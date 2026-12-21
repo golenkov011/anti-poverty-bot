@@ -68,7 +68,7 @@ def test_sqlite_money_columns_use_integer_affinity(tmp_path, monkeypatch):
 
     with storage.get_db() as conn:
         columns = {
-            row["name"]: row["type"]
+            row["name"]: (row["type"].upper(), bool(row["notnull"]))
             for row in conn.execute("PRAGMA table_info(user_answers)").fetchall()
         }
 
@@ -79,7 +79,7 @@ def test_sqlite_money_columns_use_integer_affinity(tmp_path, monkeypatch):
         "debt_payment_kopecks",
         "savings_kopecks",
     ):
-        assert columns[field].upper() == "INTEGER"
+        assert columns[field] == ("INTEGER", True)
 
 
 def test_progress_uses_versioned_integer_kopeck_payload(tmp_path, monkeypatch):
