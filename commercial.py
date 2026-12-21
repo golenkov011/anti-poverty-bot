@@ -8,7 +8,13 @@ from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import LabeledPrice, Message, PreCheckoutQuery
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LabeledPrice,
+    Message,
+    PreCheckoutQuery,
+)
 
 from ai_assistant import ai_is_configured, answer_financial_question
 from commercial_storage import (
@@ -165,7 +171,9 @@ async def _buy(message: Message, plan: str):
     payload = f"ab:{plan}:{user_id}:{uuid.uuid4().hex[:16]}"
     create_payment_intent(user_id, plan, amount, payload)
     try:
-        await message.answer_invoice(
+        # Telegram recurring Stars subscriptions are created through
+        # createInvoiceLink; sendInvoice does not expose subscription_period.
+        invoice_url = await message.bot.create_invoice_link(
             title=PLANS[plan]["title"],
             description=PLANS[plan]["description"],
             payload=payload,
@@ -174,8 +182,16 @@ async def _buy(message: Message, plan: str):
             prices=[LabeledPrice(label=PLANS[plan]["title"], amount=amount)],
             subscription_period=SUBSCRIPTION_PERIOD_SECONDS,
         )
+        await message.answer(
+            "Нажми кнопку ниже, чтобы оформить подписку на 30 дней через Telegram Stars.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="Оплатить подписку", url=invoice_url)]
+                ]
+            ),
+        )
     except Exception:
-        logging.exception("Could not create Telegram Stars invoice")
+        logging.exception("Could not create Telegram Stars subscription link")
         await message.answer("Не удалось создать счёт. Попробуй позже.")
 
 
