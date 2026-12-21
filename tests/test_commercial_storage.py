@@ -237,3 +237,19 @@ def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, 
         assert conn.execute(
             "SELECT status FROM payments WHERE charge_id='charge-old'"
         ).fetchone()[0] == "paid"
+
+
+
+def test_yandex_ai_configuration_requires_api_key_and_folder(monkeypatch):
+    from ai_assistant import ai_is_configured
+
+    monkeypatch.setenv("AI_PROVIDER", "yandex")
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_PROJECT_ID", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    assert not ai_is_configured()
+
+    monkeypatch.setenv("AI_API_KEY", "test-key-not-a-real-secret")
+    assert not ai_is_configured()
+    monkeypatch.setenv("AI_PROJECT_ID", "test-folder")
+    assert ai_is_configured()
