@@ -31,6 +31,10 @@ NUMERIC_COLUMNS = (
 )
 BOOLEAN_COLUMNS = ("has_overdue", "tracks_expenses", "has_budget", "impulse_spending")
 ALLOWED_STABILITY = {"stable", "unstable", "стабильный", "нестабильный", "нестабильная"}
+ALLOWED_PROGRESS_STEPS = {
+    "income", "essential", "discretionary", "debt", "savings",
+    "overdue", "tracking", "budget", "impulse", "stability",
+}
 
 
 class MigrationError(RuntimeError):
@@ -75,7 +79,7 @@ def validate_progress_row(row: dict[str, Any]) -> tuple[Any, ...]:
     step = row.get("current_step")
     if isinstance(user_id, bool) or not isinstance(user_id, int):
         raise MigrationError("Invalid user_id in diagnostic_progress")
-    if not isinstance(step, str) or not step:
+    if not isinstance(step, str) or step not in ALLOWED_PROGRESS_STEPS:
         raise MigrationError("Invalid current_step in diagnostic_progress")
     try:
         payload = json.loads(row.get("answers_json"))
