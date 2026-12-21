@@ -212,7 +212,8 @@ async def cmd_start(message: Message, state: FSMContext):
     await message.answer(
         "Привет! Перед сбором финансовых ответов ознакомься с уведомлением "
         "командой /privacy. Чтобы разрешить обработку данных для диагностики, "
-        "отправь /accept_privacy. Начать можно будет только после согласия."
+        "отправь /accept_privacy. Начать можно будет только после согласия.",
+        reply_markup=get_kb("Начать диагностику"),
     )
     await message.answer(PRIVACY_NOTICE_TEXT)
 
@@ -366,7 +367,16 @@ async def cmd_cancel(message: Message, state: FSMContext):
 
 @router.message(F.text == "Начать диагностику")
 async def start_diag(message: Message, state: FSMContext):
-    if not has_privacy_consent(message.from_user.id):
+    try:
+        consented = has_privacy_consent(message.from_user.id)
+    except Exception:
+        logging.exception("Cannot verify privacy consent")
+        await message.answer(
+            "Не удалось проверить согласие из-за временной ошибки хранилища. "
+            "Финансовые ответы не собираются; попробуй позже."
+        )
+        return
+    if not consented:
         await state.clear()
         await message.answer(
             "Перед началом диагностики необходимо прочитать /privacy и отправить "
