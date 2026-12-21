@@ -216,7 +216,8 @@ def _migrate_postgres_money_schema(conn):
         invalid = _execute(
             conn,
             f"SELECT COUNT(*) AS count FROM user_answers "
-            f"WHERE {field} IS NOT NULL AND {field} * 100 <> TRUNC({field} * 100)",
+            f"WHERE {field} IS NOT NULL AND ({field}::text)::numeric * 100 "
+            f"<> TRUNC(({field}::text)::numeric * 100)",
         ).fetchone()["count"]
         if invalid:
             raise StorageError(
@@ -229,7 +230,7 @@ def _migrate_postgres_money_schema(conn):
         _execute(
             conn,
             f"ALTER TABLE user_answers ALTER COLUMN {new_field} TYPE BIGINT "
-            f"USING (ROUND({new_field} * 100)::BIGINT)",
+            f"USING ((({new_field}::text)::numeric * 100)::BIGINT)",
         )
 
 
