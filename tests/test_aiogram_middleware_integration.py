@@ -1,4 +1,4 @@
-"""Integration checks against aiogram 3.22's real session middleware."""
+"""Integration checks against aiogram's real session middleware."""
 
 import asyncio
 import sys
