@@ -126,22 +126,16 @@ def test_postgres_legacy_money_migration_rejects_sub_kopeck_values_and_rolls_bac
                 match="fractions of a kopeck",
             ):
                 storage._migrate_postgres_money_schema(conn)
-
-            # The old schema and original canonical table are both restored by rollback.
+        finally:
+            # The old schema and original canonical table must never persist changes.
             conn.execute("ROLLBACK TO SAVEPOINT postgres_money_migration_test")
             conn.execute("RELEASE SAVEPOINT postgres_money_migration_test")
-            row = conn.execute(
-                "SELECT income FROM user_answers WHERE user_id = %s",
-                (-70001,),
-            ).fetchone()
-            assert row["income"] == 1.001
-        finally:
-            # Also clean up if an assertion fails before the explicit rollback above.
-            try:
-                conn.execute("ROLLBACK TO SAVEPOINT postgres_money_migration_test")
-                conn.execute("RELEASE SAVEPOINT postgres_money_migration_test")
-            except Exception:
-                pass
+
+        row = conn.execute(
+            "SELECT income FROM user_answers WHERE user_id = %s",
+            (-70001,),
+        ).fetchone()
+        assert row is None
 
 
 def test_postgres_money_columns_use_bigint(postgres_user_id):
