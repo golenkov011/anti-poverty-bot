@@ -26,6 +26,8 @@ from commercial_storage import (
     can_spend_ai_budget,
     consume_ai_quota,
     record_ai_cost,
+    reserve_ai_request,
+    settle_ai_request,
     create_payment_intent,
     get_due_reminders,
     get_financial_snapshots,
@@ -550,22 +552,18 @@ async def ask_ai(message: Message):
         }
         safe_question = _redact_question(question)[:800]
         reserve_kopecks = estimate_max_cost_kopecks(safe_question, summary)
-        if not can_spend_ai_budget(reserve_kopecks):
-            await message.answer("Месячный бюджет ИИ исчерпан или недостаточен для следующего запроса.")
-            return
-        if not consume_ai_quota(message.from_user.id, limit):
-            await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
-            return
-        try:
-            answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
-                safe_question, summary
+        if not reserve_ai_request(message.from_user.id, limit, reserve_kopecks):
+            await message.answer(
+                "Месячный бюджет ИИ или лимит запросов исчерпан либо недостаточен."
             )
-        except Exception:
-            # A timeout may happen after the provider has processed the request.
-            # Charge the conservative reservation rather than risk untracked spend.
-            record_ai_cost(message.from_user.id, 0, 0, reserve_kopecks)
-            raise
-        record_ai_cost(message.from_user.id, input_tokens, output_tokens, cost_kopecks)
+            return
+        answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
+            safe_question, summary
+        )
+        settle_ai_request(
+            message.from_user.id, reserve_kopecks, input_tokens,
+            output_tokens, cost_kopecks
+        )
     except Exception:
         logging.exception("AI assistant request failed")
         await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
