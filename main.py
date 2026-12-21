@@ -12,6 +12,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'app'))
 from bot import router
 from polling import TelegramPollingRetryMiddleware
 from storage import init_db
+from commercial_storage import init_commercial_db
+from commercial import router as commercial_router, reminder_worker
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -27,7 +29,9 @@ async def main():
 
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
+    dp.include_router(commercial_router)
     init_db()
+    init_commercial_db()
 
     # Идентификаторы процесса помогают сопоставлять повторные старты и экземпляры.
     print(
@@ -40,7 +44,16 @@ async def main():
     print("Bot started")
     # Serialize updates in this low-volume financial workflow to prevent FSM races
     # (e.g. a rapid second answer or /delete_me overlapping an answer handler).
-    await dp.start_polling(bot, handle_as_tasks=False)
+    reminder_task = asyncio.create_task(reminder_worker(bot))
+    try:
+        await dp.start_polling(bot, handle_as_tasks=False)
+    finally:
+        reminder_task.cancel()
+        try:
+            await reminder_task
+        except asyncio.CancelledError:
+            pass
+        await bot.session.close()
 
 if __name__ == "__main__":
     asyncio.run(main())
