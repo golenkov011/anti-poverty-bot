@@ -410,6 +410,63 @@ def record_ai_cost(user_id: int, input_tokens: int, output_tokens: int, cost_kop
         conn.commit()
 
 
+def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int) -> bool:
+    """Atomically reserve request quota and estimated cost before calling the API."""
+    if type(reserve_kopecks) is not int or reserve_kopecks <= 0:
+        return False
+    try:
+        global_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
+        budget = Decimal(os.getenv("AI_MONTHLY_BUDGET_RUB", "0").strip())
+        if not budget.is_finite() or budget <= 0:
+            return False
+        budget_kopecks = int((budget * 100).to_integral_value(rounding=ROUND_FLOOR))
+    except (InvalidOperation, ValueError):
+        return False
+    if global_limit <= 0 or user_limit <= 0:
+        return False
+    period = utc_now().strftime("%Y-%m")
+    with get_db() as conn:
+        totals = _execute(conn,
+            "SELECT COALESCE(SUM(request_count),0) AS requests, "
+            "COALESCE(SUM(cost_kopecks),0) AS cost FROM ai_usage WHERE period=?",
+            (period,)).fetchone()
+        user_row = _execute(conn,
+            "SELECT request_count FROM ai_usage WHERE user_id=? AND period=?",
+            (user_id,period)).fetchone()
+        if int(totals["requests"] or 0) >= global_limit:
+            return False
+        if int(totals["cost"] or 0) + reserve_kopecks > budget_kopecks:
+            return False
+        if user_row is not None and int(user_row["request_count"]) >= user_limit:
+            return False
+        _execute(conn,
+            "INSERT INTO ai_usage (user_id,period,request_count,cost_kopecks) "
+            "VALUES (?,?,1,?) ON CONFLICT(user_id,period) DO UPDATE SET "
+            "request_count=ai_usage.request_count+1, "
+            "cost_kopecks=ai_usage.cost_kopecks+excluded.cost_kopecks",
+            (user_id,period,reserve_kopecks))
+        conn.commit()
+        return True
+
+
+def settle_ai_request(
+    user_id: int, reserve_kopecks: int, input_tokens: int,
+    output_tokens: int, actual_cost_kopecks: int
+) -> None:
+    """Replace a pre-call reservation with provider-reported actual cost."""
+    period = utc_now().strftime("%Y-%m")
+    with get_db() as conn:
+        _execute(conn,
+            "UPDATE ai_usage SET input_tokens=input_tokens+?, "
+            "output_tokens=output_tokens+?, cost_kopecks="
+            "CASE WHEN cost_kopecks>=? THEN cost_kopecks-? ELSE 0 END + ? "
+            "WHERE user_id=? AND period=?",
+            (max(0,int(input_tokens)),max(0,int(output_tokens)),
+             reserve_kopecks,reserve_kopecks,max(0,int(actual_cost_kopecks)),
+             user_id,period))
+        conn.commit()
+
+
 def consume_ai_quota(user_id: int, limit: int) -> bool:
     period = utc_now().strftime("%Y-%m")
     try:
