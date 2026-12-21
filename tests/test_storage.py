@@ -39,6 +39,86 @@ def test_save_and_reload_preserves_all_answer_fields(tmp_path, monkeypatch):
     assert restored == original
 
 
+def test_money_is_round_tripped_as_exact_integer_kopecks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    original = UserAnswers(
+        user_id=445,
+        income=50_000.01,
+        essential_expenses=12_345.67,
+        discretionary_expenses=0.01,
+        debt_payment=999.99,
+        savings=100_000.10,
+    )
+
+    storage.save_user(original)
+    restored = storage.get_user(445)
+
+    assert restored == original
+    assert restored.income_kopecks == 5_000_001
+    assert restored.essential_expenses_kopecks == 1_234_567
+    assert restored.discretionary_expenses_kopecks == 1
+    assert restored.debt_payment_kopecks == 99_999
+    assert restored.savings_kopecks == 10_000_010
+
+
+def test_progress_uses_versioned_integer_kopeck_payload(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    answers = UserAnswers(user_id=446, income=12_345.67)
+    storage.save_progress(answers, "essential")
+
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id = ?",
+            (446,),
+        ).fetchone()
+    payload = json.loads(row["answers_json"])
+
+    assert payload["schema_version"] == 2
+    assert payload["income_kopecks"] == 1_234_567
+    assert "income" not in payload
+    assert storage.get_progress(446) == UserAnswers(
+        user_id=446, income=12_345.67, current_step="essential"
+    )
+
+
+def test_legacy_progress_rubles_are_converted_exactly_on_restore(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    legacy_payload = {
+        "user_id": 447,
+        "income": 12345.67,
+        "essential_expenses": 1000.01,
+        "discretionary_expenses": 0,
+        "debt_payment": 500.5,
+        "savings": 9999.99,
+        "has_overdue": False,
+        "tracks_expenses": False,
+        "has_budget": False,
+        "impulse_spending": False,
+        "income_stability": "stable",
+        "current_step": "debt",
+    }
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (447, json.dumps(legacy_payload), "debt"),
+        )
+        conn.commit()
+
+    restored = storage.get_progress(447)
+    assert restored.income_kopecks == 1_234_567
+    assert restored.essential_expenses_kopecks == 100_001
+    assert restored.debt_payment_kopecks == 50_050
+    assert restored.savings_kopecks == 999_999
+
+
 def test_saving_again_replaces_previous_user_record(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     storage.init_db()
