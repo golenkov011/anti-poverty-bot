@@ -6,8 +6,8 @@
 
 Деньги внутри приложения хранятся только в целых копейках:
 - Python-модель: `income_kopecks`, `essential_expenses_kopecks`, `discretionary_expenses_kopecks`, `debt_payment_kopecks`, `savings_kopecks`;
-- SQLite: `INTEGER`;
-- PostgreSQL: `BIGINT`;
+- SQLite: `INTEGER NOT NULL`;
+- PostgreSQL: `BIGINT NOT NULL`;
 - JSON незавершённой анкеты: целые значения копеек и `schema_version: 2`.
 
 Верхняя граница одного денежного поля — 9 000 000 000 000 000 000 копеек. Это ниже предела знакового BIGINT и SQLite INTEGER.
