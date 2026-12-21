@@ -168,6 +168,34 @@ def _migrate_sqlite_money_schema(conn):
 
     conn.execute("BEGIN IMMEDIATE")
     try:
+        expected_legacy_columns = {
+            "user_id",
+            *legacy,
+            "has_overdue",
+            "tracks_expenses",
+            "has_budget",
+            "impulse_spending",
+            "income_stability",
+            "current_step",
+        }
+        if columns != expected_legacy_columns:
+            raise StorageError(
+                "Legacy SQLite schema has unexpected columns; refusing a migration "
+                "that could discard data."
+            )
+
+        custom_objects = conn.execute(
+            "SELECT type, name FROM sqlite_master "
+            "WHERE tbl_name = 'user_answers' "
+            "AND type IN ('index', 'trigger') AND sql IS NOT NULL"
+        ).fetchall()
+        if custom_objects:
+            names = ", ".join(row["name"] for row in custom_objects)
+            raise StorageError(
+                "Legacy SQLite table has custom indexes or triggers "
+                f"({names}); refusing a migration that would discard them."
+            )
+
         rows = conn.execute("SELECT * FROM user_answers").fetchall()
         converted = []
         for row in rows:
