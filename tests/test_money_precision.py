@@ -36,6 +36,7 @@ def test_parse_money_accepts_rubles_with_up_to_two_decimal_places(raw, expected)
         "-1",
         "NaN",
         "Infinity",
+        "9" * 400,
         "",
     ],
 )
