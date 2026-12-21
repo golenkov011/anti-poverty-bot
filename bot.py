@@ -2,7 +2,7 @@ import logging
 import math
 import re
 import sqlite3
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from dataclasses import replace
 
 from aiogram import Router, F
@@ -114,15 +114,24 @@ def parse_income_stability(value: object):
 
 
 def format_amount(value: float) -> str:
-    """Format a money amount with Russian separators and no redundant decimals."""
-    formatted = f"{value:,.2f}".replace(",", " ").replace(".", ",")
+    """Format rubles using explicit decimal half-up rounding."""
+    amount = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    formatted = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
     return formatted.rstrip("0").rstrip(",")
 
 
 def format_percent(value: float) -> str:
-    """Format a ratio as a percentage without overflowing binary floats."""
-    percentage = Decimal(str(value)) * Decimal("100")
+    """Format a ratio as a whole percentage using half-up rounding."""
+    percentage = (Decimal(str(value)) * Decimal("100")).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP
+    )
     return f"{percentage:,.0f}%".replace(",", " ")
+
+
+def format_months(value: float) -> str:
+    """Format reserve months to one decimal using half-up rounding."""
+    months = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{months:.1f}"
 
 
 def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
@@ -474,7 +483,7 @@ async def p_stability(message: Message, state: FSMContext):
         return
 
     reserve_display = (
-        f"{round(result.reserve_months, 1)} мес."
+        f"{format_months(result.reserve_months)} мес."
         if result.reserve_months is not None
         else "не рассчитан: обязательные расходы не указаны или равны нулю"
     )
