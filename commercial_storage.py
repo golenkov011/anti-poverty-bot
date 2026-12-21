@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 import os
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone
 
 from storage import get_db, _execute, _backend
@@ -53,7 +54,8 @@ def init_commercial_db() -> None:
             "user_id BIGINT PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS ai_usage ("
             "user_id BIGINT NOT NULL, period TEXT NOT NULL, request_count BIGINT NOT NULL, "
-            "PRIMARY KEY (user_id, period))",
+            "input_tokens BIGINT NOT NULL DEFAULT 0, output_tokens BIGINT NOT NULL DEFAULT 0, "
+            "cost_kopecks BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (user_id, period))",
         ]
         for statement in statements:
             _execute(conn, statement)
@@ -75,6 +77,13 @@ def init_commercial_db() -> None:
                     "WHERE table_schema='public' AND table_name='payments'",
                 ).fetchall()
             }
+            ai_usage_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='ai_usage'",
+                ).fetchall()
+            }
         else:
             subscription_columns = {
                 row["name"] for row in conn.execute(
@@ -84,6 +93,11 @@ def init_commercial_db() -> None:
             payment_columns = {
                 row["name"] for row in conn.execute(
                     "PRAGMA table_info(payments)"
+                ).fetchall()
+            }
+            ai_usage_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(ai_usage)"
                 ).fetchall()
             }
         if "auto_renew" not in subscription_columns:
@@ -96,6 +110,13 @@ def init_commercial_db() -> None:
                 conn,
                 "ALTER TABLE payments ADD COLUMN status TEXT NOT NULL DEFAULT 'paid'",
             )
+        for column, sql_type in (
+            ("input_tokens", "BIGINT NOT NULL DEFAULT 0"),
+            ("output_tokens", "BIGINT NOT NULL DEFAULT 0"),
+            ("cost_kopecks", "BIGINT NOT NULL DEFAULT 0"),
+        ):
+            if column not in ai_usage_columns:
+                _execute(conn, f"ALTER TABLE ai_usage ADD COLUMN {column} {sql_type}")
         conn.commit()
 
 
@@ -358,40 +379,61 @@ def revoke_ai_consent(user_id: int) -> None:
         conn.commit()
 
 
+def can_spend_ai_budget(reserve_kopecks: int) -> bool:
+    """Check a monthly ruble ceiling against recorded costs plus this reservation."""
+    if type(reserve_kopecks) is not int or reserve_kopecks <= 0:
+        return False
+    try:
+        budget = Decimal(os.getenv("AI_MONTHLY_BUDGET_RUB", "0").strip())
+        if not budget.is_finite() or budget <= 0:
+            return False
+        budget_kopecks = int((budget * 100).to_integral_value(rounding=ROUND_FLOOR))
+    except (InvalidOperation, ValueError):
+        return False
+    period = utc_now().strftime("%Y-%m")
+    with get_db() as conn:
+        row = _execute(conn,
+            "SELECT COALESCE(SUM(cost_kopecks),0) AS total FROM ai_usage WHERE period=?",
+            (period,)).fetchone()
+    return int(row["total"] or 0) + reserve_kopecks <= budget_kopecks
+
+
+def record_ai_cost(user_id: int, input_tokens: int, output_tokens: int, cost_kopecks: int) -> None:
+    period = utc_now().strftime("%Y-%m")
+    with get_db() as conn:
+        _execute(conn,
+            "UPDATE ai_usage SET input_tokens=input_tokens+?, "
+            "output_tokens=output_tokens+?, cost_kopecks=cost_kopecks+? "
+            "WHERE user_id=? AND period=?",
+            (max(0,int(input_tokens)),max(0,int(output_tokens)),
+             max(0,int(cost_kopecks)),user_id,period))
+        conn.commit()
+
+
 def consume_ai_quota(user_id: int, limit: int) -> bool:
     period = utc_now().strftime("%Y-%m")
     try:
         global_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
     except ValueError:
         global_limit = 0
-    # Zero is the safe default: no billable AI calls until the owner approves
-    # a monthly spend ceiling and explicitly configures it.
     if global_limit <= 0:
         return False
     with get_db() as conn:
-        global_row = _execute(
-            conn,
-            "SELECT COALESCE(SUM(request_count),0) AS total "
-            "FROM ai_usage WHERE period=?",
-            (period,),
-        ).fetchone()
+        global_row = _execute(conn,
+            "SELECT COALESCE(SUM(request_count),0) AS total FROM ai_usage WHERE period=?",
+            (period,)).fetchone()
         if int(global_row["total"] or 0) >= global_limit:
             return False
-        row = _execute(
-            conn,
+        row = _execute(conn,
             "SELECT request_count FROM ai_usage WHERE user_id=? AND period=?",
-            (user_id, period),
-        ).fetchone()
+            (user_id,period)).fetchone()
         count = int(row["request_count"]) if row else 0
         if count >= limit:
             return False
-        _execute(
-            conn,
+        _execute(conn,
             "INSERT INTO ai_usage (user_id,period,request_count) VALUES (?,?,1) "
-            "ON CONFLICT(user_id,period) DO UPDATE SET "
-            "request_count=ai_usage.request_count+1",
-            (user_id, period),
-        )
+            "ON CONFLICT(user_id,period) DO UPDATE SET request_count=ai_usage.request_count+1",
+            (user_id,period))
         conn.commit()
         return True
 
