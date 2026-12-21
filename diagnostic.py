@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 
 from models import MAX_MONEY_KOPECKS, UserAnswers
@@ -46,6 +46,15 @@ def _validate_money(value: int) -> int:
 
 def _rubles(value_kopecks: int) -> Decimal:
     return Decimal(value_kopecks) / Decimal(100)
+
+
+def _format_percent(value: Decimal) -> str:
+    rounded = (value * Decimal(100)).to_integral_value(rounding=ROUND_HALF_UP)
+    return f"{rounded:.0f}%"
+
+
+def _format_months(value: Decimal) -> str:
+    return f"{value.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP):.1f}"
 
 
 def diagnose(answers: UserAnswers) -> DiagnosticResult:
@@ -146,7 +155,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 "high_debt",
                 "Высокая долговая нагрузка",
                 "high",
-                f"Платежи по долгам: {debt_ratio:.0%} дохода",
+                f"Платежи по долгам: {_format_percent(debt_ratio)} дохода",
                 debt_actions,
             )
         )
@@ -247,7 +256,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 "no_reserve",
                 "Почти нет финансового резерва",
                 "medium",
-                f"Резерв: {reserve_months:.1f} мес.",
+                f"Резерв: {_format_months(reserve_months)} мес.",
                 reserve_actions,
             )
         )
