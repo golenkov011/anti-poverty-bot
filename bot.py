@@ -27,6 +27,7 @@ from commercial_storage import (
     delete_nonfinancial_commercial_data,
     get_subscription,
     mark_subscription_cancelled,
+    record_financial_snapshot,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -509,6 +510,7 @@ async def p_stability(message: Message, state: FSMContext):
         return
 
     try:
+        record_financial_snapshot(message.from_user.id, answers, result)
         add_plan_tasks(message.from_user.id, result.plan)
     except sqlite3.Error:
         logging.exception("Cannot create action plan tasks")
