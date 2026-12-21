@@ -38,6 +38,7 @@ def test_validate_user_row_converts_sqlite_flags_to_booleans():
         ("income", -1),
         ("income", float("inf")),
         ("income", True),
+        ("income", 10 ** 1000),
         ("has_overdue", 2),
         ("income_stability", "sometimes"),
         ("current_step", ""),
