@@ -75,7 +75,7 @@ def test_unstable_income_in_low_risk_profile_still_has_action_plan():
         )
     )
     assert result.level == "low"
-    assert result.balance == 45_000.50
+    assert result.balance == Decimal("45000.50")
     assert "unstable_income" in {item.code for item in result.findings}
     assert result.plan
     assert any("консервативной оценки дохода" in action for action in result.plan)
@@ -349,30 +349,25 @@ def test_reserve_is_not_calculated_from_debt_payments_without_living_costs():
 
 
 
-def test_overflow_in_derived_financial_calculations_is_rejected():
+def test_money_range_is_enforced_before_diagnostic_calculation():
     import pytest
+    from models import MAX_MONEY_KOPECKS
 
-    with pytest.raises(ValueError, match="supported calculation range"):
-        diagnose(
-            base(
-                income=1.0,
-                essential_expenses=1.7e308,
-                discretionary_expenses=0,
-                debt_payment=1.7e308,
-                savings=1,
-            )
-        )
+    with pytest.raises(ValueError, match="supported database range"):
+        base(income=MAX_MONEY_KOPECKS / 100 + 1)
 
-    with pytest.raises(ValueError, match="supported calculation range"):
-        diagnose(
-            base(
-                income=1e-308,
-                essential_expenses=0,
-                discretionary_expenses=0,
-                debt_payment=1.7e308,
-                savings=1,
-            )
-        )
+    maximum = UserAnswers(
+        user_id=999,
+        income_kopecks=MAX_MONEY_KOPECKS,
+        essential_expenses_kopecks=MAX_MONEY_KOPECKS,
+        discretionary_expenses_kopecks=0,
+        debt_payment_kopecks=0,
+        savings_kopecks=MAX_MONEY_KOPECKS,
+    )
+    result = diagnose(maximum)
+    assert result.balance_kopecks == 0
+    assert result.debt_ratio == Decimal(0)
+    assert result.reserve_months == Decimal(1)
 
 
 def test_numeric_text_is_rejected_as_financial_input():
