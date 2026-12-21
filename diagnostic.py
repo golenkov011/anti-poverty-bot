@@ -1,8 +1,8 @@
 from dataclasses import dataclass
-import math
+from decimal import Decimal
 from typing import List, Optional
 
-from models import UserAnswers
+from models import MAX_MONEY_KOPECKS, UserAnswers
 
 RISK_LEVEL_LABELS = {
     "low": "низкий",
@@ -22,9 +22,9 @@ class Finding:
 
 @dataclass
 class DiagnosticResult:
-    balance: float
-    debt_ratio: Optional[float]
-    reserve_months: Optional[float]
+    balance: Decimal
+    debt_ratio: Optional[Decimal]
+    reserve_months: Optional[Decimal]
     risk_score: int
     level: str
     findings: List[Finding]
@@ -32,25 +32,23 @@ class DiagnosticResult:
     plan: List[str]
 
 
-def _validate_money(value: float) -> float:
-    """Validate financial inputs; never let invalid values corrupt risk calculations."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError("Financial values must be numeric, not boolean or text")
-    try:
-        amount = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("Financial values must be numeric") from exc
-    if not math.isfinite(amount) or amount < 0:
-        raise ValueError("Financial values must be finite and non-negative")
-    return amount
+def _validate_money(value: int) -> int:
+    """Accept only bounded integer kopecks; no binary floating-point money."""
+    if type(value) is not int or value < 0 or value > MAX_MONEY_KOPECKS:
+        raise ValueError("Financial values must be bounded non-negative integer kopecks")
+    return value
+
+
+def _rubles(value_kopecks: int) -> Decimal:
+    return Decimal(value_kopecks) / Decimal(100)
 
 
 def diagnose(answers: UserAnswers) -> DiagnosticResult:
-    income = _validate_money(answers.income)
-    essential = _validate_money(answers.essential_expenses)
-    discretionary = _validate_money(answers.discretionary_expenses)
-    debt_payment = _validate_money(answers.debt_payment)
-    savings = _validate_money(answers.savings)
+    income = _validate_money(answers.income_kopecks)
+    essential = _validate_money(answers.essential_expenses_kopecks)
+    discretionary = _validate_money(answers.discretionary_expenses_kopecks)
+    debt_payment = _validate_money(answers.debt_payment_kopecks)
+    savings = _validate_money(answers.savings_kopecks)
 
     boolean_fields = (
         answers.has_overdue,
@@ -65,21 +63,16 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
     if stability not in {"stable", "unstable", "стабильный", "нестабильный", "нестабильная"}:
         raise ValueError("Income stability must be a supported stable/unstable value")
 
-    balance = income - essential - discretionary - debt_payment
-    # A debt burden percentage is undefined when monthly income is zero.
-    debt_ratio = debt_payment / income if income > 0 else None
+    # All monetary arithmetic remains in integer kopecks.
+    balance_kopecks = income - essential - discretionary - debt_payment
+    balance = _rubles(balance_kopecks)
+    # Ratios use Decimal so no binary floating-point arithmetic enters the result.
+    debt_ratio = Decimal(debt_payment) / Decimal(income) if income > 0 else None
     # A reserve estimate needs verified essential living costs.
-    # Debt payments alone are not a sufficient basis for estimating runway.
     reserve_base = essential + debt_payment
-    reserve_months = savings / reserve_base if essential > 0 else None
-
-    derived_values = (balance, reserve_base)
-    if debt_ratio is not None:
-        derived_values += (debt_ratio,)
-    if not all(math.isfinite(value) for value in derived_values):
-        raise ValueError("Financial values exceed the supported calculation range")
-    if reserve_months is not None and not math.isfinite(reserve_months):
-        raise ValueError("Calculated reserve is outside the supported numeric range")
+    reserve_months = (
+        Decimal(savings) / Decimal(reserve_base) if essential > 0 else None
+    )
 
     findings: List[Finding] = []
     score = 0
@@ -106,7 +99,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 "negative_balance",
                 "Расходы выше доходов",
                 "high",
-                f"Баланс: {balance:,.0f}",
+                f"Баланс: {balance:,.2f} руб.",
                 [
                     "В первую очередь обеспечить обязательные расходы",
                     "Разделить расходы на обязательные и временно сокращаемые",
