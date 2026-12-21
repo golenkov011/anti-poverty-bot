@@ -36,7 +36,7 @@ def init_commercial_db() -> None:
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
             "telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL DEFAULT 1, "
-            "updated_at TEXT NOT NULL)",
+            "last_payment_charge_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS financial_snapshots ("
             "snapshot_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, recorded_at TEXT NOT NULL, "
             "income_kopecks BIGINT NOT NULL, balance_kopecks BIGINT NOT NULL, "
@@ -105,6 +105,22 @@ def init_commercial_db() -> None:
                 conn,
                 "ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 1",
             )
+        if "last_payment_charge_id" not in subscription_columns:
+            _execute(
+                conn,
+                "ALTER TABLE subscriptions ADD COLUMN last_payment_charge_id "
+                "TEXT NOT NULL DEFAULT ''",
+            )
+        # Backfill legacy active subscriptions from their latest paid charge.
+        # telegram_charge_id remains the original charge required by Telegram
+        # to cancel recurring billing; last_payment_charge_id tracks entitlement.
+        _execute(
+            conn,
+            "UPDATE subscriptions SET last_payment_charge_id = COALESCE(("
+            "SELECT charge_id FROM payments WHERE payments.user_id=subscriptions.user_id "
+            "AND payments.status='paid' ORDER BY created_at DESC LIMIT 1),'') "
+            "WHERE last_payment_charge_id='' AND status='active'",
+        )
         if "status" not in payment_columns:
             _execute(
                 conn,
@@ -190,13 +206,14 @@ def activate_subscription(
         _execute(
             conn,
             "INSERT INTO subscriptions "
-            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,updated_at) "
-            "VALUES (?,?, 'active',?,?,?,?,?) "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+            "last_payment_charge_id,updated_at) "
+            "VALUES (?,?, 'active',?,?,?,?,?,?) "
             "ON CONFLICT(user_id) DO UPDATE SET "
             "plan=excluded.plan,status='active',starts_at=excluded.starts_at,"
-            "expires_at=excluded.expires_at,"
+            "expires_at=excluded.expires_at,last_payment_charge_id=excluded.last_payment_charge_id,"
             "auto_renew=1,updated_at=excluded.updated_at",
-            (user_id, plan, _iso(now), expiry, charge_id, 1, _iso(now)),
+            (user_id, plan, _iso(now), expiry, charge_id, 1, charge_id, _iso(now)),
         )
         conn.commit()
         return True
@@ -437,6 +454,16 @@ def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int) -> b
         return False
     period = utc_now().strftime("%Y-%m")
     with get_db() as conn:
+        # Serialize all reservations for this month. SQLite's write reservation
+        # and PostgreSQL's transaction-scoped advisory lock prevent concurrent
+        # callers from passing the same global quota/budget check.
+        if _backend() == "postgres":
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(?)::bigint)",
+                (f"antibednost-ai-reservations:{period}",),
+            )
+        else:
+            conn.execute("BEGIN IMMEDIATE")
         totals = _execute(conn,
             "SELECT COALESCE(SUM(request_count),0) AS requests, "
             "COALESCE(SUM(cost_kopecks),0) AS cost FROM ai_usage WHERE period=?",
@@ -567,18 +594,21 @@ def get_payment_by_charge_id(charge_id: str):
 def mark_payment_refunded(charge_id: str) -> bool:
     with get_db() as conn:
         payment = _execute(
-            conn, "SELECT user_id FROM payments WHERE charge_id=?", (charge_id,)
+            conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
         ).fetchone()
-        if payment is None:
+        if payment is None or payment["status"] != "paid":
             return False
         _execute(
-            conn, "UPDATE payments SET status='refunded' WHERE charge_id=?",
+            conn, "UPDATE payments SET status='refunded' WHERE charge_id=? AND status='paid'",
             (charge_id,),
         )
+        # A refund of an older charge must not cancel a newer active entitlement.
+        # Only the charge that currently backs the subscription may revoke access.
         _execute(
             conn,
-            "UPDATE subscriptions SET status='cancelled',updated_at=? WHERE user_id=?",
-            (_iso(utc_now()), payment["user_id"]),
+            "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=? "
+            "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
+            (_iso(utc_now()), payment["user_id"], charge_id),
         )
         conn.commit()
         return True
