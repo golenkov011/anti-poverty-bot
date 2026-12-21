@@ -62,6 +62,26 @@ def test_money_is_round_tripped_as_exact_integer_kopecks(tmp_path, monkeypatch):
     assert restored.savings_kopecks == 10_000_010
 
 
+def test_sqlite_money_columns_use_integer_affinity(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+
+    with storage.get_db() as conn:
+        columns = {
+            row["name"]: row["type"]
+            for row in conn.execute("PRAGMA table_info(user_answers)").fetchall()
+        }
+
+    for field in (
+        "income_kopecks",
+        "essential_expenses_kopecks",
+        "discretionary_expenses_kopecks",
+        "debt_payment_kopecks",
+        "savings_kopecks",
+    ):
+        assert columns[field].upper() == "INTEGER"
+
+
 def test_progress_uses_versioned_integer_kopeck_payload(tmp_path, monkeypatch):
     import json
 
