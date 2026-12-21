@@ -586,7 +586,11 @@ def get_payment_by_charge_id(charge_id: str):
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT charge_id,user_id,plan,status FROM payments WHERE charge_id=?",
+            "SELECT p.charge_id,p.user_id,p.plan,p.status,"
+            "s.status AS subscription_status,s.last_payment_charge_id,"
+            "s.telegram_charge_id,s.auto_renew "
+            "FROM payments p LEFT JOIN subscriptions s ON s.user_id=p.user_id "
+            "WHERE p.charge_id=?",
             (charge_id,),
         ).fetchone()
 
