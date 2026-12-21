@@ -165,3 +165,15 @@ def test_financial_snapshots_are_kept_as_history(commercial_db):
     snapshots = get_financial_snapshots(123)
     assert len(snapshots) == 2
     assert {row["balance_kopecks"] for row in snapshots} == {1000000, 1500000}
+
+
+
+def test_premium_plan_supports_90_day_horizon(commercial_db):
+    from datetime import datetime, timezone
+
+    assert add_plan_tasks(321, ["Шаг 1", "Шаг 2", "Контрольная точка"], horizon_days=90) == 3
+    tasks = list_tasks(321)
+    latest_due = max(datetime.fromisoformat(row["due_at"]) for row in tasks)
+    assert 85 <= (latest_due - datetime.now(timezone.utc)).days <= 91
+    with pytest.raises(ValueError):
+        add_plan_tasks(321, ["bad"], horizon_days=120)
