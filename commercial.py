@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -51,6 +52,14 @@ PLANS = {
         "quota": 100,
     },
 }
+
+
+def _redact_question(value: str) -> str:
+    """Mask obvious direct identifiers before sending a question to an AI provider."""
+    value = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[скрытый email]", value, flags=re.I)
+    value = re.sub(r"(?<!\\d)\\+?\\d[\\d ()-]{8,}\\d(?!\\d)", "[скрытый номер]", value)
+    value = re.sub(r"(?<!\\d)\\d{12,19}(?!\\d)", "[скрытые цифры]", value)
+    return value[:1500]
 
 
 def _plan_price(plan: str):
@@ -329,7 +338,9 @@ async def ai_consent(message: Message):
         "будут передаваться твой вопрос и обезличенные показатели бюджета "
         "(доход, расходы, баланс, долговая нагрузка, резерв и признаки риска). "
         "Telegram ID и имя не передаются. Переписка с ИИ в базе сервиса не хранится. "
-        "Отозвать согласие можно командой /ai_revoke."
+        "Очевидные email, номера телефонов и длинные цифровые последовательности "
+        "маскируются, но не отправляй ФИО, адреса, номера договоров и банковские "
+        "реквизиты. Отозвать согласие можно командой /ai_revoke."
     )
 
 
@@ -362,6 +373,9 @@ async def ask_ai(message: Message):
         return
     try:
         profile = get_user(message.from_user.id)
+        if profile.current_step != "complete":
+            await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
+            return
         result = diagnose(profile)
         summary = {
             "income_rub": round(profile.income_kopecks / 100, 2),
@@ -375,7 +389,7 @@ async def ask_ai(message: Message):
             "income_stability": profile.income_stability,
             "risk_level": result.level,
         }
-        answer = await answer_financial_question(question, summary)
+        answer = await answer_financial_question(_redact_question(question), summary)
     except Exception:
         logging.exception("AI assistant request failed")
         await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
