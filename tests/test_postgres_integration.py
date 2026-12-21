@@ -20,6 +20,51 @@ from models import UserAnswers
 import storage
 
 
+def _validate_test_database_target(database_url: str, allowed_host: str) -> None:
+    """Fail closed unless the URL targets the explicitly allowlisted test endpoint."""
+    parsed_url = urlsplit(database_url)
+    if parsed_url.scheme not in {"postgres", "postgresql"} or not parsed_url.hostname:
+        raise ValueError("POSTGRES_TEST_DATABASE_URL must be a valid PostgreSQL URL")
+    normalized_allowed_host = allowed_host.strip().casefold()
+    if not normalized_allowed_host:
+        raise ValueError("POSTGRES_TEST_ALLOWED_HOST must identify the isolated test endpoint")
+    if parsed_url.hostname.casefold() != normalized_allowed_host:
+        raise ValueError(
+            "Database host does not match the explicitly allowlisted isolated test endpoint"
+        )
+
+
+@pytest.mark.parametrize(
+    ("database_url", "allowed_host", "valid"),
+    [
+        (
+            "postgresql://test:secret@ep-test.example.neon.tech/db",
+            "ep-test.example.neon.tech",
+            True,
+        ),
+        (
+            "postgresql://prod:secret@ep-production.example.neon.tech/db",
+            "ep-test.example.neon.tech",
+            False,
+        ),
+        (
+            "postgresql://test:secret@ep-test.example.neon.tech/db",
+            "",
+            False,
+        ),
+        ("https://ep-test.example.neon.tech/db", "ep-test.example.neon.tech", False),
+    ],
+)
+def test_postgres_test_target_requires_exact_allowlisted_host(
+    database_url, allowed_host, valid
+):
+    if valid:
+        _validate_test_database_target(database_url, allowed_host)
+    else:
+        with pytest.raises(ValueError):
+            _validate_test_database_target(database_url, allowed_host)
+
+
 @pytest.fixture
 def postgres_user_id(monkeypatch):
     database_url = os.getenv("POSTGRES_TEST_DATABASE_URL", "").strip()
@@ -31,20 +76,16 @@ def postgres_user_id(monkeypatch):
     # A separate URL secret alone is not a safety boundary: it could be
     # accidentally populated with the production URL. Require an explicit
     # hostname allowlist supplied by the workflow and fail closed on mismatch.
-    allowed_host = os.getenv("POSTGRES_TEST_ALLOWED_HOST", "").strip().casefold()
-    parsed_url = urlsplit(database_url)
-    if parsed_url.scheme not in {"postgres", "postgresql"} or not parsed_url.hostname:
-        pytest.fail("POSTGRES_TEST_DATABASE_URL must be a valid PostgreSQL URL")
+    allowed_host = os.getenv("POSTGRES_TEST_ALLOWED_HOST", "")
     if not allowed_host:
         pytest.skip(
             "PostgreSQL integration tests require POSTGRES_TEST_ALLOWED_HOST "
             "to identify the isolated test endpoint"
         )
-    if parsed_url.hostname.casefold() != allowed_host:
-        pytest.fail(
-            "Refusing PostgreSQL integration tests: database host does not match "
-            "the explicitly allowlisted isolated test endpoint"
-        )
+    try:
+        _validate_test_database_target(database_url, allowed_host)
+    except ValueError as exc:
+        pytest.fail(f"Refusing PostgreSQL integration tests: {exc}")
 
     configured_database_url = os.getenv("DATABASE_URL", "").strip()
     if configured_database_url and configured_database_url == database_url:
