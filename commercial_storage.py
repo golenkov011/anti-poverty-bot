@@ -185,7 +185,9 @@ def get_financial_snapshots(user_id: int, limit: int = 2):
         ).fetchall()
 
 
-def add_plan_tasks(user_id: int, titles: list[str]) -> int:
+def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> int:
+    if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
+        raise ValueError("Plan horizon must be between 1 and 90 days")
     now = utc_now()
     created = 0
     with get_db() as conn:
@@ -195,9 +197,12 @@ def add_plan_tasks(user_id: int, titles: list[str]) -> int:
             "DELETE FROM action_tasks WHERE user_id = ? AND status = 'open'",
             (user_id,),
         )
-        for index, title in enumerate(titles[:10], start=1):
+        selected_titles = titles[:10]
+        total = max(len(selected_titles), 1)
+        for index, title in enumerate(selected_titles, start=1):
             task_id = uuid.uuid4().hex[:8]
-            due_at = now + timedelta(days=min(index * 3, 30))
+            due_days = max(1, round(index * horizon_days / total))
+            due_at = now + timedelta(days=due_days)
             _execute(
                 conn,
                 "INSERT INTO action_tasks "
