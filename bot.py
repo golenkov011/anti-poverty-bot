@@ -25,6 +25,7 @@ from commercial_storage import (
     add_plan_tasks,
     delete_account_data,
     get_subscription,
+    get_subscription_for_cancellation,
     record_financial_snapshot,
 )
 
@@ -209,8 +210,8 @@ async def confirm_delete_me(message: Message, state: FSMContext):
         return
 
     try:
-        subscription = get_subscription(message.from_user.id)
-        if subscription and subscription["auto_renew"]:
+        subscription = get_subscription_for_cancellation(message.from_user.id)
+        if subscription:
             cancelled = await message.bot.edit_user_star_subscription(
                 user_id=message.from_user.id,
                 telegram_payment_charge_id=subscription["telegram_charge_id"],
