@@ -63,7 +63,7 @@ def _create_legacy_postgres_profile_table(conn, income_value):
     )
     conn.execute(
         "CREATE TABLE user_answers ("
-        "user_id BIGINT PRIMARY KEY, "
+        "user_id BIGINT, "
         "income DOUBLE PRECISION NOT NULL DEFAULT 0, "
         "essential_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
         "discretionary_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
