@@ -1,4 +1,4 @@
-"""Opt-in integration tests against a dedicated PostgreSQL test database.
+""""Opt-in integration tests against a dedicated PostgreSQL test database.
 
 These tests are intentionally skipped unless BOTH opt-in variables are set.
 Never point POSTGRES_TEST_DATABASE_URL at production or the live bot database.
@@ -125,6 +125,52 @@ def test_postgres_complete_diagnostic_replaces_profile_and_clears_progress(
     assert storage.get_progress(postgres_user_id) is None
 
 
+def test_postgres_complete_diagnostic_rolls_back_if_progress_delete_fails(
+    postgres_user_id, monkeypatch
+):
+    import psycopg
+
+    previous_profile = UserAnswers(
+        user_id=postgres_user_id,
+        income=50000,
+        current_step="complete",
+    )
+    unfinished = UserAnswers(
+        user_id=postgres_user_id,
+        income=65000,
+        essential_expenses=20000,
+    )
+    replacement_profile = UserAnswers(
+        user_id=postgres_user_id,
+        income=85000,
+        current_step="complete",
+    )
+
+    storage.save_user(previous_profile)
+    storage.save_progress(unfinished, "savings")
+
+    real_execute = storage._execute
+
+    def fail_progress_delete(conn, query, params=()):
+        if query.startswith("DELETE FROM diagnostic_progress"):
+            raise psycopg.OperationalError("simulated progress deletion failure")
+        return real_execute(conn, query, params)
+
+    monkeypatch.setattr(storage, "_execute", fail_progress_delete)
+
+    with pytest.raises(storage.StorageError, match="PostgreSQL operation failed"):
+        storage.complete_diagnostic(replacement_profile)
+
+    # Closing the failed transaction must roll back the preceding profile UPSERT.
+    assert storage.get_user(postgres_user_id) == previous_profile
+    assert storage.get_progress(postgres_user_id) == UserAnswers(
+        user_id=postgres_user_id,
+        income=65000,
+        essential_expenses=20000,
+        current_step="savings",
+    )
+
+
 def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
     completed = UserAnswers(
         user_id=postgres_user_id,
@@ -138,4 +184,4 @@ def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
 
     assert storage.get_progress(postgres_user_id) is None
     assert storage.get_user(postgres_user_id) == completed
-
+"
