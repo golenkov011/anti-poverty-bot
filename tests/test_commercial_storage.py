@@ -2,6 +2,7 @@ from datetime import timedelta
 import sqlite3
 
 import pytest
+from concurrent.futures import ThreadPoolExecutor
 
 import storage
 import commercial_storage
@@ -115,7 +116,7 @@ def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
     assert get_subscription(123) is None
 
 
-def test_refund_is_recorded_and_revokes_subscription(commercial_db):
+def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_db):
     create_payment_intent(777, "helper", 300, "refund-payload")
     activate_subscription(
         charge_id="refund-charge",
@@ -126,10 +127,44 @@ def test_refund_is_recorded_and_revokes_subscription(commercial_db):
         amount=300,
         expires_at=utc_now() + timedelta(days=30),
     )
+    create_payment_intent(777, "helper", 300, "refund-payload-renewal")
+    activate_subscription(
+        charge_id="refund-charge-renewal",
+        payload="refund-payload-renewal",
+        user_id=777,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=60),
+    )
+
+    current = get_subscription(777)
+    assert current["telegram_charge_id"] == "refund-charge"
+    assert current["last_payment_charge_id"] == "refund-charge-renewal"
     assert get_payment_by_charge_id("refund-charge")["status"] == "paid"
+
+    # Refunding an older charge must preserve the newer paid entitlement.
     assert mark_payment_refunded("refund-charge")
     assert get_payment_by_charge_id("refund-charge")["status"] == "refunded"
+    assert get_subscription(777) is not None
+    assert not mark_payment_refunded("refund-charge")
+
+    # Refunding the charge that backs the current entitlement revokes it.
+    assert mark_payment_refunded("refund-charge-renewal")
+    assert get_payment_by_charge_id("refund-charge-renewal")["status"] == "refunded"
     assert get_subscription(777) is None
+
+
+def test_ai_reservations_serialize_global_quota_and_budget(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "1")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+
+    # Distinct users contend for one global slot and one-ruble reservation.
+    user_ids = list(range(9100, 9112))
+    with ThreadPoolExecutor(max_workers=len(user_ids)) as pool:
+        results = list(pool.map(lambda uid: reserve_ai_request(uid, 10, 100), user_ids))
+
+    assert sum(results) == 1
 
 
 def test_action_plan_and_progress(commercial_db):
