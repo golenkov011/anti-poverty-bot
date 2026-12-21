@@ -129,3 +129,21 @@ def test_model_rejects_sub_kopeck_and_text_compatibility_values():
 )
 def test_format_kopecks_formats_integer_minor_units(kopecks, expected):
     assert format_kopecks(kopecks) == expected
+
+
+
+def test_model_accepts_exact_bigint_limit_and_rejects_one_kopeck_over():
+    from decimal import Decimal
+    from models import MAX_MONEY_KOPECKS, UserAnswers
+
+    maximum = UserAnswers(
+        user_id=102,
+        income=Decimal("90000000000000000.00"),
+    )
+    assert maximum.income_kopecks == MAX_MONEY_KOPECKS
+
+    with pytest.raises(ValueError, match="supported database range"):
+        UserAnswers(
+            user_id=103,
+            income=Decimal("90000000000000000.01"),
+        )
