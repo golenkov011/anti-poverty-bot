@@ -207,22 +207,26 @@ async def buy_premium(message: Message):
 
 @router.pre_checkout_query()
 async def validate_pre_checkout(query: PreCheckoutQuery):
-    intent = get_payment_intent(query.invoice_payload)
     valid = False
-    if intent is not None:
-        created_at = datetime.fromisoformat(intent["created_at"])
-        valid = (
-            os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
-            and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
-            and bool(os.getenv("SUPPORT_CONTACT", "").strip())
-            and has_accepted_terms(query.from_user.id, TERMS_VERSION)
-            and intent["user_id"] == query.from_user.id
-            and intent["currency"] == query.currency == "XTR"
-            and intent["amount"] == query.total_amount
-            and intent["status"] == "pending"
-            and intent["plan"] in PLANS
-            and datetime.now(timezone.utc) - created_at <= timedelta(minutes=30)
-        )
+    try:
+        intent = get_payment_intent(query.invoice_payload)
+        if intent is not None:
+            created_at = datetime.fromisoformat(intent["created_at"])
+            valid = (
+                os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
+                and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
+                and bool(os.getenv("SUPPORT_CONTACT", "").strip())
+                and os.getenv("ADMIN_TELEGRAM_ID", "").strip().isdigit()
+                and has_accepted_terms(query.from_user.id, TERMS_VERSION)
+                and intent["user_id"] == query.from_user.id
+                and intent["currency"] == query.currency == "XTR"
+                and intent["amount"] == query.total_amount
+                and intent["status"] == "pending"
+                and intent["plan"] in PLANS
+                and datetime.now(timezone.utc) - created_at <= timedelta(minutes=30)
+            )
+    except Exception:
+        logging.exception("Could not validate Telegram pre-checkout query")
     await query.answer(
         ok=bool(valid),
         error_message=None if valid else "Счёт недействителен или уже использован.",
@@ -232,7 +236,15 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
 @router.message(F.successful_payment)
 async def successful_payment(message: Message):
     payment = message.successful_payment
-    intent = get_payment_intent(payment.invoice_payload)
+    try:
+        intent = get_payment_intent(payment.invoice_payload)
+    except Exception:
+        logging.exception("Could not read payment intent after Telegram confirmed payment")
+        await message.answer(
+            "Telegram подтвердил платёж, но база временно недоступна. "
+            "Доступ не активирован; не оплачивай повторно и обратись в /paysupport."
+        )
+        return
     if (
         intent is None
         or intent["user_id"] != message.from_user.id
