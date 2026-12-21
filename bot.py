@@ -25,6 +25,8 @@ from models import MAX_MONEY_KOPECKS, UserAnswers
 
 logging.basicConfig(level=logging.INFO)
 router = Router()
+# Financial answers must never be collected in group chats.
+router.message.filter(F.chat.type == "private")
 
 
 class AccountActions(StatesGroup):
