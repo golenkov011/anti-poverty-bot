@@ -239,6 +239,19 @@ async def successful_payment(message: Message):
         )
         return
     if activated:
+        if intent["plan"] == "premium":
+            try:
+                profile = get_user(message.from_user.id)
+                if profile.current_step == "complete":
+                    result = diagnose(profile)
+                    titles = list(result.plan) + [
+                        "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+                        "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+                        "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+                    ]
+                    add_plan_tasks(message.from_user.id, titles, horizon_days=90)
+            except Exception:
+                logging.exception("Could not expand the action plan after premium purchase")
         await message.answer(
             f"Оплата подтверждена Telegram. Тариф «{intent['plan']}» активен до "
             f"{expires_at:%d.%m.%Y %H:%M} UTC. Добро пожаловать!"
