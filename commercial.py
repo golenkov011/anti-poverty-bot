@@ -59,9 +59,9 @@ PLANS = {
 
 def _redact_question(value: str) -> str:
     """Mask obvious direct identifiers before sending a question to an AI provider."""
-    value = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}", "[скрытый email]", value, flags=re.I)
-    value = re.sub(r"(?<!\\d)\\+?\\d[\\d ()-]{8,}\\d(?!\\d)", "[скрытый номер]", value)
-    value = re.sub(r"(?<!\\d)\\d{12,19}(?!\\d)", "[скрытые цифры]", value)
+    value = re.sub(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", "[скрытый email]", value, flags=re.I)
+    value = re.sub(r"(?<!\d)\+?\d[\d ()-]{8,}\d(?!\d)", "[скрытый номер]", value)
+    value = re.sub(r"(?<!\d)\d{12,19}(?!\d)", "[скрытые цифры]", value)
     return value[:1500]
 
 
