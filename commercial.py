@@ -33,6 +33,7 @@ from commercial_storage import (
     get_subscription,
     has_accepted_terms,
     has_ai_consent,
+    has_privacy_consent,
     list_tasks,
     mark_payment_refunded,
     mark_subscription_cancelled,
@@ -513,6 +514,12 @@ async def reminders(message: Message):
 
 @router.message(Command("ai_consent"))
 async def ai_consent(message: Message):
+    if not has_privacy_consent(message.from_user.id):
+        await message.answer(
+            "Сначала ознакомься с /privacy и отправь /accept_privacy. "
+            "Без этого согласия нельзя включить передачу данных внешнему ИИ."
+        )
+        return
     set_ai_consent(message.from_user.id)
     await message.answer(
         "Согласие сохранено. При команде /ask в настроенный внешний ИИ-провайдер "
@@ -533,6 +540,12 @@ async def ai_revoke(message: Message):
 
 @router.message(Command("ask"))
 async def ask_ai(message: Message):
+    if not has_privacy_consent(message.from_user.id):
+        await message.answer(
+            "Для обработки финансовых данных сначала прочитай /privacy и отправь "
+            "/accept_privacy. Без согласия запрос не передаётся ИИ."
+        )
+        return
     question = (message.text or "").partition(" ")[2].strip()
     if not question:
         await message.answer("Напиши вопрос после команды. Например: /ask Как увеличить резерв?")
