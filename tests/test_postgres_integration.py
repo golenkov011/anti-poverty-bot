@@ -3,7 +3,9 @@
 These tests are intentionally skipped unless BOTH opt-in variables are set.
 Never point POSTGRES_TEST_DATABASE_URL at production or the live bot database.
 """
+import json
 import os
+import sqlite3
 import uuid
 
 import pytest
@@ -138,3 +140,107 @@ def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
 
     assert storage.get_progress(postgres_user_id) is None
     assert storage.get_user(postgres_user_id) == completed
+
+
+
+def test_sqlite_migration_dry_run_then_apply(postgres_user_id, tmp_path):
+    """Exercise the migration end-to-end against the isolated Neon test database."""
+    from scripts.migrate_sqlite_to_postgres import migrate
+
+    database_url = os.environ["POSTGRES_TEST_DATABASE_URL"]
+    source = tmp_path / "source.db"
+
+    with sqlite3.connect(source) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE user_answers (
+                user_id INTEGER PRIMARY KEY,
+                income REAL DEFAULT 0,
+                essential_expenses REAL DEFAULT 0,
+                discretionary_expenses REAL DEFAULT 0,
+                debt_payment REAL DEFAULT 0,
+                savings REAL DEFAULT 0,
+                has_overdue INTEGER DEFAULT 0,
+                tracks_expenses INTEGER DEFAULT 0,
+                has_budget INTEGER DEFAULT 0,
+                impulse_spending INTEGER DEFAULT 0,
+                income_stability TEXT DEFAULT 'stable',
+                current_step TEXT DEFAULT 'start'
+            );
+            CREATE TABLE diagnostic_progress (
+                user_id INTEGER PRIMARY KEY,
+                answers_json TEXT NOT NULL,
+                current_step TEXT NOT NULL
+            );
+            """
+        )
+        conn.execute(
+            "INSERT INTO user_answers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                postgres_user_id, 72000.5, 25000, 7000, 12000, 18000,
+                1, 1, 0, 1, "нестабильный", "complete",
+            ),
+        )
+        progress = {
+            "user_id": postgres_user_id,
+            "income": 73000.5,
+            "essential_expenses": 26000,
+            "discretionary_expenses": 6000,
+            "debt_payment": 11000,
+            "savings": 19000,
+            "has_overdue": False,
+            "tracks_expenses": True,
+            "has_budget": True,
+            "impulse_spending": False,
+            "income_stability": "нестабильный",
+            "current_step": "debt",
+        }
+        conn.execute(
+            "INSERT INTO diagnostic_progress VALUES (?, ?, ?)",
+            (postgres_user_id, json.dumps(progress, ensure_ascii=False), "debt"),
+        )
+
+    dry_report = migrate(
+        source, tmp_path / "dry-run-backup.db", database_url, apply=False
+    )
+    assert dry_report == {"users": 1, "progress": 1, "applied": 0}
+
+    import psycopg
+
+    with psycopg.connect(database_url) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 0
+
+    applied_report = migrate(
+        source, tmp_path / "apply-backup.db", database_url, apply=True
+    )
+    assert applied_report == {"users": 1, "progress": 1, "applied": 1}
+
+    assert storage.get_user(postgres_user_id) == UserAnswers(
+        user_id=postgres_user_id,
+        income=72000.5,
+        essential_expenses=25000,
+        discretionary_expenses=7000,
+        debt_payment=12000,
+        savings=18000,
+        has_overdue=True,
+        tracks_expenses=True,
+        has_budget=False,
+        impulse_spending=True,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+    assert storage.get_progress(postgres_user_id) == UserAnswers(
+        user_id=postgres_user_id,
+        income=73000.5,
+        essential_expenses=26000,
+        discretionary_expenses=6000,
+        debt_payment=11000,
+        savings=19000,
+        has_overdue=False,
+        tracks_expenses=True,
+        has_budget=True,
+        impulse_spending=False,
+        income_stability="нестабильный",
+        current_step="debt",
+    )
