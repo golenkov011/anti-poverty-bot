@@ -245,6 +245,7 @@ def test_yandex_ai_configuration_requires_api_key_and_folder(monkeypatch):
     from ai_assistant import ai_is_configured
 
     monkeypatch.setenv("AI_PROVIDER", "yandex")
+    monkeypatch.setenv("AI_BASE_URL", "")
     monkeypatch.delenv("AI_API_KEY", raising=False)
     monkeypatch.delenv("AI_PROJECT_ID", raising=False)
     monkeypatch.delenv("AI_MODEL", raising=False)
