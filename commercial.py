@@ -24,6 +24,7 @@ from commercial_storage import (
     has_accepted_terms,
     has_ai_consent,
     list_tasks,
+    mark_subscription_cancelled,
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
@@ -222,6 +223,38 @@ async def successful_payment(message: Message):
         )
     else:
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
+
+
+@router.message(Command("cancel_subscription"))
+async def cancel_subscription(message: Message):
+    subscription = get_subscription(message.from_user.id)
+    if subscription is None:
+        await message.answer("Активной подписки нет.")
+        return
+    if not subscription["auto_renew"]:
+        await message.answer(
+            "Автопродление уже отключено. Доступ сохранится до "
+            f"{subscription['expires_at']} UTC."
+        )
+        return
+    try:
+        await message.bot.edit_user_star_subscription(
+            user_id=message.from_user.id,
+            telegram_payment_charge_id=subscription["telegram_charge_id"],
+            is_canceled=True,
+        )
+        mark_subscription_cancelled(message.from_user.id)
+    except Exception:
+        logging.exception("Could not cancel Telegram Stars auto-renewal")
+        await message.answer(
+            "Не удалось отключить автопродление через Telegram. "
+            "Попробуй ещё раз или обратись в /paysupport."
+        )
+        return
+    await message.answer(
+        "Автопродление отключено. Текущий доступ сохранится до "
+        f"{subscription['expires_at']} UTC."
+    )
 
 
 @router.message(Command("paysupport"))
