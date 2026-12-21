@@ -1,5 +1,4 @@
 import logging
-import math
 import re
 import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
@@ -122,8 +121,8 @@ def format_amount(value: float) -> str:
 
 def format_percent(value: float) -> str:
     """Format a ratio as a whole percentage using half-up rounding."""
-    percentage = (Decimal(str(value)) * Decimal("100")).quantize(
-        Decimal("1"), rounding=ROUND_HALF_UP
+    percentage = (Decimal(str(value)) * Decimal("100")).to_integral_value(
+        rounding=ROUND_HALF_UP
     )
     return f"{percentage:,.0f}%".replace(",", " ")
 
