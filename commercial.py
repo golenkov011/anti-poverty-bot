@@ -1,0 +1,372 @@
+"""Paid plans, Telegram Stars billing, progress, reminders and AI chat."""
+import asyncio
+import logging
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import LabeledPrice, Message, PreCheckoutQuery
+
+from ai_assistant import ai_is_configured, answer_financial_question
+from commercial_storage import (
+    accept_terms,
+    activate_subscription,
+    add_plan_tasks,
+    advance_reminder,
+    complete_task,
+    consume_ai_quota,
+    create_payment_intent,
+    get_due_reminders,
+    get_payment_intent,
+    get_subscription,
+    has_accepted_terms,
+    has_ai_consent,
+    list_tasks,
+    revoke_ai_consent,
+    set_ai_consent,
+    set_reminders,
+    task_progress,
+)
+from diagnostic import diagnose
+from storage import get_user
+
+router = Router()
+TERMS_VERSION = "2026-12-21"
+SUBSCRIPTION_PERIOD_SECONDS = 30 * 24 * 60 * 60
+
+PLANS = {
+    "helper": {
+        "title": "Антибедность — Помощник",
+        "description": "Сопровождение на 30 дней: ИИ-диалог, план действий и контроль прогресса.",
+        "env_price": "PLAN_HELPER_STARS",
+        "quota": 20,
+    },
+    "premium": {
+        "title": "Антибедность — Премиум",
+        "description": "Расширенное сопровождение: ИИ-диалог, план и контроль прогресса.",
+        "env_price": "PLAN_PREMIUM_STARS",
+        "quota": 100,
+    },
+}
+
+
+def _plan_price(plan: str):
+    raw = os.getenv(PLANS[plan]["env_price"], "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if 1 <= value <= 10000 else None
+
+
+@router.message(Command("terms"))
+async def terms(message: Message):
+    await message.answer(
+        "УСЛОВИЯ СЕРВИСА «АНТИБЕДНОСТЬ»\n\n"
+        "Сервис помогает вести личный бюджет и планировать бытовые финансовые действия. "
+        "Он не является банком, кредитором, инвестиционным или юридическим консультантом "
+        "и не гарантирует улучшение финансового положения.\n\n"
+        "Платные цифровые функции в Telegram оплачиваются Telegram Stars (XTR). "
+        "Доступ предоставляется после подтверждения платежа Telegram на срок подписки. "
+        "Вопросы по платежам: /paysupport.\n\n"
+        "Перед коммерческим запуском владелец сервиса должен опубликовать полные "
+        "юридические условия, политику конфиденциальности, сведения об операторе "
+        "персональных данных, порядке возвратов и поддержки. Эта краткая памятка "
+        "не заменяет такие документы. Пока документы не утверждены, реальные "
+        "продажи должны оставаться выключенными.\n\n"
+        "Для фиксации ознакомления отправь /accept_terms."
+    )
+
+
+@router.message(Command("accept_terms"))
+async def accept_terms_handler(message: Message):
+    accept_terms(message.from_user.id, TERMS_VERSION)
+    await message.answer(
+        "Ознакомление с краткими условиями зафиксировано. "
+        "Это не заменяет полные юридические документы сервиса."
+    )
+
+
+@router.message(Command("plans"))
+async def plans(message: Message):
+    helper_price = _plan_price("helper")
+    premium_price = _plan_price("premium")
+    helper = f"{helper_price} ⭐ / 30 дней" if helper_price else "цена ещё не настроена"
+    premium = f"{premium_price} ⭐ / 30 дней" if premium_price else "цена ещё не настроена"
+    subscription = get_subscription(message.from_user.id)
+    current = (
+        f"\nТекущий доступ: {subscription['plan']} до {subscription['expires_at']}."
+        if subscription else "\nАктивной платной подписки нет."
+    )
+    await message.answer(
+        "ТАРИФЫ «АНТИБЕДНОСТЬ»\n\n"
+        "Бесплатно — первичная диагностика и базовый план.\n"
+        f"Помощник — {helper}: сопровождение, ИИ-вопросы и контроль прогресса.\n"
+        f"Премиум — {premium}: расширенный лимит ИИ-вопросов и сопровождение.\n"
+        + current
+        + "\n\nЦены в Stars должны быть отдельно утверждены. "
+        "Покупка доступна только после включения платежей владельцем."
+    )
+
+
+async def _buy(message: Message, plan: str):
+    if os.getenv("PAYMENTS_ENABLED", "").strip() != "1":
+        await message.answer("Оплата пока выключена. Коммерческий запуск ещё не разрешён.")
+        return
+    if os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() != "1":
+        await message.answer(
+            "Продажи заблокированы до утверждения полных условий, политики "
+            "конфиденциальности и порядка возвратов."
+        )
+        return
+    user_id = message.from_user.id
+    if not has_accepted_terms(user_id, TERMS_VERSION):
+        await message.answer("Сначала ознакомься с условиями: /terms, затем отправь /accept_terms.")
+        return
+    amount = _plan_price(plan)
+    if amount is None:
+        await message.answer("Цена тарифа не настроена. Покупка временно недоступна.")
+        return
+    payload = f"ab:{plan}:{user_id}:{uuid.uuid4().hex[:16]}"
+    create_payment_intent(user_id, plan, amount, payload)
+    try:
+        await message.answer_invoice(
+            title=PLANS[plan]["title"],
+            description=PLANS[plan]["description"],
+            payload=payload,
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label=PLANS[plan]["title"], amount=amount)],
+            subscription_period=SUBSCRIPTION_PERIOD_SECONDS,
+        )
+    except Exception:
+        logging.exception("Could not create Telegram Stars invoice")
+        await message.answer("Не удалось создать счёт. Попробуй позже.")
+
+
+@router.message(Command("buy_helper"))
+async def buy_helper(message: Message):
+    await _buy(message, "helper")
+
+
+@router.message(Command("buy_premium"))
+async def buy_premium(message: Message):
+    await _buy(message, "premium")
+
+
+@router.pre_checkout_query()
+async def validate_pre_checkout(query: PreCheckoutQuery):
+    intent = get_payment_intent(query.invoice_payload)
+    valid = (
+        intent is not None
+        and intent["user_id"] == query.from_user.id
+        and intent["currency"] == query.currency == "XTR"
+        and intent["amount"] == query.total_amount
+        and intent["status"] == "pending"
+        and intent["plan"] in PLANS
+    )
+    await query.answer(
+        ok=bool(valid),
+        error_message=None if valid else "Счёт недействителен или уже использован.",
+    )
+
+
+@router.message(F.successful_payment)
+async def successful_payment(message: Message):
+    payment = message.successful_payment
+    intent = get_payment_intent(payment.invoice_payload)
+    if (
+        intent is None
+        or intent["user_id"] != message.from_user.id
+        or intent["currency"] != payment.currency
+        or intent["amount"] != payment.total_amount
+        or intent["plan"] not in PLANS
+        or payment.currency != "XTR"
+    ):
+        logging.error("Rejected unmatched successful Telegram payment update")
+        await message.answer(
+            "Платёж получен, но автоматическая активация требует проверки поддержки. "
+            "Сохрани идентификатор платежа и напиши /paysupport."
+        )
+        return
+    expiration = getattr(payment, "subscription_expiration_date", None)
+    expires_at = (
+        datetime.fromtimestamp(expiration, tz=timezone.utc)
+        if expiration else datetime.now(timezone.utc) + timedelta(days=30)
+    )
+    try:
+        activated = activate_subscription(
+            charge_id=payment.telegram_payment_charge_id,
+            payload=payment.invoice_payload,
+            user_id=message.from_user.id,
+            plan=intent["plan"],
+            currency=payment.currency,
+            amount=payment.total_amount,
+            expires_at=expires_at,
+        )
+    except Exception:
+        logging.exception("Payment verified by Telegram but subscription activation failed")
+        await message.answer(
+            "Telegram подтвердил платёж, но доступ пока не активирован из-за ошибки. "
+            "Напиши /paysupport — платёж не нужно оплачивать повторно."
+        )
+        return
+    if activated:
+        await message.answer(
+            f"Оплата подтверждена Telegram. Тариф «{intent['plan']}» активен до "
+            f"{expires_at:%d.%m.%Y %H:%M} UTC. Добро пожаловать!"
+        )
+    else:
+        await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
+
+
+@router.message(Command("paysupport"))
+async def payment_support(message: Message):
+    await message.answer(
+        "Поддержка по оплате «Антибедность». Опиши проблему и приложи дату, "
+        "сумму в Stars и идентификатор платежа из сообщения об оплате. "
+        "Не отправляй данные карты, пароли или коды. "
+        "Автоматические возвраты через эту команду пока не реализованы."
+    )
+
+
+@router.message(Command("plan"))
+async def show_plan(message: Message):
+    tasks = list_tasks(message.from_user.id)
+    if not tasks:
+        await message.answer("План пока не сформирован. Сначала пройди диагностику.")
+        return
+    lines = ["ТВОЙ ПЛАН ДЕЙСТВИЙ:"]
+    for index, task in enumerate(tasks, 1):
+        marker = "✅" if task["status"] == "done" else "▫️"
+        lines.append(
+            f"{marker} {index}. {task['title']}\n"
+            f"   ID: {task['task_id']} · срок: {task['due_at'][:10]}"
+        )
+    lines.append("\nЧтобы отметить задачу: /done ID_ЗАДАЧИ")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("done"))
+async def mark_task_done(message: Message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer("Укажи ID задачи из команды /plan. Пример: /done a1b2c3d4")
+        return
+    if complete_task(message.from_user.id, parts[1].strip()):
+        done, total = task_progress(message.from_user.id)
+        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
+    else:
+        await message.answer("Открытая задача с таким ID не найдена. Проверь /plan.")
+
+
+@router.message(Command("progress"))
+async def show_progress(message: Message):
+    done, total = task_progress(message.from_user.id)
+    if not total:
+        await message.answer("Прогресс появится после прохождения диагностики.")
+        return
+    percent = round(done * 100 / total)
+    await message.answer(f"Твой прогресс: {done} из {total} задач ({percent}%).")
+
+
+@router.message(Command("reminders"))
+async def reminders(message: Message):
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or parts[1].strip().lower() not in {"on", "off", "вкл", "выкл"}:
+        await message.answer("Напоминания: /reminders on или /reminders off. По умолчанию выключены.")
+        return
+    enabled = parts[1].strip().lower() in {"on", "вкл"}
+    set_reminders(message.from_user.id, enabled)
+    await message.answer(
+        "Ежедневные напоминания включены (первое придёт примерно через 24 часа)."
+        if enabled else "Напоминания выключены."
+    )
+
+
+@router.message(Command("ai_consent"))
+async def ai_consent(message: Message):
+    set_ai_consent(message.from_user.id)
+    await message.answer(
+        "Согласие сохранено. При команде /ask в настроенный внешний ИИ-провайдер "
+        "будут передаваться твой вопрос и обезличенные показатели бюджета "
+        "(доход, расходы, баланс, долговая нагрузка, резерв и признаки риска). "
+        "Telegram ID и имя не передаются. Переписка с ИИ в базе сервиса не хранится. "
+        "Отозвать согласие можно командой /ai_revoke."
+    )
+
+
+@router.message(Command("ai_revoke"))
+async def ai_revoke(message: Message):
+    revoke_ai_consent(message.from_user.id)
+    await message.answer("Согласие на передачу данных ИИ отозвано.")
+
+
+@router.message(Command("ask"))
+async def ask_ai(message: Message):
+    question = (message.text or "").partition(" ")[2].strip()
+    if not question:
+        await message.answer("Напиши вопрос после команды. Например: /ask Как увеличить резерв?")
+        return
+    subscription = get_subscription(message.from_user.id)
+    if subscription is None:
+        await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
+        return
+    if not has_ai_consent(message.from_user.id):
+        await message.answer("Перед обращением к внешнему ИИ нужно согласие: /ai_consent.")
+        return
+    if not ai_is_configured():
+        await message.answer("ИИ-провайдер пока не подключён. Администратор завершает настройку.")
+        return
+    plan = subscription["plan"]
+    limit = PLANS.get(plan, PLANS["helper"])["quota"]
+    if not consume_ai_quota(message.from_user.id, limit):
+        await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
+        return
+    try:
+        profile = get_user(message.from_user.id)
+        result = diagnose(profile)
+        summary = {
+            "income_rub": round(profile.income_kopecks / 100, 2),
+            "essential_expenses_rub": round(profile.essential_expenses_kopecks / 100, 2),
+            "discretionary_expenses_rub": round(profile.discretionary_expenses_kopecks / 100, 2),
+            "debt_payment_rub": round(profile.debt_payment_kopecks / 100, 2),
+            "monthly_balance_rub": round(result.balance_kopecks / 100, 2),
+            "debt_ratio": str(result.debt_ratio) if result.debt_ratio is not None else None,
+            "reserve_months": str(result.reserve_months) if result.reserve_months is not None else None,
+            "overdue": profile.has_overdue,
+            "income_stability": profile.income_stability,
+            "risk_level": result.level,
+        }
+        answer = await answer_financial_question(question, summary)
+    except Exception:
+        logging.exception("AI assistant request failed")
+        await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
+        return
+    await message.answer(answer)
+
+
+async def reminder_worker(bot):
+    """Single-process daily reminder loop; run as one task in the bot process."""
+    while True:
+        try:
+            for user_id in get_due_reminders():
+                try:
+                    await bot.send_message(
+                        user_id,
+                        "Небольшая проверка финансового плана: открой /plan, "
+                        "отметь выполненные шаги через /done и посмотри /progress. "
+                        "Отключить напоминания: /reminders off.",
+                    )
+                    advance_reminder(user_id)
+                except Exception:
+                    logging.exception("Reminder delivery failed for user")
+                    # Avoid tight retry loops for blocked or unreachable chats.
+                    advance_reminder(user_id)
+        except Exception:
+            logging.exception("Reminder worker iteration failed")
+        await asyncio.sleep(60)
