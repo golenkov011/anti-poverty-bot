@@ -38,7 +38,9 @@ async def main():
         f"aiogram={aiogram_version}"
     )
     print("Bot started")
-    await dp.start_polling(bot)
+    # Serialize updates in this low-volume financial workflow to prevent FSM races
+    # (e.g. a rapid second answer or /delete_me overlapping an answer handler).
+    await dp.start_polling(bot, handle_as_tasks=False)
 
 if __name__ == "__main__":
     asyncio.run(main())
