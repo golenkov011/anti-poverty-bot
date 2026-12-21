@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 import storage
@@ -101,3 +103,21 @@ def test_delete_user_removes_profile_and_progress_from_sqlite(monkeypatch, tmp_p
 
     assert storage.get_progress(4242) is None
     assert storage.get_user(4242) == UserAnswers(user_id=4242)
+
+
+def test_invalid_progress_error_does_not_expose_telegram_user_id(monkeypatch, tmp_path):
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "privacy.sqlite3"))
+    storage.init_db()
+
+    with sqlite3.connect(storage.DB_PATH) as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (987654321, "not-json", "income"),
+        )
+
+    with pytest.raises(storage.ProgressDataError) as error:
+        storage.get_progress(987654321)
+
+    assert "987654321" not in str(error.value)
