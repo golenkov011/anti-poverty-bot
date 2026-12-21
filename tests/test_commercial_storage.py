@@ -12,6 +12,8 @@ from commercial_storage import (
     create_payment_intent,
     get_payment_intent,
     get_subscription,
+    get_payment_by_charge_id,
+    mark_payment_refunded,
     get_financial_snapshots,
     record_financial_snapshot,
     has_accepted_terms,
@@ -102,6 +104,23 @@ def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
     with pytest.raises(ValueError):
         activate_subscription(**values)
     assert get_subscription(123) is None
+
+
+def test_refund_is_recorded_and_revokes_subscription(commercial_db):
+    create_payment_intent(777, "helper", 300, "refund-payload")
+    activate_subscription(
+        charge_id="refund-charge",
+        payload="refund-payload",
+        user_id=777,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert get_payment_by_charge_id("refund-charge")["status"] == "paid"
+    assert mark_payment_refunded("refund-charge")
+    assert get_payment_by_charge_id("refund-charge")["status"] == "refunded"
+    assert get_subscription(777) is None
 
 
 def test_action_plan_and_progress(commercial_db):
