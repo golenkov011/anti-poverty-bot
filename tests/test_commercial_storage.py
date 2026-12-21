@@ -430,7 +430,8 @@ def test_subscription_refund_linkage_migrates_legacy_commercial_schema(
         )
         conn.execute(
             "INSERT INTO subscriptions VALUES "
-            "(777,'helper','active','2026-12-01','2027-01-01','legacy-charge','2026-12-01')"
+            "(777,'helper','active','2026-12-01T00:00:00+00:00',"
+            "'2027-01-01T00:00:00+00:00','legacy-charge','2026-12-01')"
         )
 
     init_commercial_db()
