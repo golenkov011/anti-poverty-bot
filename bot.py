@@ -274,7 +274,13 @@ async def start_diag(message: Message, state: FSMContext):
 
 
 def parse_money(value: object) -> float:
-    """Parse a non-negative finite amount in a common Russian number format."""
+    """Parse a non-negative ruble amount, rejecting precision below one kopeck.
+
+    Decimal is used for validation so values with more than two fractional
+    digits are never silently rounded. The return type remains float for
+    compatibility with the current model; integer kopecks are a follow-up
+    migration tracked in docs/financial-data-model.md.
+    """
     if not isinstance(value, str):
         raise ValueError("Amount must be text")
 
@@ -287,16 +293,19 @@ def parse_money(value: object) -> float:
     # Spaces are allowed only as correct thousands separators.
     grouped = r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+"
     plain = r"\d+"
-    decimal = r"(?:[,.]\d*)?"
-    leading_decimal = r"[,.]\d+"
+    decimal = r"(?:[,.]\d{1,2})?"
+    leading_decimal = r"[,.]\d{1,2}"
     if not re.fullmatch(rf"(?:{grouped}|{plain}){decimal}|{leading_decimal}", normalized):
         raise ValueError("Amount has an invalid format")
 
     amount_text = re.sub(r"[ \u00a0\u202f]", "", normalized).replace(",", ".")
-    amount = float(amount_text)
-    if not math.isfinite(amount) or amount < 0:
+    try:
+        amount = Decimal(amount_text)
+    except Exception as exc:
+        raise ValueError("Amount has an invalid format") from exc
+    if not amount.is_finite() or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
-    return amount
+    return float(amount)
 
 async def process_number(
     message: Message,
