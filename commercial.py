@@ -315,20 +315,29 @@ async def admin_refund(message: Message):
             user_id=user_id,
             telegram_payment_charge_id=charge_id,
         )
-        mark_payment_refunded(charge_id)
-        try:
-            await message.bot.send_message(
-                user_id,
-                "Платёж возвращён в Telegram Stars. Доступ по подписке прекращён.",
-            )
-        except Exception:
-            logging.exception("Could not notify user about refund")
-        await message.answer("Возврат Stars подтверждён Telegram и записан в журнал.")
     except Exception:
         logging.exception("Telegram Stars refund failed")
         await message.answer(
             "Telegram не подтвердил возврат. Статус платежа в журнале не изменён."
         )
+        return
+    try:
+        mark_payment_refunded(charge_id)
+    except Exception:
+        logging.exception("Refund succeeded at Telegram but local ledger update failed")
+        await message.answer(
+            "Telegram подтвердил возврат, но журнал не обновился. "
+            "Требуется ручная сверка; повторять возврат нельзя."
+        )
+        return
+    try:
+        await message.bot.send_message(
+            user_id,
+            "Платёж возвращён в Telegram Stars. Доступ по подписке прекращён.",
+        )
+    except Exception:
+        logging.exception("Could not notify user about refund")
+    await message.answer("Возврат Stars подтверждён Telegram и записан в журнал.")
 
 
 @router.message(Command("paysupport"))
