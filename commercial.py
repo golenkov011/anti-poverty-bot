@@ -336,7 +336,7 @@ async def show_progress(message: Message):
         else:
             lines.append("Для сравнения динамики пройди повторную диагностику позже.")
     lines.append("Подробный список шагов: /plan.")
-    await message.answer("\\n".join(lines))
+    await message.answer("\n".join(lines))
 
 
 @router.message(Command("reminders"))
