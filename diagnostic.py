@@ -272,7 +272,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 "small_reserve",
                 "Небольшой финансовый резерв",
                 "low",
-                f"Резерв: {reserve_months:.1f} мес.",
+                f"Резерв: {_format_months(reserve_months)} мес.",
                 reserve_actions,
             )
         )
