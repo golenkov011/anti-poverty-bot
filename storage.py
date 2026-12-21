@@ -158,24 +158,24 @@ def _migrate_sqlite_money_schema(conn):
             "with ALLOW_LEGACY_MONEY_MIGRATION=1 before startup."
         )
 
-    rows = conn.execute("SELECT * FROM user_answers").fetchall()
-    converted = []
-    for row in rows:
-        values = []
-        for field in MONEY_FIELDS:
-            try:
-                values.append(_rubles_to_kopecks(row[field] or 0))
-            except (ValueError, TypeError, InvalidOperation) as exc:
-                raise StorageError(
-                    f"Legacy money value in {field} cannot be converted exactly"
-                ) from exc
-        converted.append((row["user_id"], *values, row["has_overdue"],
-                          row["tracks_expenses"], row["has_budget"],
-                          row["impulse_spending"], row["income_stability"],
-                          row["current_step"]))
-
     conn.execute("BEGIN IMMEDIATE")
     try:
+        rows = conn.execute("SELECT * FROM user_answers").fetchall()
+        converted = []
+        for row in rows:
+            values = []
+            for field in MONEY_FIELDS:
+                try:
+                    values.append(_rubles_to_kopecks(row[field] or 0))
+                except (ValueError, TypeError, InvalidOperation) as exc:
+                    raise StorageError(
+                        f"Legacy money value in {field} cannot be converted exactly"
+                    ) from exc
+            converted.append((row["user_id"], *values, row["has_overdue"],
+                              row["tracks_expenses"], row["has_budget"],
+                              row["impulse_spending"], row["income_stability"],
+                              row["current_step"]))
+
         _sqlite_create_user_table(conn, "user_answers_v2")
         conn.executemany(
             "INSERT INTO user_answers_v2 "
