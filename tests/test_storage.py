@@ -102,6 +102,7 @@ def test_delete_progress_does_not_delete_completed_profile(tmp_path, monkeypatch
 
 def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
     connection = sqlite3.connect("users_data.db")
     connection.execute(
         "CREATE TABLE user_answers ("
