@@ -36,6 +36,7 @@ jobs:
         env:
           RUN_POSTGRES_INTEGRATION: ${{ secrets.POSTGRES_TEST_DATABASE_URL != '' && '1' || '0' }}
           POSTGRES_TEST_DATABASE_URL: ${{ secrets.POSTGRES_TEST_DATABASE_URL }}
+          POSTGRES_TEST_ALLOWED_HOST: ep-floral-night-bhgqckkb.c-10.eu-central-1.aws.neon.tech
         run: |
           if [ "$RUN_POSTGRES_INTEGRATION" = "1" ]; then
             python -m pytest -q tests/test_postgres_integration.py
