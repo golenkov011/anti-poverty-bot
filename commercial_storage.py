@@ -1,0 +1,290 @@
+"""Commercial features storage: subscriptions, payments, action plans and reminders.
+
+All timestamps are UTC ISO-8601 strings. No payment is considered successful
+until a verified Telegram successful_payment update is received.
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from storage import get_db, _execute
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def init_commercial_db() -> None:
+    with get_db() as conn:
+        statements = [
+            "CREATE TABLE IF NOT EXISTS payment_intents ("
+            "payload TEXT PRIMARY KEY, user_id BIGINT NOT NULL, plan TEXT NOT NULL, "
+            "currency TEXT NOT NULL, amount BIGINT NOT NULL, status TEXT NOT NULL, "
+            "created_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS payments ("
+            "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id BIGINT NOT NULL, "
+            "plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL, "
+            "created_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS subscriptions ("
+            "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
+            "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
+            "telegram_charge_id TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS action_tasks ("
+            "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, "
+            "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
+            "completed_at TEXT)",
+            "CREATE TABLE IF NOT EXISTS user_reminders ("
+            "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
+            "next_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS ai_consents ("
+            "user_id BIGINT PRIMARY KEY, consented_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS ai_usage ("
+            "user_id BIGINT NOT NULL, period TEXT NOT NULL, request_count BIGINT NOT NULL, "
+            "PRIMARY KEY (user_id, period))",
+        ]
+        for statement in statements:
+            _execute(conn, statement)
+        conn.commit()
+
+
+def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) -> None:
+    now = _iso(utc_now())
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_intents "
+            "(payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,'pending',?)",
+            (payload, user_id, plan, "XTR", amount, now),
+        )
+        conn.commit()
+
+
+def get_payment_intent(payload: str):
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT * FROM payment_intents WHERE payload = ?",
+            (payload,),
+        ).fetchone()
+
+
+def activate_subscription(
+    *,
+    charge_id: str,
+    payload: str,
+    user_id: int,
+    plan: str,
+    currency: str,
+    amount: int,
+    expires_at: datetime,
+) -> bool:
+    """Record a charge once and activate/extend access; returns False for duplicates."""
+    now = utc_now()
+    expiry = _iso(expires_at)
+    with get_db() as conn:
+        existing = _execute(
+            conn, "SELECT charge_id FROM payments WHERE charge_id = ?", (charge_id,)
+        ).fetchone()
+        if existing:
+            return False
+        intent = _execute(
+            conn,
+            "SELECT user_id,plan,currency,amount,status FROM payment_intents "
+            "WHERE payload = ?",
+            (payload,),
+        ).fetchone()
+        if (
+            intent is None
+            or intent["user_id"] != user_id
+            or intent["plan"] != plan
+            or intent["currency"] != currency
+            or intent["amount"] != amount
+        ):
+            raise ValueError("Payment does not match a valid payment intent")
+
+        _execute(
+            conn,
+            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (charge_id, payload, user_id, plan, currency, amount, _iso(now)),
+        )
+        _execute(
+            conn,
+            "UPDATE payment_intents SET status = 'paid' WHERE payload = ?",
+            (payload,),
+        )
+        _execute(
+            conn,
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,updated_at) "
+            "VALUES (?,?, 'active',?,?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "plan=excluded.plan,status='active',starts_at=excluded.starts_at,"
+            "expires_at=excluded.expires_at,telegram_charge_id=excluded.telegram_charge_id,"
+            "updated_at=excluded.updated_at",
+            (user_id, plan, _iso(now), expiry, charge_id, _iso(now)),
+        )
+        conn.commit()
+        return True
+
+
+def get_subscription(user_id: int):
+    with get_db() as conn:
+        row = _execute(
+            conn, "SELECT * FROM subscriptions WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    if row is None:
+        return None
+    if row["status"] != "active" or datetime.fromisoformat(row["expires_at"]) <= utc_now():
+        return None
+    return row
+
+
+def add_plan_tasks(user_id: int, titles: list[str]) -> int:
+    now = utc_now()
+    created = 0
+    with get_db() as conn:
+        # Keep unfinished tasks; replace only completed/old plan entries.
+        _execute(
+            conn,
+            "DELETE FROM action_tasks WHERE user_id = ? AND status = 'open'",
+            (user_id,),
+        )
+        for index, title in enumerate(titles[:10], start=1):
+            task_id = uuid.uuid4().hex[:8]
+            due_at = now + timedelta(days=min(index * 3, 30))
+            _execute(
+                conn,
+                "INSERT INTO action_tasks "
+                "(task_id,user_id,title,due_at,status,created_at,completed_at) "
+                "VALUES (?,?,?,?, 'open',?,NULL)",
+                (task_id, user_id, title[:500], _iso(due_at), _iso(now)),
+            )
+            created += 1
+        conn.commit()
+    return created
+
+
+def list_tasks(user_id: int):
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT task_id,title,due_at,status,completed_at FROM action_tasks "
+            "WHERE user_id = ? ORDER BY due_at,created_at",
+            (user_id,),
+        ).fetchall()
+
+
+def complete_task(user_id: int, task_id: str) -> bool:
+    with get_db() as conn:
+        cursor = _execute(
+            conn,
+            "UPDATE action_tasks SET status='done',completed_at=? "
+            "WHERE user_id=? AND task_id=? AND status='open'",
+            (_iso(utc_now()), user_id, task_id),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+def task_progress(user_id: int) -> tuple[int, int]:
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT COUNT(*) AS total, "
+            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done "
+            "FROM action_tasks WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    return int(row["done"] or 0), int(row["total"] or 0)
+
+
+def set_reminders(user_id: int, enabled: bool) -> None:
+    now = utc_now()
+    next_at = now + timedelta(hours=24)
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) "
+            "VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "enabled=excluded.enabled,next_at=excluded.next_at,updated_at=excluded.updated_at",
+            (user_id, bool(enabled), _iso(next_at), _iso(now)),
+        )
+        conn.commit()
+
+
+def get_due_reminders(limit: int = 100):
+    now = _iso(utc_now())
+    with get_db() as conn:
+        rows = _execute(
+            conn,
+            "SELECT user_id FROM user_reminders WHERE enabled=1 AND next_at<=? "
+            "ORDER BY next_at LIMIT ?",
+            (now, limit),
+        ).fetchall()
+    return [int(row["user_id"]) for row in rows]
+
+
+def advance_reminder(user_id: int) -> None:
+    now = utc_now()
+    with get_db() as conn:
+        _execute(
+            conn,
+            "UPDATE user_reminders SET next_at=?,updated_at=? "
+            "WHERE user_id=? AND enabled=1",
+            (_iso(now + timedelta(hours=24)), _iso(now), user_id),
+        )
+        conn.commit()
+
+
+def set_ai_consent(user_id: int) -> None:
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO ai_consents (user_id,consented_at) VALUES (?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET consented_at=excluded.consented_at",
+            (user_id, _iso(utc_now())),
+        )
+        conn.commit()
+
+
+def has_ai_consent(user_id: int) -> bool:
+    with get_db() as conn:
+        return _execute(
+            conn, "SELECT user_id FROM ai_consents WHERE user_id=?", (user_id,)
+        ).fetchone() is not None
+
+
+def revoke_ai_consent(user_id: int) -> None:
+    with get_db() as conn:
+        _execute(conn, "DELETE FROM ai_consents WHERE user_id=?", (user_id,))
+        conn.commit()
+
+
+def consume_ai_quota(user_id: int, limit: int) -> bool:
+    period = utc_now().strftime("%Y-%m")
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT request_count FROM ai_usage WHERE user_id=? AND period=?",
+            (user_id, period),
+        ).fetchone()
+        count = int(row["request_count"]) if row else 0
+        if count >= limit:
+            return False
+        _execute(
+            conn,
+            "INSERT INTO ai_usage (user_id,period,request_count) VALUES (?,?,1) "
+            "ON CONFLICT(user_id,period) DO UPDATE SET "
+            "request_count=ai_usage.request_count+1",
+            (user_id, period),
+        )
+        conn.commit()
+        return True
