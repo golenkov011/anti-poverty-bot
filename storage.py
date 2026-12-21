@@ -171,10 +171,15 @@ def _migrate_sqlite_money_schema(conn):
                     raise StorageError(
                         f"Legacy money value in {field} cannot be converted exactly"
                     ) from exc
-            converted.append((row["user_id"], *values, row["has_overdue"],
-                              row["tracks_expenses"], row["has_budget"],
-                              row["impulse_spending"], row["income_stability"],
-                              row["current_step"]))
+            converted.append((
+                row["user_id"], *values,
+                row["has_overdue"] or 0,
+                row["tracks_expenses"] or 0,
+                row["has_budget"] or 0,
+                row["impulse_spending"] or 0,
+                row["income_stability"] or "stable",
+                row["current_step"] or "start",
+            ))
 
         _sqlite_create_user_table(conn, "user_answers_v2")
         conn.executemany(
