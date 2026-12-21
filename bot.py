@@ -305,7 +305,10 @@ def parse_money(value: object) -> float:
         raise ValueError("Amount has an invalid format") from exc
     if not amount.is_finite() or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
-    return float(amount)
+    result = float(amount)
+    if not math.isfinite(result):
+        raise ValueError("Amount exceeds the supported numeric range")
+    return result
 
 async def process_number(
     message: Message,
