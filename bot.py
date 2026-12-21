@@ -160,7 +160,7 @@ async def cmd_start(message: Message, state: FSMContext):
 
 @router.message(Command("info"))
 async def cmd_info(message: Message):
-    await message.answer("10 вопросов -> анализ данных -> план действий.")
+    await message.answer("10 вопросов -> анализ данных -> план действий. Для удаления сохранённых финансовых данных: /delete_me.")
 
 @router.message(Command("delete_me"))
 async def cmd_delete_me(message: Message, state: FSMContext):
