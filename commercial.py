@@ -288,11 +288,13 @@ async def cancel_subscription(message: Message):
         )
         return
     try:
-        await message.bot.edit_user_star_subscription(
+        cancelled = await message.bot.edit_user_star_subscription(
             user_id=message.from_user.id,
             telegram_payment_charge_id=subscription["telegram_charge_id"],
             is_canceled=True,
         )
+        if not cancelled:
+            raise RuntimeError("Telegram did not confirm subscription cancellation")
         mark_subscription_cancelled(message.from_user.id)
     except Exception:
         logging.exception("Could not cancel Telegram Stars auto-renewal")
@@ -324,10 +326,12 @@ async def admin_refund(message: Message):
         await message.answer("Оплаченная транзакция с такими данными не найдена.")
         return
     try:
-        await message.bot.refund_star_payment(
+        refunded = await message.bot.refund_star_payment(
             user_id=user_id,
             telegram_payment_charge_id=charge_id,
         )
+        if not refunded:
+            raise RuntimeError("Telegram did not confirm the Stars refund")
     except Exception:
         logging.exception("Telegram Stars refund failed")
         await message.answer(
