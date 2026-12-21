@@ -559,6 +559,10 @@ def _seed_account_data():
             "VALUES (123,'2026-01-01','v1')"
         )
         conn.execute(
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) "
+            "VALUES (123,'2026-01-01','2026-12-22')"
+        )
+        conn.execute(
             "INSERT INTO ai_usage (user_id,period,request_count) VALUES (123,'2026-01',1)"
         )
         conn.execute(
@@ -577,7 +581,7 @@ def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
     with storage.get_db() as conn:
         for table in (
             "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "terms_acceptances", "payment_intents",
+            "ai_consents", "ai_usage", "terms_acceptances", "privacy_acceptances", "payment_intents",
             "financial_snapshots",
         ):
             assert conn.execute(
