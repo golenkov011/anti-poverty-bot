@@ -461,6 +461,41 @@ def test_progress_rejects_invalid_financial_field_types_and_values(tmp_path, mon
         assert row is not None
 
 
+def test_version_two_progress_rejects_float_money_values(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    payload = {
+        "schema_version": 2,
+        "user_id": 448,
+        "income_kopecks": 7_000_000.0,
+        "essential_expenses_kopecks": 2_000_000,
+        "discretionary_expenses_kopecks": 0,
+        "debt_payment_kopecks": 0,
+        "savings_kopecks": 0,
+        "has_overdue": False,
+        "tracks_expenses": False,
+        "has_budget": False,
+        "impulse_spending": False,
+        "income_stability": "stable",
+        "current_step": "essential",
+    }
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (448, json.dumps(payload), "essential"),
+        )
+        conn.commit()
+
+    try:
+        storage.get_progress(448)
+        assert False, "Version 2 must reject float-valued money fields"
+    except storage.ProgressDataError:
+        pass
+
+
 def test_progress_accepts_all_supported_income_stability_variants(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     storage.init_db()
