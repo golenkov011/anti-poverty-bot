@@ -44,6 +44,8 @@ def init_commercial_db() -> None:
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS ai_consents ("
             "user_id BIGINT PRIMARY KEY, consented_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS terms_acceptances ("
+            "user_id BIGINT PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS ai_usage ("
             "user_id BIGINT NOT NULL, period TEXT NOT NULL, request_count BIGINT NOT NULL, "
             "PRIMARY KEY (user_id, period))",
@@ -288,3 +290,40 @@ def consume_ai_quota(user_id: int, limit: int) -> bool:
         )
         conn.commit()
         return True
+
+def accept_terms(user_id: int, version: str = "2026-12-21") -> None:
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO terms_acceptances (user_id,accepted_at,version) VALUES (?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET accepted_at=excluded.accepted_at,"
+            "version=excluded.version",
+            (user_id, _iso(utc_now()), version),
+        )
+        conn.commit()
+
+
+def has_accepted_terms(user_id: int, version: str = "2026-12-21") -> bool:
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT user_id FROM terms_acceptances WHERE user_id=? AND version=?",
+            (user_id, version),
+        ).fetchone()
+    return row is not None
+
+
+def delete_nonfinancial_commercial_data(user_id: int) -> None:
+    """Remove AI, reminder and plan data; retain payment ledger for accounting."""
+    with get_db() as conn:
+        for table in (
+            "action_tasks", "user_reminders", "ai_consents", "ai_usage",
+            "terms_acceptances",
+        ):
+            _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+        _execute(
+            conn,
+            "UPDATE subscriptions SET status='cancelled',updated_at=? WHERE user_id=?",
+            (_iso(utc_now()), user_id),
+        )
+        conn.commit()
