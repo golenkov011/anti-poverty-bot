@@ -18,7 +18,11 @@ from bot import (
     cmd_delete_me,
     confirm_delete_me,
     AccountActions,
+    PrivacyActions,
     cmd_start,
+    cmd_accept_privacy,
+    cmd_revoke_privacy,
+    confirm_privacy_revoke,
     p_budget,
     p_debt,
     p_discretionary,
@@ -58,6 +62,71 @@ def make_state(user_id=101):
 
 def run(coro):
     return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def assume_existing_test_users_have_accepted_privacy_notice(monkeypatch):
+    # Existing diagnostic-flow tests model users who already completed the consent step.
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: True)
+
+
+def test_diagnostic_is_blocked_without_privacy_consent(monkeypatch):
+    progress_reads = []
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(
+        bot_module, "get_progress", lambda user_id: progress_reads.append(user_id)
+    )
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.income)
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+
+        assert await state.get_state() is None
+        assert "accept_privacy" in msg.answers[-1][0]
+        assert progress_reads == []
+
+    run(scenario())
+
+
+def test_accept_privacy_records_explicit_consent(monkeypatch):
+    accepted = []
+    monkeypatch.setattr(
+        bot_module, "accept_privacy_consent", lambda user_id: accepted.append(user_id)
+    )
+
+    async def scenario():
+        msg = FakeMessage("/accept_privacy", user_id=202)
+        await cmd_accept_privacy(msg)
+        assert accepted == [202]
+        assert "сохранено" in msg.answers[-1][0].lower()
+
+    run(scenario())
+
+
+def test_privacy_withdrawal_requires_confirmation_and_clears_state(monkeypatch):
+    revoked = []
+    monkeypatch.setattr(
+        bot_module, "revoke_privacy_consent", lambda user_id: revoked.append(user_id)
+    )
+
+    async def scenario():
+        state = make_state()
+        await cmd_revoke_privacy(FakeMessage("/revoke_privacy"), state)
+        assert await state.get_state() == PrivacyActions.revoke_confirmation.state
+        assert revoked == []
+
+        await confirm_privacy_revoke(FakeMessage("ОТМЕНА"), state)
+        assert await state.get_state() is None
+        assert revoked == []
+
+        await cmd_revoke_privacy(FakeMessage("/revoke_privacy"), state)
+        await confirm_privacy_revoke(FakeMessage("ОТКАЗ"), state)
+        assert await state.get_state() is None
+        assert revoked == [101]
+
+    run(scenario())
 
 
 def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
