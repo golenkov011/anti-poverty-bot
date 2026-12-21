@@ -1,4 +1,4 @@
-""""Opt-in integration tests against a dedicated PostgreSQL test database.
+"""Opt-in integration tests against a dedicated PostgreSQL test database.
 
 These tests are intentionally skipped unless BOTH opt-in variables are set.
 Never point POSTGRES_TEST_DATABASE_URL at production or the live bot database.
@@ -184,4 +184,3 @@ def test_postgres_delete_progress_keeps_completed_profile(postgres_user_id):
 
     assert storage.get_progress(postgres_user_id) is None
     assert storage.get_user(postgres_user_id) == completed
-"
