@@ -16,6 +16,7 @@ from bot import format_amount, format_months, format_percent, parse_money
         ("0,01", 1),
         ("12,3 руб.", 1_230),
         ("12.30₽", 1_230),
+        ("90000000000000000", 9_000_000_000_000_000_000),
     ],
 )
 def test_parse_money_accepts_rubles_with_up_to_two_decimal_places(raw, expected):
@@ -37,6 +38,7 @@ def test_parse_money_accepts_rubles_with_up_to_two_decimal_places(raw, expected)
         "NaN",
         "Infinity",
         "9" * 400,
+        "90000000000000000,01",
         "",
     ],
 )
@@ -90,3 +92,25 @@ def test_format_percent_uses_half_up_rounding(ratio, expected):
 )
 def test_format_months_uses_half_up_rounding(months, expected):
     assert format_months(months) == expected
+
+
+
+def test_model_exposes_integer_kopecks_as_canonical_money_fields():
+    from dataclasses import asdict
+
+    from models import UserAnswers
+
+    answers = UserAnswers(user_id=99, income=12_345.67)
+
+    assert answers.income_kopecks == 1_234_567
+    assert asdict(answers)["income_kopecks"] == 1_234_567
+    assert "income" not in asdict(answers)
+
+
+def test_model_rejects_sub_kopeck_and_text_compatibility_values():
+    from models import UserAnswers
+
+    with pytest.raises(ValueError):
+        UserAnswers(user_id=100, income=1.001)
+    with pytest.raises(ValueError):
+        UserAnswers(user_id=101, income="1000")
