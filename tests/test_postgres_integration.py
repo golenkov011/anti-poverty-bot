@@ -27,6 +27,11 @@ def postgres_user_id(monkeypatch):
             "Set RUN_POSTGRES_INTEGRATION=1 and POSTGRES_TEST_DATABASE_URL "
             "for an isolated PostgreSQL test database"
         )
+    configured_database_url = os.getenv("DATABASE_URL", "").strip()
+    if configured_database_url and configured_database_url == database_url:
+        pytest.skip(
+            "Refusing PostgreSQL integration tests because the test URL matches DATABASE_URL"
+        )
 
     monkeypatch.setenv("STORAGE_BACKEND", "postgres")
     monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
