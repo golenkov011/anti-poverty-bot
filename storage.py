@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -11,6 +12,18 @@ DB_PATH = "users_data.db"
 
 class ProgressDataError(ValueError):
     """Saved diagnostic progress exists but cannot be safely restored."""
+
+
+class StorageError(sqlite3.Error):
+    """Database error normalized so existing bot handlers can report it safely."""
+
+
+def _backend() -> str:
+    """Select storage explicitly; DATABASE_URL alone never switches production."""
+    backend = os.getenv("STORAGE_BACKEND", "sqlite").strip().casefold()
+    if backend not in {"sqlite", "postgres"}:
+        raise RuntimeError("STORAGE_BACKEND must be either 'sqlite' or 'postgres'")
+    return backend
 
 
 def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
@@ -55,8 +68,39 @@ def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
         raise ValueError("Progress step is missing or invalid")
 
 
+def _execute(conn, query: str, params=()):
+    """Execute the same parameterized query with the selected SQL placeholder style."""
+    if _backend() == "postgres":
+        query = query.replace("?", "%s")
+    return conn.execute(query, params)
+
+
 @contextmanager
 def get_db():
+    """Yield a SQLite or PostgreSQL connection, normalizing driver errors."""
+    if _backend() == "postgres":
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if not database_url:
+            raise StorageError("DATABASE_URL is required when STORAGE_BACKEND=postgres")
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise StorageError(
+                "PostgreSQL driver is unavailable; install psycopg[binary]"
+            ) from exc
+
+        conn = None
+        try:
+            conn = psycopg.connect(database_url, row_factory=dict_row)
+            yield conn
+        except psycopg.Error as exc:
+            raise StorageError("PostgreSQL operation failed") from exc
+        finally:
+            if conn is not None:
+                conn.close()
+        return
+
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
@@ -67,16 +111,40 @@ def get_db():
 
 def init_db():
     with get_db() as conn:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS user_answers ("
-            "user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, "
-            "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
-            "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
-            "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
-            "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
-            "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
-        )
-        conn.execute(
+        if _backend() == "postgres":
+            _execute(
+                conn,
+                "CREATE TABLE IF NOT EXISTS user_answers ("
+                "user_id BIGINT PRIMARY KEY, income DOUBLE PRECISION NOT NULL DEFAULT 0, "
+                "essential_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
+                "discretionary_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
+                "debt_payment DOUBLE PRECISION NOT NULL DEFAULT 0, "
+                "savings DOUBLE PRECISION NOT NULL DEFAULT 0, "
+                "has_overdue BOOLEAN NOT NULL DEFAULT FALSE, "
+                "tracks_expenses BOOLEAN NOT NULL DEFAULT FALSE, "
+                "has_budget BOOLEAN NOT NULL DEFAULT FALSE, "
+                "impulse_spending BOOLEAN NOT NULL DEFAULT FALSE, "
+                "income_stability TEXT NOT NULL DEFAULT 'stable', "
+                "current_step TEXT NOT NULL DEFAULT 'start')"
+            )
+        else:
+            _execute(
+                conn,
+                "CREATE TABLE IF NOT EXISTS user_answers ("
+                "user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, "
+                "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
+                "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
+                "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
+                "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
+                "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
+            )
+        _execute(
+            conn,
+            "CREATE TABLE IF NOT EXISTS diagnostic_progress ("
+            "user_id BIGINT PRIMARY KEY, answers_json TEXT NOT NULL, "
+            "current_step TEXT NOT NULL)"
+            if _backend() == "postgres"
+            else
             "CREATE TABLE IF NOT EXISTS diagnostic_progress ("
             "user_id INTEGER PRIMARY KEY, answers_json TEXT NOT NULL, "
             "current_step TEXT NOT NULL)"
@@ -86,8 +154,8 @@ def init_db():
 
 def get_user(user_id: int) -> UserAnswers:
     with get_db() as conn:
-        row = conn.execute(
-            "SELECT * FROM user_answers WHERE user_id = ?", (user_id,)
+        row = _execute(
+            conn, "SELECT * FROM user_answers WHERE user_id = ?", (user_id,)
         ).fetchone()
         if row is None:
             return UserAnswers(user_id=user_id)
@@ -108,12 +176,24 @@ def get_user(user_id: int) -> UserAnswers:
 
 
 def _save_user_record(conn, answers: UserAnswers):
-    conn.execute(
-        "INSERT OR REPLACE INTO user_answers "
+    _execute(
+        conn,
+        "INSERT INTO user_answers "
         "(user_id, income, essential_expenses, discretionary_expenses, "
         "debt_payment, savings, has_overdue, tracks_expenses, has_budget, "
         "impulse_spending, income_stability, current_step) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(user_id) DO UPDATE SET "
+        "income=excluded.income, "
+        "essential_expenses=excluded.essential_expenses, "
+        "discretionary_expenses=excluded.discretionary_expenses, "
+        "debt_payment=excluded.debt_payment, savings=excluded.savings, "
+        "has_overdue=excluded.has_overdue, "
+        "tracks_expenses=excluded.tracks_expenses, "
+        "has_budget=excluded.has_budget, "
+        "impulse_spending=excluded.impulse_spending, "
+        "income_stability=excluded.income_stability, "
+        "current_step=excluded.current_step",
         (
             answers.user_id,
             answers.income,
@@ -121,10 +201,10 @@ def _save_user_record(conn, answers: UserAnswers):
             answers.discretionary_expenses,
             answers.debt_payment,
             answers.savings,
-            int(answers.has_overdue),
-            int(answers.tracks_expenses),
-            int(answers.has_budget),
-            int(answers.impulse_spending),
+            bool(answers.has_overdue),
+            bool(answers.tracks_expenses),
+            bool(answers.has_budget),
+            bool(answers.impulse_spending),
             answers.income_stability,
             answers.current_step,
         ),
@@ -141,7 +221,8 @@ def complete_diagnostic(answers: UserAnswers):
     """Atomically save the completed profile and remove its unfinished progress."""
     with get_db() as conn:
         _save_user_record(conn, answers)
-        conn.execute(
+        _execute(
+            conn,
             "DELETE FROM diagnostic_progress WHERE user_id = ?",
             (answers.user_id,),
         )
@@ -153,9 +234,12 @@ def save_progress(answers: UserAnswers, current_step: str):
     payload = asdict(answers)
     payload["current_step"] = current_step
     with get_db() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO diagnostic_progress "
-            "(user_id, answers_json, current_step) VALUES (?, ?, ?)",
+        _execute(
+            conn,
+            "INSERT INTO diagnostic_progress "
+            "(user_id, answers_json, current_step) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "answers_json=excluded.answers_json, current_step=excluded.current_step",
             (answers.user_id, json.dumps(payload, ensure_ascii=False), current_step),
         )
         conn.commit()
@@ -164,7 +248,8 @@ def save_progress(answers: UserAnswers, current_step: str):
 def get_progress(user_id: int):
     """Return unfinished answers, or None when no diagnostic is in progress."""
     with get_db() as conn:
-        row = conn.execute(
+        row = _execute(
+            conn,
             "SELECT answers_json, current_step FROM diagnostic_progress "
             "WHERE user_id = ?",
             (user_id,),
@@ -187,7 +272,9 @@ def get_progress(user_id: int):
 
 def delete_progress(user_id: int):
     with get_db() as conn:
-        conn.execute(
-            "DELETE FROM diagnostic_progress WHERE user_id = ?", (user_id,)
+        _execute(
+            conn,
+            "DELETE FROM diagnostic_progress WHERE user_id = ?",
+            (user_id,),
         )
         conn.commit()
