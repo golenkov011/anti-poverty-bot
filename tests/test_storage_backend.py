@@ -1,0 +1,68 @@
+import pytest
+
+import storage
+
+
+def test_database_url_alone_does_not_switch_away_from_sqlite(monkeypatch):
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example.invalid/db")
+
+    assert storage._backend() == "sqlite"
+
+
+def test_postgres_backend_requires_explicit_opt_in(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "postgres")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example.invalid/db")
+
+    assert storage._backend() == "postgres"
+
+
+def test_unknown_backend_is_rejected(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "mysql")
+
+    with pytest.raises(RuntimeError, match="STORAGE_BACKEND"):
+        storage._backend()
+
+
+def test_postgres_query_uses_psycopg_placeholders(monkeypatch):
+    class FakeConnection:
+        def __init__(self):
+            self.query = None
+            self.params = None
+
+        def execute(self, query, params):
+            self.query = query
+            self.params = params
+            return "executed"
+
+    monkeypatch.setenv("STORAGE_BACKEND", "postgres")
+    conn = FakeConnection()
+
+    result = storage._execute(
+        conn,
+        "SELECT * FROM user_answers WHERE user_id = ? AND current_step = ?",
+        (42, "income"),
+    )
+
+    assert result == "executed"
+    assert conn.query == (
+        "SELECT * FROM user_answers WHERE user_id = %s AND current_step = %s"
+    )
+    assert conn.params == (42, "income")
+
+
+def test_sqlite_query_keeps_sqlite_placeholders(monkeypatch):
+    class FakeConnection:
+        def __init__(self):
+            self.query = None
+
+        def execute(self, query, params):
+            self.query = query
+            return "executed"
+
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    conn = FakeConnection()
+
+    storage._execute(conn, "SELECT * FROM user_answers WHERE user_id = ?", (42,))
+
+    assert conn.query == "SELECT * FROM user_answers WHERE user_id = ?"
