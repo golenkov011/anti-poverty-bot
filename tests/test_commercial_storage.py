@@ -18,6 +18,7 @@ from commercial_storage import (
     has_ai_consent,
     init_commercial_db,
     list_tasks,
+    mark_subscription_cancelled,
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
@@ -59,6 +60,22 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
         expires_at=expiry,
     )
     assert get_subscription(123)["plan"] == "helper"
+
+    # A recurring charge extends access but keeps the original charge ID,
+    # which Telegram requires when the bot cancels auto-renewal.
+    assert activate_subscription(
+        charge_id="charge-2",
+        payload="payload-123",
+        user_id=123,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry + timedelta(days=30),
+    )
+    renewed = get_subscription(123)
+    assert renewed["telegram_charge_id"] == "charge-1"
+    mark_subscription_cancelled(123)
+    assert get_subscription(123)["auto_renew"] == 0
 
 
 @pytest.mark.parametrize(
