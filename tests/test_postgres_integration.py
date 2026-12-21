@@ -7,6 +7,7 @@ import asyncio
 import os
 import uuid
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -27,9 +28,27 @@ def postgres_user_id(monkeypatch):
             "Set RUN_POSTGRES_INTEGRATION=1 and POSTGRES_TEST_DATABASE_URL "
             "for an isolated PostgreSQL test database"
         )
+    # A separate URL secret alone is not a safety boundary: it could be
+    # accidentally populated with the production URL. Require an explicit
+    # hostname allowlist supplied by the workflow and fail closed on mismatch.
+    allowed_host = os.getenv("POSTGRES_TEST_ALLOWED_HOST", "").strip().casefold()
+    parsed_url = urlsplit(database_url)
+    if parsed_url.scheme not in {"postgres", "postgresql"} or not parsed_url.hostname:
+        pytest.fail("POSTGRES_TEST_DATABASE_URL must be a valid PostgreSQL URL")
+    if not allowed_host:
+        pytest.skip(
+            "PostgreSQL integration tests require POSTGRES_TEST_ALLOWED_HOST "
+            "to identify the isolated test endpoint"
+        )
+    if parsed_url.hostname.casefold() != allowed_host:
+        pytest.fail(
+            "Refusing PostgreSQL integration tests: database host does not match "
+            "the explicitly allowlisted isolated test endpoint"
+        )
+
     configured_database_url = os.getenv("DATABASE_URL", "").strip()
     if configured_database_url and configured_database_url == database_url:
-        pytest.skip(
+        pytest.fail(
             "Refusing PostgreSQL integration tests because the test URL matches DATABASE_URL"
         )
 
