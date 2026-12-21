@@ -12,6 +12,8 @@ from commercial_storage import (
     create_payment_intent,
     get_payment_intent,
     get_subscription,
+    get_financial_snapshots,
+    record_financial_snapshot,
     has_accepted_terms,
     has_ai_consent,
     init_commercial_db,
@@ -121,3 +123,28 @@ def test_reminders_are_disabled_by_default_and_can_be_enabled(commercial_db):
     assert 123 not in get_due_reminders()
     set_reminders(123, False)
     assert 123 not in get_due_reminders()
+
+
+
+def test_financial_snapshots_are_kept_as_history(commercial_db):
+    from types import SimpleNamespace
+    from models import UserAnswers
+
+    answers = UserAnswers(user_id=123, income=50000)
+    first = SimpleNamespace(
+        balance_kopecks=1000000,
+        debt_ratio=None,
+        reserve_months=None,
+        level="medium",
+    )
+    second = SimpleNamespace(
+        balance_kopecks=1500000,
+        debt_ratio="0.2",
+        reserve_months="1.5",
+        level="low",
+    )
+    record_financial_snapshot(123, answers, first)
+    record_financial_snapshot(123, answers, second)
+    snapshots = get_financial_snapshots(123)
+    assert len(snapshots) == 2
+    assert {row["balance_kopecks"] for row in snapshots} == {1000000, 1500000}
