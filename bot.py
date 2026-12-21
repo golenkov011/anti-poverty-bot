@@ -22,7 +22,7 @@ from storage import (
     save_user,
 )
 from diagnostic import RISK_LEVEL_LABELS, diagnose
-from models import UserAnswers
+from models import MAX_MONEY_KOPECKS, UserAnswers
 
 logging.basicConfig(level=logging.INFO)
 router = Router()
@@ -282,13 +282,10 @@ async def start_diag(message: Message, state: FSMContext):
 
 
 
-def parse_money(value: object) -> float:
+def parse_money(value: object) -> int:
     """Parse a non-negative ruble amount, rejecting precision below one kopeck.
 
-    Decimal is used for validation so values with more than two fractional
-    digits are never silently rounded. The return type remains float for
-    compatibility with the current model; integer kopecks are a follow-up
-    migration tracked in docs/financial-data-model.md.
+    Return an exact integer count of kopecks; never round sub-kopeck input.
     """
     if not isinstance(value, str):
         raise ValueError("Amount must be text")
@@ -314,9 +311,12 @@ def parse_money(value: object) -> float:
         raise ValueError("Amount has an invalid format") from exc
     if not amount.is_finite() or amount < 0:
         raise ValueError("Amount must be finite and non-negative")
-    result = float(amount)
-    if not math.isfinite(result):
-        raise ValueError("Amount exceeds the supported numeric range")
+    scaled = amount * 100
+    if scaled != scaled.to_integral_value():
+        raise ValueError("Amount contains fractions of a kopeck")
+    result = int(scaled)
+    if result > MAX_MONEY_KOPECKS:
+        raise ValueError("Amount exceeds the supported database range")
     return result
 
 async def process_number(
@@ -349,7 +349,7 @@ async def process_number(
 @router.message(DiagnosticForm.income)
 async def p_income(message: Message, state: FSMContext):
     await process_number(
-        message, state, "income", DiagnosticForm.essential,
+        message, state, "income_kopecks", DiagnosticForm.essential,
         "essential", STEP_CONFIG["essential"][1],
     )
 
@@ -357,7 +357,7 @@ async def p_income(message: Message, state: FSMContext):
 @router.message(DiagnosticForm.essential)
 async def p_essential(message: Message, state: FSMContext):
     await process_number(
-        message, state, "essential_expenses", DiagnosticForm.discretionary,
+        message, state, "essential_expenses_kopecks", DiagnosticForm.discretionary,
         "discretionary", STEP_CONFIG["discretionary"][1],
     )
 
@@ -365,7 +365,7 @@ async def p_essential(message: Message, state: FSMContext):
 @router.message(DiagnosticForm.discretionary)
 async def p_discretionary(message: Message, state: FSMContext):
     await process_number(
-        message, state, "discretionary_expenses", DiagnosticForm.debt,
+        message, state, "discretionary_expenses_kopecks", DiagnosticForm.debt,
         "debt", STEP_CONFIG["debt"][1],
     )
 
@@ -373,7 +373,7 @@ async def p_discretionary(message: Message, state: FSMContext):
 @router.message(DiagnosticForm.debt)
 async def p_debt(message: Message, state: FSMContext):
     await process_number(
-        message, state, "debt_payment", DiagnosticForm.savings,
+        message, state, "debt_payment_kopecks", DiagnosticForm.savings,
         "savings", STEP_CONFIG["savings"][1],
     )
 
@@ -381,7 +381,7 @@ async def p_debt(message: Message, state: FSMContext):
 @router.message(DiagnosticForm.savings)
 async def p_savings(message: Message, state: FSMContext):
     await process_number(
-        message, state, "savings", DiagnosticForm.overdue,
+        message, state, "savings_kopecks", DiagnosticForm.overdue,
         "overdue", STEP_CONFIG["overdue"][1],
     )
 
