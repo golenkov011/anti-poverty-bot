@@ -11,6 +11,8 @@ from commercial_storage import (
     can_spend_ai_budget,
     consume_ai_quota,
     record_ai_cost,
+    reserve_ai_request,
+    settle_ai_request,
     create_payment_intent,
     get_payment_intent,
     get_subscription,
@@ -315,3 +317,22 @@ def test_unknown_ai_model_fails_closed(monkeypatch):
     monkeypatch.setenv("AI_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("AI_MODEL", "unpriced-model")
     assert not ai_is_configured()
+
+
+def test_ai_request_reserves_budget_before_call_and_settles_actual_cost(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "2")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+    assert reserve_ai_request(3001, 1, 60)
+    # The reservation is already counted, so another request cannot exceed the budget.
+    assert not reserve_ai_request(3002, 1, 41)
+    settle_ai_request(3001, 60, 900, 200, 17)
+    assert reserve_ai_request(3002, 1, 83)
+    assert not reserve_ai_request(3003, 1, 1)
+
+
+def test_failed_ai_request_keeps_conservative_reservation(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "2")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "0.50")
+    assert reserve_ai_request(4001, 1, 50)
+    # If the API times out, caller intentionally does not settle/release the reservation.
+    assert not reserve_ai_request(4002, 1, 1)
