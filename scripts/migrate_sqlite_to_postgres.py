@@ -155,6 +155,20 @@ def inspect_target(conn) -> tuple[int, int]:
     return users, progress
 
 
+def verify_target(conn, expected_users, expected_progress) -> None:
+    actual_users = conn.execute(
+        "SELECT " + ", ".join(USER_COLUMNS) + " FROM user_answers ORDER BY user_id"
+    ).fetchall()
+    actual_progress = conn.execute(
+        "SELECT user_id, answers_json, current_step "
+        "FROM diagnostic_progress ORDER BY user_id"
+    ).fetchall()
+    if [tuple(row) for row in actual_users] != expected_users:
+        raise MigrationError("PostgreSQL user_answers content verification failed")
+    if [tuple(row) for row in actual_progress] != expected_progress:
+        raise MigrationError("PostgreSQL diagnostic_progress content verification failed")
+
+
 def ensure_schema(conn) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS user_answers ("
@@ -207,9 +221,7 @@ def migrate(source: Path, backup: Path, database_url: str, apply: bool) -> dict[
                 "VALUES (%s, %s, %s)",
                 progress,
             )
-            actual_users, actual_progress = inspect_target(conn)
-            if (actual_users, actual_progress) != (len(users), len(progress)):
-                raise MigrationError("Post-migration row counts do not match source")
+            verify_target(conn, users, progress)
         else:
             conn.rollback()
 
