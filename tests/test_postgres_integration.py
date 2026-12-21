@@ -57,6 +57,93 @@ def postgres_user_id(monkeypatch):
             )
 
 
+def _create_legacy_postgres_profile_table(conn, income_value):
+    conn.execute(
+        "ALTER TABLE user_answers RENAME TO user_answers_migration_backup"
+    )
+    conn.execute(
+        "CREATE TABLE user_answers ("
+        "user_id BIGINT PRIMARY KEY, "
+        "income DOUBLE PRECISION NOT NULL DEFAULT 0, "
+        "essential_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
+        "discretionary_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
+        "debt_payment DOUBLE PRECISION NOT NULL DEFAULT 0, "
+        "savings DOUBLE PRECISION NOT NULL DEFAULT 0, "
+        "has_overdue BOOLEAN NOT NULL DEFAULT FALSE, "
+        "tracks_expenses BOOLEAN NOT NULL DEFAULT FALSE, "
+        "has_budget BOOLEAN NOT NULL DEFAULT FALSE, "
+        "impulse_spending BOOLEAN NOT NULL DEFAULT FALSE, "
+        "income_stability TEXT NOT NULL DEFAULT 'stable', "
+        "current_step TEXT NOT NULL DEFAULT 'start', "
+        "CONSTRAINT user_answers_legacy_test_pkey PRIMARY KEY (user_id))"
+    )
+    conn.execute(
+        "INSERT INTO user_answers (user_id, income, current_step) "
+        "VALUES (%s, %s, 'complete')",
+        (-70001, income_value),
+    )
+
+
+def test_postgres_legacy_money_migration_converts_exact_values_and_rolls_back(
+    postgres_user_id,
+):
+    with storage.get_db() as conn:
+        conn.execute("SAVEPOINT postgres_money_migration_test")
+        try:
+            _create_legacy_postgres_profile_table(conn, 42000.01)
+
+            storage._migrate_postgres_money_schema(conn)
+
+            row = conn.execute(
+                "SELECT income_kopecks FROM user_answers WHERE user_id = %s",
+                (-70001,),
+            ).fetchone()
+            column = conn.execute(
+                "SELECT data_type, is_nullable FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'user_answers' "
+                "AND column_name = 'income_kopecks'"
+            ).fetchone()
+
+            assert row["income_kopecks"] == 4_200_001
+            assert column["data_type"] == "bigint"
+            assert column["is_nullable"] == "NO"
+        finally:
+            # The migration fixture is transaction-scoped and must never persist.
+            conn.execute("ROLLBACK TO SAVEPOINT postgres_money_migration_test")
+            conn.execute("RELEASE SAVEPOINT postgres_money_migration_test")
+
+
+def test_postgres_legacy_money_migration_rejects_sub_kopeck_values_and_rolls_back(
+    postgres_user_id,
+):
+    with storage.get_db() as conn:
+        conn.execute("SAVEPOINT postgres_money_migration_test")
+        try:
+            _create_legacy_postgres_profile_table(conn, 1.001)
+
+            with pytest.raises(
+                storage.StorageError,
+                match="fractions of a kopeck",
+            ):
+                storage._migrate_postgres_money_schema(conn)
+
+            # The old schema and original canonical table are both restored by rollback.
+            conn.execute("ROLLBACK TO SAVEPOINT postgres_money_migration_test")
+            conn.execute("RELEASE SAVEPOINT postgres_money_migration_test")
+            row = conn.execute(
+                "SELECT income FROM user_answers WHERE user_id = %s",
+                (-70001,),
+            ).fetchone()
+            assert row["income"] == 1.001
+        finally:
+            # Also clean up if an assertion fails before the explicit rollback above.
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT postgres_money_migration_test")
+                conn.execute("RELEASE SAVEPOINT postgres_money_migration_test")
+            except Exception:
+                pass
+
+
 def test_postgres_money_columns_use_bigint(postgres_user_id):
     # Repeated startup must leave the canonical schema unchanged.
     storage.init_db()
