@@ -40,9 +40,13 @@ class MigrationError(RuntimeError):
 def _validate_number(value: Any, field: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise MigrationError(f"Invalid numeric value in {field}")
-    if not math.isfinite(value) or value < 0:
+    try:
+        normalized = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise MigrationError(f"Invalid numeric value in {field}") from exc
+    if not math.isfinite(normalized) or normalized < 0:
         raise MigrationError(f"Non-finite or negative value in {field}")
-    return float(value)
+    return normalized
 
 
 def validate_user_row(row: dict[str, Any]) -> tuple[Any, ...]:
