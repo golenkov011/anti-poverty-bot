@@ -141,6 +141,10 @@ async def _buy(message: Message, plan: str):
     if not os.getenv("SUPPORT_CONTACT", "").strip():
         await message.answer("Продажи заблокированы: владелец ещё не настроил контакт поддержки.")
         return
+    admin_id = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_id.isdigit():
+        await message.answer("Продажи заблокированы: не настроен ответственный администратор для возвратов.")
+        return
     user_id = message.from_user.id
     if not has_accepted_terms(user_id, TERMS_VERSION):
         await message.answer("Сначала ознакомься с условиями: /terms, затем отправь /accept_terms.")
