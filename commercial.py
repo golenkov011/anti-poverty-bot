@@ -22,10 +22,12 @@ from commercial_storage import (
     get_due_reminders,
     get_financial_snapshots,
     get_payment_intent,
+    get_payment_by_charge_id,
     get_subscription,
     has_accepted_terms,
     has_ai_consent,
     list_tasks,
+    mark_payment_refunded,
     mark_subscription_cancelled,
     revoke_ai_consent,
     set_ai_consent,
@@ -290,6 +292,43 @@ async def cancel_subscription(message: Message):
         "Автопродление отключено. Текущий доступ сохранится до "
         f"{subscription['expires_at']} UTC."
     )
+
+
+@router.message(Command("refund"))
+async def admin_refund(message: Message):
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split(maxsplit=2)
+    if len(parts) != 3 or not parts[1].isdigit():
+        await message.answer("Формат: /refund TELEGRAM_USER_ID TELEGRAM_CHARGE_ID")
+        return
+    user_id = int(parts[1])
+    charge_id = parts[2].strip()
+    payment = get_payment_by_charge_id(charge_id)
+    if payment is None or payment["user_id"] != user_id or payment["status"] != "paid":
+        await message.answer("Оплаченная транзакция с такими данными не найдена.")
+        return
+    try:
+        await message.bot.refund_star_payment(
+            user_id=user_id,
+            telegram_payment_charge_id=charge_id,
+        )
+        mark_payment_refunded(charge_id)
+        try:
+            await message.bot.send_message(
+                user_id,
+                "Платёж возвращён в Telegram Stars. Доступ по подписке прекращён.",
+            )
+        except Exception:
+            logging.exception("Could not notify user about refund")
+        await message.answer("Возврат Stars подтверждён Telegram и записан в журнал.")
+    except Exception:
+        logging.exception("Telegram Stars refund failed")
+        await message.answer(
+            "Telegram не подтвердил возврат. Статус платежа в журнале не изменён."
+        )
 
 
 @router.message(Command("paysupport"))
