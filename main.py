@@ -1,14 +1,16 @@
 import os
 import sys
 import asyncio
+import socket
 from dotenv import load_dotenv
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, __version__ as aiogram_version
 from aiogram.fsm.storage.memory import MemoryStorage
 
 # Добавляем папку app в путь
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'app'))
 
 from bot import router
+from polling import TelegramPollingRetryMiddleware
 from storage import init_db
 
 load_dotenv()
@@ -20,9 +22,21 @@ if not BOT_TOKEN:
 
 async def main():
     bot = Bot(token=BOT_TOKEN)
+    # Обрабатываем RetryAfter только для GetUpdates, не замедляя остальные запросы.
+    bot.session.middleware.register(TelegramPollingRetryMiddleware())
+
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
     init_db()
+
+    # Идентификаторы процесса помогают сопоставлять повторные старты и экземпляры.
+    print(
+        "Bot startup: "
+        f"pid={os.getpid()} "
+        f"host={socket.gethostname()} "
+        f"python={sys.version.split()[0]} "
+        f"aiogram={aiogram_version}"
+    )
     print("Bot started")
     await dp.start_polling(bot)
 
