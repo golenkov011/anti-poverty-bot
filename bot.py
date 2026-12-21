@@ -112,7 +112,7 @@ def parse_income_stability(value: object):
     return None
 
 
-def format_amount(value: float) -> str:
+def format_amount(value: Decimal) -> str:
     """Format rubles using explicit decimal half-up rounding."""
     amount = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     formatted = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
@@ -124,7 +124,7 @@ def format_kopecks(value: int) -> str:
     return format_amount(Decimal(value) / Decimal(100))
 
 
-def format_percent(value: float) -> str:
+def format_percent(value: Decimal) -> str:
     """Format a ratio as a whole percentage using half-up rounding."""
     percentage = (Decimal(str(value)) * Decimal("100")).to_integral_value(
         rounding=ROUND_HALF_UP
@@ -132,7 +132,7 @@ def format_percent(value: float) -> str:
     return f"{percentage:,.0f}%".replace(",", " ")
 
 
-def format_months(value: float) -> str:
+def format_months(value: Decimal) -> str:
     """Format reserve months to one decimal using half-up rounding."""
     months = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     return f"{months:.1f}"
