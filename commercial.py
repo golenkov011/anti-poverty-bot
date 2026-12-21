@@ -136,6 +136,9 @@ async def _buy(message: Message, plan: str):
             "конфиденциальности и порядка возвратов."
         )
         return
+    if not os.getenv("SUPPORT_CONTACT", "").strip():
+        await message.answer("Продажи заблокированы: владелец ещё не настроил контакт поддержки.")
+        return
     user_id = message.from_user.id
     if not has_accepted_terms(user_id, TERMS_VERSION):
         await message.answer("Сначала ознакомься с условиями: /terms, затем отправь /accept_terms.")
@@ -174,14 +177,21 @@ async def buy_premium(message: Message):
 @router.pre_checkout_query()
 async def validate_pre_checkout(query: PreCheckoutQuery):
     intent = get_payment_intent(query.invoice_payload)
-    valid = (
-        intent is not None
-        and intent["user_id"] == query.from_user.id
-        and intent["currency"] == query.currency == "XTR"
-        and intent["amount"] == query.total_amount
-        and intent["status"] == "pending"
-        and intent["plan"] in PLANS
-    )
+    valid = False
+    if intent is not None:
+        created_at = datetime.fromisoformat(intent["created_at"])
+        valid = (
+            os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
+            and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
+            and bool(os.getenv("SUPPORT_CONTACT", "").strip())
+            and has_accepted_terms(query.from_user.id, TERMS_VERSION)
+            and intent["user_id"] == query.from_user.id
+            and intent["currency"] == query.currency == "XTR"
+            and intent["amount"] == query.total_amount
+            and intent["status"] == "pending"
+            and intent["plan"] in PLANS
+            and datetime.now(timezone.utc) - created_at <= timedelta(minutes=30)
+        )
     await query.answer(
         ok=bool(valid),
         error_message=None if valid else "Счёт недействителен или уже использован.",
@@ -271,9 +281,14 @@ async def cancel_subscription(message: Message):
 
 @router.message(Command("paysupport"))
 async def payment_support(message: Message):
+    contact = os.getenv("SUPPORT_CONTACT", "").strip()
+    contact_text = f"Контакт поддержки владельца: {contact}." if contact else (
+        "Контакт поддержки владельца ещё не настроен; коммерческий запуск заблокирован."
+    )
     await message.answer(
-        "Поддержка по оплате «Антибедность». Опиши проблему и приложи дату, "
-        "сумму в Stars и идентификатор платежа из сообщения об оплате. "
+        "Поддержка по оплате «Антибедность». "
+        + contact_text
+        + " Опиши проблему и приложи дату, сумму в Stars и идентификатор платежа. "
         "Не отправляй данные карты, пароли или коды. "
         "Автоматические возвраты через эту команду пока не реализованы."
     )
