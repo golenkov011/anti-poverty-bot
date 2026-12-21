@@ -51,6 +51,8 @@ async def answer_financial_question(question: str, profile_summary: dict) -> str
     # Yandex AI Studio's OpenAI-compatible API requires the cloud folder ID.
     if provider == "yandex":
         client_args["project"] = project_id
+        # Yandex AI Studio otherwise may log prompts/responses for service improvement.
+        client_args["default_headers"] = {"x-data-logging-enabled": "false"}
     client = AsyncOpenAI(**client_args)
     try:
         response = await client.chat.completions.create(
