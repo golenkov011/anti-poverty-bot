@@ -14,9 +14,9 @@ def _provider_config():
     model = os.getenv("AI_MODEL", "").strip()
     if provider == "yandex":
         project_id = os.getenv("AI_PROJECT_ID", "").strip()
-        base_url = os.getenv(
-            "AI_BASE_URL", "https://ai.api.cloud.yandex.net/v1"
-        ).strip()
+        base_url = os.getenv("AI_BASE_URL", "").strip() or (
+            "https://ai.api.cloud.yandex.net/v1"
+        )
         if not model and project_id:
             model = f"gpt://{project_id}/yandexgpt-5.1"
         return provider, api_key, base_url, model, project_id
