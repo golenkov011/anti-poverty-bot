@@ -511,7 +511,16 @@ async def p_stability(message: Message, state: FSMContext):
 
     try:
         record_financial_snapshot(message.from_user.id, answers, result)
-        add_plan_tasks(message.from_user.id, result.plan)
+        subscription = get_subscription(message.from_user.id)
+        horizon_days = 90 if subscription and subscription["plan"] == "premium" else 30
+        task_titles = list(result.plan)
+        if horizon_days == 90:
+            task_titles.extend([
+                "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+                "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+                "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+            ])
+        add_plan_tasks(message.from_user.id, task_titles, horizon_days=horizon_days)
     except sqlite3.Error:
         logging.exception("Cannot create action plan tasks")
         await message.answer(
