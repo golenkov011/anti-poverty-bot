@@ -213,11 +213,13 @@ async def confirm_delete_me(message: Message, state: FSMContext):
     try:
         subscription = get_subscription(message.from_user.id)
         if subscription and subscription["auto_renew"]:
-            await message.bot.edit_user_star_subscription(
+            cancelled = await message.bot.edit_user_star_subscription(
                 user_id=message.from_user.id,
                 telegram_payment_charge_id=subscription["telegram_charge_id"],
                 is_canceled=True,
             )
+            if not cancelled:
+                raise RuntimeError("Telegram did not confirm subscription cancellation")
             mark_subscription_cancelled(message.from_user.id)
         delete_nonfinancial_commercial_data(message.from_user.id)
         delete_user(message.from_user.id)
