@@ -123,7 +123,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 ],
             )
         )
-    elif debt_ratio is not None and debt_ratio >= 0.5:
+    elif debt_ratio is not None and debt_ratio >= Decimal("0.5"):
         score += 4
         if balance < 0:
             debt_actions = [
@@ -146,7 +146,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 debt_actions,
             )
         )
-    elif debt_ratio is not None and debt_ratio >= 0.3:
+    elif debt_ratio is not None and debt_ratio >= Decimal("0.3"):
         score += 2
         findings.append(
             Finding(
@@ -231,7 +231,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 ],
             )
         )
-    elif reserve_months < 0.25:
+    elif reserve_months < Decimal("0.25"):
         score += 2
         reserve_actions = (
             ["Сначала стабилизировать ежемесячный баланс; затем формировать небольшой резерв"]
@@ -247,7 +247,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
                 reserve_actions,
             )
         )
-    elif reserve_months < 1:
+    elif reserve_months < Decimal("1"):
         score += 1
         reserve_actions = (
             ["После устранения ежемесячного дефицита постепенно пополнять резерв"]
