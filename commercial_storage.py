@@ -114,6 +114,11 @@ def init_commercial_db() -> None:
         # Backfill legacy active subscriptions from their latest paid charge.
         # telegram_charge_id remains the original charge required by Telegram
         # to cancel recurring billing; last_payment_charge_id tracks entitlement.
+        if "status" not in payment_columns:
+            _execute(
+                conn,
+                "ALTER TABLE payments ADD COLUMN status TEXT NOT NULL DEFAULT 'paid'",
+            )
         _execute(
             conn,
             "UPDATE subscriptions SET last_payment_charge_id = COALESCE(("
@@ -121,11 +126,6 @@ def init_commercial_db() -> None:
             "AND payments.status='paid' ORDER BY created_at DESC LIMIT 1),'') "
             "WHERE last_payment_charge_id='' AND status='active'",
         )
-        if "status" not in payment_columns:
-            _execute(
-                conn,
-                "ALTER TABLE payments ADD COLUMN status TEXT NOT NULL DEFAULT 'paid'",
-            )
         for column, sql_type in (
             ("input_tokens", "BIGINT NOT NULL DEFAULT 0"),
             ("output_tokens", "BIGINT NOT NULL DEFAULT 0"),
