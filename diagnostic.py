@@ -24,20 +24,39 @@ class DiagnosticResult:
 def _clamp_money(v: float) -> float:
     return max(0.0, float(v))
 
+RISK_LEVEL_LABELS = {
+    "low": "Низкий",
+    "medium": "Средний",
+    "high": "Высокий",
+}
+
+
+def risk_level_label(level: str) -> str:
+    """Return a Russian label for the internal risk level."""
+    return RISK_LEVEL_LABELS.get(level, level)
+
+
+def normalize_income_stability(value: str) -> str:
+    """Normalize Russian or English income-stability answers."""
+    normalized = value.strip().casefold()
+    if normalized in {"нестабильный", "нестабильная", "unstable"}:
+        return "unstable"
+    return "stable"
+
 def diagnose(a: UserAnswers) -> DiagnosticResult:
     income = _clamp_money(a.income)
     essential = _clamp_money(a.essential_expenses)
     discretionary = _clamp_money(a.discretionary_expenses)
     debt_payment = _clamp_money(a.debt_payment)
     savings = _clamp_money(a.savings)
-    
+
     balance = income - essential - discretionary - debt_payment
     debt_ratio = debt_payment / income if income else 1.0
     reserve_months = savings / max(essential + debt_payment, 1.0)
-    
+
     findings: List[Finding] = []
     score = 0
-    
+
     if balance < 0:
         score += 3
         findings.append(Finding("negative_balance", "Расходы выше доходов", "high", f"Баланс: {balance:,.0f}", ["Остановить необязательные покупки на 14 дней", "Разделить расходы на обязательные и временные", "Найти статью для сокращения"]))
@@ -68,16 +87,16 @@ def diagnose(a: UserAnswers) -> DiagnosticResult:
     if a.income_stability == "unstable":
         score += 1
         findings.append(Finding("unstable_income", "Нестабильный доход", "medium", "Доход нестабилен", ["Планировать расходы консервативно", "Отделить обязательные платежи"]))
-        
+
     if score >= 8:
         level = "high"
     elif score >= 4:
         level = "medium"
     else:
         level = "low"
-    
-    summary = "Критичных сигналов нет. Поддерживай учёт." if not findings else f"Уровень риска: {level}. Найдено проблем: {len(findings)}."
-    
+
+    summary = "Критичных сигналов нет. Поддерживай учёт." if not findings else f"Уровень риска: {risk_level_label(level)}. Найдено проблем: {len(findings)}."
+
     priority = sorted(findings, key=lambda x: {"high": 0, "medium": 1, "low": 2}[x.severity])
     plan = []
     for f in priority:
@@ -88,5 +107,17 @@ def diagnose(a: UserAnswers) -> DiagnosticResult:
                 break
         if len(plan) >= 6:
             break
-        
+
+    # Даже при отсутствии проблем пользователь получает полезный план
+    # поддержания финансовой устойчивости.
+    if not plan:
+        plan = [
+            "Продолжай регулярно учитывать доходы и расходы.",
+            "Раз в месяц пересматривай бюджет и финансовые цели.",
+        ]
+        if reserve_months < 3:
+            plan.append("Постепенно увеличивай резерв до трёх месяцев обязательных расходов.")
+        else:
+            plan.append("Поддерживай текущий резерв на случай непредвиденных расходов.")
+
     return DiagnosticResult(balance, debt_ratio, reserve_months, score, level, findings, summary, plan)

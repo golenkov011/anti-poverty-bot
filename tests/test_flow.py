@@ -1,10 +1,24 @@
-from app.diagnostic import diagnose
-from app.models import UserAnswers
+from diagnostic import diagnose
+from models import UserAnswers
 
 
 def test_result_contains_actionable_plan():
-    a=UserAnswers(80000,60000,15000,10000,150000,5000,False,False,False,True,False,False,"нестабильный")
-    r=diagnose(a)
-    assert len(r.findings) >= 3
-    assert 1 <= len(r.plan) <= 6
-    assert all(isinstance(x,str) and x for x in r.plan)
+    answers = UserAnswers(
+        user_id=1,
+        income=80000,
+        essential_expenses=60000,
+        discretionary_expenses=15000,
+        debt_payment=10000,
+        savings=5000,
+        has_overdue=False,
+        tracks_expenses=False,
+        has_budget=False,
+        impulse_spending=True,
+        income_stability="unstable",
+    )
+
+    result = diagnose(answers)
+
+    assert len(result.findings) >= 3
+    assert 1 <= len(result.plan) <= 6
+    assert all(isinstance(action, str) and action for action in result.plan)
