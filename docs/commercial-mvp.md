@@ -52,6 +52,7 @@ PLAN_PREMIUM_STARS=
 
 # Public support contact, e.g. @your_support_account; required for sales.
 SUPPORT_CONTACT=
+ADMIN_TELEGRAM_ID=
 
 # AI provider must be explicitly selected; no default provider is assumed.
 AI_API_KEY=
