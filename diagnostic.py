@@ -24,6 +24,25 @@ class DiagnosticResult:
 def _clamp_money(v: float) -> float:
     return max(0.0, float(v))
 
+RISK_LEVEL_LABELS = {
+    "low": "Низкий",
+    "medium": "Средний",
+    "high": "Высокий",
+}
+
+
+def risk_level_label(level: str) -> str:
+    """Return a Russian label for the internal risk level."""
+    return RISK_LEVEL_LABELS.get(level, level)
+
+
+def normalize_income_stability(value: str) -> str:
+    """Normalize Russian or English income-stability answers."""
+    normalized = value.strip().casefold()
+    if normalized in {"нестабильный", "нестабильная", "unstable"}:
+        return "unstable"
+    return "stable"
+
 def diagnose(a: UserAnswers) -> DiagnosticResult:
     income = _clamp_money(a.income)
     essential = _clamp_money(a.essential_expenses)
@@ -76,7 +95,7 @@ def diagnose(a: UserAnswers) -> DiagnosticResult:
     else:
         level = "low"
 
-    summary = "Критичных сигналов нет. Поддерживай учёт." if not findings else f"Уровень риска: {level}. Найдено проблем: {len(findings)}."
+    summary = "Критичных сигналов нет. Поддерживай учёт." if not findings else f"Уровень риска: {risk_level_label(level)}. Найдено проблем: {len(findings)}."
 
     priority = sorted(findings, key=lambda x: {"high": 0, "medium": 1, "low": 2}[x.severity])
     plan = []
