@@ -4,6 +4,7 @@ These tests are intentionally skipped unless BOTH opt-in variables are set.
 Never point POSTGRES_TEST_DATABASE_URL at production or the live bot database.
 """
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import os
 import uuid
 from types import SimpleNamespace
@@ -20,6 +21,9 @@ from models import UserAnswers
 import storage
 from commercial_storage import (
     activate_subscription,
+    mark_payment_refunded,
+    get_payment_by_charge_id,
+    reserve_ai_request,
     add_plan_tasks,
     complete_task,
     create_payment_intent,
@@ -491,6 +495,63 @@ def test_postgres_saved_progress_restores_through_bot_handler(postgres_user_id):
 
     asyncio.run(scenario())
 
+
+
+def test_postgres_ai_reservations_serialize_global_quota_and_budget(
+    postgres_user_id, monkeypatch
+):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "1")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda _: reserve_ai_request(postgres_user_id, 10, 100),
+                range(8),
+            )
+        )
+
+    assert sum(results) == 1
+
+
+def test_postgres_refund_only_revokes_the_matching_subscription_charge(
+    postgres_user_id
+):
+    from datetime import timedelta
+    from commercial_storage import utc_now
+
+    user_id = postgres_user_id
+    create_payment_intent(user_id, "helper", 300, f"refund:{abs(user_id)}:first")
+    assert activate_subscription(
+        charge_id=f"refund-charge:{abs(user_id)}:first",
+        payload=f"refund:{abs(user_id)}:first",
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    create_payment_intent(user_id, "helper", 300, f"refund:{abs(user_id)}:renewal")
+    assert activate_subscription(
+        charge_id=f"refund-charge:{abs(user_id)}:renewal",
+        payload=f"refund:{abs(user_id)}:renewal",
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=60),
+    )
+
+    first_charge = f"refund-charge:{abs(user_id)}:first"
+    renewal_charge = f"refund-charge:{abs(user_id)}:renewal"
+    assert get_payment_by_charge_id(first_charge)["status"] == "paid"
+    assert mark_payment_refunded(first_charge)
+    assert get_payment_by_charge_id(first_charge)["status"] == "refunded"
+    assert get_subscription(user_id) is not None
+
+    assert mark_payment_refunded(renewal_charge)
+    assert get_payment_by_charge_id(renewal_charge)["status"] == "refunded"
+    assert get_subscription(user_id) is None
 
 
 def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
