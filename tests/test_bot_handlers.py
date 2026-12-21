@@ -539,6 +539,10 @@ def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
 
 def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
     deleted = []
+    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(
+        bot_module, "delete_nonfinancial_commercial_data", lambda user_id: None
+    )
     monkeypatch.setattr(bot_module, "delete_user", deleted.append)
 
     async def scenario():
@@ -587,6 +591,10 @@ def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
     def fail_delete(user_id):
         raise sqlite3.OperationalError("database is locked")
 
+    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(
+        bot_module, "delete_nonfinancial_commercial_data", lambda user_id: None
+    )
     monkeypatch.setattr(bot_module, "delete_user", fail_delete)
 
     async def scenario():
@@ -596,7 +604,9 @@ def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
         await confirm_delete_me(msg, state)
 
         assert await state.get_state() == AccountActions.delete_confirmation.state
-        assert "не удалось удалить" in msg.answers[-1][0].lower()
-        assert "удалены" not in msg.answers[-1][0].lower()
+        response = msg.answers[-1][0].lower()
+        assert "не удалось завершить удаление" in response
+        assert "ничего не подтверждаю как удалённое" in response
+        assert "удалены" not in response
 
     run(scenario())
