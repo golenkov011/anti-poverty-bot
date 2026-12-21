@@ -6,6 +6,7 @@ until a verified Telegram successful_payment update is received.
 from __future__ import annotations
 
 import uuid
+import os
 from datetime import datetime, timedelta, timezone
 
 from storage import get_db, _execute, _backend
@@ -359,7 +360,23 @@ def revoke_ai_consent(user_id: int) -> None:
 
 def consume_ai_quota(user_id: int, limit: int) -> bool:
     period = utc_now().strftime("%Y-%m")
+    try:
+        global_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
+    except ValueError:
+        global_limit = 0
+    # Zero is the safe default: no billable AI calls until the owner approves
+    # a monthly spend ceiling and explicitly configures it.
+    if global_limit <= 0:
+        return False
     with get_db() as conn:
+        global_row = _execute(
+            conn,
+            "SELECT COALESCE(SUM(request_count),0) AS total "
+            "FROM ai_usage WHERE period=?",
+            (period,),
+        ).fetchone()
+        if int(global_row["total"] or 0) >= global_limit:
+            return False
         row = _execute(
             conn,
             "SELECT request_count FROM ai_usage WHERE user_id=? AND period=?",
