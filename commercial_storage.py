@@ -34,7 +34,8 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS subscriptions ("
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
-            "telegram_charge_id TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL DEFAULT 1, "
+            "updated_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS action_tasks ("
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, "
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
@@ -125,13 +126,13 @@ def activate_subscription(
         _execute(
             conn,
             "INSERT INTO subscriptions "
-            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,updated_at) "
-            "VALUES (?,?, 'active',?,?,?,?) "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,updated_at) "
+            "VALUES (?,?, 'active',?,?,?,?,?) "
             "ON CONFLICT(user_id) DO UPDATE SET "
             "plan=excluded.plan,status='active',starts_at=excluded.starts_at,"
             "expires_at=excluded.expires_at,telegram_charge_id=excluded.telegram_charge_id,"
-            "updated_at=excluded.updated_at",
-            (user_id, plan, _iso(now), expiry, charge_id, _iso(now)),
+            "auto_renew=1,updated_at=excluded.updated_at",
+            (user_id, plan, _iso(now), expiry, charge_id, 1, _iso(now)),
         )
         conn.commit()
         return True
@@ -217,7 +218,7 @@ def set_reminders(user_id: int, enabled: bool) -> None:
             "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) "
             "VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
             "enabled=excluded.enabled,next_at=excluded.next_at,updated_at=excluded.updated_at",
-            (user_id, bool(enabled), _iso(next_at), _iso(now)),
+            (user_id, 1 if enabled else 0, _iso(next_at), _iso(now)),
         )
         conn.commit()
 
@@ -324,6 +325,16 @@ def delete_nonfinancial_commercial_data(user_id: int) -> None:
         _execute(
             conn,
             "UPDATE subscriptions SET status='cancelled',updated_at=? WHERE user_id=?",
+            (_iso(utc_now()), user_id),
+        )
+        conn.commit()
+
+def mark_subscription_cancelled(user_id: int) -> None:
+    """Record that Telegram auto-renewal was cancelled; keep access until expiry."""
+    with get_db() as conn:
+        _execute(
+            conn,
+            "UPDATE subscriptions SET auto_renew=0,updated_at=? WHERE user_id=?",
             (_iso(utc_now()), user_id),
         )
         conn.commit()
