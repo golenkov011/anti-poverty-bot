@@ -1,13 +1,22 @@
 import json
-import math
 import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict
+from decimal import Decimal, InvalidOperation
 
-from models import UserAnswers
+from models import MAX_MONEY_KOPECKS, UserAnswers, _rubles_to_kopecks
 
 DB_PATH = "users_data.db"
+MONEY_FIELDS = (
+    "income",
+    "essential_expenses",
+    "discretionary_expenses",
+    "debt_payment",
+    "savings",
+)
+KOPECK_FIELDS = tuple(f"{field}_kopecks" for field in MONEY_FIELDS)
+SCHEMA_VERSION = 2
 
 
 class ProgressDataError(ValueError):
@@ -26,27 +35,31 @@ def _backend() -> str:
     return backend
 
 
+def _migration_allowed() -> bool:
+    return os.getenv("ALLOW_LEGACY_MONEY_MIGRATION", "").strip() == "1"
+
+
 def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
-    """Reject malformed field types and unsafe financial values before restoration."""
+    """Validate and normalize versioned progress JSON into integer kopecks."""
     if type(payload.get("user_id")) is not int or payload["user_id"] != row_user_id:
         raise ValueError("Progress user_id does not match its database key")
 
-    numeric_fields = (
-        "income",
-        "essential_expenses",
-        "discretionary_expenses",
-        "debt_payment",
-        "savings",
-    )
-    for field in numeric_fields:
+    version = payload.get("schema_version", 1)
+    if type(version) is not int:
+        raise ValueError("Progress schema version is invalid")
+    if version == 1:
+        for old_name in MONEY_FIELDS:
+            if old_name not in payload:
+                raise ValueError(f"Legacy progress field {old_name} is missing")
+            payload[f"{old_name}_kopecks"] = _rubles_to_kopecks(payload.pop(old_name))
+        payload["schema_version"] = SCHEMA_VERSION
+    elif version != SCHEMA_VERSION:
+        raise ValueError("Progress schema version is unsupported")
+
+    for field in KOPECK_FIELDS:
         value = payload.get(field)
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or value < 0
-        ):
-            raise ValueError(f"Progress field {field} is not a finite non-negative number")
+        if type(value) is not int or value < 0 or value > MAX_MONEY_KOPECKS:
+            raise ValueError(f"Progress field {field} is not a valid integer kopeck amount")
 
     boolean_fields = (
         "has_overdue",
@@ -66,6 +79,8 @@ def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
 
     if not isinstance(row_step, str) or not row_step:
         raise ValueError("Progress step is missing or invalid")
+
+    payload.pop("schema_version", None)
 
 
 def _execute(conn, query: str, params=()):
@@ -109,17 +124,127 @@ def get_db():
         conn.close()
 
 
+def _sqlite_create_user_table(conn, table_name="user_answers"):
+    conn.execute(
+        f"CREATE TABLE {table_name} ("
+        "user_id INTEGER PRIMARY KEY, "
+        "income_kopecks INTEGER NOT NULL DEFAULT 0, "
+        "essential_expenses_kopecks INTEGER NOT NULL DEFAULT 0, "
+        "discretionary_expenses_kopecks INTEGER NOT NULL DEFAULT 0, "
+        "debt_payment_kopecks INTEGER NOT NULL DEFAULT 0, "
+        "savings_kopecks INTEGER NOT NULL DEFAULT 0, "
+        "has_overdue INTEGER NOT NULL DEFAULT 0, "
+        "tracks_expenses INTEGER NOT NULL DEFAULT 0, "
+        "has_budget INTEGER NOT NULL DEFAULT 0, "
+        "impulse_spending INTEGER NOT NULL DEFAULT 0, "
+        "income_stability TEXT NOT NULL DEFAULT 'stable', "
+        "current_step TEXT NOT NULL DEFAULT 'start')"
+    )
+
+
+def _migrate_sqlite_money_schema(conn):
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(user_answers)").fetchall()
+    }
+    legacy = set(MONEY_FIELDS)
+    current = set(KOPECK_FIELDS)
+    if current.issubset(columns):
+        return
+    if not legacy.issubset(columns) or current.intersection(columns):
+        raise StorageError("Unrecognized user_answers schema; refusing unsafe migration")
+    if not _migration_allowed():
+        raise StorageError(
+            "Legacy ruble schema detected. Explicitly enable the reviewed migration "
+            "with ALLOW_LEGACY_MONEY_MIGRATION=1 before startup."
+        )
+
+    rows = conn.execute("SELECT * FROM user_answers").fetchall()
+    converted = []
+    for row in rows:
+        values = []
+        for field in MONEY_FIELDS:
+            try:
+                values.append(_rubles_to_kopecks(row[field] or 0))
+            except (ValueError, TypeError, InvalidOperation) as exc:
+                raise StorageError(
+                    f"Legacy money value in {field} cannot be converted exactly"
+                ) from exc
+        converted.append((row["user_id"], *values, row["has_overdue"],
+                          row["tracks_expenses"], row["has_budget"],
+                          row["impulse_spending"], row["income_stability"],
+                          row["current_step"]))
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _sqlite_create_user_table(conn, "user_answers_v2")
+        conn.executemany(
+            "INSERT INTO user_answers_v2 "
+            "(user_id, income_kopecks, essential_expenses_kopecks, "
+            "discretionary_expenses_kopecks, debt_payment_kopecks, savings_kopecks, "
+            "has_overdue, tracks_expenses, has_budget, impulse_spending, "
+            "income_stability, current_step) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            converted,
+        )
+        conn.execute("DROP TABLE user_answers")
+        conn.execute("ALTER TABLE user_answers_v2 RENAME TO user_answers")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _migrate_postgres_money_schema(conn):
+    rows = _execute(
+        conn,
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = 'user_answers'",
+    ).fetchall()
+    columns = {row["column_name"] for row in rows}
+    legacy = set(MONEY_FIELDS)
+    current = set(KOPECK_FIELDS)
+    if current.issubset(columns):
+        return
+    if not legacy.issubset(columns) or current.intersection(columns):
+        raise StorageError("Unrecognized PostgreSQL user_answers schema")
+    if not _migration_allowed():
+        raise StorageError(
+            "Legacy PostgreSQL ruble schema detected. Explicitly enable the reviewed "
+            "migration with ALLOW_LEGACY_MONEY_MIGRATION=1 before startup."
+        )
+
+    for field in MONEY_FIELDS:
+        invalid = _execute(
+            conn,
+            f"SELECT COUNT(*) AS count FROM user_answers "
+            f"WHERE {field} IS NOT NULL AND {field} * 100 <> TRUNC({field} * 100)",
+        ).fetchone()["count"]
+        if invalid:
+            raise StorageError(
+                f"Legacy PostgreSQL values in {field} contain fractions of a kopeck"
+            )
+
+    for field in MONEY_FIELDS:
+        new_field = f"{field}_kopecks"
+        _execute(conn, f"ALTER TABLE user_answers RENAME COLUMN {field} TO {new_field}")
+        _execute(
+            conn,
+            f"ALTER TABLE user_answers ALTER COLUMN {new_field} TYPE BIGINT "
+            f"USING (ROUND({new_field} * 100)::BIGINT)",
+        )
+
+
 def init_db():
     with get_db() as conn:
         if _backend() == "postgres":
             _execute(
                 conn,
                 "CREATE TABLE IF NOT EXISTS user_answers ("
-                "user_id BIGINT PRIMARY KEY, income DOUBLE PRECISION NOT NULL DEFAULT 0, "
-                "essential_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
-                "discretionary_expenses DOUBLE PRECISION NOT NULL DEFAULT 0, "
-                "debt_payment DOUBLE PRECISION NOT NULL DEFAULT 0, "
-                "savings DOUBLE PRECISION NOT NULL DEFAULT 0, "
+                "user_id BIGINT PRIMARY KEY, "
+                "income_kopecks BIGINT NOT NULL DEFAULT 0, "
+                "essential_expenses_kopecks BIGINT NOT NULL DEFAULT 0, "
+                "discretionary_expenses_kopecks BIGINT NOT NULL DEFAULT 0, "
+                "debt_payment_kopecks BIGINT NOT NULL DEFAULT 0, "
+                "savings_kopecks BIGINT NOT NULL DEFAULT 0, "
                 "has_overdue BOOLEAN NOT NULL DEFAULT FALSE, "
                 "tracks_expenses BOOLEAN NOT NULL DEFAULT FALSE, "
                 "has_budget BOOLEAN NOT NULL DEFAULT FALSE, "
@@ -127,17 +252,16 @@ def init_db():
                 "income_stability TEXT NOT NULL DEFAULT 'stable', "
                 "current_step TEXT NOT NULL DEFAULT 'start')"
             )
+            _migrate_postgres_money_schema(conn)
         else:
-            _execute(
-                conn,
-                "CREATE TABLE IF NOT EXISTS user_answers ("
-                "user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, "
-                "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
-                "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
-                "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
-                "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
-                "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
-            )
+            columns = _execute(
+                conn, "SELECT name FROM sqlite_master WHERE type='table' AND name='user_answers'"
+            ).fetchone()
+            if columns is None:
+                _sqlite_create_user_table(conn)
+            else:
+                _migrate_sqlite_money_schema(conn)
+
         _execute(
             conn,
             "CREATE TABLE IF NOT EXISTS diagnostic_progress ("
@@ -161,11 +285,11 @@ def get_user(user_id: int) -> UserAnswers:
             return UserAnswers(user_id=user_id)
         return UserAnswers(
             user_id=row["user_id"],
-            income=row["income"] or 0.0,
-            essential_expenses=row["essential_expenses"] or 0.0,
-            discretionary_expenses=row["discretionary_expenses"] or 0.0,
-            debt_payment=row["debt_payment"] or 0.0,
-            savings=row["savings"] or 0.0,
+            income_kopecks=row["income_kopecks"] or 0,
+            essential_expenses_kopecks=row["essential_expenses_kopecks"] or 0,
+            discretionary_expenses_kopecks=row["discretionary_expenses_kopecks"] or 0,
+            debt_payment_kopecks=row["debt_payment_kopecks"] or 0,
+            savings_kopecks=row["savings_kopecks"] or 0,
             has_overdue=bool(row["has_overdue"]),
             tracks_expenses=bool(row["tracks_expenses"]),
             has_budget=bool(row["has_budget"]),
@@ -179,28 +303,27 @@ def _save_user_record(conn, answers: UserAnswers):
     _execute(
         conn,
         "INSERT INTO user_answers "
-        "(user_id, income, essential_expenses, discretionary_expenses, "
-        "debt_payment, savings, has_overdue, tracks_expenses, has_budget, "
-        "impulse_spending, income_stability, current_step) "
+        "(user_id, income_kopecks, essential_expenses_kopecks, "
+        "discretionary_expenses_kopecks, debt_payment_kopecks, savings_kopecks, "
+        "has_overdue, tracks_expenses, has_budget, impulse_spending, "
+        "income_stability, current_step) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(user_id) DO UPDATE SET "
-        "income=excluded.income, "
-        "essential_expenses=excluded.essential_expenses, "
-        "discretionary_expenses=excluded.discretionary_expenses, "
-        "debt_payment=excluded.debt_payment, savings=excluded.savings, "
-        "has_overdue=excluded.has_overdue, "
-        "tracks_expenses=excluded.tracks_expenses, "
-        "has_budget=excluded.has_budget, "
-        "impulse_spending=excluded.impulse_spending, "
-        "income_stability=excluded.income_stability, "
-        "current_step=excluded.current_step",
+        "income_kopecks=excluded.income_kopecks, "
+        "essential_expenses_kopecks=excluded.essential_expenses_kopecks, "
+        "discretionary_expenses_kopecks=excluded.discretionary_expenses_kopecks, "
+        "debt_payment_kopecks=excluded.debt_payment_kopecks, "
+        "savings_kopecks=excluded.savings_kopecks, "
+        "has_overdue=excluded.has_overdue, tracks_expenses=excluded.tracks_expenses, "
+        "has_budget=excluded.has_budget, impulse_spending=excluded.impulse_spending, "
+        "income_stability=excluded.income_stability, current_step=excluded.current_step",
         (
             answers.user_id,
-            answers.income,
-            answers.essential_expenses,
-            answers.discretionary_expenses,
-            answers.debt_payment,
-            answers.savings,
+            answers.income_kopecks,
+            answers.essential_expenses_kopecks,
+            answers.discretionary_expenses_kopecks,
+            answers.debt_payment_kopecks,
+            answers.savings_kopecks,
             bool(answers.has_overdue),
             bool(answers.tracks_expenses),
             bool(answers.has_budget),
@@ -232,6 +355,7 @@ def complete_diagnostic(answers: UserAnswers):
 def save_progress(answers: UserAnswers, current_step: str):
     """Persist an unfinished diagnostic separately from the last completed profile."""
     payload = asdict(answers)
+    payload["schema_version"] = SCHEMA_VERSION
     payload["current_step"] = current_step
     with get_db() as conn:
         _execute(
