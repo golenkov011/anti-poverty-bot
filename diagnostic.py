@@ -22,7 +22,7 @@ class Finding:
 
 @dataclass
 class DiagnosticResult:
-    balance: Decimal
+    balance_kopecks: int
     debt_ratio: Optional[Decimal]
     reserve_months: Optional[Decimal]
     risk_score: int
@@ -30,6 +30,11 @@ class DiagnosticResult:
     findings: List[Finding]
     summary: str
     plan: List[str]
+
+    @property
+    def balance(self) -> Decimal:
+        """Temporary compatibility view in rubles; canonical value is kopecks."""
+        return _rubles(self.balance_kopecks)
 
 
 def _validate_money(value: int) -> int:
@@ -65,7 +70,6 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
 
     # All monetary arithmetic remains in integer kopecks.
     balance_kopecks = income - essential - discretionary - debt_payment
-    balance = _rubles(balance_kopecks)
     # Ratios use Decimal so no binary floating-point arithmetic enters the result.
     debt_ratio = Decimal(debt_payment) / Decimal(income) if income > 0 else None
     # A reserve estimate needs verified essential living costs.
@@ -92,14 +96,14 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
             )
         )
 
-    if balance < 0:
+    if balance_kopecks < 0:
         score += 4
         findings.append(
             Finding(
                 "negative_balance",
                 "Расходы выше доходов",
                 "high",
-                f"Баланс: {balance:,.2f} руб.",
+                f"Баланс: {_rubles(balance_kopecks):,.2f} руб.",
                 [
                     "В первую очередь обеспечить обязательные расходы",
                     "Разделить расходы на обязательные и временно сокращаемые",
@@ -330,7 +334,7 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
         ]
 
     return DiagnosticResult(
-        balance=balance,
+        balance_kopecks=balance_kopecks,
         debt_ratio=debt_ratio,
         reserve_months=reserve_months,
         risk_score=score,
