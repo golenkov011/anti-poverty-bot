@@ -143,16 +143,20 @@ def _sqlite_create_user_table(conn, table_name="user_answers"):
 
 
 def _migrate_sqlite_money_schema(conn):
-    column_types = {
-        row["name"]: row["type"].upper()
+    column_meta = {
+        row["name"]: (row["type"].upper(), bool(row["notnull"]))
         for row in conn.execute("PRAGMA table_info(user_answers)").fetchall()
     }
-    columns = set(column_types)
+    columns = set(column_meta)
     legacy = set(MONEY_FIELDS)
     current = set(KOPECK_FIELDS)
     if current.issubset(columns) and not legacy.intersection(columns):
-        if any(column_types[field] != "INTEGER" for field in KOPECK_FIELDS):
-            raise StorageError("SQLite kopeck columns must use INTEGER storage")
+        if any(
+            column_meta[field] != ("INTEGER", True) for field in KOPECK_FIELDS
+        ):
+            raise StorageError(
+                "SQLite kopeck columns must be NOT NULL INTEGER fields"
+            )
         return
     if not legacy.issubset(columns) or current.intersection(columns):
         raise StorageError("Unrecognized user_answers schema; refusing unsafe migration")
@@ -205,16 +209,23 @@ def _migrate_sqlite_money_schema(conn):
 def _migrate_postgres_money_schema(conn):
     rows = _execute(
         conn,
-        "SELECT column_name, data_type FROM information_schema.columns "
+        "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
         "WHERE table_schema = 'public' AND table_name = 'user_answers'",
     ).fetchall()
-    column_types = {row["column_name"]: row["data_type"] for row in rows}
-    columns = set(column_types)
+    column_meta = {
+        row["column_name"]: (row["data_type"], row["is_nullable"])
+        for row in rows
+    }
+    columns = set(column_meta)
     legacy = set(MONEY_FIELDS)
     current = set(KOPECK_FIELDS)
     if current.issubset(columns) and not legacy.intersection(columns):
-        if any(column_types[field] != "bigint" for field in KOPECK_FIELDS):
-            raise StorageError("PostgreSQL kopeck columns must use BIGINT")
+        if any(
+            column_meta[field] != ("bigint", "NO") for field in KOPECK_FIELDS
+        ):
+            raise StorageError(
+                "PostgreSQL kopeck columns must be NOT NULL BIGINT fields"
+            )
         return
     if not legacy.issubset(columns) or current.intersection(columns):
         raise StorageError("Unrecognized PostgreSQL user_answers schema")
