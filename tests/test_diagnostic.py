@@ -55,3 +55,27 @@ def test_no_tracking_budget_and_impulse_are_detected():
     codes = {item.code for item in result.findings}
 
     assert {"no_tracking", "no_budget", "impulse"}.issubset(codes)
+
+
+def test_income_stability_accepts_russian_answers():
+    from diagnostic import normalize_income_stability
+
+    assert normalize_income_stability("Нестабильный") == "unstable"
+    assert normalize_income_stability("Стабильный") == "stable"
+
+
+def test_risk_level_labels_are_russian():
+    from diagnostic import risk_level_label
+
+    assert risk_level_label("low") == "Низкий"
+    assert risk_level_label("medium") == "Средний"
+    assert risk_level_label("high") == "Высокий"
+
+
+def test_unstable_income_is_detected_after_normalization():
+    from diagnostic import normalize_income_stability
+
+    result = diagnose(base(income_stability=normalize_income_stability("Нестабильный")))
+
+    assert any(item.code == "unstable_income" for item in result.findings)
+    assert "Уровень риска:" in result.summary
