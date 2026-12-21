@@ -18,6 +18,16 @@ from aiogram.fsm.storage.memory import MemoryStorage
 import bot as bot_module
 from models import UserAnswers
 import storage
+from commercial_storage import (
+    activate_subscription,
+    add_plan_tasks,
+    complete_task,
+    create_payment_intent,
+    get_subscription,
+    init_commercial_db,
+    list_tasks,
+    task_progress,
+)
 
 
 def _validate_test_database_target(database_url: str, allowed_host: str) -> None:
@@ -100,6 +110,7 @@ def postgres_user_id(monkeypatch):
     # Negative IDs are valid BIGINT keys and avoid collision with Telegram IDs.
     user_id = -(uuid.uuid4().int % (2**62))
     storage.init_db()
+    init_commercial_db()
     try:
         yield user_id
     finally:
@@ -111,6 +122,15 @@ def postgres_user_id(monkeypatch):
                 "DELETE FROM diagnostic_progress WHERE user_id = %s",
                 (user_id,),
             )
+            conn.execute(
+                "DELETE FROM action_tasks WHERE user_id = %s",
+                (user_id,),
+            )
+            for table in (
+                "user_reminders", "ai_consents", "ai_usage",
+                "terms_acceptances", "subscriptions", "payments", "payment_intents",
+            ):
+                conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
             conn.execute(
                 "DELETE FROM user_answers WHERE user_id = %s",
                 (user_id,),
@@ -467,3 +487,31 @@ def test_postgres_saved_progress_restores_through_bot_handler(postgres_user_id):
         )
 
     asyncio.run(scenario())
+
+
+
+def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
+    from datetime import timedelta
+    from commercial_storage import utc_now
+
+    user_id = postgres_user_id
+    payload = f"postgres-test:{abs(user_id)}"
+    charge_id = f"postgres-charge:{abs(user_id)}"
+    create_payment_intent(user_id, "helper", 300, payload)
+    expires = utc_now() + timedelta(days=30)
+
+    assert activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expires,
+    )
+    assert get_subscription(user_id)["plan"] == "helper"
+    assert add_plan_tasks(user_id, ["Составить бюджет", "Проверить расходы"]) == 2
+    tasks = list_tasks(user_id)
+    assert len(tasks) == 2
+    assert complete_task(user_id, tasks[0]["task_id"])
+    assert task_progress(user_id) == (1, 2)
