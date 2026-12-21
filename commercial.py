@@ -36,6 +36,8 @@ from diagnostic import diagnose
 from storage import get_user
 
 router = Router()
+# Financial profiles, subscription state and AI conversations are private-chat only.
+router.message.filter(F.chat.type == "private")
 TERMS_VERSION = "2026-12-21"
 SUBSCRIPTION_PERIOD_SECONDS = 30 * 24 * 60 * 60
 
