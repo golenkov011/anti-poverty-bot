@@ -133,7 +133,7 @@ def activate_subscription(
             "VALUES (?,?, 'active',?,?,?,?,?) "
             "ON CONFLICT(user_id) DO UPDATE SET "
             "plan=excluded.plan,status='active',starts_at=excluded.starts_at,"
-            "expires_at=excluded.expires_at,telegram_charge_id=excluded.telegram_charge_id,"
+            "expires_at=excluded.expires_at,"
             "auto_renew=1,updated_at=excluded.updated_at",
             (user_id, plan, _iso(now), expiry, charge_id, 1, _iso(now)),
         )
