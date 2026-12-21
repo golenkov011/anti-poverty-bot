@@ -569,7 +569,7 @@ def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
 
 def test_delete_me_cancel_preserves_records(monkeypatch):
     deleted = []
-    monkeypatch.setattr(bot_module, "delete_user", deleted.append)
+    monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
 
     async def scenario():
         state = make_state()
