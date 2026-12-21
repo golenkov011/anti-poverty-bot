@@ -351,10 +351,11 @@ def test_reserve_is_not_calculated_from_debt_payments_without_living_costs():
 
 def test_money_range_is_enforced_before_diagnostic_calculation():
     import pytest
+    from decimal import Decimal
     from models import MAX_MONEY_KOPECKS
 
     with pytest.raises(ValueError, match="supported database range"):
-        base(income=MAX_MONEY_KOPECKS / 100 + 1)
+        base(income=Decimal(MAX_MONEY_KOPECKS) / 100 + 1)
 
     maximum = UserAnswers(
         user_id=999,
