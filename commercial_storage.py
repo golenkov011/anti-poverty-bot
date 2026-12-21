@@ -319,7 +319,7 @@ def delete_nonfinancial_commercial_data(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "action_tasks", "user_reminders", "ai_consents", "ai_usage",
-            "terms_acceptances",
+            "terms_acceptances", "payment_intents",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
         _execute(
