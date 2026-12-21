@@ -9,6 +9,9 @@ import commercial_storage
 from commercial_storage import (
     delete_account_data,
     accept_terms,
+    accept_privacy_consent,
+    has_privacy_consent,
+    revoke_privacy_consent,
     activate_subscription,
     add_plan_tasks,
     complete_task,
@@ -44,6 +47,79 @@ def commercial_db(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
     init_commercial_db()
+
+
+def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
+    accept_privacy_consent(456)
+    assert has_privacy_consent(456)
+    assert not has_privacy_consent(456, "older-version")
+
+    with storage.get_db() as conn:
+        conn.execute("INSERT INTO user_answers (user_id) VALUES (456)")
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id,answers_json,current_step) "
+            "VALUES (456,'{}','income')"
+        )
+        conn.execute(
+            "INSERT INTO financial_snapshots "
+            "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
+            "VALUES ('privacy-snapshot',456,'2026-12-22',5000000,1000000,'medium')"
+        )
+        conn.execute(
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at) "
+            "VALUES ('privacy-task',456,'Budget task','2026-12-23','open','2026-12-22')"
+        )
+        conn.execute(
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) "
+            "VALUES (456,1,'2026-12-23','2026-12-22')"
+        )
+        conn.execute(
+            "INSERT INTO ai_consents (user_id,consented_at) "
+            "VALUES (456,'2026-12-22')"
+        )
+        conn.execute(
+            "INSERT INTO ai_usage (user_id,period,request_count) "
+            "VALUES (456,'2026-12',1)"
+        )
+        conn.execute(
+            "INSERT INTO payment_intents "
+            "(payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES ('privacy-pending',456,'helper','XTR',300,'pending','2026-12-22')"
+        )
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES ('privacy-paid','privacy-payload',456,'helper','XTR',300,'paid','2026-12-22')"
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,"
+            "auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (456,'helper','active','2026-12-22','2027-01-21',"
+            "'privacy-paid',1,'privacy-paid','2026-12-22')"
+        )
+        conn.commit()
+
+    revoke_privacy_consent(456)
+
+    assert not has_privacy_consent(456)
+    with storage.get_db() as conn:
+        for table in (
+            "privacy_acceptances", "user_answers", "diagnostic_progress",
+            "financial_snapshots", "action_tasks", "user_reminders",
+            "ai_consents", "ai_usage", "payment_intents",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=456"
+            ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM payments WHERE user_id=456"
+        ).fetchone()[0] == 1
+        subscription = conn.execute(
+            "SELECT status,auto_renew FROM subscriptions WHERE user_id=456"
+        ).fetchone()
+        assert tuple(subscription) == ("active", 1)
 
 
 def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db):
