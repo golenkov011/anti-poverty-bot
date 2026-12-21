@@ -278,3 +278,19 @@ def delete_progress(user_id: int):
             (user_id,),
         )
         conn.commit()
+
+
+def delete_user(user_id: int):
+    """Atomically delete all financial profile and unfinished progress for a user."""
+    with get_db() as conn:
+        _execute(
+            conn,
+            "DELETE FROM diagnostic_progress WHERE user_id = ?",
+            (user_id,),
+        )
+        _execute(
+            conn,
+            "DELETE FROM user_answers WHERE user_id = ?",
+            (user_id,),
+        )
+        conn.commit()
