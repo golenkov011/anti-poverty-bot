@@ -287,6 +287,8 @@ def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, 
     connection.close()
 
     storage.init_db()
+    # A second startup must recognize the migrated schema and preserve its rows.
+    storage.init_db()
 
     assert storage.get_user(777) == UserAnswers(
         user_id=777, income=42_000.01, current_step="complete"
