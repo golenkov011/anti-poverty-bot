@@ -252,6 +252,8 @@ async def successful_payment(message: Message):
         or intent["amount"] != payment.total_amount
         or intent["plan"] not in PLANS
         or payment.currency != "XTR"
+        or getattr(payment, "is_recurring", False) is not True
+        or not getattr(payment, "subscription_expiration_date", None)
     ):
         logging.error("Rejected unmatched successful Telegram payment update")
         await message.answer(
