@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from storage import get_db, _execute
+from storage import get_db, _execute, _backend
 
 
 def utc_now() -> datetime:
@@ -56,6 +56,45 @@ def init_commercial_db() -> None:
         ]
         for statement in statements:
             _execute(conn, statement)
+
+        # Additive migrations keep test/development databases created by an
+        # earlier draft compatible without dropping or rebuilding user data.
+        if _backend() == "postgres":
+            subscription_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='subscriptions'",
+                ).fetchall()
+            }
+            payment_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='payments'",
+                ).fetchall()
+            }
+        else:
+            subscription_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(subscriptions)"
+                ).fetchall()
+            }
+            payment_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(payments)"
+                ).fetchall()
+            }
+        if "auto_renew" not in subscription_columns:
+            _execute(
+                conn,
+                "ALTER TABLE subscriptions ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 1",
+            )
+        if "status" not in payment_columns:
+            _execute(
+                conn,
+                "ALTER TABLE payments ADD COLUMN status TEXT NOT NULL DEFAULT 'paid'",
+            )
         conn.commit()
 
 
