@@ -556,9 +556,15 @@ async def ask_ai(message: Message):
         if not consume_ai_quota(message.from_user.id, limit):
             await message.answer("Лимит ИИ-вопросов на этот месяц исчерпан.")
             return
-        answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
-            safe_question, summary
-        )
+        try:
+            answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
+                safe_question, summary
+            )
+        except Exception:
+            # A timeout may happen after the provider has processed the request.
+            # Charge the conservative reservation rather than risk untracked spend.
+            record_ai_cost(message.from_user.id, 0, 0, reserve_kopecks)
+            raise
         record_ai_cost(message.from_user.id, input_tokens, output_tokens, cost_kopecks)
     except Exception:
         logging.exception("AI assistant request failed")
