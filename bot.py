@@ -138,7 +138,7 @@ async def persist_progress(message: Message, answers: UserAnswers, next_step: st
         save_progress(answers, next_step)
     except sqlite3.Error:
         logging.exception(
-            "Cannot save diagnostic progress for user %s", answers.user_id
+            "Cannot save diagnostic progress"
         )
         await message.answer(
             "Не удалось сохранить ответ из-за временной ошибки базы данных. "
@@ -190,7 +190,7 @@ async def confirm_delete_me(message: Message, state: FSMContext):
         delete_user(message.from_user.id)
     except sqlite3.Error:
         logging.exception(
-            "Cannot delete financial records for user %s", message.from_user.id
+            "Cannot delete financial records"
         )
         await message.answer(
             "Не удалось удалить данные из-за временной ошибки хранилища. "
@@ -212,7 +212,7 @@ async def cmd_cancel(message: Message, state: FSMContext):
         delete_progress(message.from_user.id)
     except sqlite3.Error:
         logging.exception(
-            "Cannot cancel diagnostic progress for user %s", message.from_user.id
+            "Cannot cancel diagnostic progress"
         )
         await message.answer(
             "Не удалось отменить диагностику из-за ошибки базы данных. "
@@ -241,14 +241,14 @@ async def start_diag(message: Message, state: FSMContext):
         if progress is not None and progress.current_step not in STEP_CONFIG:
             raise ProgressDataError("Saved diagnostic step is unknown")
     except sqlite3.Error:
-        logging.exception("Cannot read diagnostic progress for user %s", user_id)
+        logging.exception("Cannot read diagnostic progress")
         await message.answer(
             "Временная ошибка базы данных. Сохранённые ответы не удалены. "
             "Попробуй нажать кнопку ещё раз позже."
         )
         return
     except ProgressDataError:
-        logging.exception("Cannot restore diagnostic progress for user %s", user_id)
+        logging.exception("Cannot restore diagnostic progress")
         await message.answer(
             "Не удалось безопасно восстановить незавершённую диагностику. "
             "Сохранённые данные не удалены. Если хочешь начать заново, "
@@ -441,7 +441,7 @@ async def p_stability(message: Message, state: FSMContext):
         result = diagnose(answers)
     except (TypeError, ValueError, OverflowError):
         logging.exception(
-            "Cannot calculate diagnostic for user %s", answers.user_id
+            "Cannot calculate diagnostic"
         )
         await message.answer(
             "Не удалось рассчитать результат из-за некорректных данных. "
@@ -453,7 +453,7 @@ async def p_stability(message: Message, state: FSMContext):
         complete_diagnostic(answers)
     except sqlite3.Error:
         logging.exception(
-            "Cannot complete diagnostic for user %s", answers.user_id
+            "Cannot complete diagnostic"
         )
         await message.answer(
             "Не удалось сохранить итог диагностики из-за ошибки базы данных. "
