@@ -516,19 +516,22 @@ def has_accepted_terms(user_id: int, version: str = "2026-12-21") -> bool:
     return row is not None
 
 
-def delete_nonfinancial_commercial_data(user_id: int) -> None:
-    """Remove AI, reminder and plan data; retain payment ledger for accounting."""
+def delete_account_data(user_id: int) -> None:
+    """Delete user profile and product data in one transaction; retain payment ledger."""
     with get_db() as conn:
         for table in (
             "action_tasks", "user_reminders", "ai_consents", "ai_usage",
             "terms_acceptances", "payment_intents", "financial_snapshots",
+            "diagnostic_progress", "user_answers",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
         _execute(
             conn,
-            "UPDATE subscriptions SET status='cancelled',updated_at=? WHERE user_id=?",
+            "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=? "
+            "WHERE user_id=?",
             (_iso(utc_now()), user_id),
         )
+        # The payment ledger is intentionally retained for accounting/audit.
         conn.commit()
 
 def mark_subscription_cancelled(user_id: int) -> None:
