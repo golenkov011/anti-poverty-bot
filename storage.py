@@ -196,6 +196,22 @@ def _migrate_sqlite_money_schema(conn):
                 f"({names}); refusing a migration that would discard them."
             )
 
+        # Table-level UNIQUE constraints create implicit indexes whose SQL is NULL
+        # in sqlite_master. They are invisible to the query above but would be
+        # silently lost when rebuilding the table, so reject every non-PK index.
+        implicit_indexes = conn.execute(
+            "PRAGMA index_list('user_answers')"
+        ).fetchall()
+        unsafe_indexes = [
+            row for row in implicit_indexes if row["origin"] != "pk"
+        ]
+        if unsafe_indexes:
+            names = ", ".join(row["name"] for row in unsafe_indexes)
+            raise StorageError(
+                "Legacy SQLite table has implicit unique constraints or "
+                f"non-primary indexes ({names}); refusing an unsafe migration."
+            )
+
         rows = conn.execute("SELECT * FROM user_answers").fetchall()
         converted = []
         for row in rows:
