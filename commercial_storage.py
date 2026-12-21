@@ -36,6 +36,10 @@ def init_commercial_db() -> None:
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
             "telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL DEFAULT 1, "
             "updated_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS financial_snapshots ("
+            "snapshot_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, recorded_at TEXT NOT NULL, "
+            "income_kopecks BIGINT NOT NULL, balance_kopecks BIGINT NOT NULL, "
+            "debt_ratio TEXT, reserve_months TEXT, risk_level TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS action_tasks ("
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, "
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
@@ -148,6 +152,38 @@ def get_subscription(user_id: int):
     if row["status"] != "active" or datetime.fromisoformat(row["expires_at"]) <= utc_now():
         return None
     return row
+
+
+def record_financial_snapshot(user_id: int, answers, result) -> None:
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO financial_snapshots "
+            "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,"
+            "debt_ratio,reserve_months,risk_level) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                uuid.uuid4().hex,
+                user_id,
+                _iso(utc_now()),
+                answers.income_kopecks,
+                result.balance_kopecks,
+                str(result.debt_ratio) if result.debt_ratio is not None else None,
+                str(result.reserve_months) if result.reserve_months is not None else None,
+                str(result.level),
+            ),
+        )
+        conn.commit()
+
+
+def get_financial_snapshots(user_id: int, limit: int = 2):
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT recorded_at,income_kopecks,balance_kopecks,debt_ratio,"
+            "reserve_months,risk_level FROM financial_snapshots "
+            "WHERE user_id=? ORDER BY recorded_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
 
 
 def add_plan_tasks(user_id: int, titles: list[str]) -> int:
@@ -319,7 +355,7 @@ def delete_nonfinancial_commercial_data(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "action_tasks", "user_reminders", "ai_consents", "ai_usage",
-            "terms_acceptances", "payment_intents",
+            "terms_acceptances", "payment_intents", "financial_snapshots",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
         _execute(
