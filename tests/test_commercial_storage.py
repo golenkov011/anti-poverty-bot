@@ -336,3 +336,30 @@ def test_failed_ai_request_keeps_conservative_reservation(commercial_db, monkeyp
     assert reserve_ai_request(4001, 1, 50)
     # If the API times out, caller intentionally does not settle/release the reservation.
     assert not reserve_ai_request(4002, 1, 1)
+
+
+def test_ai_usage_additive_migration_preserves_existing_counters(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_path = str(tmp_path / "legacy-ai-usage.sqlite3")
+    monkeypatch.setattr(storage, "DB_PATH", db_path)
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE ai_usage (user_id BIGINT NOT NULL, period TEXT NOT NULL, "
+            "request_count BIGINT NOT NULL, PRIMARY KEY (user_id,period))"
+        )
+        conn.execute(
+            "INSERT INTO ai_usage (user_id,period,request_count) VALUES (77,'2026-12',4)"
+        )
+
+    init_commercial_db()
+
+    with sqlite3.connect(db_path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(ai_usage)")}
+        row = conn.execute(
+            "SELECT request_count,input_tokens,output_tokens,cost_kopecks "
+            "FROM ai_usage WHERE user_id=77 AND period='2026-12'"
+        ).fetchone()
+    assert {"input_tokens", "output_tokens", "cost_kopecks"} <= columns
+    assert row == (4, 0, 0, 0)
