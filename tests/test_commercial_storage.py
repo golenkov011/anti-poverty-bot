@@ -1,4 +1,5 @@
 from datetime import timedelta
+import sqlite3
 
 import pytest
 
@@ -18,6 +19,7 @@ from commercial_storage import (
     create_payment_intent,
     get_payment_intent,
     get_subscription,
+    get_subscription_for_cancellation,
     get_payment_by_charge_id,
     mark_payment_refunded,
     get_financial_snapshots,
@@ -449,7 +451,6 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
             raise sqlite3.OperationalError("simulated failure")
         return original_execute(conn, query, params)
 
-    import sqlite3
     monkeypatch.setattr(commercial_storage, "_execute", fail_before_profile_delete)
 
     with pytest.raises(sqlite3.OperationalError, match="simulated failure"):
@@ -471,3 +472,19 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
         assert conn.execute(
             "SELECT COUNT(*) FROM payments WHERE user_id=123"
         ).fetchone()[0] == 1
+
+
+def test_expired_active_subscription_is_still_found_for_cancellation(commercial_db):
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,updated_at) "
+            "VALUES (321,'helper','active','2025-01-01','2025-02-01','charge-expired',1,'2025-01-01')"
+        )
+        conn.commit()
+
+    subscription = get_subscription_for_cancellation(321)
+
+    assert subscription is not None
+    assert subscription["telegram_charge_id"] == "charge-expired"
+    assert subscription["auto_renew"] == 1
