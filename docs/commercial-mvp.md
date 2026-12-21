@@ -5,7 +5,7 @@
 ## Уже добавлено в код
 
 - Отдельные таблицы для платёжных намерений, подтверждённых платежей, подписок, задач плана, напоминаний, согласий ИИ и лимитов запросов.
-- Формирование задач из плана диагностики.
+- Формирование задач из плана диагностики и история финансовых снимков после повторных диагностик.
 - Команды \`/plan\`, \`/done ID\`, \`/progress\`.
 - Ежедневные напоминания по выбору пользователя: \`/reminders on\` и \`/reminders off\`. По умолчанию выключены.
 - Оплата подписок на 30 дней через Telegram Stars (\`XTR\`): тарифы \`/plans\`, \`/buy_helper\`, \`/buy_premium\`.
@@ -49,6 +49,9 @@ PAYMENTS_TERMS_APPROVED=0
 # Telegram Stars integer prices; choose only after pricing research.
 PLAN_HELPER_STARS=
 PLAN_PREMIUM_STARS=
+
+# Public support contact, e.g. @your_support_account; required for sales.
+SUPPORT_CONTACT=
 
 # AI provider must be explicitly selected; no default provider is assumed.
 AI_API_KEY=
