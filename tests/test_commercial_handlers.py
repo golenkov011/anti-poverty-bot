@@ -1366,3 +1366,64 @@ def test_already_refunded_command_only_reconciles_local_review_records(monkeypat
     assert reconciled == ["already-refunded"]
     assert bot.refunds == []
     assert "связанные записи журнала сверены" in message.answers[-1].lower()
+
+
+def test_admin_refund_can_recover_orphan_stars_payment_from_exact_telegram_history(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "orphan-stars-charge"
+    payload = "orphan-stars-payload"
+    payment = _payment(
+        charge_id=charge,
+        last_charge=charge,
+        original_charge=charge,
+        auto_renew=False,
+    )
+    reads = []
+    def read_payment(_):
+        reads.append(True)
+        return None if len(reads) == 1 else payment
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", read_payment)
+    recorded = []
+    monkeypatch.setattr(
+        commercial, "record_orphan_star_payment_for_refund",
+        lambda *args: recorded.append(args) or True,
+    )
+    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda _: True)
+    monkeypatch.setattr(commercial, "mark_payment_refunded", lambda _: True)
+    transaction = SimpleNamespace(
+        id=charge,
+        amount=777,
+        source=SimpleNamespace(
+            type="user",
+            transaction_type="invoice_payment",
+            user=SimpleNamespace(id=777),
+            invoice_payload=payload,
+        ),
+    )
+    bot = FakeBot(transactions=[transaction])
+    message = FakeMessage(f"/refund 777 {charge}", bot, user_id=9001)
+    asyncio.run(commercial.admin_refund(message))
+
+    assert recorded == [(charge, 777, payload, 777)]
+    assert bot.refunds == [{
+        "user_id": 777,
+        "telegram_payment_charge_id": charge,
+    }]
+    assert "возврат stars подтверждён" in message.answers[-1].lower()
+
+
+def test_admin_refund_rejects_orphan_charge_not_found_in_telegram_history(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
+    recorded = []
+    monkeypatch.setattr(
+        commercial, "record_orphan_star_payment_for_refund",
+        lambda *args: recorded.append(args) or True,
+    )
+    bot = FakeBot(transactions=[])
+    message = FakeMessage("/refund 777 missing-orphan-charge", bot, user_id=9001)
+    asyncio.run(commercial.admin_refund(message))
+
+    assert recorded == []
+    assert bot.refunds == []
+    assert "не найден" in message.answers[-1].lower()
