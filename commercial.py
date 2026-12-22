@@ -1787,8 +1787,6 @@ async def cancel_expense_analysis(message: Message, state: FSMContext):
 async def view_expense_analysis(message: Message, state: FSMContext):
     if not await _require_expense_privacy_consent(message, state):
         return
-    if not await _require_paid_followup(message, "Просмотр сохранённого анализа расходов"):
-        return
     try:
         saved = get_expense_breakdown(message.from_user.id)
         if saved is None:
