@@ -1987,8 +1987,8 @@ def set_reminder_daily_time(user_id: int, daily_time: str) -> bool:
         parsed_time = time.fromisoformat(daily_time)
     except (TypeError, ValueError) as exc:
         raise ValueError("Reminder time must use HH:MM") from exc
-    if parsed_time.second or parsed_time.microsecond:
-        raise ValueError("Reminder time must use HH:MM")
+    if parsed_time.second or parsed_time.microsecond or parsed_time.tzinfo is not None:
+        raise ValueError("Reminder time must use HH:MM without a timezone offset")
     daily_time = parsed_time.strftime("%H:%M")
     now = utc_now()
     with get_db() as conn:
