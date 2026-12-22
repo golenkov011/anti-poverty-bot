@@ -31,6 +31,9 @@ from commercial_storage import (
     settle_ai_request_by_id,
     fail_ai_request_by_id,
     list_pending_ai_requests,
+    prepare_ai_request_reconciliation,
+    claim_ai_request_reconciliation,
+    reconcile_ai_request,
     create_payment_intent,
     claim_payment_intent_for_checkout,
     get_payment_intent,
@@ -95,6 +98,7 @@ def test_commercial_schema_initialization_creates_all_required_tables(commercial
         "action_tasks",
         "ai_consents",
         "ai_requests",
+        "ai_request_reconciliation_confirmations",
         "ai_usage",
         "confirmed_payment_reviews",
         "financial_snapshots",
@@ -2344,3 +2348,96 @@ def test_get_subscription_treats_legacy_naive_expiry_as_utc(commercial_db, monke
 
     assert get_subscription(654) is not None
     assert get_subscription(655) is None
+
+
+def test_ai_request_manual_reconciliation_settles_exactly_once(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
+    request_id = begin_ai_request(9901, 5, 80, "2026-12")
+    assert request_id
+    prepared = prepare_ai_request_reconciliation(request_id, 9001)
+    assert prepared is not None
+    assert claim_ai_request_reconciliation(request_id, 9001, "settled", 120, 45, 37)
+    assert not claim_ai_request_reconciliation(request_id, 9001, "settled", 120, 45, 37)
+    assert reconcile_ai_request(request_id, 9001, "settled", 120, 45, 37)
+    assert not reconcile_ai_request(request_id, 9001, "settled", 120, 45, 37)
+    with storage.get_db() as conn:
+        usage = conn.execute(
+            "SELECT request_count,input_tokens,output_tokens,cost_kopecks "
+            "FROM ai_usage WHERE user_id=9901 AND period='2026-12'"
+        ).fetchone()
+        ledger = conn.execute(
+            "SELECT status,input_tokens,output_tokens,actual_cost_kopecks "
+            "FROM ai_requests WHERE request_id=?", (request_id,)
+        ).fetchone()
+        confirmation = conn.execute(
+            "SELECT status FROM ai_request_reconciliation_confirmations WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+    assert tuple(usage) == (1, 120, 45, 37)
+    assert tuple(ledger) == ("settled", 120, 45, 37)
+    assert confirmation["status"] == "completed"
+
+
+def test_ai_request_manual_reconciliation_failed_releases_only_reserve(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
+    request_id = begin_ai_request(9902, 5, 80, "2026-12")
+    assert request_id
+    assert prepare_ai_request_reconciliation(request_id, 9001) is not None
+    assert not claim_ai_request_reconciliation(request_id, 9001, "failed", 1, 0, 0)
+    assert claim_ai_request_reconciliation(request_id, 9001, "failed")
+    assert reconcile_ai_request(request_id, 9001, "failed")
+    with storage.get_db() as conn:
+        usage = conn.execute(
+            "SELECT request_count,input_tokens,output_tokens,cost_kopecks "
+            "FROM ai_usage WHERE user_id=9902 AND period='2026-12'"
+        ).fetchone()
+        ledger = conn.execute(
+            "SELECT status,actual_cost_kopecks FROM ai_requests WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+    assert tuple(usage) == (1, 0, 0, 0)
+    assert tuple(ledger) == ("failed", 0)
+
+
+def test_ai_request_manual_reconciliation_requires_same_admin_and_fresh_confirmation(commercial_db):
+    request_id = begin_ai_request(9903, 5, 50, "2026-12")
+    assert request_id
+    assert prepare_ai_request_reconciliation(request_id, 9001) is not None
+    assert not claim_ai_request_reconciliation(request_id, 9002, "failed")
+    with storage.get_db() as conn:
+        stale = (utc_now() - timedelta(minutes=11)).isoformat()
+        conn.execute(
+            "UPDATE ai_request_reconciliation_confirmations SET created_at=? WHERE request_id=?",
+            (stale, request_id),
+        )
+        conn.commit()
+    assert not claim_ai_request_reconciliation(request_id, 9001, "failed")
+    assert prepare_ai_request_reconciliation(request_id, 9001) is not None
+    assert claim_ai_request_reconciliation(request_id, 9001, "failed")
+    assert not prepare_ai_request_reconciliation(request_id, 9001)
+
+
+def test_ai_request_manual_reconciliation_fails_closed_if_usage_reserve_mismatch(commercial_db):
+    request_id = begin_ai_request(9904, 5, 50, "2026-12")
+    assert request_id
+    assert prepare_ai_request_reconciliation(request_id, 9001) is not None
+    assert claim_ai_request_reconciliation(request_id, 9001, "failed")
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE ai_usage SET cost_kopecks=0 WHERE user_id=9904 AND period='2026-12'"
+        )
+        conn.commit()
+    assert not reconcile_ai_request(request_id, 9001, "failed")
+    with storage.get_db() as conn:
+        ledger = conn.execute(
+            "SELECT status FROM ai_requests WHERE request_id=?", (request_id,)
+        ).fetchone()
+        confirmation = conn.execute(
+            "SELECT status FROM ai_request_reconciliation_confirmations WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+    assert ledger["status"] == "reserved"
+    assert confirmation["status"] == "processing"
+
