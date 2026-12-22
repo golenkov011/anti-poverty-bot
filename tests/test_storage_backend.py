@@ -121,3 +121,29 @@ def test_invalid_progress_error_does_not_expose_telegram_user_id(monkeypatch, tm
         storage.get_progress(987654321)
 
     assert "987654321" not in str(error.value)
+
+
+def test_sqlite_database_path_can_target_a_persistent_mount(monkeypatch, tmp_path):
+    import os
+
+    database_file = tmp_path / "persistent" / "users_data.db"
+    database_file.parent.mkdir()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(database_file))
+
+    storage.init_db()
+    storage.save_user(__import__("models").UserAnswers(user_id=5150, income=12345))
+
+    assert database_file.is_file()
+    assert storage.get_user(5150).income_kopecks == 1_234_500
+
+
+def test_sqlite_database_path_defaults_to_existing_relative_path(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("SQLITE_DB_PATH", raising=False)
+    monkeypatch.setattr(storage, "DB_PATH", "users_data.db")
+
+    storage.init_db()
+
+    assert (tmp_path / "users_data.db").is_file()
