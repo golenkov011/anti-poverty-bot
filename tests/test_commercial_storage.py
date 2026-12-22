@@ -1575,3 +1575,62 @@ def test_renewal_recovery_rejects_non_extending_expiry_and_ambiguous_chain(comme
     assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is None
     assert get_subscription(user_id)["last_payment_charge_id"] == first_charge
     assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
+
+
+def test_renewal_recovery_rejects_multiple_chains_for_same_payload(commercial_db):
+    user_id = 8823
+    payload = "recovery-ambiguous-payload"
+    first_charge = "recovery-ambiguous-first"
+    renewal_charge = "recovery-ambiguous-renewal"
+    expiry = utc_now() + timedelta(days=30)
+
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        now = utc_now().isoformat()
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'unknown','review_required',?,?)",
+            (
+                "recovery-ambiguous-extra", user_id, payload, "helper", "XTR",
+                300, "recovery-ambiguous-extra", now, expiry.isoformat(), now, now,
+            ),
+        )
+        conn.commit()
+
+    renewal_expiry = expiry + timedelta(days=30)
+    assert record_telegram_payment_event(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=renewal_expiry,
+    )
+    assert mark_telegram_payment_event_review(renewal_charge, "ambiguous chain test")
+    assert record_confirmed_payment_for_review(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=renewal_expiry,
+        reason="Ambiguous chain test",
+    )
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is None
+    assert get_subscription(user_id)["last_payment_charge_id"] == first_charge
+    assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
