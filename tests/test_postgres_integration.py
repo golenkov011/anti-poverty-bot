@@ -27,6 +27,10 @@ from commercial_storage import (
     mark_payment_refunded,
     get_payment_by_charge_id,
     reserve_ai_request,
+    begin_ai_request,
+    settle_ai_request_by_id,
+    fail_ai_request_by_id,
+    list_pending_ai_requests,
     add_plan_tasks,
     complete_task,
     create_payment_intent,
@@ -136,7 +140,7 @@ def postgres_user_id(monkeypatch):
                 (user_id,),
             )
             for table in (
-                "user_reminders", "ai_consents", "ai_usage",
+                "user_reminders", "ai_consents", "ai_usage", "ai_requests",
                 "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "payment_intents",
                 "financial_snapshots",
             ):
@@ -555,6 +559,50 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert mark_payment_refunded(renewal_charge)
     assert get_payment_by_charge_id(renewal_charge)["status"] == "refunded"
     assert get_subscription(user_id) is None
+
+
+def test_postgres_ai_request_ledger_is_idempotent(postgres_user_id, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+    period = "2026-12"
+
+    request_id = begin_ai_request(postgres_user_id, 5, 60, period)
+    assert request_id
+    assert len(list_pending_ai_requests()) == 1
+    assert settle_ai_request_by_id(request_id, 120, 30, 17)
+    assert not settle_ai_request_by_id(request_id, 120, 30, 17)
+
+    with storage.get_db() as conn:
+        usage = conn.execute(
+            "SELECT request_count,input_tokens,output_tokens,cost_kopecks "
+            "FROM ai_usage WHERE user_id=%s AND period=%s",
+            (postgres_user_id, period),
+        ).fetchone()
+        ledger = conn.execute(
+            "SELECT status,actual_cost_kopecks FROM ai_requests WHERE request_id=%s",
+            (request_id,),
+        ).fetchone()
+    assert (
+        usage["request_count"], usage["input_tokens"], usage["output_tokens"],
+        usage["cost_kopecks"],
+    ) == (1, 120, 30, 17)
+    assert (ledger["status"], ledger["actual_cost_kopecks"]) == ("settled", 17)
+
+    failed_id = begin_ai_request(postgres_user_id, 5, 40, period)
+    assert failed_id
+    assert fail_ai_request_by_id(failed_id)
+    assert not fail_ai_request_by_id(failed_id)
+    with storage.get_db() as conn:
+        failed = conn.execute(
+            "SELECT status FROM ai_requests WHERE request_id=%s",
+            (failed_id,),
+        ).fetchone()
+        usage_after_failure = conn.execute(
+            "SELECT cost_kopecks FROM ai_usage WHERE user_id=%s AND period=%s",
+            (postgres_user_id, period),
+        ).fetchone()
+    assert failed["status"] == "failed"
+    assert usage_after_failure["cost_kopecks"] == 17
 
 
 def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
