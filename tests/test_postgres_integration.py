@@ -1372,6 +1372,66 @@ def test_postgres_diagnostic_finalization_is_atomic_and_idempotent(postgres_user
     assert list_tasks(user_id) == after_completion
 
 
+def test_postgres_progress_rejects_json_step_mismatch_without_deleting_row(postgres_user_id):
+    import json
+
+    user_id = postgres_user_id
+    answers = UserAnswers(user_id=user_id, income=50_000)
+    storage.save_progress(answers, "stability")
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        payload = json.loads(row["answers_json"])
+        payload["current_step"] = "income"
+        storage._execute(
+            conn,
+            "UPDATE diagnostic_progress SET answers_json=? WHERE user_id=?",
+            (json.dumps(payload), user_id),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.ProgressDataError, match="does not match"):
+        storage.get_progress(user_id)
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT current_step, answers_json FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert row["current_step"] == "stability"
+    assert json.loads(row["answers_json"])["current_step"] == "income"
+
+
+def test_postgres_progress_rejects_unsupported_step_without_deleting_row(postgres_user_id):
+    user_id = postgres_user_id
+    answers = UserAnswers(user_id=user_id, income=50_000)
+    storage.save_progress(answers, "stability")
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "UPDATE diagnostic_progress SET current_step=? WHERE user_id=?",
+            ("unknown-step", user_id),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.ProgressDataError, match="unsupported"):
+        storage.get_progress(user_id)
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT current_step FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert row["current_step"] == "unknown-step"
+
+
 def test_postgres_finalization_rejects_stale_in_memory_answers(postgres_user_id):
     import json
 
