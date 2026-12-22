@@ -608,8 +608,9 @@ async def ask_ai(message: Message):
             message.from_user.id, reserve_kopecks, input_tokens,
             output_tokens, cost_kopecks
         )
-    except Exception:
-        logging.exception("AI assistant request failed")
+    except Exception as exc:
+        # Provider exceptions may contain request/response details. Keep logs metadata-only.
+        logging.error("AI assistant request failed (exception_type=%s)", type(exc).__name__)
         await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
         return
     await message.answer(answer)
@@ -621,6 +622,11 @@ async def reminder_worker(bot):
         try:
             for user_id in get_due_reminders():
                 try:
+                    # Re-check immediately before sending: the due list may have been
+                    # fetched before the user revoked consent or disabled reminders.
+                    if not has_privacy_consent(user_id):
+                        advance_reminder(user_id)
+                        continue
                     await bot.send_message(
                         user_id,
                         "Небольшая проверка финансового плана: открой /plan, "
@@ -628,10 +634,16 @@ async def reminder_worker(bot):
                         "Отключить напоминания: /reminders off.",
                     )
                     advance_reminder(user_id)
-                except Exception:
-                    logging.exception("Reminder delivery failed for user")
+                except Exception as exc:
+                    logging.error(
+                        "Reminder delivery failed (exception_type=%s)",
+                        type(exc).__name__,
+                    )
                     # Avoid tight retry loops for blocked or unreachable chats.
                     advance_reminder(user_id)
-        except Exception:
-            logging.exception("Reminder worker iteration failed")
+        except Exception as exc:
+            logging.error(
+                "Reminder worker iteration failed (exception_type=%s)",
+                type(exc).__name__,
+            )
         await asyncio.sleep(60)
