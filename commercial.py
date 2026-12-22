@@ -35,6 +35,7 @@ from commercial_storage import (
     get_financial_snapshots,
     get_payment_intent,
     get_payment_by_charge_id,
+    has_unresolved_payment_activity,
     get_subscription,
     get_subscription_for_cancellation,
     has_accepted_terms,
@@ -356,6 +357,25 @@ async def _buy(message: Message, plan: str):
     amount = _plan_price(plan)
     if amount is None:
         await message.answer("Цена тарифа не настроена. Покупка временно недоступна.")
+        return
+    try:
+        unresolved_payment = has_unresolved_payment_activity(user_id)
+    except Exception as exc:
+        logging.error(
+            "Could not check unresolved payment activity before purchase (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить незавершённые платежи. Чтобы избежать двойного списания, "
+            "новый счёт пока не создан. Попробуй позже или обратись в /paysupport."
+        )
+        return
+    if unresolved_payment:
+        await message.answer(
+            "У тебя есть подтверждённый Telegram-платёж или возврат, который ещё не завершён "
+            "в журнале сервиса. Новый счёт пока не создаётся, чтобы избежать двойного списания. "
+            "Обратись в /paysupport для сверки."
+        )
         return
     try:
         orphan_payment = await _has_unrecorded_paid_invoice(message.bot, user_id)
