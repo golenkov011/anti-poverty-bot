@@ -1845,6 +1845,7 @@ async def start_expense_analysis(message: Message, state: FSMContext):
     if not await _require_expense_privacy_consent(message, state):
         return
     if not await _require_paid_followup(message, "Детальный анализ расходов"):
+        await state.clear()
         return
     await state.clear()
     await state.set_state(ExpenseAnalysisForm.entering)
