@@ -165,3 +165,48 @@ def test_temporary_database_read_failure_does_not_overwrite_or_delete_progress(
     assert restored.income_kopecks == 7_200_000
     assert restored.current_step == "savings"
     assert restored.last_message_id == 900
+
+
+def test_last_result_restores_committed_report_from_database(isolated_sqlite):
+    completed = UserAnswers(
+        user_id=101,
+        income=100_000,
+        essential_expenses=50_000,
+        discretionary_expenses=10_000,
+        debt_payment=10_000,
+        savings=100_000,
+        tracks_expenses=True,
+        has_budget=True,
+        income_stability="стабильный",
+        current_step="complete",
+    )
+    storage.save_user(completed)
+    add_plan_tasks(101, ["Сохранённая задача из последнего плана"])
+
+    async def scenario():
+        message = FakeMessage("/last_result")
+        await cmd_last_result(message)
+
+        report = message.answers[-1][0]
+        assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" in report
+        assert "Уровень риска: низкий" in report
+        assert "Сохранённая задача из последнего плана — в работе" in report
+
+    run(scenario())
+    # The recovery command is read-only and does not change the completed profile.
+    assert storage.get_user(101) == completed
+    assert storage.get_progress(101) is None
+
+
+def test_last_result_does_not_show_an_unfinished_profile(isolated_sqlite):
+    unfinished = UserAnswers(user_id=101, income=70_000, current_step="income")
+    storage.save_user(unfinished)
+
+    async def scenario():
+        message = FakeMessage("/last_result")
+        await cmd_last_result(message)
+        response = message.answers[-1][0]
+        assert "Завершённого результата пока нет" in response
+        assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" not in response
+
+    run(scenario())
