@@ -51,6 +51,8 @@ from commercial_storage import (
     has_ai_consent,
     has_privacy_consent,
     list_tasks,
+    get_plan_calendar,
+    get_plan_history,
     mark_payment_refund_pending,
     mark_payment_refunded,
     record_confirmed_payment_for_review,
@@ -2646,6 +2648,98 @@ async def show_plan(message: Message):
             f"   ID: {task['task_id']} · срок: {task['due_at'][:10]}"
         )
     lines.append("\nЧтобы отметить задачу: /done ID_ЗАДАЧИ")
+    await message.answer("\n".join(lines))
+
+
+@router.message(Command("calendar"))
+async def show_plan_calendar(message: Message):
+    if not await _require_paid_followup(message, "Календарь сопровождения"):
+        return
+    try:
+        tasks = get_plan_calendar(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Plan calendar read failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer("Не удалось загрузить календарь. Данные не изменены; попробуй позже.")
+        return
+    if not tasks:
+        await message.answer("Активного календаря пока нет. Сначала пройди диагностику и открой /plan.")
+        return
+
+    now = utc_now()
+    start = datetime.fromisoformat(tasks[0]["created_at"])
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    weeks = {}
+    overdue = 0
+    completed = 0
+    max_day = 1
+    for task in tasks:
+        due = datetime.fromisoformat(task["due_at"])
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        day = max(1, (due.date() - start.date()).days)
+        week = (day - 1) // 7 + 1
+        max_day = max(max_day, day)
+        weeks.setdefault(week, []).append((task, due, day))
+        if task["status"] == "done":
+            completed += 1
+        elif due < now:
+            overdue += 1
+
+    total = len(tasks)
+    lines = [
+        "КАЛЕНДАРЬ ФИНАНСОВОГО СОПРОВОЖДЕНИЯ",
+        f"Горизонт: до {max_day} дней · задач: {total} · выполнено: {completed} · просрочено: {overdue}",
+        f"Прогресс: {round(completed * 100 / total)}%.",
+    ]
+    for week in sorted(weeks):
+        first_day = (week - 1) * 7 + 1
+        last_day = min(week * 7, max_day)
+        lines.append(f"\nНЕДЕЛЯ {week} · дни {first_day}–{last_day}")
+        for task, due, day in weeks[week]:
+            if task["status"] == "done":
+                marker = "✅"
+            elif due < now:
+                marker = "⚠️"
+            else:
+                marker = "▫️"
+            lines.append(
+                f"{marker} День {day} · {due:%d.%m.%Y}: {task['title']}\n"
+                f"   ID: {task['task_id']}"
+            )
+    lines.append("\nОтметить выполнение: /done ID_ЗАДАЧИ · История планов: /plan_history")
+    await message.answer("\n".join(lines)[:3900])
+
+
+@router.message(Command("plan_history"))
+async def show_plan_history(message: Message):
+    if not await _require_paid_followup(message, "История планов"):
+        return
+    try:
+        history = get_plan_history(message.from_user.id, 5)
+    except Exception as exc:
+        logging.error(
+            "Plan history read failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer("Не удалось загрузить историю планов. Данные не изменены; попробуй позже.")
+        return
+    if not history:
+        await message.answer("Предыдущих планов пока нет. После повторной диагностики здесь появится история.")
+        return
+    lines = ["ИСТОРИЯ ПЛАНОВ СОПРОВОЖДЕНИЯ"]
+    for index, plan in enumerate(history, 1):
+        created = datetime.fromisoformat(plan["created_at"])
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        total = int(plan["total"] or 0)
+        completed = int(plan["completed"] or 0)
+        lines.append(
+            f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\n"
+            f"   Выполнено до пересмотра: {completed}/{total}."
+        )
+    lines.append("Повторная диагностика создаёт новый план, а предыдущий сохраняется в истории.")
     await message.answer("\n".join(lines))
 
 
