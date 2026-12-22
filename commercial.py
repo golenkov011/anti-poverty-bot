@@ -243,9 +243,8 @@ def _plan_price(plan: str):
     return value if 1 <= value <= 10000 else None
 
 
-@router.message(Command("terms"))
-async def terms(message: Message):
-    await message.answer(
+def _terms_text() -> str:
+    return (
         "УСЛОВИЯ СЕРВИСА «АНТИБЕДНОСТЬ»\n\n"
         "Сервис помогает вести личный бюджет и планировать бытовые финансовые действия. "
         "Он не является банком, кредитором, инвестиционным или юридическим консультантом "
@@ -258,15 +257,47 @@ async def terms(message: Message):
         "персональных данных, порядке возвратов и поддержки. Эта краткая памятка "
         "не заменяет такие документы. Пока документы не утверждены, реальные "
         "продажи должны оставаться выключенными.\n\n"
-        "Для фиксации ознакомления отправь /accept_terms."
+        "Чтобы подтвердить ознакомление с этой версией кратких условий, нажми кнопку ниже. "
+        "Полные юридические документы должны быть опубликованы до включения продаж."
     )
+
+
+def _terms_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="Ознакомился с условиями",
+            callback_data="accept_terms",
+        )
+    ]])
+
+
+@router.message(Command("terms"))
+async def terms(message: Message):
+    await message.answer(_terms_text(), reply_markup=_terms_keyboard())
 
 
 @router.message(Command("accept_terms"))
 async def accept_terms_handler(message: Message):
-    accept_terms(message.from_user.id, TERMS_VERSION)
-    await message.answer(
-        "Ознакомление с краткими условиями зафиксировано. "
+    await message.answer(_terms_text(), reply_markup=_terms_keyboard())
+
+
+@router.callback_query(F.data == "accept_terms")
+async def accept_terms_callback(query: CallbackQuery):
+    if not isinstance(query.message, Message):
+        await query.answer("Открой условия в личном чате с ботом.")
+        return
+    try:
+        accept_terms(query.from_user.id, TERMS_VERSION)
+    except Exception as exc:
+        logging.error(
+            "Terms acceptance storage failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await query.answer("Не удалось сохранить подтверждение. Попробуй позже.", show_alert=True)
+        return
+    await query.answer("Подтверждение сохранено.")
+    await query.message.answer(
+        "Подтверждение ознакомления с краткими условиями зафиксировано. "
         "Это не заменяет полные юридические документы сервиса."
     )
 
