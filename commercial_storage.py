@@ -1412,5 +1412,20 @@ def mark_payment_refunded(charge_id: str) -> bool:
             "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
             (_iso(utc_now()), payment["user_id"], charge_id),
         )
+        # A refund changes the financial history of a chain, but does not by
+        # itself prove that Telegram auto-renewal was cancelled. Flag the
+        # affected chain for operator review without guessing its state.
+        _execute(
+            conn,
+            "UPDATE telegram_subscription_chains SET state='review_required',"
+            "review_reason=CASE WHEN review_reason IS NULL OR review_reason='' "
+            "THEN ? ELSE review_reason || '; ' || ? END,updated_at=? "
+            "WHERE user_id=? AND (initial_charge_id=? OR last_charge_id=?)",
+            (
+                f"Refund confirmed for Telegram charge {charge_id}",
+                f"Refund confirmed for Telegram charge {charge_id}",
+                _iso(utc_now()), payment["user_id"], charge_id, charge_id,
+            ),
+        )
         conn.commit()
         return True
