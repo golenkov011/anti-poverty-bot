@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from dataclasses import replace
 import sqlite3
 
@@ -3007,3 +3008,24 @@ def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commerci
     assert subscription["auto_renew"] == 0
     chain = get_telegram_subscription_chain(charge)
     assert chain["auto_renew"] == "disabled"
+
+def test_reminder_schedule_uses_selected_iana_timezone_and_local_time(commercial_db):
+    user_id = 7813
+    assert set_reminder_timezone(user_id, "Europe/Riga")
+    assert set_reminder_daily_time(user_id, "08:30")
+    set_reminders(user_id, True)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT next_at,timezone_name,daily_time FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    local_next = datetime.fromisoformat(row["next_at"]).astimezone(ZoneInfo("Europe/Riga"))
+    assert row["timezone_name"] == "Europe/Riga"
+    assert row["daily_time"] == "08:30"
+    assert local_next.strftime("%H:%M") == "08:30"
+    with pytest.raises(ValueError):
+        set_reminder_timezone(user_id, "Mars/Olympus")
+    with pytest.raises(ValueError):
+        set_reminder_daily_time(user_id, "25:61")
+
+
