@@ -61,6 +61,9 @@ from commercial_storage import (
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_pending_ai_requests,
+    prepare_ai_request_reconciliation,
+    claim_ai_request_reconciliation,
+    reconcile_ai_request,
     list_confirmed_payment_reviews,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1406,6 +1409,118 @@ async def admin_ai_requests_pending(message: Message):
         "Не освобождай резерв только по факту тайм-аута: сначала проверь статус и списание у ИИ-провайдера."
     )
     await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("ai_request_review"))
+async def admin_prepare_ai_request_review(message: Message):
+    """First step: prepare a short-lived review for one pending AI request."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /ai_request_review REQUEST_ID")
+        return
+    request_id = parts[1].strip()
+    try:
+        request = prepare_ai_request_reconciliation(request_id, message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Could not prepare AI request reconciliation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось подготовить сверку. Учёт и лимиты не изменены.")
+        return
+    if request is None:
+        await message.answer(
+            "Запрос не найден, уже обработан или уже находится в активной процедуре сверки."
+        )
+        return
+    reserve = Decimal(int(request["reserve_kopecks"])) / Decimal(100)
+    await message.answer(
+        f"Подготовлена сверка запроса {request_id}. Пользователь: {request['user_id']}; "
+        f"период: {request['period']}; резерв: {reserve:.2f} ₽.\n"
+        "После проверки в кабинете провайдера подтверди ровно один результат:\n"
+        "/confirm_ai_request REQUEST_ID settled INPUT_TOKENS OUTPUT_TOKENS COST_KOPECKS\n"
+        "или /confirm_ai_request REQUEST_ID failed — только если провайдер подтвердил, "
+        "что запрос не тарифицирован. Подтверждение действует 10 минут."
+    )
+
+
+@router.message(Command("confirm_ai_request"))
+async def admin_confirm_ai_request_review(message: Message):
+    """Second step: apply only the exact provider-confirmed result."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) == 3 and parts[2].lower() == "failed":
+        outcome, input_tokens, output_tokens, actual_cost = "failed", 0, 0, 0
+    elif len(parts) == 6 and parts[2].lower() == "settled":
+        try:
+            input_tokens, output_tokens, actual_cost = map(int, parts[3:6])
+        except ValueError:
+            await message.answer("Количество токенов и стоимость должны быть целыми неотрицательными числами.")
+            return
+        if any(value < 0 for value in (input_tokens, output_tokens, actual_cost)):
+            await message.answer("Значения не могут быть отрицательными.")
+            return
+        outcome = "settled"
+    else:
+        await message.answer(
+            "Формат: /confirm_ai_request REQUEST_ID settled INPUT_TOKENS OUTPUT_TOKENS COST_KOPECKS "
+            "или /confirm_ai_request REQUEST_ID failed"
+        )
+        return
+    request_id = parts[1].strip()
+    admin_id = message.from_user.id
+    try:
+        claimed = claim_ai_request_reconciliation(
+            request_id, admin_id, outcome, input_tokens, output_tokens, actual_cost
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not claim AI request reconciliation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось проверить подтверждение. Учёт не изменён.")
+        return
+    if not claimed:
+        await message.answer(
+            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
+        )
+        return
+    try:
+        reconciled = reconcile_ai_request(
+            request_id, admin_id, outcome, input_tokens, output_tokens, actual_cost
+        )
+    except Exception as exc:
+        logging.error(
+            "AI request reconciliation failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Сверка не завершена. Резерв не освобождён повторно; проверь /ai_requests_pending "
+            "и начни новую процедуру после выяснения состояния операции."
+        )
+        return
+    if not reconciled:
+        await message.answer(
+            "Сверка не выполнена: данные не совпали с подтверждением. Резерв не изменён."
+        )
+        return
+    if outcome == "failed":
+        await message.answer(
+            "Подтверждённый нетарифицированный запрос закрыт. Резерв освобождён ровно один раз."
+        )
+    else:
+        cost = Decimal(actual_cost) / Decimal(100)
+        await message.answer(
+            f"Расход ИИ сверен. Учтено {input_tokens} входных и {output_tokens} выходных токенов; "
+            f"фактическая стоимость {cost:.2f} ₽. Повторное изменение невозможно."
+        )
 
 
 @router.message(Command("payment_reconcile"))
