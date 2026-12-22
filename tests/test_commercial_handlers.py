@@ -1189,7 +1189,7 @@ def test_payment_renewal_recovery_commands_are_two_step_admin_only(monkeypatch):
     assert f"/confirm_payment_renewal_recover {charge}" in admin.answers[0]
 
     confirm_denied = FakeMessage(
-        f"/confirm_payment_renewal_recover {charge disabled}", bot, user_id=9002
+        f"/confirm_payment_renewal_recover {charge} disabled", bot, user_id=9002
     )
     asyncio.run(commercial.admin_confirm_payment_renewal_recovery(confirm_denied))
     assert "только администратору" in confirm_denied.answers[0]
