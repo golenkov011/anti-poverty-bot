@@ -1692,6 +1692,32 @@ def complete_task(user_id: int, task_id: str) -> bool:
         return cursor.rowcount == 1
 
 
+def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
+    """Move one open task to a date 1–30 days from now using optimistic concurrency."""
+    if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
+        raise ValueError("Task reschedule must be between 1 and 30 days")
+    now = utc_now()
+    new_due_at = _iso(now + timedelta(days=days_from_today))
+    with get_db() as conn:
+        current = _execute(
+            conn,
+            "SELECT due_at FROM action_tasks "
+            "WHERE user_id=? AND task_id=? AND status='open'",
+            (user_id, task_id),
+        ).fetchone()
+        if current is None:
+            conn.commit()
+            return False
+        updated = _execute(
+            conn,
+            "UPDATE action_tasks SET due_at=? "
+            "WHERE user_id=? AND task_id=? AND status='open' AND due_at=?",
+            (new_due_at, user_id, task_id, current["due_at"]),
+        )
+        conn.commit()
+        return updated.rowcount == 1
+
+
 def task_progress(user_id: int) -> tuple[int, int]:
     with get_db() as conn:
         row = _execute(
