@@ -125,7 +125,8 @@ def get_db():
                 conn.close()
         return
 
-    conn = sqlite3.connect(DB_PATH)
+    sqlite_path = os.getenv("SQLITE_DB_PATH", DB_PATH).strip() or DB_PATH
+    conn = sqlite3.connect(sqlite_path)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
