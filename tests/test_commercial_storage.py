@@ -2441,3 +2441,44 @@ def test_ai_request_manual_reconciliation_fails_closed_if_usage_reserve_mismatch
     assert ledger["status"] == "reserved"
     assert confirmation["status"] == "processing"
 
+
+
+def test_ai_request_settlement_fails_closed_when_usage_reserve_is_missing_or_short(
+    commercial_db, monkeypatch
+):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
+
+    short_id = begin_ai_request(9910, 5, 80, "2026-12")
+    missing_id = begin_ai_request(9911, 5, 70, "2026-12")
+    assert short_id and missing_id
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE ai_usage SET cost_kopecks=79 WHERE user_id=9910 AND period='2026-12'"
+        )
+        conn.execute(
+            "DELETE FROM ai_usage WHERE user_id=9911 AND period='2026-12'"
+        )
+        conn.commit()
+
+    assert not settle_ai_request_by_id(short_id, 100, 20, 15)
+    assert not settle_ai_request_by_id(missing_id, 100, 20, 15)
+
+    with storage.get_db() as conn:
+        short_ledger = conn.execute(
+            "SELECT status,input_tokens,actual_cost_kopecks FROM ai_requests WHERE request_id=?",
+            (short_id,),
+        ).fetchone()
+        missing_ledger = conn.execute(
+            "SELECT status,input_tokens,actual_cost_kopecks FROM ai_requests WHERE request_id=?",
+            (missing_id,),
+        ).fetchone()
+        short_usage = conn.execute(
+            "SELECT cost_kopecks,input_tokens FROM ai_usage WHERE user_id=9910 AND period='2026-12'"
+        ).fetchone()
+
+    assert tuple(short_ledger) == ("reserved", 0, None)
+    assert missing_ledger["status"] == "reserved"
+    assert tuple(short_usage) == (79, 0)
+    assert {row["request_id"] for row in list_pending_ai_requests()} >= {short_id, missing_id}
