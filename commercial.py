@@ -312,7 +312,7 @@ async def plans(message: Message):
 
 @router.callback_query(F.data.in_({"buy:helper", "buy:premium"}))
 async def buy_plan_callback(query: CallbackQuery):
-    if query.message is None:
+    if not isinstance(query.message, Message):
         await query.answer("Открой тарифы в личном чате с ботом.")
         return
     await query.answer()
