@@ -258,7 +258,6 @@ def test_unrecorded_paid_stars_invoice_is_detected(monkeypatch):
             transaction_type="invoice_payment",
             user=SimpleNamespace(id=777),
             invoice_payload="orphan-payload",
-            subscription_period=commercial.SUBSCRIPTION_PERIOD_SECONDS,
         ),
     )
     monkeypatch.setattr(
