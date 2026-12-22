@@ -168,7 +168,7 @@ def init_commercial_db() -> None:
 
 
 def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) -> bool:
-    """Atomically allow at most one live pending invoice per user."""
+    """Atomically allow at most one live invoice/checkout per user."""
     now_dt = utc_now()
     now = _iso(now_dt)
     cutoff = _iso(now_dt - timedelta(minutes=30))
@@ -256,7 +256,6 @@ def claim_payment_intent_for_checkout(
     now = utc_now()
     now_text = _iso(now)
     checkout_cutoff = _iso(now - timedelta(minutes=10))
-    invoice_cutoff = _iso(now - timedelta(minutes=30))
     with get_db() as conn:
         _execute(
             conn,
