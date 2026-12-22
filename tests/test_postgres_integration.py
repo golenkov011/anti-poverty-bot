@@ -21,6 +21,9 @@ from models import UserAnswers
 import storage
 from commercial_storage import (
     activate_subscription,
+    accept_privacy_consent,
+    has_privacy_consent,
+    revoke_privacy_consent,
     mark_payment_refunded,
     get_payment_by_charge_id,
     reserve_ai_request,
@@ -134,7 +137,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage",
-                "terms_acceptances", "subscriptions", "payments", "payment_intents",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "payment_intents",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
@@ -552,6 +555,36 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert mark_payment_refunded(renewal_charge)
     assert get_payment_by_charge_id(renewal_charge)["status"] == "refunded"
     assert get_subscription(user_id) is None
+
+
+def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
+    accept_privacy_consent(postgres_user_id)
+    assert has_privacy_consent(postgres_user_id)
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_answers (user_id) VALUES (%s)",
+            (postgres_user_id,),
+        )
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id,answers_json,current_step) "
+            "VALUES (%s,'{}','income')",
+            (postgres_user_id,),
+        )
+        conn.commit()
+
+    revoke_privacy_consent(postgres_user_id)
+
+    assert not has_privacy_consent(postgres_user_id)
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM user_answers WHERE user_id=%s",
+            (postgres_user_id,),
+        ).fetchone()["count"] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM diagnostic_progress WHERE user_id=%s",
+            (postgres_user_id,),
+        ).fetchone()["count"] == 0
 
 
 def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
