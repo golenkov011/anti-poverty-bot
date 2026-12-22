@@ -459,6 +459,38 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
 
 
 
+
+def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [{
+        "initial_charge_id": "pending-chain-id",
+        "user_id": 777,
+        "admin_id": 9001,
+        "created_at": "2026-12-22T07:00:00+00:00",
+        "status": "processing",
+    }]
+    calls = []
+    monkeypatch.setattr(
+        commercial, "list_chain_cancel_confirmations",
+        lambda **kwargs: calls.append(kwargs) or rows,
+    )
+    bot = FakeBot()
+    denied = FakeMessage("/chain_cancel_pending", bot, user_id=9002)
+    asyncio.run(commercial.admin_chain_cancel_pending(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+    assert bot.cancellations == []
+
+    admin = FakeMessage("/chain_cancel_pending", bot, user_id=9001)
+    asyncio.run(commercial.admin_chain_cancel_pending(admin))
+    assert calls == [{"limit": 100}]
+    assert "pending-chain-id" in admin.answers[0]
+    assert "processing" in admin.answers[0]
+    assert "не вызывает Telegram" in admin.answers[0]
+    assert bot.cancellations == []
+
+
+
 def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "exact-chain-original-charge"
