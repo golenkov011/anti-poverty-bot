@@ -35,6 +35,7 @@ from commercial_storage import (
     complete_task,
     create_payment_intent,
     get_subscription,
+    sync_subscription_auto_renew,
     get_financial_snapshots,
     init_commercial_db,
     record_financial_snapshot,
@@ -635,6 +636,33 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
             "SELECT COUNT(*) FROM diagnostic_progress WHERE user_id=%s",
             (postgres_user_id,),
         ).fetchone()["count"] == 0
+
+
+def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_id):
+    from datetime import timedelta
+    from commercial_storage import utc_now
+
+    payload = f"postgres-subscription:{abs(postgres_user_id)}"
+    charge_id = f"postgres-original-charge:{abs(postgres_user_id)}"
+    create_payment_intent(postgres_user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=postgres_user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+
+    assert sync_subscription_auto_renew(payload, postgres_user_id, False)
+    assert get_subscription(postgres_user_id)["auto_renew"] == 0
+    assert sync_subscription_auto_renew(payload, postgres_user_id, True)
+    assert get_subscription(postgres_user_id)["auto_renew"] == 1
+    assert not sync_subscription_auto_renew(
+        "stale-invoice-payload", postgres_user_id, False
+    )
+    assert get_subscription(postgres_user_id)["auto_renew"] == 1
 
 
 def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
