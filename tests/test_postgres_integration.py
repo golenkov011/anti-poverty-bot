@@ -1608,6 +1608,7 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
 
     first_tasks = list_tasks(user_id)
     assert len(first_tasks) == 2
+    assert all(len(task["task_id"]) == 32 for task in first_tasks)
     completed_id = first_tasks[0]["task_id"]
     assert complete_task(user_id, completed_id)
     previous_profile = storage.get_user(user_id)
