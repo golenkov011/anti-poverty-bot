@@ -1380,6 +1380,13 @@ def finalize_diagnostic(
     ):
         raise ValueError("Diagnostic plan titles must be non-empty strings")
 
+    if answers.current_step != "complete":
+        raise ValueError("Diagnostic answers are not marked complete")
+    if not isinstance(answers.income_stability, str) or answers.income_stability.strip().casefold() not in {
+        "stable", "unstable", "стабильный", "нестабильный", "нестабильная"
+    }:
+        raise ValueError("Final income stability answer is invalid")
+
     user_id = answers.user_id
     selected_titles = task_titles[:10]
     now = utc_now()
