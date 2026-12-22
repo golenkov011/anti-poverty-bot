@@ -2075,6 +2075,21 @@ def mark_payment_refunded(charge_id: str) -> bool:
             "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
             (_iso(utc_now()), payment["user_id"], charge_id),
         )
+        # A completed refund resolves any review/inbox record for this exact
+        # charge. The payment was handled by returning the funds, not by granting access.
+        now = _iso(utc_now())
+        _execute(
+            conn,
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND status='needs_review'",
+            (now, charge_id),
+        )
+        _execute(
+            conn,
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now, charge_id),
+        )
         # A refund changes the financial history of a chain, but does not by
         # itself prove that Telegram auto-renewal was cancelled. Flag the
         # affected chain for operator review without guessing its state.
