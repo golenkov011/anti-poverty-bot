@@ -2420,3 +2420,85 @@ async def test_ai_request_fails_closed_for_unknown_subscription_plan(monkeypatch
     await commercial.ask_ai(message)
 
     assert "не удалось подтвердить тариф" in message.answers[-1].lower()
+
+def test_calendar_command_shows_weekly_tasks_and_progress(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
+    monkeypatch.setattr(
+        commercial,
+        "get_plan_calendar",
+        lambda _: [
+            {
+                "task_id": "task-a",
+                "title": "Составить бюджет",
+                "due_at": (start + timedelta(days=2)).isoformat(),
+                "status": "done",
+                "completed_at": (start + timedelta(days=1)).isoformat(),
+                "created_at": start.isoformat(),
+            },
+            {
+                "task_id": "task-b",
+                "title": "Проверить расходы",
+                "due_at": (start + timedelta(days=9)).isoformat(),
+                "status": "open",
+                "completed_at": None,
+                "created_at": start.isoformat(),
+            },
+        ],
+    )
+    monkeypatch.setattr(commercial, "utc_now", lambda: start + timedelta(days=3))
+    message = FakeMessage("/calendar", FakeBot())
+
+    asyncio.run(commercial.show_plan_calendar(message))
+
+    output = "\\n".join(message.answers)
+    assert "КАЛЕНДАРЬ ФИНАНСОВОГО СОПРОВОЖДЕНИЯ" in output
+    assert "выполнено: 1" in output
+    assert "НЕДЕЛЯ 1" in output
+    assert "НЕДЕЛЯ 2" in output
+    assert "Составить бюджет" in output
+    assert "Проверить расходы" in output
+
+
+def test_plan_history_command_displays_previous_plan_completion(monkeypatch):
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
+    monkeypatch.setattr(
+        commercial,
+        "get_plan_history",
+        lambda user_id, limit: [
+            {
+                "created_at": "2026-12-01T10:00:00+00:00",
+                "total": 5,
+                "completed": 3,
+                "first_due_at": "2026-12-02T10:00:00+00:00",
+                "last_due_at": "2026-12-31T10:00:00+00:00",
+            }
+        ],
+    )
+    message = FakeMessage("/plan_history", FakeBot())
+
+    asyncio.run(commercial.show_plan_history(message))
+
+    output = "\\n".join(message.answers)
+    assert "ИСТОРИЯ ПЛАНОВ СОПРОВОЖДЕНИЯ" in output
+    assert "01.12.2026" in output
+    assert "3/5" in output
+    assert "повторная диагностика создаёт новый план" in output.lower()
+
+
+def test_calendar_command_fails_closed_when_subscription_is_inactive(monkeypatch):
+    reads = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(
+        commercial, "get_plan_calendar",
+        lambda _: reads.append("calendar") or [],
+    )
+    message = FakeMessage("/calendar", FakeBot())
+
+    asyncio.run(commercial.show_plan_calendar(message))
+
+    assert reads == []
+    assert any("платных тарифах" in answer for answer in message.answers)
+
