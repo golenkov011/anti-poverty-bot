@@ -539,15 +539,15 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
         amount=300,
         expires_at=utc_now() + timedelta(days=30),
     )
-    create_payment_intent(user_id, "helper", 300, f"refund:{abs(user_id)}:renewal")
     assert activate_subscription(
         charge_id=f"refund-charge:{abs(user_id)}:renewal",
-        payload=f"refund:{abs(user_id)}:renewal",
+        payload=f"refund:{abs(user_id)}:first",
         user_id=user_id,
         plan="helper",
         currency="XTR",
         amount=300,
         expires_at=utc_now() + timedelta(days=60),
+        is_first_recurring=False,
     )
 
     first_charge = f"refund-charge:{abs(user_id)}:first"
@@ -636,6 +636,15 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
             "SELECT COUNT(*) FROM diagnostic_progress WHERE user_id=%s",
             (postgres_user_id,),
         ).fetchone()["count"] == 0
+
+
+def test_postgres_allows_only_one_pending_payment_intent(postgres_user_id):
+    first = f"postgres-pending:{abs(postgres_user_id)}:first"
+    second = f"postgres-pending:{abs(postgres_user_id)}:second"
+    assert create_payment_intent(postgres_user_id, "helper", 300, first)
+    assert not create_payment_intent(postgres_user_id, "premium", 500, second)
+    assert get_payment_intent(first)["status"] == "pending"
+    assert get_payment_intent(second) is None
 
 
 def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_id):
