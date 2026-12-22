@@ -28,6 +28,10 @@ from commercial_storage import (
     mark_payment_refunded,
     get_payment_by_charge_id,
     record_confirmed_payment_for_review,
+    prepare_payment_recovery_confirmation,
+    claim_payment_recovery_confirmation,
+    recover_confirmed_first_payment,
+    release_payment_recovery_confirmation,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
@@ -160,7 +164,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_payment_events", "telegram_subscription_chains", "subscription_cancel_confirmations", "payment_intents", "payment_user_locks",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_payment_events", "telegram_subscription_chains", "subscription_cancel_confirmations", "payment_recovery_confirmations", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
@@ -1029,3 +1033,42 @@ def test_postgres_telegram_payment_event_inbox_is_idempotent(postgres_user_id):
     assert mark_telegram_payment_event_processed(charge) is True
     assert mark_telegram_payment_event_processed(charge) is True
     assert not any(row["charge_id"] == charge for row in list_pending_telegram_payment_events())
+
+
+def test_postgres_confirmed_first_payment_recovery_is_atomic(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"manual-recovery:{abs(user_id)}"
+    charge = f"manual-recovery-charge:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    event = {
+        "charge_id": charge,
+        "payload": payload,
+        "user_id": user_id,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": expiry,
+    }
+    assert record_telegram_payment_event(**event)
+    assert mark_telegram_payment_event_review(charge, "simulated interrupted activation")
+    assert record_confirmed_payment_for_review(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="Simulated interrupted activation",
+    )
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001)
+    assert recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id)["telegram_charge_id"] == charge
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert list_confirmed_payment_reviews(user_id) == []
