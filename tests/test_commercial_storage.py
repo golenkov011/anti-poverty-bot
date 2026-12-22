@@ -33,6 +33,7 @@ from commercial_storage import (
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
     record_orphan_star_payment_for_refund,
+    reconcile_payment_event_as_processed,
     record_confirmed_payment_for_review,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1791,3 +1792,60 @@ def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db
     assert mark_payment_refunded(charge)
     assert get_payment_by_charge_id(charge)["status"] == "refunded"
     assert not has_unresolved_payment_activity(user_id)
+
+
+def test_stale_payment_event_reconciles_only_when_exact_entitlement_exists(commercial_db):
+    user_id = 8828
+    payload = "stale-inbox-payload"
+    charge = "stale-inbox-charge"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    before = get_subscription(user_id)
+    assert get_telegram_payment_event_status(charge) == "received"
+
+    assert reconcile_payment_event_as_processed(charge)
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert list_confirmed_payment_reviews(user_id) == []
+    after = get_subscription(user_id)
+    assert after["expires_at"] == before["expires_at"]
+    assert after["last_payment_charge_id"] == before["last_payment_charge_id"]
+    assert not reconcile_payment_event_as_processed(charge)
+
+
+def test_stale_payment_event_reconciliation_refuses_without_entitlement(commercial_db):
+    user_id = 8829
+    payload = "stale-inbox-no-entitlement"
+    charge = "stale-inbox-no-entitlement-charge"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert not reconcile_payment_event_as_processed(charge)
+    assert get_telegram_payment_event_status(charge) == "received"
+    assert get_subscription(user_id) is None
