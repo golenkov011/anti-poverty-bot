@@ -81,6 +81,7 @@ def commercial_db(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "commercial.sqlite3"))
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    storage.init_db()
     init_commercial_db()
 
 
