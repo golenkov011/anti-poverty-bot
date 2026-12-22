@@ -1179,3 +1179,33 @@ def test_parse_money_accepts_exact_database_money_limit():
 def test_parse_money_rejects_negative_malformed_or_out_of_range_values(raw):
     with pytest.raises(ValueError):
         bot_module.parse_money(raw)
+
+
+@pytest.mark.parametrize(
+    "wizard_state",
+    [
+        "ExpenseAnalysisForm:entering",
+        "DebtPlanForm:monthly_income",
+        "SavingsPlanForm:target",
+    ],
+)
+def test_cancel_paid_financial_wizard_preserves_saved_diagnostic_progress(
+    wizard_state, monkeypatch
+):
+    deleted = []
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(wizard_state)
+        await state.update_data(private_financial_draft={"amount": 12345})
+        msg = FakeMessage("/cancel")
+
+        await cmd_cancel(msg, state)
+
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert deleted == []
+        assert "сохранённый прогресс диагностики не изменён" in msg.answers[-1][0]
+
+    run(scenario())
