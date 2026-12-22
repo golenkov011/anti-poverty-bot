@@ -44,6 +44,7 @@ from commercial_storage import (
     mark_payment_refund_pending,
     mark_payment_refunded,
     record_confirmed_payment_for_review,
+    list_confirmed_payment_reviews,
     mark_subscription_cancelled,
     sync_subscription_auto_renew,
     revoke_ai_consent,
@@ -557,7 +558,7 @@ async def successful_payment(message: Message):
                 is_recurring=True,
                 is_first_recurring=payment.is_first_recurring,
                 expires_at=payment_expiry,
-                reason=f"Activation failed: {type(exc).__name__}: {exc}",
+                reason=f"Activation failed: {type(exc).__name__}",
             )
         except Exception:
             logging.exception("Could not persist confirmed payment for manual review")
@@ -822,6 +823,49 @@ async def admin_payment_reconcile(message: Message):
     if not complete:
         lines.append("ВНИМАНИЕ: история просмотрена не полностью — достигнут предел страниц.")
     lines.append("Сверь дату окончания подписки по подтверждённому событию Telegram; не вычисляй её по истории Stars.")
+    await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("payment_review"))
+async def admin_payment_review(message: Message):
+    """Read-only queue of Telegram-confirmed payments requiring manual review."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        reviews = list_confirmed_payment_reviews(limit=100)
+    except Exception as exc:
+        logging.error(
+            "Could not read confirmed payment review queue (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось прочитать очередь проверки платежей. Данные не изменены.")
+        return
+    if not reviews:
+        await message.answer("Очередь подтверждённых платежей на ручную проверку пуста.")
+        return
+    lines = [
+        "ПОДТВЕРЖДЁННЫЕ TELEGRAM ПЛАТЕЖИ: НУЖНА ПРОВЕРКА",
+        "Команда только читает очередь. Доступ и статусы платежей не изменяются.",
+    ]
+    for item in reviews[:20]:
+        expiry = item["expires_at"] or "Telegram не передал срок"
+        first = (
+            "первичный"
+            if item["is_first_recurring"] == 1
+            else "продление"
+            if item["is_first_recurring"] == 0
+            else "не определён"
+        )
+        lines.append(
+            f"Charge ID: {item['charge_id']}\n"
+            f"Telegram user ID: {item['user_id']} · {first}\n"
+            f"Сумма: {item['amount']} {item['currency']} · срок: {expiry}\n"
+            f"Причина: {item['reason']}"
+        )
+    if len(reviews) > 20:
+        lines.append("Показаны первые 20 записей из 100.")
     await message.answer("\n\n".join(lines)[:3900])
 
 
