@@ -1366,14 +1366,24 @@ def mark_telegram_subscription_chain_cancelled(
     """Record cancellation of auto-renewal for this exact chain; preserve expiry."""
     now = _iso(utc_now())
     with get_db() as conn:
-        updated = _execute(
+        # Keep the entitlement row and the per-chain audit ledger in sync.
+        # The exact original charge ID prevents touching a newer subscription.
+        subscription = _execute(
+            conn,
+            "UPDATE subscriptions SET auto_renew=0,updated_at=? "
+            "WHERE telegram_charge_id=? AND user_id=? AND status='active' AND auto_renew=1",
+            (now, initial_charge_id, user_id),
+        )
+        chain = _execute(
             conn,
             "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
             "WHERE initial_charge_id=? AND user_id=? AND auto_renew='enabled'",
             (now, initial_charge_id, user_id),
         )
+        if subscription.rowcount != 1 and chain.rowcount != 1:
+            return False
         conn.commit()
-        return updated.rowcount == 1
+        return True
 
 
 def get_subscription(user_id: int):
