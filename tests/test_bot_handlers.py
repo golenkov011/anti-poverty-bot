@@ -46,8 +46,9 @@ from models import UserAnswers
 
 
 class FakeMessage:
-    def __init__(self, text="", user_id=101):
+    def __init__(self, text="", user_id=101, message_id=None):
         self.text = text
+        self.message_id = message_id
         self.from_user = SimpleNamespace(id=user_id)
         self.answers = []
 
@@ -646,6 +647,50 @@ def test_unknown_saved_step_is_rejected_without_overwriting_progress(monkeypatch
         assert "не удалось безопасно восстановить" in msg.answers[-1][0].lower()
         assert " /cancel" in msg.answers[-1][0]
         assert deleted == []
+
+    run(scenario())
+
+
+def test_duplicate_telegram_message_is_ignored_after_question_advanced(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.essential)
+        answers = UserAnswers(user_id=101, income=70_000)
+        answers.last_message_id = 777
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("20000", message_id=777)
+
+        await p_essential(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.essential.state
+        assert persisted == []
+        assert "уже был принят" in msg.answers[-1][0].lower()
+        assert (await state.get_data())["user_answers"].essential_expenses_kopecks == 0
+
+    run(scenario())
+
+
+def test_same_answer_text_with_new_telegram_message_id_is_processed(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.essential)
+        answers = UserAnswers(user_id=101, income=70_000)
+        answers.last_message_id = 777
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("20000", message_id=778)
+
+        await p_essential(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.discretionary.state
+        assert len(persisted) == 1
+        assert persisted[0][2] == 778
+        assert (await state.get_data())["user_answers"].essential_expenses_kopecks == 2_000_000
 
     run(scenario())
 
