@@ -2189,6 +2189,7 @@ def mark_subscription_cancelled(user_id: int, telegram_charge_id: str) -> bool:
         # either exact record is sufficient; never mutate a newer subscription.
         return subscription.rowcount == 1 or chain.rowcount == 1
 
+
 def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> bool:
     """Sync Telegram's subscription state only for the matching original charge."""
     if type(enabled) is not bool:
