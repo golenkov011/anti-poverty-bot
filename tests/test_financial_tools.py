@@ -1,9 +1,11 @@
 import pytest
 
 from financial_tools import (
+    DebtItem,
     ExpenseItem,
     analyze_expenses,
     calculate_savings_scenario,
+    plan_debt_repayment,
 )
 
 
@@ -101,3 +103,90 @@ def test_savings_scenario_already_reached_goal():
 def test_savings_scenario_rejects_invalid_inputs(kwargs):
     with pytest.raises(ValueError):
         calculate_savings_scenario(**kwargs)
+
+
+
+def test_debt_plan_blocks_extra_payments_when_cash_flow_is_negative():
+    result = plan_debt_repayment(
+        monthly_income_kopecks=200_000,
+        essential_expenses_kopecks=120_000,
+        other_fixed_expenses_kopecks=20_000,
+        debts=[DebtItem("Кредит", 500_000, 70_000, 1800)],
+        requested_extra_payment_kopecks=10_000,
+    )
+    assert result.monthly_surplus_after_minimums_kopecks == -10_000
+    assert result.safe_extra_payment_limit_kopecks == 0
+    assert result.status == "cash_flow_deficit"
+
+
+def test_debt_plan_does_not_invent_extra_payment_when_no_surplus():
+    result = plan_debt_repayment(
+        monthly_income_kopecks=250_000,
+        essential_expenses_kopecks=150_000,
+        other_fixed_expenses_kopecks=20_000,
+        debts=[DebtItem("Кредит", 500_000, 80_000)],
+    )
+    assert result.monthly_surplus_after_minimums_kopecks == 0
+    assert result.safe_extra_payment_limit_kopecks == 0
+    assert result.status == "no_surplus"
+
+
+def test_debt_plan_caps_user_extra_payment_at_real_surplus():
+    result = plan_debt_repayment(
+        monthly_income_kopecks=300_000,
+        essential_expenses_kopecks=150_000,
+        other_fixed_expenses_kopecks=20_000,
+        debts=[DebtItem("Кредит", 500_000, 50_000)],
+        requested_extra_payment_kopecks=100_000,
+    )
+    assert result.monthly_surplus_after_minimums_kopecks == 80_000
+    assert result.safe_extra_payment_limit_kopecks == 80_000
+    assert result.status == "surplus_available"
+
+
+def test_debt_plan_prioritizes_overdue_then_highest_rate_for_avalanche():
+    debts = [
+        DebtItem("Низкая ставка", 200_000, 10_000, 900),
+        DebtItem("Просрочка", 500_000, 20_000, 500, overdue=True),
+        DebtItem("Высокая ставка", 100_000, 5_000, 2400),
+    ]
+    result = plan_debt_repayment(
+        monthly_income_kopecks=500_000,
+        essential_expenses_kopecks=100_000,
+        other_fixed_expenses_kopecks=20_000,
+        debts=debts,
+        strategy="avalanche",
+    )
+    assert result.priority_order == ("Просрочка", "Высокая ставка", "Низкая ставка")
+    assert result.safe_extra_payment_limit_kopecks == 0
+
+
+def test_debt_plan_snowball_orders_smallest_balance_after_overdue():
+    debts = [
+        DebtItem("Большой", 900_000, 20_000),
+        DebtItem("Маленький", 100_000, 5_000),
+        DebtItem("Просрочка", 700_000, 10_000, overdue=True),
+    ]
+    result = plan_debt_repayment(
+        monthly_income_kopecks=500_000,
+        essential_expenses_kopecks=100_000,
+        other_fixed_expenses_kopecks=20_000,
+        debts=debts,
+        strategy="snowball",
+    )
+    assert result.priority_order == ("Просрочка", "Маленький", "Большой")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"monthly_income_kopecks": -1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0)]},
+        {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": []},
+        {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0, overdue=1)]},
+        {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0, 100001)]},
+        {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0), DebtItem("a", 1, 0)]},
+    ],
+)
+def test_debt_plan_rejects_invalid_inputs(kwargs):
+    with pytest.raises(ValueError):
+        plan_debt_repayment(**kwargs)
