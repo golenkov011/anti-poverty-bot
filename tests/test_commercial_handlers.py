@@ -1652,3 +1652,18 @@ def test_ai_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
     assert len(message.answers) == 1
     assert "не удалось проверить подписку" in message.answers[0].lower()
     assert "запрос не отправлен" in message.answers[0].lower()
+
+
+def test_plans_explain_30_day_billing_and_90_day_premium_plan(monkeypatch):
+    monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300 if plan == "helper" else 500)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    message = FakeMessage("/plans", FakeBot())
+
+    asyncio.run(commercial.plans(message))
+
+    output = "\\n".join(message.answers)
+    assert "Помощник — 300 ⭐ / 30 дней" in output
+    assert "до 10 ИИ-вопросов" in output
+    assert "Премиум — 500 ⭐ / 30 дней" in output
+    assert "до 30 ИИ-вопросов" in output
+    assert "план действий с горизонтом 90 дней" in output
