@@ -2615,7 +2615,10 @@ def test_reschedule_command_rejects_out_of_range_days_without_mutation(monkeypat
 
 
 def test_reminders_interval_command_persists_paid_user_preference(monkeypatch):
-    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args: _allow_paid())
+    async def allow_paid(*args):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     intervals = []
     monkeypatch.setattr(
         commercial, "set_reminder_interval_hours",
