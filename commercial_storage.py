@@ -65,7 +65,7 @@ def init_commercial_db() -> None:
             "CREATE INDEX IF NOT EXISTS idx_telegram_payment_events_status_received "
             "ON telegram_payment_events(status,received_at)",
             "CREATE TABLE IF NOT EXISTS payment_recovery_confirmations ("
-            "charge_id TEXT PRIMARY KEY, admin_id BIGINT NOT NULL, "
+            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, admin_id BIGINT NOT NULL, "
             "created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')",
             "CREATE TABLE IF NOT EXISTS subscriptions ("
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
@@ -756,11 +756,11 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
             return None
         created = _execute(
             conn,
-            "INSERT INTO payment_recovery_confirmations (charge_id,admin_id,created_at,status) "
-            "VALUES (?,?,?,'pending') ON CONFLICT(charge_id) DO UPDATE SET "
-            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
+            "INSERT INTO payment_recovery_confirmations (charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (?,?,?,?,'pending') ON CONFLICT(charge_id) DO UPDATE SET "
+            "user_id=excluded.user_id,admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
             "WHERE payment_recovery_confirmations.status!='processing'",
-            (charge_id, admin_id, _iso(utc_now())),
+            (charge_id, candidate["user_id"], admin_id, _iso(utc_now())),
         )
         conn.commit()
         if created.rowcount != 1:
