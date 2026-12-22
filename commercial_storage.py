@@ -34,6 +34,19 @@ def init_commercial_db() -> None:
             "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id BIGINT NOT NULL, "
             "plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL, "
             "status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS telegram_subscription_chains ("
+            "initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
+            "invoice_payload TEXT NOT NULL, plan TEXT NOT NULL, currency TEXT NOT NULL, "
+            "amount BIGINT NOT NULL, last_charge_id TEXT NOT NULL, starts_at TEXT NOT NULL, "
+            "expires_at TEXT, auto_renew TEXT NOT NULL DEFAULT 'unknown', "
+            "state TEXT NOT NULL DEFAULT 'unknown', review_reason TEXT, "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_subscription_chains_user_state "
+            "ON telegram_subscription_chains(user_id,state)",
+            "CREATE INDEX IF NOT EXISTS idx_subscription_chains_user_payload "
+            "ON telegram_subscription_chains(user_id,invoice_payload)",
+            "CREATE INDEX IF NOT EXISTS idx_subscription_chains_last_charge "
+            "ON telegram_subscription_chains(last_charge_id)",
             "CREATE TABLE IF NOT EXISTS confirmed_payment_reviews ("
             "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, payload TEXT NOT NULL, "
             "currency TEXT NOT NULL, amount BIGINT NOT NULL, is_recurring INTEGER NOT NULL, "
@@ -417,7 +430,7 @@ def activate_subscription(
                 raise ValueError("Renewal has no matching active subscription")
             original = _execute(
                 conn,
-                "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+                "SELECT charge_id,created_at FROM payments WHERE charge_id=? AND payload=? "
                 "AND user_id=? AND status='paid'",
                 (current["telegram_charge_id"], payload, user_id),
             ).fetchone()
@@ -452,6 +465,18 @@ def activate_subscription(
                 "auto_renew=1,updated_at=excluded.updated_at",
                 (user_id, plan, _iso(now), expiry, charge_id, 1, charge_id, _iso(now)),
             )
+            _execute(
+                conn,
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?) "
+                "ON CONFLICT(initial_charge_id) DO NOTHING",
+                (
+                    charge_id, user_id, payload, plan, currency, amount, charge_id,
+                    _iso(now), expiry, _iso(now), _iso(now),
+                ),
+            )
         else:
             _execute(
                 conn,
@@ -459,6 +484,29 @@ def activate_subscription(
                 "auto_renew=1,updated_at=? WHERE user_id=? AND telegram_charge_id=?",
                 (expiry, charge_id, _iso(now), user_id, current["telegram_charge_id"]),
             )
+            chain_update = _execute(
+                conn,
+                "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
+                "auto_renew='enabled',state='active',review_reason=NULL,updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+                (
+                    charge_id, expiry, _iso(now), current["telegram_charge_id"],
+                    user_id, payload,
+                ),
+            )
+            if chain_update.rowcount == 0:
+                _execute(
+                    conn,
+                    "INSERT INTO telegram_subscription_chains "
+                    "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                    "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?) "
+                    "ON CONFLICT(initial_charge_id) DO NOTHING",
+                    (
+                        current["telegram_charge_id"], user_id, payload, plan, currency,
+                        amount, charge_id, original["created_at"], expiry, _iso(now), _iso(now),
+                    ),
+                )
         conn.commit()
         return True
 
@@ -525,6 +573,19 @@ def record_confirmed_payment_for_review(
             and intent["plan"] in {"helper", "premium"}
         )
         if intent_matches:
+            if is_first_recurring is True:
+                _execute(
+                    conn,
+                    "INSERT INTO telegram_subscription_chains "
+                    "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                    "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,'unknown','review_required',?,?,?) "
+                    "ON CONFLICT(initial_charge_id) DO NOTHING",
+                    (
+                        charge_id, user_id, payload, intent["plan"], currency, amount,
+                        charge_id, _iso(now), expiry_text, reason[:500], _iso(now), _iso(now),
+                    ),
+                )
             _execute(
                 conn,
                 "INSERT INTO payments "
@@ -575,6 +636,30 @@ def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100)
             "is_first_recurring,expires_at,reason,status,created_at "
             "FROM confirmed_payment_reviews WHERE user_id=? AND status='needs_review' "
             "ORDER BY created_at LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+
+
+
+def list_telegram_subscription_chains(
+    user_id: int | None = None,
+    limit: int = 100,
+):
+    """Return chain ledger rows for diagnostics; never used to grant access."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Chain limit must be between 1 and 500")
+    with get_db() as conn:
+        if user_id is None:
+            return _execute(
+                conn,
+                "SELECT * FROM telegram_subscription_chains "
+                "ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return _execute(
+            conn,
+            "SELECT * FROM telegram_subscription_chains WHERE user_id=? "
+            "ORDER BY created_at DESC LIMIT ?",
             (user_id, limit),
         ).fetchall()
 
