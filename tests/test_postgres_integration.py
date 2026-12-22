@@ -30,6 +30,7 @@ from commercial_storage import (
     record_confirmed_payment_for_review,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
+    get_telegram_payment_event_status,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
@@ -1020,7 +1021,9 @@ def test_postgres_telegram_payment_event_inbox_is_idempotent(postgres_user_id):
 
     assert record_telegram_payment_event(**event) is True
     assert record_telegram_payment_event(**event) is False
+    assert get_telegram_payment_event_status(charge) == "received"
     assert mark_telegram_payment_event_review(charge, "integration review") is True
+    assert get_telegram_payment_event_status(charge) == "needs_review"
     rows = list_pending_telegram_payment_events()
     assert any(row["charge_id"] == charge and row["status"] == "needs_review" for row in rows)
     assert mark_telegram_payment_event_processed(charge) is True
