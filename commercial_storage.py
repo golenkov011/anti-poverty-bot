@@ -912,7 +912,7 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             "last_payment_charge_id,updated_at) VALUES (?,?, 'active',?,?,?,?,?,?) "
             "ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,status='active',"
             "starts_at=excluded.starts_at,expires_at=excluded.expires_at,"
-            "telegram_charge_id=excluded.telegram_charge_id,auto_renew=1,"
+            "telegram_charge_id=excluded.telegram_charge_id,auto_renew=excluded.auto_renew,"
             "last_payment_charge_id=excluded.last_payment_charge_id,updated_at=excluded.updated_at",
             (
                 user_id,candidate["intent_plan"],now,candidate["expires_at"],
@@ -922,9 +922,9 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
         chain_update = _execute(
             conn,
             "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
-            "auto_renew='enabled',state='active',review_reason=NULL,updated_at=? "
+            "auto_renew=?,state='active',review_reason=NULL,updated_at=? "
             "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
-            ("enabled" if auto_renew else "disabled",charge_id,candidate["expires_at"],now,charge_id,user_id,candidate["payload"]),
+            (charge_id,candidate["expires_at"],"enabled" if auto_renew else "disabled",now,charge_id,user_id,candidate["payload"]),
         )
         if chain_update.rowcount == 0:
             _execute(
