@@ -28,6 +28,7 @@ from commercial_storage import (
     get_payment_intent,
     get_subscription,
     get_subscription_for_cancellation,
+    sync_subscription_auto_renew,
     get_payment_by_charge_id,
     mark_payment_refunded,
     get_financial_snapshots,
@@ -635,6 +636,42 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
         assert conn.execute(
             "SELECT COUNT(*) FROM payments WHERE user_id=123"
         ).fetchone()[0] == 1
+
+
+def test_telegram_subscription_updates_only_change_matching_subscription(commercial_db):
+    expiry = utc_now() + timedelta(days=30)
+    create_payment_intent(4321, "helper", 300, "payload-first")
+    assert activate_subscription(
+        charge_id="charge-first",
+        payload="payload-first",
+        user_id=4321,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    assert sync_subscription_auto_renew("payload-first", 4321, False)
+    assert get_subscription(4321)["auto_renew"] == 0
+    assert sync_subscription_auto_renew("payload-first", 4321, True)
+    assert get_subscription(4321)["auto_renew"] == 1
+
+    create_payment_intent(4321, "premium", 500, "payload-second")
+    assert activate_subscription(
+        charge_id="charge-second",
+        payload="payload-second",
+        user_id=4321,
+        plan="premium",
+        currency="XTR",
+        amount=500,
+        expires_at=expiry + timedelta(days=30),
+    )
+    # A late event for the previous invoice must not change the new subscription.
+    assert not sync_subscription_auto_renew("payload-first", 4321, False)
+    assert get_subscription(4321)["telegram_charge_id"] == "charge-second"
+    assert get_subscription(4321)["auto_renew"] == 1
+    assert sync_subscription_auto_renew("payload-second", 4321, False)
+    assert get_subscription(4321)["auto_renew"] == 0
 
 
 def test_expired_active_subscription_is_still_found_for_cancellation(commercial_db):
