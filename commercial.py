@@ -40,6 +40,7 @@ from commercial_storage import (
     has_ai_consent,
     has_privacy_consent,
     list_tasks,
+    mark_payment_refund_pending,
     mark_payment_refunded,
     mark_subscription_cancelled,
     sync_subscription_auto_renew,
@@ -405,6 +406,21 @@ async def cancel_subscription(message: Message):
     )
 
 
+async def _telegram_refund_confirmed(bot, user_id: int, charge_id: str) -> bool:
+    """Verify an uncertain refund against Telegram's recent Stars ledger."""
+    history = await bot.get_star_transactions(limit=100)
+    for transaction in getattr(history, "transactions", []):
+        receiver = getattr(transaction, "receiver", None)
+        receiver_user = getattr(receiver, "user", None)
+        if (
+            getattr(transaction, "id", None) == charge_id
+            and getattr(receiver, "type", None) == "user"
+            and getattr(receiver_user, "id", None) == user_id
+        ):
+            return True
+    return False
+
+
 @router.message(Command("refund"))
 async def admin_refund(message: Message):
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
@@ -417,37 +433,66 @@ async def admin_refund(message: Message):
         return
     user_id = int(parts[1])
     charge_id = parts[2].strip()
-    payment = get_payment_by_charge_id(charge_id)
-    if payment is None or payment["user_id"] != user_id or payment["status"] != "paid":
+    try:
+        payment = get_payment_by_charge_id(charge_id)
+    except Exception:
+        logging.exception("Could not read payment before refund")
+        await message.answer("База временно недоступна. Возврат не запускался; повтори позже.")
+        return
+    if payment is None or payment["user_id"] != user_id:
         await message.answer("Оплаченная транзакция с такими данными не найдена.")
         return
-    linked_subscription_charge = (
-        payment["subscription_status"] == "active"
-        and charge_id in {
-            payment["last_payment_charge_id"],
-            payment["telegram_charge_id"],
-        }
-    )
-    # Telegram's cancellation API requires the original subscription charge.
-    # Refunding that original charge disables renewal, but does not revoke a
-    # later paid period; only last_payment_charge_id controls current access.
-    if linked_subscription_charge and payment["auto_renew"]:
+    if payment["status"] == "refunded":
+        await message.answer("Этот платёж уже отмечен как возвращённый.")
+        return
+    if payment["status"] not in {"paid", "refund_pending"}:
+        await message.answer("Платёж находится в неподдерживаемом состоянии. Нужна ручная проверка.")
+        return
+
+    # A pending refund means the previous request may have succeeded at Telegram
+    # even if the local database write failed. Do not repeat subscription cancellation.
+    if payment["status"] == "paid":
+        linked_subscription_charge = (
+            payment["subscription_status"] == "active"
+            and charge_id in {
+                payment["last_payment_charge_id"],
+                payment["telegram_charge_id"],
+            }
+        )
+        if linked_subscription_charge and payment["auto_renew"]:
+            try:
+                cancelled = await message.bot.edit_user_star_subscription(
+                    user_id=user_id,
+                    telegram_payment_charge_id=payment["telegram_charge_id"],
+                    is_canceled=True,
+                )
+                if not cancelled:
+                    raise RuntimeError("Telegram did not confirm subscription cancellation")
+                mark_subscription_cancelled(user_id)
+            except Exception:
+                logging.exception("Could not cancel auto-renewal before refund")
+                await message.answer(
+                    "Не удалось отключить автопродление через Telegram. "
+                    "Возврат не выполнен; проверь подписку и повтори позже."
+                )
+                return
         try:
-            cancelled = await message.bot.edit_user_star_subscription(
-                user_id=user_id,
-                telegram_payment_charge_id=payment["telegram_charge_id"],
-                is_canceled=True,
-            )
-            if not cancelled:
-                raise RuntimeError("Telegram did not confirm subscription cancellation")
-            mark_subscription_cancelled(user_id)
+            if not mark_payment_refund_pending(charge_id):
+                await message.answer(
+                    "Не удалось зафиксировать начало возврата в базе. "
+                    "Возврат в Telegram не запускался."
+                )
+                return
         except Exception:
-            logging.exception("Could not cancel auto-renewal before refund")
+            logging.exception("Could not reserve refund in local ledger")
             await message.answer(
-                "Не удалось отключить автопродление через Telegram. "
-                "Возврат не выполнен; проверь подписку и повтори позже."
+                "База временно недоступна. Возврат в Telegram не запускался; повтори позже."
             )
             return
+
+    # Telegram rejects a second refund of the same charge. This makes retrying a
+    # refund_pending operation safe; if the API response is uncertain, reconcile
+    # against the bot's Star transaction history before changing the local ledger.
     try:
         refunded = await message.bot.refund_star_payment(
             user_id=user_id,
@@ -456,20 +501,31 @@ async def admin_refund(message: Message):
         if not refunded:
             raise RuntimeError("Telegram did not confirm the Stars refund")
     except Exception:
-        logging.exception("Telegram Stars refund failed")
-        await message.answer(
-            "Telegram не подтвердил возврат. Платёж не помечен возвращённым. "
-            "Если автопродление уже отключено, доступ сохранится до окончания оплаченного периода."
-        )
-        return
+        logging.exception("Telegram Stars refund response was unsuccessful or uncertain")
+        try:
+            confirmed = await _telegram_refund_confirmed(
+                message.bot, user_id, charge_id
+            )
+        except Exception:
+            logging.exception("Could not reconcile uncertain refund against Telegram history")
+            confirmed = False
+        if not confirmed:
+            await message.answer(
+                "Результат возврата пока не подтверждён. Операция сохранена в состоянии "
+                "«ожидает сверки». Повторная команда безопасна: Telegram не вернёт один "
+                "платёж дважды; при необходимости проверь историю Stars вручную."
+            )
+            return
+
     try:
         if not mark_payment_refunded(charge_id):
-            raise RuntimeError("Payment was already refunded or is no longer refundable")
+            raise RuntimeError("Could not finalize reserved refund in local ledger")
     except Exception:
-        logging.exception("Refund succeeded at Telegram but local ledger update failed")
+        logging.exception("Telegram refund succeeded but local ledger finalization failed")
         await message.answer(
             "Telegram подтвердил возврат, но журнал не обновился. "
-            "Требуется ручная сверка; повторять возврат нельзя."
+            "Операция сохранена для сверки; повтори /refund с теми же данными. "
+            "Повторного списания/возврата одного платежа Telegram не допускает."
         )
         return
     try:
@@ -484,7 +540,6 @@ async def admin_refund(message: Message):
         "Возврат Stars подтверждён Telegram и записан в журнал. "
         "Текущая подписка затронута только если возвращён её последний оплаченный платёж."
     )
-
 
 @router.message(Command("paysupport"))
 async def payment_support(message: Message):
