@@ -1408,6 +1408,41 @@ def test_postgres_diagnostic_finalization_is_atomic_and_idempotent(postgres_user
     assert list_tasks(user_id) == after_completion
 
 
+def test_postgres_progress_rejects_invalid_last_message_id_without_deleting_row(postgres_user_id):
+    import json
+
+    user_id = postgres_user_id
+    answers = UserAnswers(user_id=user_id, current_step="income")
+    storage.save_progress(answers, "income", 123)
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        payload = json.loads(row["answers_json"])
+        payload["last_message_id"] = True
+        raw_json = json.dumps(payload)
+        storage._execute(
+            conn,
+            "UPDATE diagnostic_progress SET answers_json=? WHERE user_id=?",
+            (raw_json, user_id),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.ProgressDataError, match="invalid"):
+        storage.get_progress(user_id)
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert row["answers_json"] == raw_json
+
+
 def test_postgres_progress_persists_last_telegram_message_id(postgres_user_id):
     user_id = postgres_user_id
     answers = UserAnswers(user_id=user_id, income=50_000, current_step="essential")
