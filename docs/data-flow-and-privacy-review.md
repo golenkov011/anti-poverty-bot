@@ -486,3 +486,13 @@ GDPR может применяться, в частности, если опер
 
 
 Уточнение к разделу 36: при финализации возврата связанные review и durable inbox записи переводятся в resolved/processed в той же транзакции. Повторная команда для уже refunded charge может только синхронизировать эти локальные записи и не вызывает Telegram refund API повторно.
+
+
+## 37. Refund orphan Telegram Stars payment when durable inbox write failed (22.12.2026)
+
+- Если локальная запись payment event не удалась, но Telegram сохранил входящий invoice_payment в Stars history, admin /refund USER_ID CHARGE_ID может восстановить только refund-only запись.
+- Перед созданием такой записи бот постранично проверяет до 100 страниц Telegram Stars history и требует точное совпадение transaction ID, source.type=user, transaction_type=invoice_payment, user ID, invoice payload и положительной суммы.
+- Создаётся payment ledger marker plan=unmatched, currency XTR, status paid. Он не создаёт subscription, не активирует entitlement и не допускает recovery; используется только для возврата.
+- Пока такой unmatched payment не возвращён, checkout пользователя блокируется. После успешного refund ledger становится refunded и guard снимается.
+- Если транзакция не найдена, история неполна/недоступна или сведения не совпадают, возврат не вызывается. Это позволяет вернуть Stars даже при потере durable inbox, не придумывая expiry или право доступа.
+- Добавлены SQLite, handler и PostgreSQL tests. Тесты не запускались.
