@@ -40,6 +40,127 @@ class SavingsScenario:
     required_monthly_kopecks: int | None
 
 
+
+
+@dataclass(frozen=True)
+class DebtItem:
+    name: str
+    balance_kopecks: int
+    minimum_payment_kopecks: int
+    annual_rate_bps: int | None = None
+    overdue: bool = False
+
+
+@dataclass(frozen=True)
+class DebtRepaymentPlan:
+    monthly_surplus_after_minimums_kopecks: int
+    total_debt_kopecks: int
+    total_minimum_payments_kopecks: int
+    requested_extra_payment_kopecks: int | None
+    safe_extra_payment_limit_kopecks: int
+    status: str
+    priority_order: tuple[str, ...]
+
+
+def plan_debt_repayment(
+    *,
+    monthly_income_kopecks: int,
+    essential_expenses_kopecks: int,
+    other_fixed_expenses_kopecks: int,
+    debts: Iterable[DebtItem],
+    strategy: str = "avalanche",
+    requested_extra_payment_kopecks: int | None = None,
+) -> DebtRepaymentPlan:
+    """Calculate cash-flow capacity and a transparent debt priority order.
+
+    This does not estimate payoff dates or interest savings. Minimum payments
+    and essential/fixed expenses are protected first. An extra payment is
+    capped by positive remaining cash flow and is zero unless the user
+    explicitly supplies an extra-payment amount.
+    """
+    income = _money(monthly_income_kopecks, "monthly_income_kopecks")
+    essential = _money(essential_expenses_kopecks, "essential_expenses_kopecks")
+    fixed = _money(other_fixed_expenses_kopecks, "other_fixed_expenses_kopecks")
+    if strategy not in {"avalanche", "snowball"}:
+        raise ValueError("strategy must be avalanche or snowball")
+    if requested_extra_payment_kopecks is not None:
+        requested = _money(requested_extra_payment_kopecks, "requested_extra_payment_kopecks")
+    else:
+        requested = None
+
+    normalized = []
+    seen = set()
+    total_balance = 0
+    total_minimums = 0
+    for debt in debts:
+        if not isinstance(debt, DebtItem):
+            raise ValueError("Each debt must be a DebtItem")
+        if not isinstance(debt.name, str) or not debt.name.strip():
+            raise ValueError("Debt name must be a non-empty label")
+        key = debt.name.strip().casefold()
+        if key in seen:
+            raise ValueError("Debt names must be unique")
+        seen.add(key)
+        balance = _money(debt.balance_kopecks, "balance_kopecks")
+        minimum = _money(debt.minimum_payment_kopecks, "minimum_payment_kopecks")
+        if debt.annual_rate_bps is not None and (
+            type(debt.annual_rate_bps) is not int or not 0 <= debt.annual_rate_bps <= 100_000
+        ):
+            raise ValueError("annual_rate_bps must be from 0 to 100000")
+        if type(debt.overdue) is not bool:
+            raise ValueError("overdue must be a boolean")
+        total_balance += balance
+        total_minimums += minimum
+        if total_balance > MAX_MONEY_KOPECKS or total_minimums > MAX_MONEY_KOPECKS:
+            raise ValueError("Debt totals exceed the supported money range")
+        normalized.append(debt)
+
+    if not normalized:
+        raise ValueError("At least one debt is required")
+
+    surplus = income - essential - fixed - total_minimums
+    if surplus < 0:
+        status = "cash_flow_deficit"
+        safe_extra = 0
+    elif surplus == 0:
+        status = "no_surplus"
+        safe_extra = 0
+    else:
+        status = "surplus_available"
+        safe_extra = min(surplus, requested) if requested is not None else 0
+
+    if strategy == "avalanche":
+        ordered = sorted(
+            normalized,
+            key=lambda d: (
+                not d.overdue,
+                d.annual_rate_bps is None,
+                -(d.annual_rate_bps or 0),
+                d.balance_kopecks,
+                d.name.casefold(),
+            ),
+        )
+    else:
+        ordered = sorted(
+            normalized,
+            key=lambda d: (
+                not d.overdue,
+                d.balance_kopecks,
+                d.name.casefold(),
+            ),
+        )
+
+    return DebtRepaymentPlan(
+        monthly_surplus_after_minimums_kopecks=surplus,
+        total_debt_kopecks=total_balance,
+        total_minimum_payments_kopecks=total_minimums,
+        requested_extra_payment_kopecks=requested,
+        safe_extra_payment_limit_kopecks=safe_extra,
+        status=status,
+        priority_order=tuple(d.name.strip() for d in ordered),
+    )
+
+
 def _money(value: int, field: str) -> int:
     if type(value) is not int or value < 0 or value > MAX_MONEY_KOPECKS:
         raise ValueError(f"{field} must be a bounded non-negative integer kopeck value")
