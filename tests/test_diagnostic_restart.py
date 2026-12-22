@@ -213,3 +213,20 @@ def test_last_result_does_not_show_an_unfinished_profile(isolated_sqlite):
         assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" not in response
 
     run(scenario())
+
+
+def test_last_result_requires_current_privacy_consent(isolated_sqlite, monkeypatch):
+    def forbidden_profile_read(user_id):
+        raise AssertionError("Profile must not be read without current consent")
+
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(bot_module, "get_user", forbidden_profile_read)
+
+    async def scenario():
+        message = FakeMessage("/last_result")
+        await cmd_last_result(message)
+        response = message.answers[-1][0].lower()
+        assert "необходимо действующее согласие" in response
+        assert "результат диагностики" not in response
+
+    run(scenario())
