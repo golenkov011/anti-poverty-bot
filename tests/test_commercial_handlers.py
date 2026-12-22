@@ -389,6 +389,36 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
     assert any("Автоматическая активация не выполнялась" in answer for answer in message.answers)
 
 
+
+def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [{
+        "charge_id": "review-charge-1",
+        "user_id": 777,
+        "is_first_recurring": 1,
+        "amount": 500,
+        "currency": "XTR",
+        "expires_at": "2027-01-21T00:00:00+00:00",
+        "reason": "Activation conflict",
+    }]
+    calls = []
+    monkeypatch.setattr(
+        commercial, "list_confirmed_payment_reviews",
+        lambda **kwargs: calls.append(kwargs) or rows,
+    )
+    bot = FakeBot()
+    admin = FakeMessage("/payment_review", bot, user_id=9001)
+    asyncio.run(commercial.admin_payment_review(admin))
+    assert calls == [{"limit": 100}]
+    assert any("review-charge-1" in answer for answer in admin.answers)
+    assert any("Команда только читает очередь" in answer for answer in admin.answers)
+
+    denied = FakeMessage("/payment_review", bot, user_id=9002)
+    asyncio.run(commercial.admin_payment_review(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == [{"limit": 100}]
+
+
 def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     transactions = [
