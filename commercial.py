@@ -1031,9 +1031,21 @@ async def admin_confirm_chain_cancellation(message: Message):
 @router.message(Command("cancel_subscription"))
 async def cancel_subscription(message: Message):
     user_id = message.from_user.id
-    subscription = get_subscription_for_cancellation(user_id)
+    try:
+        subscription = get_subscription_for_cancellation(user_id)
+        current_access = get_subscription(user_id) if subscription is None else None
+    except Exception as exc:
+        logging.error(
+            "Could not read subscription before cancellation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить состояние подписки в базе. "
+            "Автопродление не менялось; попробуй позже."
+        )
+        return
+
     if subscription is None:
-        current_access = get_subscription(user_id)
         if current_access is not None and not current_access["auto_renew"]:
             await message.answer(
                 "Автопродление уже отключено. Доступ сохранится до "
@@ -1042,6 +1054,7 @@ async def cancel_subscription(message: Message):
         else:
             await message.answer("Подписки с включённым автопродлением нет.")
         return
+
     try:
         cancelled = await message.bot.edit_user_star_subscription(
             user_id=user_id,
@@ -1050,19 +1063,33 @@ async def cancel_subscription(message: Message):
         )
         if not cancelled:
             raise RuntimeError("Telegram did not confirm subscription cancellation")
-        mark_subscription_cancelled(message.from_user.id)
     except Exception:
         logging.exception("Could not cancel Telegram Stars auto-renewal")
         await message.answer(
-            "Не удалось отключить автопродление через Telegram. "
-            "Попробуй ещё раз или обратись в /paysupport."
+            "Не удалось подтвердить отключение автопродления через Telegram. "
+            "Проверь статус подписки или обратись в /paysupport."
         )
         return
+
+    try:
+        mark_subscription_cancelled(user_id)
+    except Exception as exc:
+        logging.error(
+            "Telegram confirmed auto-renewal cancellation but local sync failed "
+            "(exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Telegram подтвердил отключение автопродления, но база не обновилась. "
+            "Оплаченный доступ не сокращён. Не повторяй команду сейчас; "
+            "нужна сверка состояния подписки."
+        )
+        return
+
     await message.answer(
         "Автопродление отключено. Текущий доступ сохранится до "
         f"{subscription['expires_at']} UTC."
     )
-
 
 async def _find_telegram_invoice_payment_for_refund(
     bot, user_id: int, charge_id: str, *, max_pages: int = 100
