@@ -46,6 +46,7 @@ from commercial_storage import (
     record_confirmed_payment_for_review,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
+    get_telegram_payment_event_status,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
@@ -627,15 +628,35 @@ async def successful_payment(message: Message):
         )
         return
 
-    try:
-        mark_telegram_payment_event_processed(charge_id)
-    except Exception as exc:
-        # Entitlement is already committed. A stale inbox row is safe to inspect
-        # and replay idempotently; never undo a confirmed subscription here.
-        logging.error(
-            "Payment entitlement committed but inbox status update failed (exception_type=%s)",
-            type(exc).__name__,
-        )
+    event_status = None
+    if activated:
+        try:
+            mark_telegram_payment_event_processed(charge_id)
+        except Exception as exc:
+            # Entitlement is already committed. A stale inbox row is safe to inspect
+            # and reconcile; never undo a confirmed subscription here.
+            logging.error(
+                "Payment entitlement committed but inbox status update failed (exception_type=%s)",
+                type(exc).__name__,
+            )
+    else:
+        # False can mean a true duplicate or a charge parked in the review ledger.
+        # Only the durable inbox status distinguishes these cases safely.
+        try:
+            event_status = get_telegram_payment_event_status(charge_id)
+        except Exception as exc:
+            logging.error(
+                "Could not inspect payment inbox after duplicate charge (exception_type=%s)",
+                type(exc).__name__,
+            )
+        if event_status != "processed":
+            try:
+                mark_telegram_payment_event_review(
+                    charge_id,
+                    "Charge already exists locally but entitlement is not confirmed by inbox status",
+                )
+            except Exception:
+                logging.exception("Could not keep duplicate unprocessed payment in review")
 
     if activated:
         if intent["plan"] == "premium":
@@ -655,8 +676,13 @@ async def successful_payment(message: Message):
             f"Оплата подтверждена Telegram. Тариф «{intent['plan']}» активен до "
             f"{expires_at:%d.%m.%Y %H:%M} UTC. Добро пожаловать!"
         )
-    else:
+    elif event_status == "processed":
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
+    else:
+        await message.answer(
+            "Платёж уже зарегистрирован, но подтверждения выдачи доступа нет. "
+            "Событие оставлено на ручную сверку; не оплачивай повторно и обратись в /paysupport."
+        )
 
 
 @router.message(Command("chain_cancel_pending"))
