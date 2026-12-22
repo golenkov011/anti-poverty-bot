@@ -436,14 +436,19 @@ def activate_subscription(
             ).fetchone()
             if original is None:
                 raise ValueError("Renewal does not match the original paid charge")
-            chain_count = _execute(
+            chain_rows = _execute(
                 conn,
-                "SELECT COUNT(*) AS chain_count FROM telegram_subscription_chains "
+                "SELECT initial_charge_id FROM telegram_subscription_chains "
                 "WHERE user_id=? AND invoice_payload=?",
                 (user_id, payload),
-            ).fetchone()["chain_count"]
-            if chain_count > 1:
+            ).fetchall()
+            if len(chain_rows) > 1:
                 raise ValueError("Renewal payload maps to multiple subscription chains")
+            if (
+                chain_rows
+                and chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
+            ):
+                raise ValueError("Renewal payload maps to a different subscription chain")
 
         _execute(
             conn,
@@ -1275,13 +1280,18 @@ def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> b
         ).fetchone()
         if linked is None:
             return False
-        chain_count = _execute(
+        chain_rows = _execute(
             conn,
-            "SELECT COUNT(*) AS chain_count FROM telegram_subscription_chains "
+            "SELECT initial_charge_id FROM telegram_subscription_chains "
             "WHERE user_id=? AND invoice_payload=?",
             (user_id, payload),
-        ).fetchone()["chain_count"]
-        if chain_count > 1:
+        ).fetchall()
+        if len(chain_rows) > 1:
+            return False
+        if (
+            chain_rows
+            and chain_rows[0]["initial_charge_id"] != subscription["telegram_charge_id"]
+        ):
             return False
         now = _iso(utc_now())
         updated = _execute(
