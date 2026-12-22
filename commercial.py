@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import uuid
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
@@ -1702,14 +1703,14 @@ async def show_progress(message: Message):
         lines.append(f"Выполнение плана: {done} из {total} задач ({percent}%).")
     if snapshots:
         latest = snapshots[0]
-        balance = latest["balance_kopecks"] / 100
+        balance = Decimal(latest["balance_kopecks"]) / Decimal(100)
         lines.append(
             f"Последняя проверка ({latest['recorded_at'][:10]}): "
             f"месячный баланс {balance:,.2f} ₽; уровень риска: {latest['risk_level']}."
         )
         if len(snapshots) > 1:
             previous = snapshots[1]
-            delta = (latest["balance_kopecks"] - previous["balance_kopecks"]) / 100
+            delta = (Decimal(latest["balance_kopecks"]) - Decimal(previous["balance_kopecks"])) / Decimal(100)
             direction = "увеличился" if delta > 0 else "уменьшился" if delta < 0 else "не изменился"
             lines.append(
                 f"Изменение баланса относительно предыдущей диагностики: "
