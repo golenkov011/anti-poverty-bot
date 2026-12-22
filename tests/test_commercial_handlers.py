@@ -2057,3 +2057,32 @@ def test_savings_plan_cancel_clears_temporary_data_without_database_access(monke
         assert "отменён" in message.answers[-1].lower()
 
     asyncio.run(scenario())
+
+@pytest.mark.parametrize(
+    "failing_check",
+    ["get_subscription", "get_subscription_for_cancellation", "has_accepted_terms"],
+)
+def test_buy_fails_closed_when_subscription_or_terms_storage_is_unavailable(
+    monkeypatch, failing_check
+):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+
+    def unavailable(*_args):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, failing_check, unavailable)
+
+    bot = FakeBot()
+    message = FakeMessage("/buy_helper", bot)
+
+    asyncio.run(commercial._buy(message, "helper"))
+
+    assert any("Новый счёт не создан" in answer for answer in message.answers)
+    assert not hasattr(bot, "create_invoice_link")
+
