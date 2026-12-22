@@ -15,6 +15,7 @@ import bot as bot_module
 from bot import (
     DiagnosticForm,
     cmd_cancel,
+    cmd_info,
     cmd_delete_me,
     confirm_delete_me,
     AccountActions,
@@ -1334,3 +1335,14 @@ def test_account_privacy_commands_warn_before_clearing_paid_draft(
         assert "памяти диалога" in msg.answers[-1][0].lower()
 
     run(scenario())
+
+def test_info_exposes_paid_calendar_and_task_commands():
+    message = FakeMessage("/info")
+
+    run(cmd_info(message))
+
+    output = "\\n".join(answer[0] for answer in message.answers)
+    assert "/calendar" in output
+    assert "/reschedule ID ДНИ" in output
+    assert "/plan_history" in output
+    assert "/progress" in output
