@@ -31,6 +31,7 @@ from commercial_storage import (
     get_subscription_for_cancellation,
     sync_subscription_auto_renew,
     get_payment_by_charge_id,
+    has_unresolved_payment_activity,
     record_confirmed_payment_for_review,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1709,3 +1710,39 @@ def test_delayed_renewal_preserves_previously_disabled_auto_renew(commercial_db)
     chain = get_telegram_subscription_chain(first_charge)
     assert chain["auto_renew"] == "disabled"
     assert chain["last_charge_id"] == renewal_charge
+
+
+def test_unresolved_payment_activity_blocks_new_checkout_until_reconciled(commercial_db):
+    user_id = 8826
+    payload = "unresolved-activity-payload"
+    charge = "unresolved-activity-charge"
+    expiry = utc_now() + timedelta(days=30)
+
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert has_unresolved_payment_activity(user_id)
+
+    assert mark_telegram_payment_event_processed(charge)
+    assert not has_unresolved_payment_activity(user_id)
+
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_confirmed_payment_for_review(
+        charge_id="unresolved-review-charge",
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="Manual review guard test",
+    )
+    assert has_unresolved_payment_activity(user_id)
