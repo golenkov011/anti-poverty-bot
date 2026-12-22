@@ -300,6 +300,7 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
         assert profile.income_stability == "нестабильный"
         assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[-1][0]
         assert "ВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:" in final_message.answers[-1][0]
+        assert "Приоритет — срочность отдельной проблемы" in final_message.answers[-1][0]
         assert "Нестабильный доход" in final_message.answers[-1][0]
         assert "Основание: Доход нестабилен" in final_message.answers[-1][0]
         assert "средний приоритет" in final_message.answers[-1][0]
