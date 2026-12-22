@@ -17,6 +17,8 @@ from aiogram.types import (
     PreCheckoutQuery,
     BotSubscriptionUpdated,
 )
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
 from commercial_storage import (
@@ -78,12 +80,47 @@ from commercial_storage import (
 )
 from diagnostic import diagnose
 from storage import get_user
+from financial_tools import ExpenseItem, analyze_expenses
+from models import MAX_MONEY_KOPECKS
 
 router = Router()
 # Financial profiles, subscription state and AI conversations are private-chat only.
 router.message.filter(F.chat.type == "private")
 TERMS_VERSION = "2026-12-21"
 SUBSCRIPTION_PERIOD_SECONDS = 30 * 24 * 60 * 60
+
+
+class ExpenseAnalysisForm(StatesGroup):
+    entering = State()
+
+
+def parse_expense_line(value: str) -> ExpenseItem:
+    """Parse one private expense line: category — amount in whole rubles/kopecks."""
+    match = re.fullmatch(
+        r"\\s*(.{1,40}?)\\s*(?:—|:|-)\\s*(\\d+(?:[,.]\\d{1,2})?)\\s*",
+        value or "",
+    )
+    if not match:
+        raise ValueError("Use the format: category — amount, e.g. Food — 12000")
+    category = match.group(1).strip()
+    if not category or len(category) > 40:
+        raise ValueError("Category must contain 1 to 40 characters")
+    amount_text = match.group(2).replace(",", ".")
+    from decimal import InvalidOperation
+    try:
+        amount = Decimal(amount_text)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid expense amount") from exc
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Expense amount must be non-negative")
+    scaled = amount * 100
+    if scaled != scaled.to_integral_value():
+        raise ValueError("Expense amount cannot contain fractions of a kopeck")
+    amount_kopecks = int(scaled)
+    if amount_kopecks > MAX_MONEY_KOPECKS:
+        raise ValueError("Expense amount exceeds the supported range")
+    return ExpenseItem(category=category, amount_kopecks=amount_kopecks)
+
 
 PLANS = {
     "helper": {
@@ -1680,6 +1717,115 @@ async def _require_paid_followup(message: Message, feature: str) -> bool:
         )
         return False
     return True
+
+
+
+
+@router.message(Command("expenses"))
+async def start_expense_analysis(message: Message, state: FSMContext):
+    """Start an ephemeral paid expense breakdown; no category data is persisted."""
+    if not has_privacy_consent(message.from_user.id):
+        await message.answer(
+            "Для финансового анализа сначала ознакомься с /privacy и дай отдельное согласие. "
+            "Разбивка расходов не будет собираться без согласия."
+        )
+        return
+    if not await _require_paid_followup(message, "Детальный анализ расходов"):
+        return
+    await state.clear()
+    await state.set_state(ExpenseAnalysisForm.entering)
+    await state.update_data(expense_items=[])
+    await message.answer(
+        "ДЕТАЛЬНЫЙ АНАЛИЗ РАСХОДОВ\n\n"
+        "Отправляй по одной категории в формате:\n"
+        "Продукты — 12000\n"
+        "Транспорт — 3500\n"
+        "Жильё — 20000\n\n"
+        "Можно указать до 12 категорий. Суммы — за месяц, в рублях; "
+        "копейки можно указать через точку или запятую. "
+        "Когда закончишь, отправь /expenses_done. Для отмены — /cancel.\n\n"
+        "Важно: данные этого чернового сценария хранятся только в оперативной памяти "
+        "диалога и не сохраняются в базе. При перезапуске процесса ввод придётся повторить."
+    )
+
+
+@router.message(Command("expenses_done"))
+async def finish_expense_analysis(message: Message, state: FSMContext):
+    if await state.get_state() != ExpenseAnalysisForm.entering.state:
+        await message.answer("Сначала начни анализ командой /expenses.")
+        return
+    if not has_privacy_consent(message.from_user.id):
+        await state.clear()
+        await message.answer("Согласие отсутствует или отозвано. Ввод расходов остановлен.")
+        return
+    if not await _require_paid_followup(message, "Детальный анализ расходов"):
+        await state.clear()
+        return
+    data = await state.get_data()
+    items = data.get("expense_items", [])
+    if not items:
+        await message.answer("Пока нет ни одной категории. Добавь хотя бы одну или отправь /cancel.")
+        return
+    try:
+        result = analyze_expenses(items)
+    except ValueError:
+        logging.exception("Invalid in-memory expense analysis data")
+        await state.clear()
+        await message.answer("Не удалось рассчитать разбивку. Начни заново командой /expenses.")
+        return
+
+    lines = [
+        "СТРУКТУРА РАСХОДОВ ЗА МЕСЯЦ",
+        f"Всего по введённым категориям: {result.total_kopecks // 100:,}".replace(",", " ") + " ₽",
+        "",
+    ]
+    for item in result.categories:
+        amount = (Decimal(item.amount_kopecks) / Decimal(100)).quantize(Decimal("0.01"))
+        amount_text = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
+        share = f"{item.share_percent}%" if item.share_percent is not None else "доля не рассчитывается"
+        lines.append(f"• {item.category}: {amount_text} ₽ — {share}")
+    if result.largest_category:
+        lines.extend(["", f"Самая крупная категория: {result.largest_category}."])
+    lines.extend([
+        "",
+        "Это описание введённых сумм, а не оценка того, какие расходы можно безопасно сократить. "
+        "Проверь, что обязательные платежи, жильё, питание и лекарства учтены полностью.",
+        "Черновик удалён из памяти диалога после расчёта.",
+    ])
+    await state.clear()
+    await message.answer("\\n".join(lines))
+
+
+@router.message(ExpenseAnalysisForm.entering)
+async def collect_expense_category(message: Message, state: FSMContext):
+    if not has_privacy_consent(message.from_user.id):
+        await state.clear()
+        await message.answer("Согласие отсутствует или отозвано. Ввод расходов остановлен.")
+        return
+    if not await _require_paid_followup(message, "Детальный анализ расходов"):
+        await state.clear()
+        return
+    try:
+        item = parse_expense_line(message.text or "")
+    except ValueError as exc:
+        await message.answer(
+            f"{exc}. Пример: Продукты — 12000. Завершить ввод: /expenses_done."
+        )
+        return
+    data = await state.get_data()
+    items = list(data.get("expense_items", []))
+    if len(items) >= 12:
+        await message.answer("Достигнут лимит 12 категорий. Отправь /expenses_done для расчёта.")
+        return
+    if any(existing.category.casefold() == item.category.casefold() for existing in items):
+        await message.answer("Такая категория уже есть. Используй уникальное название категории.")
+        return
+    items.append(item)
+    await state.update_data(expense_items=items)
+    await message.answer(
+        f"Добавлено: {item.category} — {Decimal(item.amount_kopecks) / Decimal(100):.2f} ₽. "
+        f"Категорий: {len(items)}/12. Добавь следующую или отправь /expenses_done."
+    )
 
 
 @router.message(Command("plan"))
