@@ -1803,6 +1803,7 @@ def revoke_privacy_consent(user_id: int) -> None:
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "action_tasks", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "payment_intents",
+            "payment_recovery_confirmations",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
         conn.commit()
@@ -1813,7 +1814,8 @@ def delete_account_data(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "action_tasks", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-            "terms_acceptances", "privacy_acceptances", "payment_intents", "financial_snapshots",
+            "terms_acceptances", "privacy_acceptances", "payment_intents",
+            "payment_recovery_confirmations", "financial_snapshots",
             "diagnostic_progress", "user_answers",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
