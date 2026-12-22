@@ -45,6 +45,7 @@ from commercial_storage import (
     mark_payment_refunded,
     record_confirmed_payment_for_review,
     list_confirmed_payment_reviews,
+    list_telegram_subscription_chains,
     mark_subscription_cancelled,
     sync_subscription_auto_renew,
     revoke_ai_consent,
@@ -865,6 +866,42 @@ async def admin_payment_review(message: Message):
             f"Причина: {item['reason']}"
         )
     if len(reviews) > 20:
+        lines.append("Показаны первые 20 записей из 100.")
+    await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("subscription_chains"))
+async def admin_subscription_chains(message: Message):
+    """Read-only operator view of the local Telegram subscription chain ledger."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        chains = list_telegram_subscription_chains(limit=100)
+    except Exception as exc:
+        logging.error(
+            "Could not read Telegram subscription chain ledger (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось прочитать реестр подписок. Данные не изменены.")
+        return
+    if not chains:
+        await message.answer("В локальном реестре пока нет Telegram subscription chains.")
+        return
+    lines = [
+        "ЛОКАЛЬНЫЙ РЕЕСТР TELEGRAM SUBSCRIPTION CHAINS",
+        "Только чтение. Эта таблица пока не управляет доступом и не отменяет подписки.",
+    ]
+    for chain in chains[:20]:
+        lines.append(
+            f"Пользователь: {chain['user_id']} · тариф: {chain['plan']}\n"
+            f"Исходный charge: {chain['initial_charge_id']}\n"
+            f"Последний charge: {chain['last_charge_id']}\n"
+            f"Срок: {chain['expires_at'] or 'не подтверждён'} · "
+            f"автопродление: {chain['auto_renew']} · состояние: {chain['state']}"
+        )
+    if len(chains) > 20:
         lines.append("Показаны первые 20 записей из 100.")
     await message.answer("\n\n".join(lines)[:3900])
 
