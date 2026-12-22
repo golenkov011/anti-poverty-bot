@@ -2644,3 +2644,21 @@ def test_reminders_interval_command_rejects_unsupported_value_without_write(monk
     asyncio.run(commercial.reminders(message))
     assert writes == []
     assert any("24, 48, 72 или 168" in answer for answer in message.answers)
+
+
+def test_reminders_time_and_timezone_commands_update_paid_user_schedule(monkeypatch):
+    async def allow_paid(*args):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    times, zones = [], []
+    monkeypatch.setattr(commercial, "set_reminder_daily_time", lambda user_id, value: times.append((user_id, value)))
+    monkeypatch.setattr(commercial, "set_reminder_timezone", lambda user_id, value: zones.append((user_id, value)))
+    time_message = FakeMessage("/reminders time 08:45", FakeBot(), user_id=9125)
+    zone_message = FakeMessage("/reminders timezone Europe/Riga", FakeBot(), user_id=9125)
+    asyncio.run(commercial.reminders(time_message))
+    asyncio.run(commercial.reminders(zone_message))
+    assert times == [(9125, "08:45")]
+    assert zones == [(9125, "Europe/Riga")]
+
+
