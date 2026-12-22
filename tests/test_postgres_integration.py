@@ -29,6 +29,7 @@ from commercial_storage import (
     get_payment_by_charge_id,
     record_confirmed_payment_for_review,
     list_confirmed_payment_reviews,
+    list_telegram_subscription_chains,
     reserve_ai_request,
     begin_ai_request,
     settle_ai_request_by_id,
@@ -148,7 +149,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "payment_intents", "payment_user_locks",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_subscription_chains", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
@@ -592,6 +593,11 @@ def test_postgres_confirmed_payment_can_activate_after_intent_ttl(postgres_user_
     )
     assert get_payment_intent(payload)["status"] == "paid"
     assert get_subscription(user_id) is not None
+    chain_rows = list_telegram_subscription_chains(user_id)
+    assert len(chain_rows) == 1
+    assert chain_rows[0]["initial_charge_id"] == charge
+    assert chain_rows[0]["last_charge_id"] == charge
+    assert chain_rows[0]["state"] == "active"
 
 
 def test_postgres_first_payment_can_activate_from_claimed_checkout(postgres_user_id):
