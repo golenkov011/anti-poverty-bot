@@ -815,3 +815,28 @@ def test_cancel_handles_postgres_storage_error_without_clearing_fsm(monkeypatch)
         assert "Сохранённый прогресс не удалён" in response
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    "pending_state",
+    [AccountActions.delete_confirmation, PrivacyActions.revoke_confirmation],
+)
+def test_cancel_of_account_action_does_not_delete_diagnostic_progress(
+    pending_state, monkeypatch
+):
+    deleted = []
+    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(pending_state)
+        await state.update_data(user_answers=UserAnswers(user_id=101, income=70000))
+        msg = FakeMessage("/cancel")
+        await cmd_cancel(msg, state)
+
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert deleted == []
+        assert "Сохранённые данные не изменены" in msg.answers[-1][0]
+
+    run(scenario())
