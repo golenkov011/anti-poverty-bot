@@ -91,6 +91,8 @@ from commercial_storage import (
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
+    get_reminder_interval_hours,
+    set_reminder_interval_hours,
     task_progress,
 )
 from diagnostic import diagnose
@@ -2832,16 +2834,41 @@ async def show_progress(message: Message):
 @router.message(Command("reminders"))
 async def reminders(message: Message):
     parts = (message.text or "").split(maxsplit=1)
+    if len(parts) == 2 and parts[1].strip().lower().startswith("interval "):
+        raw_hours = parts[1].strip().split(maxsplit=1)[1]
+        if not raw_hours.isdigit():
+            await message.answer("Формат: /reminders interval 24. Допустимо: 24, 48, 72 или 168 часов.")
+            return
+        if not await _require_paid_followup(message, "Настройка частоты напоминаний"):
+            return
+        try:
+            interval_hours = int(raw_hours)
+            set_reminder_interval_hours(message.from_user.id, interval_hours)
+        except ValueError:
+            await message.answer("Допустимая частота: 24, 48, 72 или 168 часов (раз в 1, 2, 3 или 7 дней).")
+            return
+        except Exception as exc:
+            logging.error("Reminder interval update failed (exception_type=%s)", type(exc).__name__)
+            await message.answer("Не удалось изменить частоту напоминаний. Настройки не изменены; попробуй позже.")
+            return
+        await message.answer(f"Частота повторных напоминаний установлена: раз в {interval_hours} ч. Первое уведомление по задаче по-прежнему придёт к её сроку.")
+        return
     if len(parts) != 2 or parts[1].strip().lower() not in {"on", "off", "вкл", "выкл"}:
-        await message.answer("Напоминания: /reminders on или /reminders off. Включаются общие ежедневные и напоминания по срокам открытых задач; по задаче повторяются раз в 24 часа до выполнения или переноса. По умолчанию выключены.")
+        interval = get_reminder_interval_hours(message.from_user.id)
+        await message.answer(
+            "Напоминания: /reminders on или /reminders off. "
+            "Частота повторов: /reminders interval 24|48|72|168 (часы). "
+            f"Текущая частота: раз в {interval} ч. По умолчанию выключены."
+        )
         return
     enabled = parts[1].strip().lower() in {"on", "вкл"}
     # Turning reminders off remains available after subscription expiry.
     if enabled and not await _require_paid_followup(message, "Напоминания"):
         return
     set_reminders(message.from_user.id, enabled)
+    interval = get_reminder_interval_hours(message.from_user.id)
     await message.answer(
-        "Общие ежедневные и напоминания по задачам включены. По каждой открытой задаче уведомление придёт в срок и будет повторяться раз в 24 часа до выполнения или переноса."
+        f"Общие ежедневные и напоминания по задачам включены. Повтор — раз в {interval} ч; первое уведомление по задаче придёт к её сроку."
         if enabled else "Напоминания выключены."
     )
 
