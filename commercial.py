@@ -497,8 +497,15 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
 
 @router.subscription()
 async def subscription_updated(event: BotSubscriptionUpdated):
-    """Keep local auto-renewal state aligned with Telegram subscription events."""
-    if event.state not in {"canceled", "active", "failed"}:
+    """Keep local auto-renewal state aligned with authoritative Telegram states."""
+    if event.state == "failed":
+        # Telegram defines this as a failed renewal payment, not a user cancellation.
+        # It does not prove that future renewal has been disabled.
+        logging.warning(
+            "Telegram reported a failed subscription payment; local auto-renew state was preserved"
+        )
+        return
+    if event.state not in {"canceled", "active"}:
         logging.warning("Unknown Telegram subscription state received")
         return
     try:
