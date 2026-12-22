@@ -1,4 +1,4 @@
-aiogram>=3.22,<4
+aiogram>=3.30,<4
 python-dotenv>=1.1,<2
 openai>=1.99,<2
 psycopg[binary]>=3.2,<4
