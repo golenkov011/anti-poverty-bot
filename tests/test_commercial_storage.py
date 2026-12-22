@@ -628,7 +628,7 @@ def test_confirmed_first_payment_recovery_releases_claim_after_safe_failure(comm
     assert claim_payment_recovery_confirmation(charge, 9001, True)
 
 
-def test_unmatched_confirmed_payment_is_retained_without_inventing_plan(commercial_db):
+def test_unmatched_confirmed_payment_is_refundable_without_inventing_product_plan(commercial_db):
     assert record_confirmed_payment_for_review(
         charge_id="unmatched-confirmed-charge",
         payload="unknown-payload",
@@ -640,11 +640,20 @@ def test_unmatched_confirmed_payment_is_retained_without_inventing_plan(commerci
         expires_at=None,
         reason="No matching local invoice intent",
     )
-    assert get_payment_by_charge_id("unmatched-confirmed-charge") is None
+    payment = get_payment_by_charge_id("unmatched-confirmed-charge")
+    assert payment["user_id"] == 8121
+    assert payment["plan"] == "unmatched"
+    assert payment["status"] == "paid"
+    assert get_subscription(8121) is None
     review = list_confirmed_payment_reviews(8121)[0]
     assert review["payload"] == "unknown-payload"
     assert review["amount"] == 777
     assert review["expires_at"] is None
+
+    assert mark_payment_refund_pending("unmatched-confirmed-charge")
+    assert mark_payment_refunded("unmatched-confirmed-charge")
+    assert get_payment_by_charge_id("unmatched-confirmed-charge")["status"] == "refunded"
+    assert get_subscription(8121) is None
 
 
 def test_failed_invoice_link_releases_pending_intent(commercial_db):
