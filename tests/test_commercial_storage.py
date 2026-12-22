@@ -120,6 +120,35 @@ def test_commercial_schema_initialization_creates_all_required_tables(commercial
 
     assert expected_tables.issubset(actual_tables)
 
+    expected_indexes = {
+        "idx_subscription_chains_user_state",
+        "idx_subscription_chains_user_payload",
+        "idx_subscription_chains_last_charge",
+        "idx_telegram_payment_events_status_received",
+    }
+    with storage.get_db() as conn:
+        actual_indexes = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            ).fetchall()
+        }
+        profile_columns = {
+            row["name"]: row
+            for row in conn.execute("PRAGMA table_info(user_answers)").fetchall()
+        }
+
+    assert expected_indexes.issubset(actual_indexes)
+    for field in (
+        "income_kopecks",
+        "essential_expenses_kopecks",
+        "discretionary_expenses_kopecks",
+        "debt_payment_kopecks",
+        "savings_kopecks",
+    ):
+        assert profile_columns[field]["type"].upper() == "INTEGER"
+        assert profile_columns[field]["notnull"] == 1
+
 
 def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
     accept_privacy_consent(456)
