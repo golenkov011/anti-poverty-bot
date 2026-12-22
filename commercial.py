@@ -97,7 +97,7 @@ class ExpenseAnalysisForm(StatesGroup):
 def parse_expense_line(value: str) -> ExpenseItem:
     """Parse one private expense line: category — amount in whole rubles/kopecks."""
     match = re.fullmatch(
-        r"\\s*(.{1,40}?)\\s*(?:—|:|-)\\s*(\\d+(?:[,.]\\d{1,2})?)\\s*",
+        r"\s*(.{1,40}?)\s*(?:—|:|-)\s*(\d+(?:[,.]\d{1,2})?)\s*",
         value or "",
     )
     if not match:
@@ -1721,14 +1721,34 @@ async def _require_paid_followup(message: Message, feature: str) -> bool:
 
 
 
-@router.message(Command("expenses"))
-async def start_expense_analysis(message: Message, state: FSMContext):
-    """Start an ephemeral paid expense breakdown; no category data is persisted."""
-    if not has_privacy_consent(message.from_user.id):
+async def _require_expense_privacy_consent(message: Message, state: FSMContext) -> bool:
+    try:
+        consented = has_privacy_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Expense analysis consent check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await state.clear()
+        await message.answer(
+            "Не удалось проверить согласие. Ввод расходов остановлен; "
+            "данные не обрабатываются. Попробуй позже."
+        )
+        return False
+    if not consented:
+        await state.clear()
         await message.answer(
             "Для финансового анализа сначала ознакомься с /privacy и дай отдельное согласие. "
             "Разбивка расходов не будет собираться без согласия."
         )
+        return False
+    return True
+
+
+@router.message(Command("expenses"))
+async def start_expense_analysis(message: Message, state: FSMContext):
+    """Start an ephemeral paid expense breakdown; no category data is persisted."""
+    if not await _require_expense_privacy_consent(message, state):
         return
     if not await _require_paid_followup(message, "Детальный анализ расходов"):
         return
@@ -1754,9 +1774,7 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
     if await state.get_state() != ExpenseAnalysisForm.entering.state:
         await message.answer("Сначала начни анализ командой /expenses.")
         return
-    if not has_privacy_consent(message.from_user.id):
-        await state.clear()
-        await message.answer("Согласие отсутствует или отозвано. Ввод расходов остановлен.")
+    if not await _require_expense_privacy_consent(message, state):
         return
     if not await _require_paid_followup(message, "Детальный анализ расходов"):
         await state.clear()
@@ -1776,7 +1794,7 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
 
     lines = [
         "СТРУКТУРА РАСХОДОВ ЗА МЕСЯЦ",
-        f"Всего по введённым категориям: {result.total_kopecks // 100:,}".replace(",", " ") + " ₽",
+        f"Всего по введённым категориям: {(Decimal(result.total_kopecks) / Decimal(100)):,.2f}".replace(",", " ").replace(".", ",") + " ₽",
         "",
     ]
     for item in result.categories:
@@ -1793,14 +1811,12 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
         "Черновик удалён из памяти диалога после расчёта.",
     ])
     await state.clear()
-    await message.answer("\\n".join(lines))
+    await message.answer("\n".join(lines))
 
 
 @router.message(ExpenseAnalysisForm.entering)
 async def collect_expense_category(message: Message, state: FSMContext):
-    if not has_privacy_consent(message.from_user.id):
-        await state.clear()
-        await message.answer("Согласие отсутствует или отозвано. Ввод расходов остановлен.")
+    if not await _require_expense_privacy_consent(message, state):
         return
     if not await _require_paid_followup(message, "Детальный анализ расходов"):
         await state.clear()
