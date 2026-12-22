@@ -1403,9 +1403,17 @@ def finalize_diagnostic(
                 _validate_progress_payload(
                     saved_answers, user_id, progress["current_step"]
                 )
+                last_message_id = saved_answers.pop("last_message_id", None)
+                if last_message_id is not None and (
+                    type(last_message_id) is not int or last_message_id <= 0
+                ):
+                    raise ValueError("Progress last_message_id is invalid")
                 saved_answers["current_step"] = progress["current_step"]
                 expected_answers = asdict(answers)
                 expected_answers["current_step"] = progress["current_step"]
+                # The final stability answer is supplied by the current message;
+                # the durable progress row still contains the default from step 9.
+                expected_answers["income_stability"] = saved_answers["income_stability"]
                 if saved_answers != expected_answers:
                     raise StorageError(
                         "Submitted diagnostic answers do not match persisted progress"
