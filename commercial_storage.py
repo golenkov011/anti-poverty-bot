@@ -1527,7 +1527,7 @@ def finalize_diagnostic(
                 "(task_id,user_id,title,due_at,status,created_at,completed_at) "
                 "VALUES (?,?,?,?, 'open',?,NULL)",
                 (
-                    uuid.uuid4().hex[:8],
+                    uuid.uuid4().hex,
                     user_id,
                     title[:500],
                     _iso(now + timedelta(days=due_days)),
@@ -1593,7 +1593,7 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
         selected_titles = titles[:10]
         total = max(len(selected_titles), 1)
         for index, title in enumerate(selected_titles, start=1):
-            task_id = uuid.uuid4().hex[:8]
+            task_id = uuid.uuid4().hex
             due_days = max(1, round(index * horizon_days / total))
             due_at = now + timedelta(days=due_days)
             _execute(
