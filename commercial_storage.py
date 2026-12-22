@@ -795,6 +795,37 @@ def mark_subscription_cancelled(user_id: int) -> None:
         )
         conn.commit()
 
+def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> bool:
+    """Sync Telegram's subscription state only for the matching original charge."""
+    if type(enabled) is not bool:
+        raise ValueError("enabled must be a boolean")
+    with get_db() as conn:
+        subscription = _execute(
+            conn,
+            "SELECT telegram_charge_id FROM subscriptions "
+            "WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return False
+        linked = _execute(
+            conn,
+            "SELECT charge_id FROM payments "
+            "WHERE payload=? AND user_id=? AND charge_id=?",
+            (payload, user_id, subscription["telegram_charge_id"]),
+        ).fetchone()
+        if linked is None:
+            return False
+        updated = _execute(
+            conn,
+            "UPDATE subscriptions SET auto_renew=?,updated_at=? "
+            "WHERE user_id=? AND telegram_charge_id=?",
+            (1 if enabled else 0, _iso(utc_now()), user_id, subscription["telegram_charge_id"]),
+        )
+        conn.commit()
+        return updated.rowcount == 1
+
+
 def get_payment_by_charge_id(charge_id: str):
     with get_db() as conn:
         return _execute(
