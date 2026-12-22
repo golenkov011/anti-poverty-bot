@@ -1520,7 +1520,7 @@ def _plan_task_due_days(titles: list[str], horizon_days: int) -> list[int]:
             ordinary_positions.append(position)
     ordinary_total = len(ordinary_positions)
     for index, position in enumerate(ordinary_positions, start=1):
-        due_days[position] = max(1, round(index * horizon_days / (ordinary_total + 1)))
+        due_days[position] = max(1, round(index * horizon_days / ordinary_total))
     return [int(day) for day in due_days]
 
 
