@@ -311,7 +311,7 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
         amount=300,
         expires_at=expiry,
     )
-    with pytest.raises(ValueError, match="not pending"):
+    with pytest.raises(ValueError, match="not payable"):
         activate_subscription(
             charge_id="charge-replay",
             payload="payload-123",
