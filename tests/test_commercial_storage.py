@@ -31,6 +31,8 @@ from commercial_storage import (
     get_subscription_for_cancellation,
     sync_subscription_auto_renew,
     get_payment_by_charge_id,
+    record_confirmed_payment_for_review,
+    list_confirmed_payment_reviews,
     mark_payment_refund_pending,
     mark_payment_refunded,
     get_financial_snapshots,
@@ -260,6 +262,75 @@ def test_confirmed_first_payment_can_activate_after_intent_ttl(commercial_db):
     )
     assert get_payment_intent("late-success-payload")["status"] == "paid"
     assert get_subscription(8105) is not None
+
+
+
+def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement(commercial_db):
+    user_id = 8120
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, "review-first")
+    assert activate_subscription(
+        charge_id="review-first-charge",
+        payload="review-first",
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    original = get_subscription(user_id)
+
+    assert create_payment_intent(user_id, "premium", 500, "review-second")
+    assert record_confirmed_payment_for_review(
+        charge_id="review-second-charge",
+        payload="review-second",
+        user_id=user_id,
+        currency="XTR",
+        amount=500,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry + timedelta(days=30),
+        reason="A second confirmed first payment conflicts with an existing entitlement",
+    )
+    assert get_payment_intent("review-second")["status"] == "paid"
+    assert get_payment_by_charge_id("review-second-charge")["status"] == "paid"
+    current = get_subscription(user_id)
+    assert current["telegram_charge_id"] == original["telegram_charge_id"]
+    assert current["last_payment_charge_id"] == original["last_payment_charge_id"]
+    reviews = list_confirmed_payment_reviews(user_id)
+    assert len(reviews) == 1
+    assert reviews[0]["charge_id"] == "review-second-charge"
+    assert reviews[0]["status"] == "needs_review"
+    assert not record_confirmed_payment_for_review(
+        charge_id="review-second-charge",
+        payload="review-second",
+        user_id=user_id,
+        currency="XTR",
+        amount=500,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry + timedelta(days=30),
+        reason="duplicate delivery",
+    )
+
+
+def test_unmatched_confirmed_payment_is_retained_without_inventing_plan(commercial_db):
+    assert record_confirmed_payment_for_review(
+        charge_id="unmatched-confirmed-charge",
+        payload="unknown-payload",
+        user_id=8121,
+        currency="XTR",
+        amount=777,
+        is_recurring=True,
+        is_first_recurring=None,
+        expires_at=None,
+        reason="No matching local invoice intent",
+    )
+    assert get_payment_by_charge_id("unmatched-confirmed-charge") is None
+    review = list_confirmed_payment_reviews(8121)[0]
+    assert review["payload"] == "unknown-payload"
+    assert review["amount"] == 777
+    assert review["expires_at"] is None
 
 
 def test_failed_invoice_link_releases_pending_intent(commercial_db):
