@@ -777,6 +777,16 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
             chain_rows and chain_rows[0]["initial_charge_id"] != charge_id
         ):
             return None
+        stale_cutoff = _iso(utc_now() - timedelta(minutes=10))
+        _execute(
+            conn,
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL "
+            "WHERE charge_id=? AND status='processing' AND created_at<=? "
+            "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
+            "WHERE confirmed_payment_reviews.charge_id=? "
+            "AND confirmed_payment_reviews.status='needs_review')",
+            (charge_id,stale_cutoff,charge_id),
+        )
         created = _execute(
             conn,
             "INSERT INTO payment_recovery_confirmations (charge_id,user_id,admin_id,created_at,status) "
@@ -800,12 +810,26 @@ def claim_payment_recovery_confirmation(
     with get_db() as conn:
         claimed = _execute(
             conn,
-            "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=? "
+            "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=?,created_at=? "
             "WHERE charge_id=? AND admin_id=? AND status='pending' AND created_at>=?",
-            (1 if auto_renew else 0, charge_id, admin_id, cutoff),
+            (1 if auto_renew else 0, _iso(utc_now()), charge_id, admin_id, cutoff),
         )
         conn.commit()
         return claimed.rowcount == 1
+
+
+def list_payment_recovery_confirmations(limit: int = 100):
+    """Read-only operator queue for pending or interrupted payment recoveries."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Recovery confirmation limit must be between 1 and 500")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT charge_id,user_id,admin_id,auto_renew,created_at,status "
+            "FROM payment_recovery_confirmations "
+            "ORDER BY created_at LIMIT ?",
+            (limit,),
+        ).fetchall()
 
 
 def release_payment_recovery_confirmation(charge_id: str, admin_id: int) -> bool:
