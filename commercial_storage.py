@@ -758,6 +758,24 @@ def claim_payment_recovery_confirmation(charge_id: str, admin_id: int) -> bool:
         return claimed.rowcount == 1
 
 
+def release_payment_recovery_confirmation(charge_id: str, admin_id: int) -> bool:
+    """Return a failed recovery claim to pending only while its review is unresolved."""
+    if not charge_id or type(admin_id) is not int:
+        return False
+    with get_db() as conn:
+        released = _execute(
+            conn,
+            "UPDATE payment_recovery_confirmations SET status='pending' "
+            "WHERE charge_id=? AND admin_id=? AND status='processing' "
+            "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
+            "WHERE confirmed_payment_reviews.charge_id=? "
+            "AND confirmed_payment_reviews.status='needs_review')",
+            (charge_id,admin_id,charge_id),
+        )
+        conn.commit()
+        return released.rowcount == 1
+
+
 def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
     """Atomically restore one exact, Telegram-confirmed first recurring subscription."""
     if not charge_id or type(admin_id) is not int:
@@ -832,7 +850,11 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
         ).fetchone()
         if current is not None and current["status"] == "active" and (
             current["auto_renew"] == 1
-            or datetime.fromisoformat(current["expires_at"]) > utc_now()
+            or (
+                datetime.fromisoformat(current["expires_at"]).replace(tzinfo=timezone.utc)
+                if datetime.fromisoformat(current["expires_at"]).tzinfo is None
+                else datetime.fromisoformat(current["expires_at"])
+            ) > utc_now()
         ):
             if not (
                 current["telegram_charge_id"] == charge_id
