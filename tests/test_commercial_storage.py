@@ -127,6 +127,37 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
         assert tuple(subscription) == ("active", 1)
 
 
+def test_only_one_pending_payment_intent_per_user(commercial_db):
+    assert create_payment_intent(8101, "helper", 300, "pending-first")
+    assert not create_payment_intent(8101, "premium", 500, "pending-second")
+    assert get_payment_intent("pending-first")["status"] == "pending"
+    assert get_payment_intent("pending-second") is None
+
+
+def test_failed_invoice_link_releases_pending_intent(commercial_db):
+    assert create_payment_intent(8102, "helper", 300, "failed-link")
+    from commercial_storage import mark_payment_intent_failed
+    assert mark_payment_intent_failed("failed-link")
+    assert not mark_payment_intent_failed("failed-link")
+    assert get_payment_intent("failed-link")["status"] == "failed"
+    assert create_payment_intent(8102, "premium", 500, "retry-link")
+
+
+def test_expired_pending_intent_can_be_replaced(commercial_db, monkeypatch):
+    from datetime import timedelta
+    from commercial_storage import mark_payment_intent_failed
+    assert create_payment_intent(8103, "helper", 300, "old-pending")
+    old_time = utc_now() - timedelta(minutes=31)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET created_at=? WHERE payload='old-pending'",
+            (old_time.isoformat(),),
+        )
+        conn.commit()
+    assert create_payment_intent(8103, "premium", 500, "new-pending")
+    assert get_payment_intent("old-pending")["status"] == "expired"
+
+
 def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db):
     create_payment_intent(123, "helper", 300, "payload-123")
     intent = get_payment_intent("payload-123")
@@ -164,6 +195,7 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
         currency="XTR",
         amount=300,
         expires_at=expiry + timedelta(days=30),
+        is_first_recurring=False,
     )
     renewed = get_subscription(123)
     assert renewed["telegram_charge_id"] == "charge-1"
@@ -208,15 +240,15 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
         amount=300,
         expires_at=utc_now() + timedelta(days=30),
     )
-    create_payment_intent(777, "helper", 300, "refund-payload-renewal")
     activate_subscription(
         charge_id="refund-charge-renewal",
-        payload="refund-payload-renewal",
+        payload="refund-payload",
         user_id=777,
         plan="helper",
         currency="XTR",
         amount=300,
         expires_at=utc_now() + timedelta(days=60),
+        is_first_recurring=False,
     )
 
     current = get_subscription(777)
