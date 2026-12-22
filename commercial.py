@@ -3037,6 +3037,7 @@ async def reminder_worker(bot):
             for reminder in get_due_task_reminders():
                 user_id = int(reminder["user_id"])
                 task_id = reminder["task_id"]
+                delivery_attempted = False
                 try:
                     if not has_privacy_consent(user_id):
                         set_reminders(user_id, False)
@@ -3047,6 +3048,7 @@ async def reminder_worker(bot):
                     if not is_task_reminder_due(user_id, task_id):
                         continue
                     due_at = datetime.fromisoformat(reminder["due_at"])
+                    delivery_attempted = True
                     await bot.send_message(
                         user_id,
                         "Напоминание о задаче финансового плана:\\n"
@@ -3062,8 +3064,10 @@ async def reminder_worker(bot):
                         "Task reminder delivery failed (exception_type=%s)",
                         type(exc).__name__,
                     )
-                    # Avoid tight retry loops after a delivery/API failure.
-                    advance_task_reminder(user_id, task_id)
+                    # Retry eligibility/storage failures on the next poll; after a
+                    # Telegram send attempt, back off for 24 hours to avoid duplicates.
+                    if delivery_attempted:
+                        advance_task_reminder(user_id, task_id)
         except Exception as exc:
             logging.error(
                 "Reminder worker iteration failed (exception_type=%s)",
