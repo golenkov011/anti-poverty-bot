@@ -25,6 +25,7 @@ from commercial_storage import (
     fail_ai_request_by_id,
     list_pending_ai_requests,
     create_payment_intent,
+    claim_payment_intent_for_checkout,
     get_payment_intent,
     get_subscription,
     get_subscription_for_cancellation,
@@ -153,6 +154,92 @@ def test_parallel_invoice_requests_reserve_only_one_pending_intent(commercial_db
             "SELECT COUNT(*) FROM payment_intents WHERE user_id=8104 AND status='pending'"
         ).fetchone()[0]
     assert count == 1
+
+
+def test_checkout_claim_is_atomic_and_idempotent(commercial_db):
+    assert create_payment_intent(8110, "helper", 300, "checkout-claim")
+    assert claim_payment_intent_for_checkout(
+        "checkout-claim", 8110, "XTR", 300, "query-one"
+    )
+    assert claim_payment_intent_for_checkout(
+        "checkout-claim", 8110, "XTR", 300, "query-one"
+    )
+    assert not claim_payment_intent_for_checkout(
+        "checkout-claim", 8110, "XTR", 300, "query-two"
+    )
+    assert get_payment_intent("checkout-claim")["status"] == "checkout"
+
+
+def test_parallel_checkout_claims_allow_only_one_query(commercial_db):
+    assert create_payment_intent(8111, "helper", 300, "checkout-parallel")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda query_id: claim_payment_intent_for_checkout(
+                "checkout-parallel", 8111, "XTR", 300, query_id
+            ),
+            ("query-a", "query-b"),
+        ))
+    assert sum(results) == 1
+
+
+def test_stale_checkout_lease_expires_and_old_invoice_cannot_override_new_one(
+    commercial_db,
+):
+    assert create_payment_intent(8112, "helper", 300, "checkout-old")
+    assert claim_payment_intent_for_checkout(
+        "checkout-old", 8112, "XTR", 300, "old-query"
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET checkout_claimed_at=? "
+            "WHERE payload='checkout-old'",
+            ((utc_now() - timedelta(minutes=11)).isoformat(),),
+        )
+        conn.commit()
+    assert create_payment_intent(8112, "premium", 500, "checkout-new")
+    assert get_payment_intent("checkout-old")["status"] == "expired"
+    assert not claim_payment_intent_for_checkout(
+        "checkout-old", 8112, "XTR", 300, "late-old-query"
+    )
+    assert claim_payment_intent_for_checkout(
+        "checkout-new", 8112, "XTR", 500, "new-query"
+    )
+
+
+def test_checkout_claim_rejects_second_subscription_while_access_is_active(
+    commercial_db,
+):
+    assert create_payment_intent(8113, "helper", 300, "checkout-active-first")
+    assert activate_subscription(
+        charge_id="checkout-active-charge",
+        payload="checkout-active-first",
+        user_id=8113,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert create_payment_intent(8113, "premium", 500, "checkout-active-second")
+    assert not claim_payment_intent_for_checkout(
+        "checkout-active-second", 8113, "XTR", 500, "second-query"
+    )
+
+
+def test_first_payment_can_activate_from_claimed_checkout(commercial_db):
+    assert create_payment_intent(8114, "helper", 300, "checkout-paid")
+    assert claim_payment_intent_for_checkout(
+        "checkout-paid", 8114, "XTR", 300, "checkout-paid-query"
+    )
+    assert activate_subscription(
+        charge_id="checkout-paid-charge",
+        payload="checkout-paid",
+        user_id=8114,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert get_payment_intent("checkout-paid")["status"] == "paid"
 
 
 def test_confirmed_first_payment_can_activate_after_intent_ttl(commercial_db):
@@ -785,6 +872,12 @@ def test_telegram_subscription_updates_only_change_matching_subscription(commerc
     assert sync_subscription_auto_renew("payload-first", 4321, True)
     assert get_subscription(4321)["auto_renew"] == 1
 
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET expires_at=? WHERE user_id=4321",
+            ((utc_now() - timedelta(seconds=1)).isoformat(),),
+        )
+        conn.commit()
     create_payment_intent(4321, "premium", 500, "payload-second")
     assert activate_subscription(
         charge_id="charge-second",

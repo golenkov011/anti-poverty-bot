@@ -35,6 +35,7 @@ from commercial_storage import (
     add_plan_tasks,
     complete_task,
     create_payment_intent,
+    claim_payment_intent_for_checkout,
     get_payment_intent,
     get_subscription,
     sync_subscription_auto_renew,
@@ -742,6 +743,20 @@ def test_postgres_parallel_invoice_requests_reserve_only_one(postgres_user_id):
             (postgres_user_id,),
         ).fetchone()["count"]
     assert count == 1
+
+
+def test_postgres_parallel_checkout_claims_allow_only_one_query(postgres_user_id):
+    payload = f"postgres-checkout-claim:{abs(postgres_user_id)}"
+    assert create_payment_intent(postgres_user_id, "helper", 300, payload)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda query_id: claim_payment_intent_for_checkout(
+                payload, postgres_user_id, "XTR", 300, query_id
+            ),
+            ("query-a", "query-b"),
+        ))
+    assert sum(results) == 1
+    assert get_payment_intent(payload)["status"] == "checkout"
 
 
 def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_id):

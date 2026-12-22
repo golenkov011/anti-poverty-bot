@@ -28,6 +28,7 @@ from commercial_storage import (
     settle_ai_request_by_id,
     utc_now,
     create_payment_intent,
+    claim_payment_intent_for_checkout,
     mark_payment_intent_failed,
     get_due_reminders,
     is_reminder_due,
@@ -356,6 +357,14 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
                 and intent["plan"] in PLANS
                 and datetime.now(timezone.utc) - created_at <= timedelta(minutes=30)
             )
+            if valid:
+                valid = claim_payment_intent_for_checkout(
+                    query.invoice_payload,
+                    query.from_user.id,
+                    query.currency,
+                    query.total_amount,
+                    query.id,
+                )
     except Exception:
         logging.exception("Could not validate Telegram pre-checkout query")
     await query.answer(

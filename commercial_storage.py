@@ -27,7 +27,7 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS payment_intents ("
             "payload TEXT PRIMARY KEY, user_id BIGINT NOT NULL, plan TEXT NOT NULL, "
             "currency TEXT NOT NULL, amount BIGINT NOT NULL, status TEXT NOT NULL, "
-            "created_at TEXT NOT NULL)",
+            "created_at TEXT NOT NULL, checkout_claimed_at TEXT, checkout_query_id TEXT)",
             "CREATE TABLE IF NOT EXISTS payment_user_locks ("
             "user_id BIGINT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS payments ("
@@ -79,6 +79,13 @@ def init_commercial_db() -> None:
                     "WHERE table_schema='public' AND table_name='subscriptions'",
                 ).fetchall()
             }
+            intent_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='payment_intents'",
+                ).fetchall()
+            }
             payment_columns = {
                 row["column_name"] for row in _execute(
                     conn,
@@ -99,6 +106,11 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(subscriptions)"
                 ).fetchall()
             }
+            intent_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(payment_intents)"
+                ).fetchall()
+            }
             payment_columns = {
                 row["name"] for row in conn.execute(
                     "PRAGMA table_info(payments)"
@@ -109,6 +121,16 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(ai_usage)"
                 ).fetchall()
             }
+        if "checkout_claimed_at" not in intent_columns:
+            _execute(
+                conn,
+                "ALTER TABLE payment_intents ADD COLUMN checkout_claimed_at TEXT",
+            )
+        if "checkout_query_id" not in intent_columns:
+            _execute(
+                conn,
+                "ALTER TABLE payment_intents ADD COLUMN checkout_query_id TEXT",
+            )
         if "auto_renew" not in subscription_columns:
             _execute(
                 conn,
@@ -150,6 +172,7 @@ def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) ->
     now_dt = utc_now()
     now = _iso(now_dt)
     cutoff = _iso(now_dt - timedelta(minutes=30))
+    checkout_cutoff = _iso(now_dt - timedelta(minutes=10))
     with get_db() as conn:
         # The per-user lock row serializes competing invoice creation in both
         # SQLite and PostgreSQL. PostgreSQL additionally locks it explicitly.
@@ -170,10 +193,16 @@ def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) ->
             "WHERE user_id=? AND status='pending' AND created_at<=?",
             (user_id, cutoff),
         )
+        _execute(
+            conn,
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
+            (user_id, checkout_cutoff),
+        )
         pending = _execute(
             conn,
             "SELECT payload FROM payment_intents "
-            "WHERE user_id=? AND status='pending' LIMIT 1",
+            "WHERE user_id=? AND status IN ('pending','checkout') LIMIT 1",
             (user_id,),
         ).fetchone()
         if pending is not None:
@@ -210,6 +239,104 @@ def get_payment_intent(payload: str):
             "SELECT * FROM payment_intents WHERE payload = ?",
             (payload,),
         ).fetchone()
+
+
+def claim_payment_intent_for_checkout(
+    payload: str,
+    user_id: int,
+    currency: str,
+    amount: int,
+    query_id: str,
+) -> bool:
+    """Atomically claim a first-payment checkout for a short lease.
+
+    A repeated delivery of the same pre-checkout query is idempotent. A
+    different query cannot claim the same invoice while the lease is live.
+    """
+    now = utc_now()
+    now_text = _iso(now)
+    checkout_cutoff = _iso(now - timedelta(minutes=10))
+    invoice_cutoff = _iso(now - timedelta(minutes=30))
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
+
+        _execute(
+            conn,
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
+            (user_id, checkout_cutoff),
+        )
+        intent = _execute(
+            conn,
+            "SELECT status,created_at,checkout_claimed_at,checkout_query_id "
+            "FROM payment_intents WHERE payload=? AND user_id=? "
+            "AND currency=? AND amount=?",
+            (payload, user_id, currency, amount),
+        ).fetchone()
+        if intent is None:
+            conn.commit()
+            return False
+
+        if (
+            intent["status"] == "checkout"
+            and intent["checkout_query_id"] == query_id
+        ):
+            conn.commit()
+            return True
+
+        created_at = datetime.fromisoformat(intent["created_at"])
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if created_at <= now - timedelta(minutes=30):
+            conn.commit()
+            return False
+
+        reusable_expired_claim = (
+            intent["status"] == "expired"
+            and intent["checkout_claimed_at"] is not None
+            and intent["checkout_claimed_at"] <= checkout_cutoff
+        )
+        if intent["status"] != "pending" and not reusable_expired_claim:
+            conn.commit()
+            return False
+
+        other_live_intent = _execute(
+            conn,
+            "SELECT payload FROM payment_intents WHERE user_id=? "
+            "AND payload<>? AND status IN ('pending','checkout') LIMIT 1",
+            (user_id, payload),
+        ).fetchone()
+        if other_live_intent is not None:
+            conn.commit()
+            return False
+
+        current_subscription = _execute(
+            conn,
+            "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
+            "AND (auto_renew=1 OR expires_at>?)",
+            (user_id, now_text),
+        ).fetchone()
+        if current_subscription is not None:
+            conn.commit()
+            return False
+
+        updated = _execute(
+            conn,
+            "UPDATE payment_intents SET status='checkout',checkout_claimed_at=?,"
+            "checkout_query_id=? WHERE payload=? AND user_id=?",
+            (now_text, query_id, payload, user_id),
+        )
+        conn.commit()
+        return updated.rowcount == 1
 
 
 def activate_subscription(
@@ -262,7 +389,7 @@ def activate_subscription(
             # A successful_payment update is authoritative even if it arrives
             # after the local invoice TTL. Pre-checkout already approved the
             # payment; delayed delivery must not strand a confirmed charge.
-            if intent["status"] not in {"pending", "expired"}:
+            if intent["status"] not in {"pending", "expired", "checkout"}:
                 raise ValueError("First recurring payment intent is not payable")
             current = _execute(
                 conn,

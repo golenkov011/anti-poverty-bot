@@ -30,6 +30,19 @@ class FakeBot:
         self.notifications.append((args, kwargs))
 
 
+class FakePreCheckoutQuery:
+    def __init__(self, *, user_id=9001, payload="checkout-payload", query_id="query-1"):
+        self.from_user = SimpleNamespace(id=user_id)
+        self.invoice_payload = payload
+        self.id = query_id
+        self.currency = "XTR"
+        self.total_amount = 300
+        self.answers = []
+
+    async def answer(self, **kwargs):
+        self.answers.append(kwargs)
+
+
 class FakeMessage:
     def __init__(self, text, bot, user_id=9001):
         self.text = text
@@ -420,6 +433,37 @@ def test_buy_fails_closed_when_telegram_payment_history_is_unavailable(monkeypat
 
     assert not hasattr(bot, "create_invoice_link")
     assert any("новый счёт пока не создан" in answer for answer in message.answers)
+
+
+def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_payment_intent", lambda _: {
+        "user_id": 9001,
+        "currency": "XTR",
+        "amount": 300,
+        "status": "pending",
+        "plan": "helper",
+        "created_at": commercial.datetime.now(commercial.timezone.utc).isoformat(),
+    })
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    claims = []
+    monkeypatch.setattr(
+        commercial,
+        "claim_payment_intent_for_checkout",
+        lambda *args: claims.append(args) or False,
+    )
+    query = FakePreCheckoutQuery()
+    asyncio.run(commercial.validate_pre_checkout(query))
+
+    assert len(claims) == 1
+    assert claims[0] == ("checkout-payload", 9001, "XTR", 300, "query-1")
+    assert query.answers == [{
+        "ok": False,
+        "error_message": "Счёт недействителен или уже использован.",
+    }]
 
 
 def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch):
