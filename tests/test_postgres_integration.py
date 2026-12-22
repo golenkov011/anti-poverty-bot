@@ -29,6 +29,7 @@ from commercial_storage import (
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
     record_orphan_star_payment_for_refund,
+    reconcile_payment_event_as_processed,
     record_confirmed_payment_for_review,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1289,3 +1290,37 @@ def test_postgres_orphan_stars_refund_marker_blocks_checkout_until_refunded(post
     assert mark_payment_refunded(charge)
     assert get_payment_by_charge_id(charge)["status"] == "refunded"
     assert not has_unresolved_payment_activity(postgres_user_id)
+
+
+def test_postgres_stale_payment_event_reconciles_exact_existing_entitlement(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"postgres-stale-inbox:{abs(user_id)}"
+    charge = f"postgres-stale-inbox-charge:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    before = get_subscription(user_id)
+    assert reconcile_payment_event_as_processed(charge)
+    assert get_telegram_payment_event_status(charge) == "processed"
+    after = get_subscription(user_id)
+    assert after["expires_at"] == before["expires_at"]
+    assert after["last_payment_charge_id"] == before["last_payment_charge_id"]
+    assert not reconcile_payment_event_as_processed(charge)
