@@ -1189,6 +1189,26 @@ def test_postgres_telegram_payment_event_inbox_is_idempotent(postgres_user_id):
     assert not any(row["charge_id"] == charge for row in list_pending_telegram_payment_events())
 
 
+def test_postgres_telegram_payment_event_rejects_charge_id_collision(postgres_user_id):
+    charge = f"conflicting-inbox-charge:{abs(postgres_user_id)}"
+    event = {
+        "charge_id": charge,
+        "payload": f"conflicting-inbox-payload:{abs(postgres_user_id)}",
+        "user_id": postgres_user_id,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": utc_now() + timedelta(days=30),
+    }
+
+    assert record_telegram_payment_event(**event) is True
+    conflicting = {**event, "amount": 500}
+    with pytest.raises(ValueError, match="conflicts"):
+        record_telegram_payment_event(**conflicting)
+    assert get_telegram_payment_event_status(charge) == "received"
+
+
 def test_postgres_confirmed_first_payment_recovery_is_atomic(postgres_user_id):
     user_id = postgres_user_id
     payload = f"manual-recovery:{abs(user_id)}"
