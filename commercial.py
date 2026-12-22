@@ -53,6 +53,7 @@ from commercial_storage import (
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
     release_payment_recovery_confirmation,
+    list_payment_recovery_confirmations,
     recover_confirmed_first_payment,
     list_telegram_subscription_chains,
     get_telegram_subscription_chain,
@@ -1140,6 +1141,48 @@ async def admin_payment_review(message: Message):
     if len(reviews) > 20:
         lines.append("Показаны первые 20 записей из 100.")
     await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("payment_recovery_pending"))
+async def admin_payment_recovery_pending(message: Message):
+    """Read-only queue of pending or interrupted manual payment recovery confirmations."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        rows = list_payment_recovery_confirmations(limit=100)
+    except Exception as exc:
+        logging.error(
+            "Could not read payment recovery confirmation queue (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось прочитать очередь подтверждений восстановления.")
+        return
+    if not rows:
+        await message.answer("Очередь подтверждений восстановления платежей пуста.")
+        return
+    lines = [
+        "ОЧЕРЕДЬ РУЧНОГО ВОССТАНОВЛЕНИЯ ПЛАТЕЖЕЙ",
+        "Только чтение. Команда не активирует доступ и не меняет статусы.",
+        "processing — подтверждение было захвачено, но операция могла прерваться; перед повтором проверь review и subscription в реестрах.",
+    ]
+    for row in rows[:20]:
+        renew = (
+            "enabled"
+            if row["auto_renew"] == 1
+            else "disabled"
+            if row["auto_renew"] == 0
+            else "не подтверждено"
+        )
+        lines.append(
+            f"Charge ID: {row['charge_id']} · пользователь: {row['user_id']}\\n"
+            f"Администратор: {row['admin_id']} · состояние автопродления: {renew}\\n"
+            f"Статус: {row['status']} · обновлено: {row['created_at']}"
+        )
+    if len(rows) > 20:
+        lines.append("Показаны первые 20 записей из 100.")
+    await message.answer("\\n\\n".join(lines)[:3900])
 
 
 @router.message(Command("payment_recover"))
