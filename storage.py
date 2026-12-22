@@ -17,6 +17,10 @@ MONEY_FIELDS = (
 )
 KOPECK_FIELDS = tuple(f"{field}_kopecks" for field in MONEY_FIELDS)
 SCHEMA_VERSION = 2
+PROGRESS_STEPS = frozenset({
+    "income", "essential", "discretionary", "debt", "savings",
+    "overdue", "tracking", "budget", "impulse", "stability",
+})
 
 
 class ProgressDataError(ValueError):
@@ -77,8 +81,13 @@ def _validate_progress_payload(payload: dict, row_user_id: int, row_step: str):
     }:
         raise ValueError("Progress income_stability is invalid")
 
-    if not isinstance(row_step, str) or not row_step:
-        raise ValueError("Progress step is missing or invalid")
+    if not isinstance(row_step, str) or row_step not in PROGRESS_STEPS:
+        raise ValueError("Progress step is missing or unsupported")
+    payload_step = payload.get("current_step")
+    if not isinstance(payload_step, str) or payload_step not in PROGRESS_STEPS:
+        raise ValueError("Progress payload step is missing or unsupported")
+    if payload_step != row_step:
+        raise ValueError("Progress payload step does not match its database row")
 
     payload.pop("schema_version", None)
 
