@@ -1342,3 +1342,27 @@ def test_chain_cancel_reconciliation_requires_verified_disabled_state(monkeypatc
     ]
     assert "новый запрос отмены" in admin.answers[0].lower()
     assert bot.cancellations == []
+
+
+def test_already_refunded_command_only_reconciles_local_review_records(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="already-refunded",
+        last_charge="already-refunded",
+        original_charge="already-refunded",
+        auto_renew=False,
+    )
+    payment["status"] = "refunded"
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    reconciled = []
+    monkeypatch.setattr(
+        commercial, "mark_payment_refunded",
+        lambda charge: reconciled.append(charge) or True,
+    )
+    bot = FakeBot()
+    message = FakeMessage("/refund 777 already-refunded", bot, user_id=9001)
+    asyncio.run(commercial.admin_refund(message))
+
+    assert reconciled == ["already-refunded"]
+    assert bot.refunds == []
+    assert "связанные записи журнала сверены" in message.answers[-1].lower()
