@@ -2336,3 +2336,68 @@ async def test_tariff_callback_uses_clicking_user_identity(monkeypatch):
 
     assert query.answered is True
     assert calls == [(message, "premium", 9002)]
+
+
+@pytest.mark.asyncio
+async def test_accept_terms_command_only_shows_explicit_confirmation_button(monkeypatch):
+    accepted = []
+    monkeypatch.setattr(commercial, "accept_terms", lambda user_id, version: accepted.append((user_id, version)))
+    message = FakeMessage("/accept_terms", FakeBot(), user_id=9010)
+
+    await commercial.accept_terms_handler(message)
+
+    assert accepted == []
+    assert "Чтобы подтвердить ознакомление" in message.answers[0]
+    markup = message.answer_kwargs[0]["reply_markup"]
+    assert markup.inline_keyboard[0][0].callback_data == "accept_terms"
+
+
+@pytest.mark.asyncio
+async def test_terms_callback_records_acceptance_only_after_button_press(monkeypatch):
+    accepted = []
+    monkeypatch.setattr(commercial, "accept_terms", lambda user_id, version: accepted.append((user_id, version)))
+    message = FakeMessage("/terms", FakeBot(), user_id=1)
+
+    class Query:
+        data = "accept_terms"
+        from_user = SimpleNamespace(id=9011)
+
+        def __init__(self):
+            self.message = message
+            self.answers = []
+
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    query = Query()
+    await commercial.accept_terms_callback(query)
+
+    assert accepted == [(9011, commercial.TERMS_VERSION)]
+    assert query.answers[0][0] == ("Подтверждение сохранено.",)
+    assert "Подтверждение ознакомления" in message.answers[0]
+
+
+@pytest.mark.asyncio
+async def test_terms_callback_fails_closed_when_acceptance_storage_fails(monkeypatch):
+    def fail(*args):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(commercial, "accept_terms", fail)
+    message = FakeMessage("/terms", FakeBot(), user_id=1)
+
+    class Query:
+        data = "accept_terms"
+        from_user = SimpleNamespace(id=9012)
+
+        def __init__(self):
+            self.message = message
+            self.answers = []
+
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    query = Query()
+    await commercial.accept_terms_callback(query)
+
+    assert query.answers[0][1]["show_alert"] is True
+    assert "Подтверждение ознакомления" not in "".join(message.answers)
