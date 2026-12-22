@@ -285,7 +285,17 @@ async def cmd_accept_privacy_command(message: Message):
 
 @router.message(F.text == "Даю согласие на обработку данных")
 async def cmd_accept_privacy(message: Message):
-    accept_privacy_consent(message.from_user.id)
+    try:
+        accept_privacy_consent(message.from_user.id)
+    except Exception:
+        logging.exception("Cannot persist explicit privacy consent")
+        await message.answer(
+            "Не удалось сохранить согласие из-за ошибки хранилища. "
+            "Согласие не подтверждено, финансовые ответы не собираются. "
+            "Попробуй позже."
+        )
+        return
+
     await message.answer(
         "Согласие на обработку данных для финансовой диагностики сохранено "
         "(версия 2026-12-22). Теперь можно нажать «Начать диагностику». "
