@@ -299,11 +299,14 @@ def activate_subscription(
             (charge_id, payload, user_id, plan, currency, amount, _iso(now)),
         )
         if is_first_recurring:
-            _execute(
+            intent_updated = _execute(
                 conn,
-                "UPDATE payment_intents SET status = 'paid' WHERE payload = ? AND status='pending'",
+                "UPDATE payment_intents SET status='paid' "
+                "WHERE payload=? AND status IN ('pending','expired')",
                 (payload,),
             )
+            if intent_updated.rowcount != 1:
+                raise ValueError("First recurring payment intent changed before activation")
             _execute(
                 conn,
                 "INSERT INTO subscriptions "
