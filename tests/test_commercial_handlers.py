@@ -1672,6 +1672,7 @@ def test_plans_explain_30_day_billing_and_90_day_premium_plan(monkeypatch):
     assert "Премиум — 500 ⭐ / 30 дней" in output
     assert "до 30 ИИ-вопросов" in output
     assert "план действий с горизонтом 90 дней" in output
+    assert "планирование накоплений доступны в обоих платных тарифах" in output
 
 
 def test_parse_expense_line_accepts_rubles_and_kopecks():
