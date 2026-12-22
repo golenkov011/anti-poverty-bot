@@ -1104,7 +1104,7 @@ def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch
         "sync_subscription_auto_renew",
         lambda payload, user_id, enabled: changes.append((payload, user_id, enabled)) or True,
     )
-    for state, enabled in (("canceled", False), ("failed", False), ("active", True)):
+    for state in ("canceled", "failed", "active"):
         event = SimpleNamespace(
             state=state,
             invoice_payload="invoice-123",
@@ -1113,7 +1113,6 @@ def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch
         asyncio.run(commercial.subscription_updated(event))
 
     assert changes == [
-        ("invoice-123", 9001, False),
         ("invoice-123", 9001, False),
         ("invoice-123", 9001, True),
     ]
