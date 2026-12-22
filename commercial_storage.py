@@ -2128,12 +2128,21 @@ def _renewal_recovery_state(conn, candidate):
 
     chain_rows = _execute(
         conn,
-        "SELECT initial_charge_id FROM telegram_subscription_chains "
+        "SELECT initial_charge_id,last_charge_id,state FROM telegram_subscription_chains "
         "WHERE user_id=? AND invoice_payload=?",
         (candidate["user_id"], candidate["payload"]),
     ).fetchall()
-    if len(chain_rows) > 1 or (
-        chain_rows and chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
+    if (
+        len(chain_rows) > 1
+        or (
+            chain_rows
+            and (
+                chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
+                or chain_rows[0]["last_charge_id"] != current["last_payment_charge_id"]
+                or chain_rows[0]["state"] != "active"
+            )
+        )
+        or candidate["charge_id"] == current["last_payment_charge_id"]
     ):
         return None
 
