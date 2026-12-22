@@ -2088,6 +2088,15 @@ def get_expense_breakdown(user_id: int):
     return {"items": items, "updated_at": row["updated_at"], "expires_at": row["expires_at"]}
 
 
+def cleanup_expired_expense_breakdowns() -> int:
+    """Physically remove every completed expense record past its 30-day expiry."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        result = _execute(conn, "DELETE FROM expense_breakdowns WHERE expires_at<=?", (now,))
+        conn.commit()
+        return result.rowcount
+
+
 def delete_expense_breakdown(user_id: int) -> bool:
     with get_db() as conn:
         result = _execute(conn, "DELETE FROM expense_breakdowns WHERE user_id=?", (user_id,))
