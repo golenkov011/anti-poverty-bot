@@ -172,6 +172,7 @@ async def _scan_unrecorded_paid_invoices(
                 getattr(source, "type", None) != "user"
                 or getattr(source, "transaction_type", None) != "invoice_payment"
                 or not getattr(source_user, "id", None)
+                or (user_id is not None and source_user.id != user_id)
                 or not payload
                 or getattr(transaction, "amount", 0) <= 0
             ):
