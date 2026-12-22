@@ -84,7 +84,7 @@ def test_refunding_original_subscription_charge_disables_renewal_but_keeps_newer
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
     cancelled = []
     refunded = []
-    monkeypatch.setattr(commercial, "mark_subscription_cancelled", cancelled.append)
+    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda user_id, charge: cancelled.append((user_id, charge)) or True)
     monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda charge: True)
     monkeypatch.setattr(commercial, "mark_payment_refunded", lambda charge: refunded.append(charge) or True)
 
@@ -101,7 +101,7 @@ def test_refunding_original_subscription_charge_disables_renewal_but_keeps_newer
         "user_id": 777,
         "telegram_payment_charge_id": "initial-charge",
     }]
-    assert cancelled == [777]
+    assert cancelled == [(777, "initial-charge")]
     assert refunded == ["initial-charge"]
 
 
@@ -115,7 +115,7 @@ def test_refunding_unlinked_old_charge_does_not_cancel_current_subscription(
         original_charge="initial-charge",
     )
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda _: None)
+    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda *_: True)
     monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda charge: True)
     monkeypatch.setattr(commercial, "mark_payment_refunded", lambda _: True)
 
@@ -2131,7 +2131,7 @@ def test_cancel_subscription_does_not_repeat_telegram_call_when_local_sync_fails
     )
     monkeypatch.setattr(
         commercial, "mark_subscription_cancelled",
-        lambda _: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+        lambda *_: (_ for _ in ()).throw(RuntimeError("database unavailable")),
     )
     bot = FakeBot(cancellation_result=True)
     message = FakeMessage("/cancel_subscription", bot, user_id=9001)
