@@ -1786,3 +1786,48 @@ def test_postgres_reminder_enable_due_recheck_advance_and_disable(postgres_user_
     set_reminders(user_id, False)
     assert user_id not in get_due_reminders(limit=1000)
     assert not is_reminder_due(user_id)
+
+
+def test_postgres_ai_settlement_keeps_ledger_reserved_when_usage_is_inconsistent(
+    postgres_user_id, monkeypatch
+):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
+    short_period = "2099-01-short"
+    missing_period = "2099-01-missing"
+
+    short_id = begin_ai_request(postgres_user_id, 5, 80, short_period)
+    missing_id = begin_ai_request(postgres_user_id, 5, 70, missing_period)
+    assert short_id and missing_id
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE ai_usage SET cost_kopecks=79 WHERE user_id=%s AND period=%s",
+            (postgres_user_id, short_period),
+        )
+        conn.execute(
+            "DELETE FROM ai_usage WHERE user_id=%s AND period=%s",
+            (postgres_user_id, missing_period),
+        )
+        conn.commit()
+
+    assert not settle_ai_request_by_id(short_id, 100, 20, 15)
+    assert not settle_ai_request_by_id(missing_id, 100, 20, 15)
+
+    with storage.get_db() as conn:
+        short_ledger = conn.execute(
+            "SELECT status,input_tokens,actual_cost_kopecks FROM ai_requests WHERE request_id=%s",
+            (short_id,),
+        ).fetchone()
+        missing_ledger = conn.execute(
+            "SELECT status,input_tokens,actual_cost_kopecks FROM ai_requests WHERE request_id=%s",
+            (missing_id,),
+        ).fetchone()
+        short_usage = conn.execute(
+            "SELECT cost_kopecks,input_tokens FROM ai_usage WHERE user_id=%s AND period=%s",
+            (postgres_user_id, short_period),
+        ).fetchone()
+
+    assert tuple(short_ledger.values()) == ("reserved", 0, None)
+    assert missing_ledger["status"] == "reserved"
+    assert tuple(short_usage.values()) == (79, 0)
