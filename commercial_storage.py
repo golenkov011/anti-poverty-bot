@@ -1855,19 +1855,23 @@ def _finish_ai_request(
             return False
         reserve = int(row["reserve_kopecks"])
         actual = actual_cost_kopecks if status == "settled" else 0
-        _execute(
+        usage_updated = _execute(
             conn,
             "UPDATE ai_usage SET input_tokens=input_tokens+?, "
-            "output_tokens=output_tokens+?, cost_kopecks="
-            "CASE WHEN cost_kopecks>=? THEN cost_kopecks-? ELSE 0 END + ? "
-            "WHERE user_id=? AND period=?",
+            "output_tokens=output_tokens+?, cost_kopecks=cost_kopecks-?+? "
+            "WHERE user_id=? AND period=? AND cost_kopecks>=?",
             (
                 input_tokens if status == "settled" else 0,
                 output_tokens if status == "settled" else 0,
-                reserve, reserve, actual, row["user_id"], row["period"],
+                reserve, actual, row["user_id"], row["period"], reserve,
             ),
         )
-        _execute(
+        # Never close the request ledger unless its exact reservation was
+        # present and atomically removed from the matching monthly aggregate.
+        # Returning before commit rolls back the transaction in both backends.
+        if usage_updated.rowcount != 1:
+            return False
+        request_updated = _execute(
             conn,
             "UPDATE ai_requests SET status=?,settled_at=?,input_tokens=?,"
             "output_tokens=?,actual_cost_kopecks=? "
@@ -1879,6 +1883,8 @@ def _finish_ai_request(
                 actual, request_id,
             ),
         )
+        if request_updated.rowcount != 1:
+            return False
         conn.commit()
         return True
 
