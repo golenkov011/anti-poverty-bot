@@ -389,6 +389,85 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
     assert any("Автоматическая активация не выполнялась" in answer for answer in message.answers)
 
 
+def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    transactions = [
+        SimpleNamespace(
+            id="chain-one-first",
+            amount=300,
+            date=1797897600,
+            source=SimpleNamespace(
+                type="user",
+                transaction_type="invoice_payment",
+                user=SimpleNamespace(id=777),
+                invoice_payload="audit-payload-one",
+            ),
+        ),
+        SimpleNamespace(
+            id="chain-one-renewal",
+            amount=300,
+            date=1800489600,
+            source=SimpleNamespace(
+                type="user",
+                transaction_type="invoice_payment",
+                user=SimpleNamespace(id=777),
+                invoice_payload="audit-payload-one",
+            ),
+        ),
+        SimpleNamespace(
+            id="chain-two-first",
+            amount=500,
+            date=1797984000,
+            source=SimpleNamespace(
+                type="user",
+                transaction_type="invoice_payment",
+                user=SimpleNamespace(id=777),
+                invoice_payload="audit-payload-two",
+            ),
+        ),
+    ]
+
+    def intent_for(payload):
+        return {
+            "user_id": 777,
+            "currency": "XTR",
+            "amount": 300 if payload == "audit-payload-one" else 500,
+            "plan": "helper" if payload == "audit-payload-one" else "premium",
+            "status": "paid",
+        }
+
+    monkeypatch.setattr(commercial, "get_payment_intent", intent_for)
+    monkeypatch.setattr(
+        commercial,
+        "activate_subscription",
+        lambda **_: (_ for _ in ()).throw(AssertionError("audit must not activate")),
+    )
+    bot = FakeBot(transactions=transactions)
+    message = FakeMessage("/subscription_audit", bot, user_id=9001)
+
+    asyncio.run(commercial.admin_subscription_audit(message))
+
+    report = "\\n".join(message.answers)
+    assert "ПОДОЗРЕНИЕ НА НЕСКОЛЬКО ПЛАТЁЖНЫХ ЦЕПОЧЕК" in report
+    assert "audit-payload-one" in report
+    assert "audit-payload-two" in report
+    assert "Автоотмена и изменение доступа не выполнялись" in report
+    assert "не подтверждает" in report.lower()
+    assert bot.cancellations == []
+    assert bot.refunds == []
+
+
+def test_subscription_audit_is_admin_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    bot = FakeBot()
+    message = FakeMessage("/subscription_audit", bot, user_id=9002)
+
+    asyncio.run(commercial.admin_subscription_audit(message))
+
+    assert message.answers == ["Команда доступна только администратору."]
+    assert bot.transactions == []
+
+
 def test_buy_blocks_new_invoice_when_previous_telegram_payment_is_unrecorded(monkeypatch):
     monkeypatch.setenv("PAYMENTS_ENABLED", "1")
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
