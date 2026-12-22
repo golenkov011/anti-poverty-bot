@@ -891,10 +891,16 @@ def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_
         expires_at=utc_now() + timedelta(days=30),
     )
 
+    chains = list_telegram_subscription_chains(postgres_user_id)
+    assert len(chains) == 1
+    assert chains[0]["initial_charge_id"] == charge_id
+    assert chains[0]["auto_renew"] == "enabled"
     assert sync_subscription_auto_renew(payload, postgres_user_id, False)
     assert get_subscription(postgres_user_id)["auto_renew"] == 0
+    assert list_telegram_subscription_chains(postgres_user_id)[0]["auto_renew"] == "disabled"
     assert sync_subscription_auto_renew(payload, postgres_user_id, True)
     assert get_subscription(postgres_user_id)["auto_renew"] == 1
+    assert list_telegram_subscription_chains(postgres_user_id)[0]["auto_renew"] == "enabled"
     assert not sync_subscription_auto_renew(
         "stale-invoice-payload", postgres_user_id, False
     )
