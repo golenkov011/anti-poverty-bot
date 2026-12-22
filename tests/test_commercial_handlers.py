@@ -1738,3 +1738,23 @@ def test_expense_flow_stops_if_consent_lookup_fails(monkeypatch):
 
     assert asyncio.run(state.get_state()) is None
     assert "ввод расходов остановлен" in message.answers[-1].lower()
+
+
+def test_expense_cancel_clears_draft_without_database_access():
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.fsm.storage.base import StorageKey
+
+    storage = MemoryStorage()
+    state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
+
+    async def scenario():
+        await state.set_state(commercial.ExpenseAnalysisForm.entering)
+        await state.update_data(expense_items=[commercial.ExpenseItem("Еда", 10000)])
+        message = FakeMessage("/expenses_cancel", FakeBot(), user_id=9001)
+        await commercial.cancel_expense_analysis(message, state)
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert "черновые данные удалены" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
