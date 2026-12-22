@@ -1224,13 +1224,26 @@ def delete_account_data(user_id: int) -> None:
         conn.commit()
 
 def mark_subscription_cancelled(user_id: int) -> None:
-    """Record that Telegram auto-renewal was cancelled; keep access until expiry."""
+    """Record Telegram auto-renewal cancellation without shortening paid access."""
+    now = _iso(utc_now())
     with get_db() as conn:
+        subscription = _execute(
+            conn,
+            "SELECT telegram_charge_id FROM subscriptions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
         _execute(
             conn,
             "UPDATE subscriptions SET auto_renew=0,updated_at=? WHERE user_id=?",
-            (_iso(utc_now()), user_id),
+            (now, user_id),
         )
+        if subscription is not None:
+            _execute(
+                conn,
+                "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=?",
+                (now, subscription["telegram_charge_id"], user_id),
+            )
         conn.commit()
 
 def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> bool:
@@ -1254,12 +1267,23 @@ def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> b
         ).fetchone()
         if linked is None:
             return False
+        now = _iso(utc_now())
         updated = _execute(
             conn,
             "UPDATE subscriptions SET auto_renew=?,updated_at=? "
             "WHERE user_id=? AND telegram_charge_id=?",
-            (1 if enabled else 0, _iso(utc_now()), user_id, subscription["telegram_charge_id"]),
+            (1 if enabled else 0, now, user_id, subscription["telegram_charge_id"]),
         )
+        if updated.rowcount == 1:
+            _execute(
+                conn,
+                "UPDATE telegram_subscription_chains SET auto_renew=?,updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+                (
+                    "enabled" if enabled else "disabled", now,
+                    subscription["telegram_charge_id"], user_id, payload,
+                ),
+            )
         conn.commit()
         return updated.rowcount == 1
 
