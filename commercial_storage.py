@@ -2037,6 +2037,20 @@ def mark_payment_refunded(charge_id: str) -> bool:
         if payment is None:
             return False
         if payment["status"] == "refunded":
+            now = _iso(utc_now())
+            _execute(
+                conn,
+                "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+                "WHERE charge_id=? AND status='needs_review'",
+                (now, charge_id),
+            )
+            _execute(
+                conn,
+                "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+                "WHERE charge_id=? AND status IN ('received','needs_review')",
+                (now, charge_id),
+            )
+            conn.commit()
             return True
         if payment["status"] != "refund_pending":
             return False
@@ -2056,6 +2070,20 @@ def mark_payment_refunded(charge_id: str) -> bool:
         if current is None:
             return False
         if current["status"] == "refunded":
+            now = _iso(utc_now())
+            _execute(
+                conn,
+                "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+                "WHERE charge_id=? AND status='needs_review'",
+                (now, charge_id),
+            )
+            _execute(
+                conn,
+                "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+                "WHERE charge_id=? AND status IN ('received','needs_review')",
+                (now, charge_id),
+            )
+            conn.commit()
             return True
         if current["status"] != "refund_pending":
             return False
