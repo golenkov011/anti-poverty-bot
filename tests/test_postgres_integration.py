@@ -1317,6 +1317,18 @@ def test_postgres_stale_payment_event_reconciles_exact_existing_entitlement(post
         amount=300,
         expires_at=expiry,
     )
+    renewal_charge = f"postgres-stale-inbox-renewal:{abs(user_id)}"
+    renewal_expiry = expiry + timedelta(days=30)
+    assert activate_subscription(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=renewal_expiry,
+        is_first_recurring=False,
+    )
     before = get_subscription(user_id)
     assert reconcile_payment_event_as_processed(charge)
     assert get_telegram_payment_event_status(charge) == "processed"
