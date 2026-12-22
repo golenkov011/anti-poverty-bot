@@ -85,7 +85,7 @@ from commercial_storage import (
 from diagnostic import diagnose
 from storage import get_user
 from financial_tools import (
-    DebtItem, ExpenseItem, analyze_expenses, plan_debt_repayment,
+    DebtItem, ExpenseItem, analyze_expenses, calculate_savings_scenario, plan_debt_repayment,
 )
 from models import MAX_MONEY_KOPECKS
 
@@ -107,6 +107,12 @@ class DebtPlanForm(StatesGroup):
     debts = State()
     strategy = State()
     extra_payment = State()
+
+class SavingsPlanForm(StatesGroup):
+    target = State()
+    current = State()
+    monthly_contribution = State()
+    horizon = State()
 
 
 def _parse_ruble_amount(value: str) -> int:
@@ -1974,6 +1980,163 @@ async def collect_expense_category(message: Message, state: FSMContext):
         f"Добавлено: {item.category} — {Decimal(item.amount_kopecks) / Decimal(100):.2f} ₽. "
         f"Категорий: {len(items)}/12. Добавь следующую или отправь /expenses_done."
     )
+
+
+async def _require_savings_plan_access(message: Message, state: FSMContext) -> bool:
+    """Require the current privacy consent and paid entitlement at every wizard step."""
+    try:
+        consented = has_privacy_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error("Savings plan consent check failed (exception_type=%s)", type(exc).__name__)
+        await state.clear()
+        await message.answer(
+            "Не удалось проверить согласие. Ввод цели накоплений остановлен; данные не обрабатываются. Попробуй позже."
+        )
+        return False
+    if not consented:
+        await state.clear()
+        await message.answer(
+            "Согласие отсутствует или устарело. Ввод цели накоплений остановлен. Прочитай /privacy "
+            "и дай отдельное согласие, затем начни заново."
+        )
+        return False
+    allowed = await _require_paid_followup(message, "Сценарий планирования накоплений")
+    if not allowed:
+        await state.clear()
+    return allowed
+
+
+def _parse_savings_horizon(value: str) -> int | None:
+    raw = (value or "").strip().casefold()
+    if raw in {"нет", "-", "не знаю", "без срока"}:
+        return None
+    if not re.fullmatch(r"\d{1,4}", raw):
+        raise ValueError("Укажи срок целым числом месяцев от 1 до 1200 или отправь «нет»")
+    months = int(raw)
+    if not 1 <= months <= 1200:
+        raise ValueError("Срок должен быть от 1 до 1200 месяцев")
+    return months
+
+
+@router.message(Command("savings_plan"))
+async def start_savings_plan(message: Message, state: FSMContext):
+    if not await _require_savings_plan_access(message, state):
+        return
+    await state.clear()
+    await state.set_state(SavingsPlanForm.target)
+    await message.answer(
+        "ПЛАН НАКОПЛЕНИЙ\n\n"
+        "Ввод временный: цель, текущие накопления и взнос не записываются в базу. "
+        "Черновик очищается после расчёта или отмены и теряется при перезапуске бота. "
+        "Не указывай номера счетов и другие идентификаторы.\n\n"
+        "Шаг 1/4. Какую сумму хочешь накопить? Укажи цель в рублях. "
+        "Для отмены: /savings_plan_cancel."
+    )
+
+
+@router.message(Command("savings_plan_cancel"))
+async def cancel_savings_plan(message: Message, state: FSMContext):
+    if await state.get_state() not in {
+        SavingsPlanForm.target.state, SavingsPlanForm.current.state,
+        SavingsPlanForm.monthly_contribution.state, SavingsPlanForm.horizon.state,
+    }:
+        await message.answer("Активного расчёта накоплений нет.")
+        return
+    await state.clear()
+    await message.answer("Расчёт накоплений отменён. Черновые данные удалены из временной памяти диалога.")
+
+
+@router.message(SavingsPlanForm.target)
+async def collect_savings_target(message: Message, state: FSMContext):
+    if not await _require_savings_plan_access(message, state):
+        return
+    try:
+        amount = _parse_ruble_amount(message.text or "")
+        if amount <= 0:
+            raise ValueError("Цель накоплений должна быть больше нуля")
+    except ValueError as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /savings_plan_cancel.")
+        return
+    await state.update_data(target_kopecks=amount)
+    await state.set_state(SavingsPlanForm.current)
+    await message.answer("Шаг 2/4. Сколько уже накоплено для этой цели? Если пока ничего — укажи 0 ₽.")
+
+
+@router.message(SavingsPlanForm.current)
+async def collect_savings_current(message: Message, state: FSMContext):
+    if not await _require_savings_plan_access(message, state):
+        return
+    try:
+        amount = _parse_ruble_amount(message.text or "")
+    except ValueError as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /savings_plan_cancel.")
+        return
+    await state.update_data(current_kopecks=amount)
+    await state.set_state(SavingsPlanForm.monthly_contribution)
+    await message.answer("Шаг 3/4. Сколько реально можешь откладывать каждый месяц? Если пока 0 ₽ — так и укажи.")
+
+
+@router.message(SavingsPlanForm.monthly_contribution)
+async def collect_savings_contribution(message: Message, state: FSMContext):
+    if not await _require_savings_plan_access(message, state):
+        return
+    try:
+        amount = _parse_ruble_amount(message.text or "")
+    except ValueError as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /savings_plan_cancel.")
+        return
+    await state.update_data(monthly_contribution_kopecks=amount)
+    await state.set_state(SavingsPlanForm.horizon)
+    await message.answer(
+        "Шаг 4/4. Есть желаемый срок достижения цели? Укажи число месяцев от 1 до 1200. "
+        "Если срока пока нет — отправь «нет»."
+    )
+
+
+@router.message(SavingsPlanForm.horizon)
+async def finish_savings_plan(message: Message, state: FSMContext):
+    if not await _require_savings_plan_access(message, state):
+        return
+    try:
+        horizon = _parse_savings_horizon(message.text or "")
+        data = await state.get_data()
+        result = calculate_savings_scenario(
+            target_kopecks=data["target_kopecks"],
+            current_kopecks=data["current_kopecks"],
+            monthly_contribution_kopecks=data["monthly_contribution_kopecks"],
+            horizon_months=horizon,
+        )
+    except (ValueError, KeyError) as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /savings_plan_cancel.")
+        return
+
+    lines = [
+        "РАСЧЁТ НАКОПЛЕНИЙ",
+        f"Цель: {_format_debt_money(result.target_kopecks)}",
+        f"Уже накоплено: {_format_debt_money(result.current_kopecks)}",
+        f"Осталось до цели: {_format_debt_money(result.remaining_kopecks)}",
+    ]
+    if result.months_to_goal == 0:
+        lines.append("Цель уже достигнута по указанным данным.")
+    elif result.months_to_goal is None:
+        lines.append("Срок пока нельзя рассчитать: ежемесячный взнос равен 0 ₽.")
+    else:
+        lines.append(
+            f"При взносе {_format_debt_money(result.monthly_contribution_kopecks)} в месяц "
+            f"ориентировочный срок — {result.months_to_goal} мес. без учёта доходности и инфляции."
+        )
+    if result.required_monthly_kopecks is not None:
+        lines.append(
+            f"Чтобы достичь цели за {horizon} мес., математически потребуется в среднем "
+            f"{_format_debt_money(result.required_monthly_kopecks)} в месяц."
+        )
+    lines.extend([
+        "Это арифметический сценарий, а не рекомендация откладывать сумму любой ценой. "
+        "Сначала учитывай обязательные расходы, минимальные платежи по долгам и резерв.",
+        "Доходность, проценты, комиссии и инфляция не учитываются; фактический результат может отличаться.",
+    ])
+    await state.clear()
+    await message.answer("\n".join(lines))
 
 
 async def _require_debt_plan_access(message: Message, state: FSMContext) -> bool:
