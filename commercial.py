@@ -2833,7 +2833,7 @@ async def show_progress(message: Message):
 async def reminders(message: Message):
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2 or parts[1].strip().lower() not in {"on", "off", "вкл", "выкл"}:
-        await message.answer("Напоминания: /reminders on или /reminders off. По умолчанию выключены.")
+        await message.answer("Напоминания: /reminders on или /reminders off. Включаются общие ежедневные и напоминания по срокам открытых задач; по задаче повторяются раз в 24 часа до выполнения или переноса. По умолчанию выключены.")
         return
     enabled = parts[1].strip().lower() in {"on", "вкл"}
     # Turning reminders off remains available after subscription expiry.
@@ -2841,7 +2841,7 @@ async def reminders(message: Message):
         return
     set_reminders(message.from_user.id, enabled)
     await message.answer(
-        "Ежедневные напоминания включены (первое придёт примерно через 24 часа)."
+        "Общие ежедневные и напоминания по задачам включены. По каждой открытой задаче уведомление придёт в срок и будет повторяться раз в 24 часа до выполнения или переноса."
         if enabled else "Напоминания выключены."
     )
 
