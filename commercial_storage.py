@@ -102,6 +102,10 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS expense_breakdowns ("
             "user_id BIGINT PRIMARY KEY, data_json TEXT NOT NULL, "
             "updated_at TEXT NOT NULL, expires_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS ai_request_reconciliation_confirmations ("
+            "request_id TEXT PRIMARY KEY, admin_id BIGINT NOT NULL, created_at TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'pending', outcome TEXT, input_tokens BIGINT, "
+            "output_tokens BIGINT, actual_cost_kopecks BIGINT)",
             "CREATE TABLE IF NOT EXISTS ai_requests ("
             "request_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, period TEXT NOT NULL, "
             "reserve_kopecks BIGINT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
@@ -1904,6 +1908,182 @@ def list_pending_ai_requests(limit: int = 100):
             "FROM ai_requests WHERE status='reserved' ORDER BY created_at LIMIT ?",
             (limit,),
         ).fetchall()
+
+
+def prepare_ai_request_reconciliation(request_id: str, admin_id: int):
+    """Prepare a fresh two-step admin review for one still-reserved AI request."""
+    if not request_id or type(admin_id) is not int:
+        raise ValueError("Invalid AI request reconciliation identity")
+    stale_cutoff = _iso(utc_now() - timedelta(minutes=10))
+    with get_db() as conn:
+        if _backend() == "postgres":
+            request = _execute(
+                conn,
+                "SELECT request_id,user_id,period,reserve_kopecks,status,created_at "
+                "FROM ai_requests WHERE request_id=? FOR UPDATE",
+                (request_id,),
+            ).fetchone()
+        else:
+            conn.execute("BEGIN IMMEDIATE")
+            request = _execute(
+                conn,
+                "SELECT request_id,user_id,period,reserve_kopecks,status,created_at "
+                "FROM ai_requests WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        if request is None or request["status"] != "reserved":
+            return None
+        existing = _execute(
+            conn,
+            "SELECT status,created_at FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+        if existing is not None and (
+            existing["status"] == "completed"
+            or (existing["status"] == "processing" and existing["created_at"] >= stale_cutoff)
+        ):
+            return None
+        prepared = _execute(
+            conn,
+            "INSERT INTO ai_request_reconciliation_confirmations "
+            "(request_id,admin_id,created_at,status,outcome,input_tokens,output_tokens,actual_cost_kopecks) "
+            "VALUES (?,?,?,'pending',NULL,NULL,NULL,NULL) "
+            "ON CONFLICT(request_id) DO UPDATE SET admin_id=excluded.admin_id,"
+            "created_at=excluded.created_at,status='pending',outcome=NULL,input_tokens=NULL,"
+            "output_tokens=NULL,actual_cost_kopecks=NULL "
+            "WHERE ai_request_reconciliation_confirmations.status!='completed' "
+            "AND (ai_request_reconciliation_confirmations.status!='processing' "
+            "OR ai_request_reconciliation_confirmations.created_at<?)",
+            (request_id, admin_id, _iso(utc_now()), stale_cutoff),
+        )
+        conn.commit()
+        if prepared.rowcount != 1:
+            return None
+        return request
+
+
+def claim_ai_request_reconciliation(
+    request_id: str, admin_id: int, outcome: str,
+    input_tokens: int = 0, output_tokens: int = 0, actual_cost_kopecks: int = 0,
+) -> bool:
+    if (
+        not request_id or type(admin_id) is not int
+        or outcome not in {"settled", "failed"}
+        or any(type(value) is not int or value < 0 for value in (
+            input_tokens, output_tokens, actual_cost_kopecks
+        ))
+    ):
+        return False
+    if outcome == "failed" and any((input_tokens, output_tokens, actual_cost_kopecks)):
+        return False
+    cutoff = _iso(utc_now() - timedelta(minutes=10))
+    with get_db() as conn:
+        claimed = _execute(
+            conn,
+            "UPDATE ai_request_reconciliation_confirmations SET status='processing',"
+            "outcome=?,input_tokens=?,output_tokens=?,actual_cost_kopecks=?,created_at=? "
+            "WHERE request_id=? AND admin_id=? AND status='pending' AND created_at>=?",
+            (
+                outcome, input_tokens, output_tokens, actual_cost_kopecks,
+                _iso(utc_now()), request_id, admin_id, cutoff,
+            ),
+        )
+        conn.commit()
+        return claimed.rowcount == 1
+
+
+def reconcile_ai_request(
+    request_id: str, admin_id: int, outcome: str,
+    input_tokens: int = 0, output_tokens: int = 0, actual_cost_kopecks: int = 0,
+) -> bool:
+    """Atomically apply one confirmed provider outcome to the exact reserved request."""
+    if (
+        not request_id or type(admin_id) is not int
+        or outcome not in {"settled", "failed"}
+        or any(type(value) is not int or value < 0 for value in (
+            input_tokens, output_tokens, actual_cost_kopecks
+        ))
+    ):
+        raise ValueError("Invalid AI request reconciliation values")
+    if outcome == "failed" and any((input_tokens, output_tokens, actual_cost_kopecks)):
+        raise ValueError("A confirmed unbilled failure cannot contain usage or cost")
+    with get_db() as conn:
+        if _backend() == "postgres":
+            confirmation = _execute(
+                conn,
+                "SELECT admin_id,status,outcome,input_tokens,output_tokens,actual_cost_kopecks "
+                "FROM ai_request_reconciliation_confirmations WHERE request_id=? FOR UPDATE",
+                (request_id,),
+            ).fetchone()
+            request = _execute(
+                conn,
+                "SELECT user_id,period,reserve_kopecks,status FROM ai_requests "
+                "WHERE request_id=? FOR UPDATE",
+                (request_id,),
+            ).fetchone()
+        else:
+            conn.execute("BEGIN IMMEDIATE")
+            confirmation = _execute(
+                conn,
+                "SELECT admin_id,status,outcome,input_tokens,output_tokens,actual_cost_kopecks "
+                "FROM ai_request_reconciliation_confirmations WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            request = _execute(
+                conn,
+                "SELECT user_id,period,reserve_kopecks,status FROM ai_requests WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        if (
+            confirmation is None or confirmation["admin_id"] != admin_id
+            or confirmation["status"] != "processing"
+            or confirmation["outcome"] != outcome
+            or confirmation["input_tokens"] != input_tokens
+            or confirmation["output_tokens"] != output_tokens
+            or confirmation["actual_cost_kopecks"] != actual_cost_kopecks
+            or request is None or request["status"] != "reserved"
+        ):
+            return False
+        reserve = int(request["reserve_kopecks"])
+        usage = _execute(
+            conn,
+            "SELECT cost_kopecks FROM ai_usage WHERE user_id=? AND period=?"
+            + (" FOR UPDATE" if _backend() == "postgres" else ""),
+            (request["user_id"], request["period"]),
+        ).fetchone()
+        if usage is None or int(usage["cost_kopecks"]) < reserve:
+            return False
+        actual = actual_cost_kopecks if outcome == "settled" else 0
+        tokens_in = input_tokens if outcome == "settled" else 0
+        tokens_out = output_tokens if outcome == "settled" else 0
+        updated_usage = _execute(
+            conn,
+            "UPDATE ai_usage SET input_tokens=input_tokens+?,output_tokens=output_tokens+?,"
+            "cost_kopecks=cost_kopecks-?+? WHERE user_id=? AND period=? AND cost_kopecks>=?",
+            (tokens_in, tokens_out, reserve, actual, request["user_id"],
+             request["period"], reserve),
+        )
+        if updated_usage.rowcount != 1:
+            return False
+        updated_request = _execute(
+            conn,
+            "UPDATE ai_requests SET status=?,settled_at=?,input_tokens=?,output_tokens=?,"
+            "actual_cost_kopecks=? WHERE request_id=? AND status='reserved'",
+            (outcome, _iso(utc_now()), tokens_in, tokens_out, actual, request_id),
+        )
+        if updated_request.rowcount != 1:
+            return False
+        completed = _execute(
+            conn,
+            "UPDATE ai_request_reconciliation_confirmations SET status='completed' "
+            "WHERE request_id=? AND admin_id=? AND status='processing'",
+            (request_id, admin_id),
+        )
+        if completed.rowcount != 1:
+            return False
+        conn.commit()
+        return True
 
 
 def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int, period: str | None = None) -> bool:
