@@ -15,6 +15,7 @@ from storage import (
     get_progress,
     get_user,
     ProgressDataError,
+    StorageError,
     save_progress,
     save_user,
 )
@@ -421,7 +422,7 @@ async def confirm_delete_me(message: Message, state: FSMContext):
 async def cmd_cancel(message: Message, state: FSMContext):
     try:
         delete_progress(message.from_user.id)
-    except sqlite3.Error:
+    except (sqlite3.Error, StorageError):
         logging.exception(
             "Cannot cancel diagnostic progress"
         )
