@@ -1675,6 +1675,43 @@ def test_reminder_worker_delivers_task_specific_due_reminder(monkeypatch):
     assert advanced == [(9001, "task-due-1")]
 
 
+def test_task_reminder_is_not_advanced_when_entitlement_check_fails(monkeypatch):
+    advanced = []
+    monkeypatch.setattr(commercial, "get_due_reminders", lambda: [])
+    monkeypatch.setattr(
+        commercial, "get_due_task_reminders",
+        lambda: [{
+            "task_id": "task-due-2",
+            "user_id": 9001,
+            "title": "Проверить бюджет",
+            "due_at": "2026-12-22T10:00:00+00:00",
+        }],
+    )
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+
+    def fail_subscription_lookup(_):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(commercial, "get_subscription", fail_subscription_lookup)
+    monkeypatch.setattr(
+        commercial, "advance_task_reminder",
+        lambda user_id, task_id: advanced.append((user_id, task_id)),
+    )
+
+    async def stop_worker(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(commercial.asyncio, "sleep", stop_worker)
+    bot = FakeBot()
+    try:
+        asyncio.run(commercial.reminder_worker(bot))
+    except asyncio.CancelledError:
+        pass
+
+    assert bot.notifications == []
+    assert advanced == []
+
+
 def test_done_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
     completed = []
 
