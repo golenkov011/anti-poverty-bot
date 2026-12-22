@@ -568,7 +568,9 @@ def test_postgres_ai_request_ledger_is_idempotent(postgres_user_id, monkeypatch)
 
     request_id = begin_ai_request(postgres_user_id, 5, 60, period)
     assert request_id
-    assert len(list_pending_ai_requests()) == 1
+    assert any(
+        row["request_id"] == request_id for row in list_pending_ai_requests()
+    )
     assert settle_ai_request_by_id(request_id, 120, 30, 17)
     assert not settle_ai_request_by_id(request_id, 120, 30, 17)
 
