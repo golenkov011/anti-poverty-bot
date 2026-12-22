@@ -58,6 +58,11 @@ def init_commercial_db() -> None:
             "user_id BIGINT NOT NULL, period TEXT NOT NULL, request_count BIGINT NOT NULL, "
             "input_tokens BIGINT NOT NULL DEFAULT 0, output_tokens BIGINT NOT NULL DEFAULT 0, "
             "cost_kopecks BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (user_id, period))",
+            "CREATE TABLE IF NOT EXISTS ai_requests ("
+            "request_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, period TEXT NOT NULL, "
+            "reserve_kopecks BIGINT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
+            "settled_at TEXT, input_tokens BIGINT NOT NULL DEFAULT 0, "
+            "output_tokens BIGINT NOT NULL DEFAULT 0, actual_cost_kopecks BIGINT)",
         ]
         for statement in statements:
             _execute(conn, statement)
@@ -453,6 +458,155 @@ def record_ai_cost(user_id: int, input_tokens: int, output_tokens: int, cost_kop
         conn.commit()
 
 
+def begin_ai_request(
+    user_id: int, user_limit: int, reserve_kopecks: int, period: str | None = None
+) -> str | None:
+    """Reserve quota and create a durable per-request record atomically."""
+    if type(reserve_kopecks) is not int or reserve_kopecks <= 0:
+        return None
+    try:
+        global_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
+        budget = Decimal(os.getenv("AI_MONTHLY_BUDGET_RUB", "0").strip())
+        if not budget.is_finite() or budget <= 0:
+            return None
+        budget_kopecks = int((budget * 100).to_integral_value(rounding=ROUND_FLOOR))
+    except (InvalidOperation, ValueError):
+        return None
+    if global_limit <= 0 or user_limit <= 0:
+        return None
+    period = period or utc_now().strftime("%Y-%m")
+    request_id = uuid.uuid4().hex
+    with get_db() as conn:
+        if _backend() == "postgres":
+            _execute(
+                conn,
+                "SELECT pg_advisory_xact_lock(hashtext(?)::bigint)",
+                (f"antibednost-ai-reservations:{period}",),
+            )
+        else:
+            conn.execute("BEGIN IMMEDIATE")
+        totals = _execute(
+            conn,
+            "SELECT COALESCE(SUM(request_count),0) AS requests, "
+            "COALESCE(SUM(cost_kopecks),0) AS cost FROM ai_usage WHERE period=?",
+            (period,),
+        ).fetchone()
+        user_row = _execute(
+            conn,
+            "SELECT request_count FROM ai_usage WHERE user_id=? AND period=?",
+            (user_id, period),
+        ).fetchone()
+        if int(totals["requests"] or 0) >= global_limit:
+            return None
+        if int(totals["cost"] or 0) + reserve_kopecks > budget_kopecks:
+            return None
+        if user_row is not None and int(user_row["request_count"]) >= user_limit:
+            return None
+        _execute(
+            conn,
+            "INSERT INTO ai_usage (user_id,period,request_count,cost_kopecks) "
+            "VALUES (?,?,1,?) ON CONFLICT(user_id,period) DO UPDATE SET "
+            "request_count=ai_usage.request_count+1, "
+            "cost_kopecks=ai_usage.cost_kopecks+excluded.cost_kopecks",
+            (user_id, period, reserve_kopecks),
+        )
+        _execute(
+            conn,
+            "INSERT INTO ai_requests "
+            "(request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES (?,?,?,?,'reserved',?)",
+            (request_id, user_id, period, reserve_kopecks, _iso(utc_now())),
+        )
+        conn.commit()
+    return request_id
+
+
+def _finish_ai_request(
+    request_id: str, *, status: str, input_tokens: int = 0,
+    output_tokens: int = 0, actual_cost_kopecks: int = 0
+) -> bool:
+    """Idempotently settle or release one durable reservation."""
+    if status not in {"settled", "failed"}:
+        raise ValueError("Invalid AI request terminal status")
+    if any(type(value) is not int or value < 0 for value in (
+        input_tokens, output_tokens, actual_cost_kopecks
+    )):
+        raise ValueError("AI usage values must be non-negative integers")
+    with get_db() as conn:
+        if _backend() == "postgres":
+            row = _execute(
+                conn,
+                "SELECT user_id,period,reserve_kopecks,status FROM ai_requests "
+                "WHERE request_id=? FOR UPDATE",
+                (request_id,),
+            ).fetchone()
+        else:
+            conn.execute("BEGIN IMMEDIATE")
+            row = _execute(
+                conn,
+                "SELECT user_id,period,reserve_kopecks,status FROM ai_requests "
+                "WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+        if row is None or row["status"] != "reserved":
+            return False
+        reserve = int(row["reserve_kopecks"])
+        actual = actual_cost_kopecks if status == "settled" else 0
+        _execute(
+            conn,
+            "UPDATE ai_usage SET input_tokens=input_tokens+?, "
+            "output_tokens=output_tokens+?, cost_kopecks="
+            "CASE WHEN cost_kopecks>=? THEN cost_kopecks-? ELSE 0 END + ? "
+            "WHERE user_id=? AND period=?",
+            (
+                input_tokens if status == "settled" else 0,
+                output_tokens if status == "settled" else 0,
+                reserve, reserve, actual, row["user_id"], row["period"],
+            ),
+        )
+        _execute(
+            conn,
+            "UPDATE ai_requests SET status=?,settled_at=?,input_tokens=?,"
+            "output_tokens=?,actual_cost_kopecks=? "
+            "WHERE request_id=? AND status='reserved'",
+            (
+                status, _iso(utc_now()),
+                input_tokens if status == "settled" else 0,
+                output_tokens if status == "settled" else 0,
+                actual, request_id,
+            ),
+        )
+        conn.commit()
+        return True
+
+
+def settle_ai_request_by_id(
+    request_id: str, input_tokens: int, output_tokens: int, actual_cost_kopecks: int
+) -> bool:
+    return _finish_ai_request(
+        request_id, status="settled", input_tokens=input_tokens,
+        output_tokens=output_tokens, actual_cost_kopecks=actual_cost_kopecks,
+    )
+
+
+def fail_ai_request_by_id(request_id: str) -> bool:
+    """Release a reservation only after a provider failure is known."""
+    return _finish_ai_request(request_id, status="failed")
+
+
+def list_pending_ai_requests(limit: int = 100):
+    """Return reserved requests for operator reconciliation; never auto-release them."""
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("Pending AI request limit must be between 1 and 1000")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT request_id,user_id,period,reserve_kopecks,created_at "
+            "FROM ai_requests WHERE status='reserved' ORDER BY created_at LIMIT ?",
+            (limit,),
+        ).fetchall()
+
+
 def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int, period: str | None = None) -> bool:
     """Atomically reserve request quota and estimated cost before calling the API."""
     if type(reserve_kopecks) is not int or reserve_kopecks <= 0:
@@ -607,7 +761,7 @@ def revoke_privacy_consent(user_id: int) -> None:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "payment_intents",
+            "ai_consents", "ai_usage", "ai_requests", "payment_intents",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
         conn.commit()
@@ -617,7 +771,7 @@ def delete_account_data(user_id: int) -> None:
     """Delete user profile and product data in one transaction; retain payment ledger."""
     with get_db() as conn:
         for table in (
-            "action_tasks", "user_reminders", "ai_consents", "ai_usage",
+            "action_tasks", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
             "terms_acceptances", "privacy_acceptances", "payment_intents", "financial_snapshots",
             "diagnostic_progress", "user_answers",
         ):
