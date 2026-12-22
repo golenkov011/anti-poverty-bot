@@ -672,6 +672,16 @@ def record_confirmed_payment_for_review(
                     "WHERE payload=? AND status IN ('pending','expired','checkout')",
                     (payload,),
                 )
+        elif currency == "XTR":
+            # Keep a refundable Stars ledger entry even when no trustworthy plan
+            # can be assigned. This sentinel is not an entitlement or product plan.
+            _execute(
+                conn,
+                "INSERT INTO payments "
+                "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                "VALUES (?,?,?,'unmatched',?,?,'paid',?) ON CONFLICT(charge_id) DO NOTHING",
+                (charge_id, payload, user_id, currency, amount, _iso(now)),
+            )
 
         _execute(
             conn,
