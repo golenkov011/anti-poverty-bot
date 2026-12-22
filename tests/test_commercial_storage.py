@@ -563,7 +563,10 @@ def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expi
 
     assert mark_telegram_subscription_chain_cancelled(charge, user_id)
     chain = get_telegram_subscription_chain(charge)
+    subscription = get_subscription(user_id)
     assert chain["auto_renew"] == "disabled"
+    assert subscription["auto_renew"] == 0
+    assert subscription["expires_at"] == expiry.isoformat()
     assert chain["expires_at"] == expiry.isoformat()
     assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
 
