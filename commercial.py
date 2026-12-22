@@ -49,6 +49,7 @@ from commercial_storage import (
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
+    reconcile_payment_event_as_processed,
     get_telegram_payment_event,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
@@ -2062,4 +2063,37 @@ async def admin_reconcile_chain_cancellation(message: Message):
     await message.answer(
         "Локальная запись автопродления синхронизирована как disabled по твоей проверке Telegram. "
         "Срок оплаченного доступа не сокращён; новый запрос отмены в Telegram не отправлялся."
+    )
+
+
+@router.message(Command("payment_event_reconcile"))
+async def admin_reconcile_payment_event(message: Message):
+    """Mark a stale inbox processed only after exact existing entitlement verification."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].strip():
+        await message.answer("Формат: /payment_event_reconcile TELEGRAM_CHARGE_ID")
+        return
+    charge_id = parts[1].strip()
+    try:
+        reconciled = reconcile_payment_event_as_processed(charge_id)
+    except Exception as exc:
+        logging.error(
+            "Could not reconcile Telegram payment event (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось проверить уже выданный доступ. Запись не изменена.")
+        return
+    if not reconciled:
+        await message.answer(
+            "Нельзя подтвердить, что этот платёж уже выдал точный оплаченный доступ. "
+            "Событие оставлено без изменений; используй /payment_event_review для ручной проверки."
+        )
+        return
+    await message.answer(
+        "Событие помечено processed: найден точный оплаченный платёж и уже существующая "
+        "подписка с совпадающими сроком и цепочкой. Новый доступ не выдавался."
     )
