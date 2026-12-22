@@ -209,6 +209,80 @@ async def _scan_unrecorded_paid_invoices(
     return candidates, complete
 
 
+async def _scan_multiple_paid_invoice_payloads(
+    bot,
+    *,
+    max_pages: int = 100,
+) -> tuple[list[dict], bool]:
+    """Find users with multiple distinct paid invoice payloads; never infer active status."""
+    offset = 0
+    by_user = {}
+    seen_charge_ids = set()
+    complete = False
+    for _ in range(max_pages):
+        history = await bot.get_star_transactions(offset=offset, limit=100)
+        transactions = list(getattr(history, "transactions", []) or [])
+        if not transactions:
+            complete = True
+            break
+        for transaction in transactions:
+            charge_id = getattr(transaction, "id", None)
+            if not charge_id or charge_id in seen_charge_ids:
+                continue
+            seen_charge_ids.add(charge_id)
+            source = getattr(transaction, "source", None)
+            source_user = getattr(source, "user", None)
+            user_id = getattr(source_user, "id", None)
+            payload = getattr(source, "invoice_payload", None)
+            amount = getattr(transaction, "amount", 0)
+            if (
+                getattr(source, "type", None) != "user"
+                or getattr(source, "transaction_type", None) != "invoice_payment"
+                or not user_id
+                or not payload
+                or amount <= 0
+            ):
+                continue
+            intent = get_payment_intent(payload)
+            if (
+                intent is None
+                or intent["user_id"] != user_id
+                or intent["currency"] != "XTR"
+                or intent["amount"] != amount
+                or intent["plan"] not in PLANS
+            ):
+                continue
+            user_chains = by_user.setdefault(user_id, {})
+            chain = user_chains.setdefault(payload, {
+                "payload": payload,
+                "plan": intent["plan"],
+                "amount": amount,
+                "payment_count": 0,
+                "charge_ids": [],
+                "latest_date": None,
+            })
+            chain["payment_count"] += 1
+            if len(chain["charge_ids"]) < 3:
+                chain["charge_ids"].append(charge_id)
+            transaction_date = getattr(transaction, "date", None)
+            if isinstance(transaction_date, (int, float)):
+                date_value = datetime.fromtimestamp(transaction_date, tz=timezone.utc)
+                if chain["latest_date"] is None or date_value > chain["latest_date"]:
+                    chain["latest_date"] = date_value
+        offset += len(transactions)
+        if len(transactions) < 100:
+            complete = True
+            break
+
+    findings = [
+        {"user_id": user_id, "chains": list(chains.values())}
+        for user_id, chains in by_user.items()
+        if len(chains) > 1
+    ]
+    findings.sort(key=lambda item: item["user_id"])
+    return findings, complete
+
+
 async def _has_unrecorded_paid_invoice(bot, user_id: int) -> bool:
     """Fail closed if the complete bounded Telegram history scan cannot finish."""
     candidates, complete = await _scan_unrecorded_paid_invoices(bot, user_id=user_id)
@@ -709,6 +783,73 @@ async def admin_payment_reconcile(message: Message):
     if not complete:
         lines.append("ВНИМАНИЕ: история просмотрена не полностью — достигнут предел страниц.")
     lines.append("Сверь дату окончания подписки по подтверждённому событию Telegram; не вычисляй её по истории Stars.")
+    await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("subscription_audit"))
+async def admin_subscription_audit(message: Message):
+    """Read-only report of users with multiple distinct paid invoice payloads."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        findings, complete = await _scan_multiple_paid_invoice_payloads(message.bot)
+    except Exception as exc:
+        logging.error(
+            "Could not audit Telegram Stars subscription payloads (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось выполнить аудит истории Telegram Stars. "
+            "Никакие подписки и платежи не изменены."
+        )
+        return
+    if not findings:
+        result = (
+            "В просмотренной истории не найдено пользователей с несколькими "
+            "разными оплаченными invoice payload."
+        )
+        if not complete:
+            result = "Аудит неполный: достигнут защитный предел страниц. " + result
+        await message.answer(
+            result
+            + " Это не доказывает отсутствие нескольких подписок: повторное "
+            "использование одного payload может скрыть отдельные цепочки."
+        )
+        return
+
+    lines = [
+        "ПОДОЗРЕНИЕ НА НЕСКОЛЬКО ПЛАТЁЖНЫХ ЦЕПОЧЕК",
+        "Отчёт только для чтения. Автоотмена и изменение доступа не выполнялись.",
+    ]
+    for finding in findings[:10]:
+        lines.append(f"\nПользователь Telegram ID: {finding['user_id']}")
+        for chain in finding["chains"][:5]:
+            latest = (
+                chain["latest_date"].strftime("%Y-%m-%d %H:%M UTC")
+                if chain["latest_date"] else "дата не указана"
+            )
+            lines.append(
+                f"• {chain['plan']}: {chain['amount']} XTR; "
+                f"платежей в цепочке: {chain['payment_count']}\n"
+                f"  payload: {chain['payload']}\n"
+                f"  примеры charge ID: {', '.join(chain['charge_ids'])}; "
+                f"последняя дата в просмотренной истории: {latest}"
+            )
+        if len(finding["chains"]) > 5:
+            lines.append("  Показаны первые 5 разных payload.")
+    lines.append(f"Пользователей-кандидатов: {len(findings)}.")
+    if len(findings) > 10:
+        lines.append("Показаны первые 10 пользователей.")
+    if not complete:
+        lines.append("ВНИМАНИЕ: история просмотрена не полностью — достигнут предел страниц.")
+    lines.append(
+        "Наличие разных payload означает несколько отдельных оплаченных invoice-цепочек, "
+        "но не подтверждает, что все подписки сейчас активны или продлеваются. "
+        "Сверь каждую цепочку в Telegram вручную; один payload может соответствовать "
+        "нескольким подпискам и тогда этот аудит их не различит."
+    )
     await message.answer("\n\n".join(lines)[:3900])
 
 
