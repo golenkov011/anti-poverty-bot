@@ -17,6 +17,7 @@ from commercial_storage import (
     save_expense_breakdown,
     get_expense_breakdown,
     delete_expense_breakdown,
+    cleanup_expired_expense_breakdowns,
     revoke_privacy_consent,
     activate_subscription,
     add_plan_tasks,
@@ -253,6 +254,14 @@ def test_expense_breakdown_is_replaced_expires_and_can_be_deleted(commercial_db,
     monkeypatch.setattr(commercial_storage, "utc_now", lambda: future)
     assert get_expense_breakdown(901) is None
     assert delete_expense_breakdown(901) is False
+
+
+def test_expired_expense_cleanup_removes_all_old_records(commercial_db, monkeypatch):
+    save_expense_breakdown(903, [{"category": "Еда", "amount_kopecks": 1000}])
+    future = datetime.now(timezone.utc) + timedelta(days=31)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: future)
+    assert cleanup_expired_expense_breakdowns() == 1
+    assert get_expense_breakdown(903) is None
 
 
 def test_expense_breakdown_rejects_duplicate_or_invalid_items(commercial_db):
