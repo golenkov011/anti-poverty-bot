@@ -160,10 +160,11 @@ def test_start_shows_separate_consent_button_and_button_records_consent(monkeypa
         assert keyboard.keyboard[0][0].text == "Даю согласие на обработку данных"
         assert accepted == []
 
-        await bot_module.cmd_accept_privacy(
-            FakeMessage("Даю согласие на обработку данных", user_id=303)
-        )
+        accepted_msg = FakeMessage("Даю согласие на обработку данных", user_id=303)
+        await bot_module.cmd_accept_privacy(accepted_msg)
         assert accepted == [303]
+        next_keyboard = accepted_msg.answers[-1][1]["reply_markup"]
+        assert next_keyboard.keyboard[0][0].text == "Начать диагностику"
 
     run(scenario())
 
