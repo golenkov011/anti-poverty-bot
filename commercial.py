@@ -1804,7 +1804,18 @@ async def ask_ai(message: Message):
     if not question:
         await message.answer("Напиши вопрос после команды. Например: /ask Как увеличить резерв?")
         return
-    subscription = get_subscription(message.from_user.id)
+    try:
+        subscription = get_subscription(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "AI subscription check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить подписку. ИИ-сопровождение временно недоступно; "
+            "попробуй позже. Запрос не отправлен."
+        )
+        return
     if subscription is None:
         await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
         return
