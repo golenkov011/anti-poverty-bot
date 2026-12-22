@@ -44,6 +44,10 @@ from commercial_storage import (
     mark_payment_refund_pending,
     mark_payment_refunded,
     record_confirmed_payment_for_review,
+    record_telegram_payment_event,
+    mark_telegram_payment_event_review,
+    mark_telegram_payment_event_processed,
+    list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
     list_telegram_subscription_chains,
     get_telegram_subscription_chain,
@@ -489,20 +493,52 @@ async def subscription_updated(event: BotSubscriptionUpdated):
 @router.message(F.successful_payment)
 async def successful_payment(message: Message):
     payment = message.successful_payment
-    try:
-        intent = get_payment_intent(payment.invoice_payload)
-    except Exception:
-        logging.exception("Could not read payment intent after Telegram confirmed payment")
-        await message.answer(
-            "Telegram подтвердил платёж, но база временно недоступна. "
-            "Доступ не активирован; не оплачивай повторно и обратись в /paysupport."
-        )
-        return
     payment_expiry_timestamp = getattr(payment, "subscription_expiration_date", None)
     payment_expiry = (
         datetime.fromtimestamp(payment_expiry_timestamp, tz=timezone.utc)
         if payment_expiry_timestamp else None
     )
+    first_recurring_value = getattr(payment, "is_first_recurring", None)
+    first_recurring = (
+        first_recurring_value if type(first_recurring_value) is bool else None
+    )
+    is_recurring = getattr(payment, "is_recurring", False) is True
+    charge_id = getattr(payment, "telegram_payment_charge_id", None)
+
+    # Persist the Telegram-confirmed event before any entitlement/business logic.
+    # If this write fails, do not claim that the payment was safely recorded.
+    try:
+        record_telegram_payment_event(
+            charge_id=charge_id,
+            payload=payment.invoice_payload,
+            user_id=message.from_user.id,
+            currency=payment.currency,
+            amount=payment.total_amount,
+            is_recurring=is_recurring,
+            is_first_recurring=first_recurring,
+            expires_at=payment_expiry,
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not persist Telegram-confirmed payment event (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Telegram подтвердил платёж, но база не смогла надёжно сохранить событие. "
+            "Доступ пока не активирован. Не оплачивай повторно; обратись в /paysupport."
+        )
+        return
+
+    try:
+        intent = get_payment_intent(payment.invoice_payload)
+    except Exception:
+        logging.exception("Could not read payment intent after Telegram confirmed payment")
+        await message.answer(
+            "Telegram подтвердил платёж, событие сохранено, но база временно недоступна. "
+            "Доступ пока не активирован. Не оплачивай повторно; обратись в /paysupport."
+        )
+        return
+
     if (
         intent is None
         or intent["user_id"] != message.from_user.id
@@ -510,71 +546,97 @@ async def successful_payment(message: Message):
         or intent["amount"] != payment.total_amount
         or intent["plan"] not in PLANS
         or payment.currency != "XTR"
-        or getattr(payment, "is_recurring", False) is not True
-        or type(getattr(payment, "is_first_recurring", None)) is not bool
+        or is_recurring is not True
+        or first_recurring is None
         or payment_expiry is None
     ):
         logging.error("Received unmatched or incomplete successful Telegram payment update")
+        review_saved = False
         try:
             record_confirmed_payment_for_review(
-                charge_id=payment.telegram_payment_charge_id,
+                charge_id=charge_id,
                 payload=payment.invoice_payload,
                 user_id=message.from_user.id,
                 currency=payment.currency,
                 amount=payment.total_amount,
-                is_recurring=bool(getattr(payment, "is_recurring", False)),
-                is_first_recurring=(
-                    getattr(payment, "is_first_recurring", None)
-                    if type(getattr(payment, "is_first_recurring", None)) is bool
-                    else None
-                ),
+                is_recurring=is_recurring,
+                is_first_recurring=first_recurring,
                 expires_at=payment_expiry,
                 reason="Telegram payment confirmed but invoice intent or subscription metadata did not match",
             )
+            review_saved = True
         except Exception:
             logging.exception("Could not persist unmatched Telegram payment for manual review")
+        try:
+            mark_telegram_payment_event_review(
+                charge_id,
+                "Invoice intent or subscription metadata did not match",
+            )
+        except Exception:
+            logging.exception("Could not mark Telegram payment event for review")
+        notice = (
+            "Платёж сохранён для проверки"
+            if review_saved
+            else "Событие платежа сохранено; требуется ручная сверка"
+        )
         await message.answer(
             "Telegram подтвердил платёж, но данные не позволяют безопасно включить доступ. "
-            "Платёж передан на проверку; не оплачивай повторно. Напиши /paysupport."
+            f"{notice}. Не оплачивай повторно; напиши /paysupport."
         )
         return
-    expires_at = datetime.fromtimestamp(
-        payment.subscription_expiration_date,
-        tz=timezone.utc,
-    )
+
+    expires_at = payment_expiry
     try:
         activated = activate_subscription(
-            charge_id=payment.telegram_payment_charge_id,
+            charge_id=charge_id,
             payload=payment.invoice_payload,
             user_id=message.from_user.id,
             plan=intent["plan"],
             currency=payment.currency,
             amount=payment.total_amount,
             expires_at=expires_at,
-            is_first_recurring=payment.is_first_recurring,
+            is_first_recurring=first_recurring,
         )
     except Exception as exc:
         logging.exception("Payment verified by Telegram but subscription activation failed")
         try:
             record_confirmed_payment_for_review(
-                charge_id=payment.telegram_payment_charge_id,
+                charge_id=charge_id,
                 payload=payment.invoice_payload,
                 user_id=message.from_user.id,
                 currency=payment.currency,
                 amount=payment.total_amount,
                 is_recurring=True,
-                is_first_recurring=payment.is_first_recurring,
+                is_first_recurring=first_recurring,
                 expires_at=payment_expiry,
                 reason=f"Activation failed: {type(exc).__name__}",
             )
         except Exception:
             logging.exception("Could not persist confirmed payment for manual review")
+        try:
+            mark_telegram_payment_event_review(
+                charge_id,
+                f"Activation failed: {type(exc).__name__}",
+            )
+        except Exception:
+            logging.exception("Could not mark failed Telegram payment event for review")
         await message.answer(
             "Telegram подтвердил платёж, но доступ пока не активирован. "
-            "Платёж сохранён для проверки, если база доступна. Не оплачивай повторно; "
+            "Событие сохранено для сверки, если база доступна. Не оплачивай повторно; "
             "напиши /paysupport."
         )
         return
+
+    try:
+        mark_telegram_payment_event_processed(charge_id)
+    except Exception as exc:
+        # Entitlement is already committed. A stale inbox row is safe to inspect
+        # and replay idempotently; never undo a confirmed subscription here.
+        logging.error(
+            "Payment entitlement committed but inbox status update failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+
     if activated:
         if intent["plan"] == "premium":
             try:
@@ -1046,6 +1108,51 @@ async def admin_payment_review(message: Message):
             f"Причина: {item['reason']}"
         )
     if len(reviews) > 20:
+        lines.append("Показаны первые 20 записей из 100.")
+    await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("payment_events"))
+async def admin_payment_events(message: Message):
+    """Read-only inbox of Telegram-confirmed payment events awaiting processing/review."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        rows = list_pending_telegram_payment_events(limit=100)
+    except Exception as exc:
+        logging.error(
+            "Could not read Telegram payment event inbox (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось прочитать журнал событий платежей. Данные не изменены.")
+        return
+    if not rows:
+        await message.answer("Очередь необработанных событий Telegram-платежей пуста.")
+        return
+    lines = [
+        "TELEGRAM PAYMENT EVENT INBOX",
+        "Только чтение. Команда не активирует доступ и не меняет статусы.",
+        "received — событие сохранено, но обработка не завершена; needs_review — нужна ручная сверка.",
+    ]
+    for row in rows[:20]:
+        first = (
+            "первичный"
+            if row["is_first_recurring"] == 1
+            else "продление"
+            if row["is_first_recurring"] == 0
+            else "не определён"
+        )
+        lines.append(
+            f"Charge ID: {row['charge_id']} · пользователь: {row['user_id']}\n"
+            f"Payload: {row['payload']}\n"
+            f"Сумма: {row['amount']} {row['currency']} · {first}\n"
+            f"Срок из Telegram: {row['expires_at'] or 'не получен'}\n"
+            f"Статус: {row['status']} · причина: {row['failure_reason'] or 'не указана'}\n"
+            f"Получено: {row['received_at']}"
+        )
+    if len(rows) > 20:
         lines.append("Показаны первые 20 записей из 100.")
     await message.answer("\n\n".join(lines)[:3900])
 
