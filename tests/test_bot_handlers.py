@@ -127,6 +127,32 @@ def test_active_diagnostic_fails_closed_if_consent_storage_is_unavailable(monkey
     run(scenario())
 
 
+def test_start_shows_separate_consent_button_and_button_records_consent(monkeypatch):
+    accepted = []
+    monkeypatch.setattr(
+        bot_module, "accept_privacy_consent", lambda user_id: accepted.append(user_id)
+    )
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
+
+    async def scenario():
+        state = make_state(user_id=303)
+        msg = FakeMessage("/start", user_id=303)
+        await cmd_start(msg, state)
+
+        assert len(msg.answers) == 3
+        assert "УВЕДОМЛЕНИЕ О ДАННЫХ" in msg.answers[1][0]
+        keyboard = msg.answers[2][1]["reply_markup"]
+        assert keyboard.keyboard[0][0].text == "Даю согласие на обработку данных"
+        assert accepted == []
+
+        await bot_module.cmd_accept_privacy(
+            FakeMessage("Даю согласие на обработку данных", user_id=303)
+        )
+        assert accepted == [303]
+
+    run(scenario())
+
+
 def test_accept_privacy_records_explicit_consent(monkeypatch):
     accepted = []
     monkeypatch.setattr(
