@@ -1735,7 +1735,7 @@ def test_saved_expense_analysis_can_be_viewed_and_deleted(monkeypatch):
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
     async def paid(*args, **kwargs):
         return True
-    monkeypatch.setattr(commercial, "_require_paid_followup", paid)
+    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("view must not require an active subscription")))
     monkeypatch.setattr(commercial, "get_expense_breakdown", lambda _: {
         "items": [{"category": "Продукты", "amount_kopecks": 1200000}],
         "updated_at": "2026-12-22T00:00:00+00:00",
