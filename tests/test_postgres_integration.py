@@ -34,6 +34,7 @@ from commercial_storage import (
     add_plan_tasks,
     complete_task,
     create_payment_intent,
+    get_payment_intent,
     get_subscription,
     sync_subscription_auto_renew,
     get_financial_snapshots,
@@ -142,7 +143,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "payment_intents",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
