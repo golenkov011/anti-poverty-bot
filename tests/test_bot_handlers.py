@@ -673,6 +673,29 @@ def test_duplicate_telegram_message_is_ignored_after_question_advanced(monkeypat
     run(scenario())
 
 
+def test_duplicate_telegram_message_is_ignored_after_diagnostic_resume(monkeypatch):
+    persisted = []
+    progress = UserAnswers(user_id=101, income=70_000, current_step="essential")
+    progress.last_message_id = 777
+    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
+    monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
+
+    async def scenario():
+        state = make_state()
+        start_msg = FakeMessage("Начать диагностику", message_id=900)
+        await start_diag(start_msg, state)
+        assert await state.get_state() == DiagnosticForm.essential.state
+
+        duplicate = FakeMessage("20000", message_id=777)
+        await p_essential(duplicate, state)
+
+        assert await state.get_state() == DiagnosticForm.essential.state
+        assert persisted == []
+        assert "уже был принят" in duplicate.answers[-1][0].lower()
+
+    run(scenario())
+
+
 def test_same_answer_text_with_new_telegram_message_id_is_processed(monkeypatch):
     persisted = []
     monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
