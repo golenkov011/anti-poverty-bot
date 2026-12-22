@@ -88,7 +88,8 @@ def init_commercial_db() -> None:
             "completed_at TEXT)",
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
-            "next_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+            "interval_hours INTEGER NOT NULL DEFAULT 24)",
             "CREATE TABLE IF NOT EXISTS task_reminders ("
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, last_sent_at TEXT)",
@@ -167,6 +168,13 @@ def init_commercial_db() -> None:
                     "WHERE table_schema='public' AND table_name='payment_recovery_confirmations'",
                 ).fetchall()
             }
+            user_reminder_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='user_reminders'",
+                ).fetchall()
+            }
         else:
             subscription_columns = {
                 row["name"] for row in conn.execute(
@@ -193,6 +201,16 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(payment_recovery_confirmations)"
                 ).fetchall()
             }
+            user_reminder_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(user_reminders)"
+                ).fetchall()
+            }
+        if "interval_hours" not in user_reminder_columns:
+            _execute(
+                conn,
+                "ALTER TABLE user_reminders ADD COLUMN interval_hours INTEGER NOT NULL DEFAULT 24",
+            )
         if "user_id" not in payment_recovery_columns:
             _execute(
                 conn,
@@ -1816,16 +1834,69 @@ def get_plan_history(user_id: int, limit: int = 5):
         ).fetchall()
 
 
-def set_reminders(user_id: int, enabled: bool) -> None:
-    now = utc_now()
-    next_at = now + timedelta(hours=24)
+REMINDER_INTERVAL_OPTIONS = (24, 48, 72, 168)
+
+
+def get_reminder_interval_hours(user_id: int) -> int:
     with get_db() as conn:
+        row = _execute(
+            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=?", (user_id,)
+        ).fetchone()
+    return int(row["interval_hours"]) if row is not None else 24
+
+
+def set_reminder_interval_hours(user_id: int, interval_hours: int) -> bool:
+    if type(interval_hours) is not int or interval_hours not in REMINDER_INTERVAL_OPTIONS:
+        raise ValueError("Reminder interval must be 24, 48, 72 or 168 hours")
+    now = utc_now()
+    with get_db() as conn:
+        current = _execute(
+            conn, "SELECT enabled,next_at FROM user_reminders WHERE user_id=?", (user_id,)
+        ).fetchone()
+        next_at = _iso(now + timedelta(hours=interval_hours)) if current is None or current["enabled"] else current["next_at"]
         _execute(
             conn,
-            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) "
-            "VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours) "
+            "VALUES (?,0,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "interval_hours=excluded.interval_hours,next_at=CASE "
+            "WHEN user_reminders.enabled=1 THEN excluded.next_at ELSE user_reminders.next_at END,"
+            "updated_at=excluded.updated_at",
+            (user_id, next_at, _iso(now), interval_hours),
+        )
+        sent = _execute(
+            conn,
+            "SELECT tr.task_id,tr.last_sent_at FROM task_reminders tr "
+            "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+            "WHERE tr.user_id=? AND tr.enabled=1 AND tr.last_sent_at IS NOT NULL AND at.status='open'",
+            (user_id,),
+        ).fetchall()
+        for reminder in sent:
+            last_sent = datetime.fromisoformat(reminder["last_sent_at"])
+            if last_sent.tzinfo is None:
+                last_sent = last_sent.replace(tzinfo=timezone.utc)
+            _execute(
+                conn,
+                "UPDATE task_reminders SET next_at=? WHERE task_id=? AND user_id=? AND enabled=1",
+                (_iso(last_sent + timedelta(hours=interval_hours)), reminder["task_id"], user_id),
+            )
+        conn.commit()
+    return True
+
+
+def set_reminders(user_id: int, enabled: bool) -> None:
+    now = utc_now()
+    with get_db() as conn:
+        current = _execute(
+            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=?", (user_id,)
+        ).fetchone()
+        interval_hours = int(current["interval_hours"]) if current is not None else 24
+        next_at = now + timedelta(hours=interval_hours)
+        _execute(
+            conn,
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours) "
+            "VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
             "enabled=excluded.enabled,next_at=excluded.next_at,updated_at=excluded.updated_at",
-            (user_id, 1 if enabled else 0, _iso(next_at), _iso(now)),
+            (user_id, 1 if enabled else 0, _iso(next_at), _iso(now), interval_hours),
         )
         conn.commit()
 
@@ -1858,11 +1929,17 @@ def is_reminder_due(user_id: int) -> bool:
 def advance_reminder(user_id: int) -> None:
     now = utc_now()
     with get_db() as conn:
+        row = _execute(
+            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=? AND enabled=1", (user_id,)
+        ).fetchone()
+        if row is None:
+            return
+        interval_hours = int(row["interval_hours"])
         _execute(
             conn,
             "UPDATE user_reminders SET next_at=?,updated_at=? "
             "WHERE user_id=? AND enabled=1",
-            (_iso(now + timedelta(hours=24)), _iso(now), user_id),
+            (_iso(now + timedelta(hours=interval_hours)), _iso(now), user_id),
         )
         conn.commit()
 
@@ -1900,16 +1977,22 @@ def is_task_reminder_due(user_id: int, task_id: str) -> bool:
 
 
 def advance_task_reminder(user_id: int, task_id: str) -> None:
-    """Schedule the next reminder 24 hours later while the task remains open."""
+    """Schedule the next reminder using the user's configured interval while the task remains open."""
     now = utc_now()
     with get_db() as conn:
+        settings = _execute(
+            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=? AND enabled=1", (user_id,)
+        ).fetchone()
+        if settings is None:
+            return
+        interval_hours = int(settings["interval_hours"])
         _execute(
             conn,
             "UPDATE task_reminders SET next_at=?,last_sent_at=? "
             "WHERE user_id=? AND task_id=? AND enabled=1 "
             "AND EXISTS (SELECT 1 FROM action_tasks at WHERE at.task_id=task_reminders.task_id "
             "AND at.user_id=task_reminders.user_id AND at.status='open')",
-            (_iso(now + timedelta(hours=24)), _iso(now), user_id, task_id),
+            (_iso(now + timedelta(hours=interval_hours)), _iso(now), user_id, task_id),
         )
         conn.commit()
 
