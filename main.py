@@ -23,6 +23,11 @@ if not BOT_TOKEN:
     sys.exit(1)
 
 async def main():
+    # Fail before opening a Telegram HTTP session if the configured storage
+    # cannot initialize or its schema is unavailable.
+    init_db()
+    init_commercial_db()
+
     bot = Bot(token=BOT_TOKEN)
     # Обрабатываем RetryAfter только для GetUpdates, не замедляя остальные запросы.
     bot.session.middleware.register(TelegramPollingRetryMiddleware())
@@ -30,8 +35,6 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
     dp.include_router(commercial_router)
-    init_db()
-    init_commercial_db()
 
     # Идентификаторы процесса помогают сопоставлять повторные старты и экземпляры.
     print(
