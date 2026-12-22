@@ -2942,3 +2942,25 @@ def test_reminder_interval_is_persistent_and_controls_daily_and_task_repeats(com
     assert datetime.fromisoformat(row["next_at"]) - datetime.fromisoformat(row["last_sent_at"]) == timedelta(hours=72)
     with pytest.raises(ValueError):
         set_reminder_interval_hours(user_id, 36)
+
+
+def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "legacy-reminders.sqlite3"))
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    storage.init_db()
+    with storage.get_db() as conn:
+        conn.execute(
+            "CREATE TABLE user_reminders ("
+            "user_id BIGINT PRIMARY KEY,enabled INTEGER NOT NULL,"
+            "next_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) VALUES (1,1,?,?)",
+            (utc_now().isoformat(), utc_now().isoformat()),
+        )
+        conn.commit()
+    init_commercial_db()
+    assert get_reminder_interval_hours(1) == 24
+    with storage.get_db() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(user_reminders)")}
+    assert "interval_hours" in columns
