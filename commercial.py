@@ -2902,12 +2902,14 @@ async def reminders(message: Message):
     if enabled and not await _require_paid_followup(message, "Напоминания"):
         return
     set_reminders(message.from_user.id, enabled)
+    if not enabled:
+        await message.answer("Напоминания выключены.")
+        return
     settings = get_reminder_settings(message.from_user.id)
     await message.answer(
         f"Напоминания включены. Ежедневный обзор — {settings['daily_time']} "
         f"({settings['timezone_name']}), повторы — раз в {settings['interval_hours']} ч; "
         "первое уведомление по задаче придёт к её сроку."
-        if enabled else "Напоминания выключены."
     )
 
 @router.message(Command("ai_consent"))
