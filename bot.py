@@ -161,6 +161,31 @@ def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
     )
 
 
+async def require_current_privacy_consent(
+    message: Message, state: FSMContext
+) -> bool:
+    """Fail closed on every diagnostic answer, not only the start button."""
+    try:
+        if has_privacy_consent(message.from_user.id):
+            return True
+    except Exception:
+        logging.exception("Cannot verify privacy consent during diagnostic")
+        await state.clear()
+        await message.answer(
+            "Не удалось проверить согласие из-за ошибки хранилища. "
+            "Ответ не обработан; попробуй позже."
+        )
+        return False
+
+    await state.clear()
+    await message.answer(
+        "Согласие на обработку данных отсутствует или устарело. "
+        "Диагностика остановлена. Прочитай /privacy и отправь /accept_privacy, "
+        "затем начни заново."
+    )
+    return False
+
+
 async def persist_progress(message: Message, answers: UserAnswers, next_step: str) -> bool:
     """Save progress before advancing the in-memory conversation state."""
     try:
@@ -497,6 +522,8 @@ async def process_number(
 
 @router.message(DiagnosticForm.income)
 async def p_income(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     await process_number(
         message, state, "income_kopecks", DiagnosticForm.essential,
         "essential", STEP_CONFIG["essential"][1],
@@ -505,6 +532,8 @@ async def p_income(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.essential)
 async def p_essential(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     await process_number(
         message, state, "essential_expenses_kopecks", DiagnosticForm.discretionary,
         "discretionary", STEP_CONFIG["discretionary"][1],
@@ -513,6 +542,8 @@ async def p_essential(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.discretionary)
 async def p_discretionary(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     await process_number(
         message, state, "discretionary_expenses_kopecks", DiagnosticForm.debt,
         "debt", STEP_CONFIG["debt"][1],
@@ -521,6 +552,8 @@ async def p_discretionary(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.debt)
 async def p_debt(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     await process_number(
         message, state, "debt_payment_kopecks", DiagnosticForm.savings,
         "savings", STEP_CONFIG["savings"][1],
@@ -529,6 +562,8 @@ async def p_debt(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.savings)
 async def p_savings(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     await process_number(
         message, state, "savings_kopecks", DiagnosticForm.overdue,
         "overdue", STEP_CONFIG["overdue"][1],
@@ -537,6 +572,8 @@ async def p_savings(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.overdue)
 async def p_overdue(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     answer = parse_yes_no(message.text)
     if answer is None:
         return await message.answer("Ответь Да или Нет")
@@ -552,6 +589,8 @@ async def p_overdue(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.tracking)
 async def p_tracking(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     answer = parse_yes_no(message.text)
     if answer is None:
         return await message.answer("Ответь Да или Нет")
@@ -567,6 +606,8 @@ async def p_tracking(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.budget)
 async def p_budget(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     answer = parse_yes_no(message.text)
     if answer is None:
         return await message.answer("Ответь Да или Нет")
@@ -582,6 +623,8 @@ async def p_budget(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.impulse)
 async def p_impulse(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     answer = parse_yes_no(message.text)
     if answer is None:
         return await message.answer("Ответь Да или Нет")
@@ -597,6 +640,8 @@ async def p_impulse(message: Message, state: FSMContext):
 
 @router.message(DiagnosticForm.stability)
 async def p_stability(message: Message, state: FSMContext):
+    if not await require_current_privacy_consent(message, state):
+        return
     stability = parse_income_stability(message.text)
     if stability is None:
         return await message.answer("Ответь Стабильный или Нестабильный")
