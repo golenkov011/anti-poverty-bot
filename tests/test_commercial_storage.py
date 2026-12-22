@@ -582,9 +582,9 @@ def test_confirmed_first_payment_recovery_releases_claim_after_safe_failure(comm
         user_id,"recovery-release-payload",charge,utc_now()+timedelta(days=30)
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
     assert release_payment_recovery_confirmation(charge, 9001)
-    assert claim_payment_recovery_confirmation(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
 
 
 def test_unmatched_confirmed_payment_is_retained_without_inventing_plan(commercial_db):
