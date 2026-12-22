@@ -564,7 +564,7 @@ def activate_subscription(
             )
             if intent_updated.rowcount != 1:
                 raise ValueError("First recurring payment intent changed before activation")
-            _execute(
+            subscription_insert = _execute(
                 conn,
                 "INSERT INTO subscriptions "
                 "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
@@ -577,7 +577,9 @@ def activate_subscription(
                 "auto_renew=1,updated_at=excluded.updated_at",
                 (user_id, plan, _iso(now), expiry, charge_id, 1, charge_id, _iso(now)),
             )
-            _execute(
+            if subscription_insert.rowcount != 1:
+                raise ValueError("Subscription entitlement was not written")
+            chain_insert = _execute(
                 conn,
                 "INSERT INTO telegram_subscription_chains "
                 "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
@@ -589,13 +591,17 @@ def activate_subscription(
                     _iso(now), expiry, _iso(now), _iso(now),
                 ),
             )
+            if chain_insert.rowcount != 1:
+                raise ValueError("Subscription chain was not created")
         else:
-            _execute(
+            subscription_update = _execute(
                 conn,
                 "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,"
-                "updated_at=? WHERE user_id=? AND telegram_charge_id=?",
+                "updated_at=? WHERE user_id=? AND telegram_charge_id=? AND status='active'",
                 (expiry, charge_id, _iso(now), user_id, current["telegram_charge_id"]),
             )
+            if subscription_update.rowcount != 1:
+                raise ValueError("Active subscription changed before renewal was committed")
             chain_update = _execute(
                 conn,
                 "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
@@ -607,7 +613,9 @@ def activate_subscription(
                 ),
             )
             if chain_update.rowcount == 0:
-                _execute(
+                if initial_chain is not None:
+                    raise ValueError("Existing subscription chain could not be advanced")
+                chain_insert = _execute(
                     conn,
                     "INSERT INTO telegram_subscription_chains "
                     "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
@@ -621,6 +629,8 @@ def activate_subscription(
                         _iso(now), _iso(now),
                     ),
                 )
+                if chain_insert.rowcount != 1:
+                    raise ValueError("Renewal subscription chain was not created")
         conn.commit()
         return True
 
