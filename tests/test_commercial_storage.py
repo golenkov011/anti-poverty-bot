@@ -629,6 +629,19 @@ def test_confirmed_first_payment_recovery_releases_claim_after_safe_failure(comm
 
 
 def test_unmatched_confirmed_payment_is_refundable_without_inventing_product_plan(commercial_db):
+    assert record_telegram_payment_event(
+        charge_id="unmatched-confirmed-charge",
+        payload="unknown-payload",
+        user_id=8121,
+        currency="XTR",
+        amount=777,
+        is_recurring=True,
+        is_first_recurring=None,
+        expires_at=None,
+    )
+    assert mark_telegram_payment_event_review(
+        "unmatched-confirmed-charge", "No matching local invoice intent"
+    )
     assert record_confirmed_payment_for_review(
         charge_id="unmatched-confirmed-charge",
         payload="unknown-payload",
@@ -654,6 +667,9 @@ def test_unmatched_confirmed_payment_is_refundable_without_inventing_product_pla
     assert mark_payment_refunded("unmatched-confirmed-charge")
     assert get_payment_by_charge_id("unmatched-confirmed-charge")["status"] == "refunded"
     assert get_subscription(8121) is None
+    assert list_confirmed_payment_reviews(8121) == []
+    assert get_telegram_payment_event_status("unmatched-confirmed-charge") == "processed"
+    assert not has_unresolved_payment_activity(8121)
 
 
 def test_failed_invoice_link_releases_pending_intent(commercial_db):
