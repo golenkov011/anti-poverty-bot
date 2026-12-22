@@ -32,6 +32,10 @@ from commercial_storage import (
     sync_subscription_auto_renew,
     get_payment_by_charge_id,
     record_confirmed_payment_for_review,
+    record_telegram_payment_event,
+    mark_telegram_payment_event_review,
+    mark_telegram_payment_event_processed,
+    list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
     list_telegram_subscription_chains,
     get_telegram_subscription_chain,
@@ -1230,3 +1234,52 @@ def test_ai_reservation_settlement_uses_original_period(commercial_db, monkeypat
         ).fetchone()[0]
     assert tuple(december) == (15, 100, 20)
     assert january == 0
+
+
+def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial_db):
+    event = {
+        "charge_id": "inbox-charge-1",
+        "payload": "inbox-payload-1",
+        "user_id": 8801,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": utc_now() + timedelta(days=30),
+    }
+
+    assert record_telegram_payment_event(**event) is True
+    assert record_telegram_payment_event(**event) is False
+    assert mark_telegram_payment_event_review(
+        "inbox-charge-1", "activation interrupted"
+    ) is True
+
+    rows = list_pending_telegram_payment_events()
+    assert len(rows) == 1
+    assert rows[0]["charge_id"] == "inbox-charge-1"
+    assert rows[0]["status"] == "needs_review"
+    assert rows[0]["failure_reason"] == "activation interrupted"
+
+    assert mark_telegram_payment_event_processed("inbox-charge-1") is True
+    assert mark_telegram_payment_event_processed("inbox-charge-1") is True
+    assert list_pending_telegram_payment_events() == []
+    # Redelivery of the same event cannot downgrade its processed state.
+    assert record_telegram_payment_event(**event) is False
+    assert list_pending_telegram_payment_events() == []
+
+
+def test_telegram_payment_event_rejects_charge_id_collision(commercial_db):
+    base = {
+        "charge_id": "inbox-charge-collision",
+        "payload": "inbox-payload-collision",
+        "user_id": 8802,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": utc_now() + timedelta(days=30),
+    }
+    assert record_telegram_payment_event(**base) is True
+    conflicting = {**base, "amount": 500}
+    with pytest.raises(ValueError, match="conflicts"):
+        record_telegram_payment_event(**conflicting)
