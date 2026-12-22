@@ -2409,7 +2409,15 @@ def has_unresolved_payment_activity(user_id: int) -> bool:
             "SELECT charge_id FROM payments WHERE user_id=? AND status='refund_pending' LIMIT 1",
             (user_id,),
         ).fetchone()
-        return refund is not None
+        if refund is not None:
+            return True
+        unmatched = _execute(
+            conn,
+            "SELECT charge_id FROM payments "
+            "WHERE user_id=? AND plan='unmatched' AND status='paid' LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        return unmatched is not None
 
 
 def record_orphan_star_payment_for_refund(
