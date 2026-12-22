@@ -5,9 +5,10 @@ import commercial
 
 
 class FakeBot:
-    def __init__(self, *, cancellation_result=True, refund_result=True):
+    def __init__(self, *, cancellation_result=True, refund_result=True, transactions=None):
         self.cancellation_result = cancellation_result
         self.refund_result = refund_result
+        self.transactions = transactions or []
         self.cancellations = []
         self.refunds = []
         self.notifications = []
@@ -19,6 +20,9 @@ class FakeBot:
     async def refund_star_payment(self, **kwargs):
         self.refunds.append(kwargs)
         return self.refund_result
+
+    async def get_star_transactions(self, **kwargs):
+        return SimpleNamespace(transactions=self.transactions)
 
     async def send_message(self, *args, **kwargs):
         self.notifications.append((args, kwargs))
@@ -61,6 +65,7 @@ def test_refunding_original_subscription_charge_disables_renewal_but_keeps_newer
     cancelled = []
     refunded = []
     monkeypatch.setattr(commercial, "mark_subscription_cancelled", cancelled.append)
+    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda charge: True)
     monkeypatch.setattr(commercial, "mark_payment_refunded", lambda charge: refunded.append(charge) or True)
 
     bot = FakeBot()
@@ -91,6 +96,7 @@ def test_refunding_unlinked_old_charge_does_not_cancel_current_subscription(
     )
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
     monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda _: None)
+    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda charge: True)
     monkeypatch.setattr(commercial, "mark_payment_refunded", lambda _: True)
 
     bot = FakeBot()
@@ -113,6 +119,7 @@ def test_refund_stops_if_telegram_cannot_disable_auto_renewal(monkeypatch):
     )
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
     monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda _: None)
+    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda charge: True)
     monkeypatch.setattr(commercial, "mark_payment_refunded", lambda _: True)
 
     bot = FakeBot(cancellation_result=False)
@@ -124,6 +131,76 @@ def test_refund_stops_if_telegram_cannot_disable_auto_renewal(monkeypatch):
     assert any("Возврат не выполнен" in answer for answer in message.answers)
 
 
+
+
+def test_refund_retry_reconciles_telegram_history_without_second_refund(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="initial-charge",
+        last_charge="initial-charge",
+        original_charge="initial-charge",
+        auto_renew=False,
+    )
+    payment["status"] = "refund_pending"
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    finalized = []
+    monkeypatch.setattr(
+        commercial,
+        "mark_payment_refunded",
+        lambda charge: finalized.append(charge) or True,
+    )
+    transaction = SimpleNamespace(
+        id="initial-charge",
+        receiver=SimpleNamespace(
+            type="user",
+            user=SimpleNamespace(id=777),
+        ),
+    )
+    bot = FakeBot(transactions=[transaction])
+    message = FakeMessage("/refund 777 initial-charge", bot)
+
+    asyncio.run(commercial.admin_refund(message))
+
+    assert bot.refunds == []
+    assert finalized == ["initial-charge"]
+    assert any("журнал синхронизирован" in answer for answer in message.answers)
+
+
+def test_refund_local_finalize_failure_can_be_reconciled_on_retry(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="initial-charge",
+        last_charge="initial-charge",
+        original_charge="initial-charge",
+        auto_renew=False,
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda _: payment.update(status="refund_pending") is None)
+    attempts = []
+    def fail_once(charge):
+        attempts.append(charge)
+        if len(attempts) == 1:
+            raise RuntimeError("simulated database outage")
+        payment["status"] = "refunded"
+        return True
+    monkeypatch.setattr(commercial, "mark_payment_refunded", fail_once)
+    transaction = SimpleNamespace(
+        id="initial-charge",
+        receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=777)),
+    )
+    bot = FakeBot()
+    message = FakeMessage("/refund 777 initial-charge", bot)
+
+    asyncio.run(commercial.admin_refund(message))
+    assert payment["status"] == "refund_pending"
+    assert len(bot.refunds) == 1
+
+    bot.transactions = [transaction]
+    asyncio.run(commercial.admin_refund(message))
+
+    assert len(bot.refunds) == 1
+    assert payment["status"] == "refunded"
+    assert attempts == ["initial-charge", "initial-charge"]
 
 
 def test_cancel_subscription_works_after_access_expired(monkeypatch):
