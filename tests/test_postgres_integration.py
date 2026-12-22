@@ -80,6 +80,8 @@ from commercial_storage import (
     advance_reminder,
     get_reminder_interval_hours,
     set_reminder_interval_hours,
+    set_reminder_timezone,
+    set_reminder_daily_time,
     get_due_reminders,
     is_reminder_due,
     advance_reminder,
