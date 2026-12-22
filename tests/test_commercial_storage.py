@@ -1764,6 +1764,9 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
     assert list_confirmed_payment_reviews(user_id) == []
     assert list_payment_recovery_confirmations() == []
     assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    with pytest.raises(ValueError, match="not confirmed"):
+        recover_confirmed_renewal_payment(renewal_charge, 9001)
+    assert get_subscription(user_id)["expires_at"] == renewal_expiry.isoformat()
 
 
 def test_renewal_recovery_rejects_non_extending_expiry(commercial_db):
