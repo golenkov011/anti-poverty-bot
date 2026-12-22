@@ -50,6 +50,7 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
+    list_chain_cancel_confirmations,
     mark_telegram_subscription_chain_cancelled,
     mark_subscription_cancelled,
     sync_subscription_auto_renew,
@@ -594,6 +595,45 @@ async def successful_payment(message: Message):
         )
     else:
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
+
+
+@router.message(Command("chain_cancel_pending"))
+async def admin_chain_cancel_pending(message: Message):
+    """Read-only queue for cancellation confirmations requiring operator review."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        rows = list_chain_cancel_confirmations(limit=100)
+    except Exception as exc:
+        logging.error(
+            "Could not read chain cancellation confirmation queue (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось прочитать очередь. Данные не изменены.")
+        return
+    if not rows:
+        await message.answer("Очередь подтверждений отмены подписок пуста.")
+        return
+    lines = [
+        "ПОДТВЕРЖДЕНИЯ ОТМЕНЫ TELEGRAM SUBSCRIPTION",
+        "Только чтение. Команда не вызывает Telegram и не меняет статусы.",
+        "processing означает неопределённый исход или незавершённую локальную синхронизацию.",
+    ]
+    for row in rows[:30]:
+        lines.append(
+            f"Исходный charge ID: {row['initial_charge_id']}\n"
+            f"Пользователь: {row['user_id']} · администратор: {row['admin_id']}\n"
+            f"Создано: {row['created_at']} · статус: {row['status']}"
+        )
+    if len(rows) > 30:
+        lines.append("Показаны первые 30 записей из 100.")
+    lines.append(
+        "Для processing сначала проверь состояние автопродления непосредственно в Telegram. "
+        "Не запускай подтверждение повторно вслепую."
+    )
+    await message.answer("\n\n".join(lines)[:3900])
 
 
 @router.message(Command("cancel_chain"))
