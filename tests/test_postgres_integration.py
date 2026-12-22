@@ -1828,6 +1828,9 @@ def test_postgres_ai_settlement_keeps_ledger_reserved_when_usage_is_inconsistent
             (postgres_user_id, short_period),
         ).fetchone()
 
-    assert tuple(short_ledger.values()) == ("reserved", 0, None)
+    assert short_ledger["status"] == "reserved"
+    assert short_ledger["input_tokens"] == 0
+    assert short_ledger["actual_cost_kopecks"] is None
     assert missing_ledger["status"] == "reserved"
-    assert tuple(short_usage.values()) == (79, 0)
+    assert short_usage["cost_kopecks"] == 79
+    assert short_usage["input_tokens"] == 0
