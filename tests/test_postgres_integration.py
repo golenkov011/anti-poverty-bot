@@ -1186,6 +1186,7 @@ def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_
 
 
 def test_postgres_subscription_webhook_sync_requires_matching_entitlement(postgres_user_id):
+    from datetime import timedelta
     user_id = postgres_user_id
     payload = f"postgres-webhook-atomic:{abs(user_id)}"
     charge_id = f"postgres-webhook-atomic-charge:{abs(user_id)}"
@@ -1442,6 +1443,7 @@ def test_postgres_standard_renewal_rejects_non_extending_expiry(postgres_user_id
 
 
 def test_postgres_subscription_cancellation_requires_exact_atomic_chain_match(postgres_user_id):
+    from datetime import timedelta
     user_id = postgres_user_id
     payload = f"postgres-cancel-atomic:{abs(user_id)}"
     charge_id = f"postgres-cancel-atomic-charge:{abs(user_id)}"
