@@ -516,7 +516,7 @@ async def reminders(message: Message):
 async def ai_consent(message: Message):
     if not has_privacy_consent(message.from_user.id):
         await message.answer(
-            "Сначала ознакомься с /privacy и отправь /accept_privacy. "
+            "Сначала ознакомься с /privacy или отправь /accept_privacy, затем нажми кнопку согласия. "
             "Без этого согласия нельзя включить передачу данных внешнему ИИ."
         )
         return
@@ -542,8 +542,9 @@ async def ai_revoke(message: Message):
 async def ask_ai(message: Message):
     if not has_privacy_consent(message.from_user.id):
         await message.answer(
-            "Для обработки финансовых данных сначала прочитай /privacy и отправь "
-            "/accept_privacy. Без согласия запрос не передаётся ИИ."
+            "Для обработки финансовых данных сначала прочитай /privacy или отправь "
+            "/accept_privacy, затем нажми кнопку согласия. Без согласия запрос "
+            "не передаётся ИИ."
         )
         return
     question = (message.text or "").partition(" ")[2].strip()
