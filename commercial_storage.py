@@ -133,6 +133,13 @@ def init_commercial_db() -> None:
                     "WHERE table_schema='public' AND table_name='ai_usage'",
                 ).fetchall()
             }
+            payment_recovery_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='payment_recovery_confirmations'",
+                ).fetchall()
+            }
         else:
             subscription_columns = {
                 row["name"] for row in conn.execute(
@@ -154,6 +161,21 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(ai_usage)"
                 ).fetchall()
             }
+            payment_recovery_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(payment_recovery_confirmations)"
+                ).fetchall()
+            }
+        if "user_id" not in payment_recovery_columns:
+            _execute(
+                conn,
+                "ALTER TABLE payment_recovery_confirmations ADD COLUMN user_id BIGINT",
+            )
+        if "auto_renew" not in payment_recovery_columns:
+            _execute(
+                conn,
+                "ALTER TABLE payment_recovery_confirmations ADD COLUMN auto_renew INTEGER",
+            )
         if "checkout_claimed_at" not in intent_columns:
             _execute(
                 conn,
@@ -718,6 +740,7 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
             or candidate["payment_currency"] != candidate["currency"]
             or candidate["payment_amount"] != candidate["amount"]
             or candidate["payment_plan"] != candidate["intent_plan"]
+            or candidate["intent_plan"] not in {"helper", "premium"}
             or candidate["intent_status"] != "paid"
             or candidate["intent_user_id"] != candidate["user_id"]
             or candidate["intent_currency"] != candidate["currency"]
@@ -861,6 +884,7 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             or candidate["payment_currency"] != candidate["currency"]
             or candidate["payment_amount"] != candidate["amount"]
             or candidate["payment_plan"] != candidate["intent_plan"]
+            or candidate["intent_plan"] not in {"helper", "premium"}
             or candidate["intent_status"] != "paid"
             or candidate["intent_user_id"] != user_id
             or candidate["intent_currency"] != candidate["currency"]
