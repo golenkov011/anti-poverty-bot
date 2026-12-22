@@ -592,6 +592,41 @@ def test_version_two_progress_rejects_float_money_values(tmp_path, monkeypatch):
         pass
 
 
+def test_progress_rejects_invalid_last_message_id_without_deleting_row(
+    tmp_path, monkeypatch
+):
+    import json
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    answers = UserAnswers(user_id=452, current_step="income")
+    storage.save_progress(answers, "income", 123)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (452,),
+        ).fetchone()
+        payload = json.loads(row["answers_json"])
+        payload["last_message_id"] = True
+        raw_json = json.dumps(payload)
+        conn.execute(
+            "UPDATE diagnostic_progress SET answers_json=? WHERE user_id=?",
+            (raw_json, 452),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.ProgressDataError, match="invalid"):
+        storage.get_progress(452)
+
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (452,),
+        ).fetchone()
+    assert row["answers_json"] == raw_json
+
+
 def test_progress_persists_last_telegram_message_id_without_adding_it_to_answers(
     tmp_path, monkeypatch
 ):
