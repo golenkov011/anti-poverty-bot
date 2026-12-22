@@ -1048,24 +1048,32 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
                     candidate["expires_at"],"enabled" if auto_renew else "disabled",now,now,
                 ),
             )
-        _execute(
+        review = _execute(
             conn,
             "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
             "WHERE charge_id=? AND status='needs_review'",
             (now,charge_id),
         )
-        _execute(
+        event = _execute(
             conn,
             "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
             "WHERE charge_id=? AND status IN ('received','needs_review')",
             (now,charge_id),
         )
-        _execute(
+        confirmation_deleted = _execute(
             conn,
             "DELETE FROM payment_recovery_confirmations WHERE charge_id=? AND admin_id=? "
             "AND status='processing'",
             (charge_id,admin_id),
         )
+        # Entitlement, chain, review, inbox and confirmation form one recovery.
+        # Never commit access if any exact reconciliation record changed meanwhile.
+        if (
+            review.rowcount != 1
+            or event.rowcount != 1
+            or confirmation_deleted.rowcount != 1
+        ):
+            raise ValueError("Payment recovery records changed before commit")
         conn.commit()
         return True
 
