@@ -2174,3 +2174,65 @@ def test_refund_does_not_repeat_cancel_when_local_sync_fails(monkeypatch):
     assert bot.refunds == []
     assert "Telegram подтвердил отключение автопродления" in message.answers[-1]
     assert "Не повторяй /refund" in message.answers[-1]
+
+
+
+def test_ai_pending_queue_command_is_admin_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    called = []
+    monkeypatch.setattr(
+        commercial, "list_pending_ai_requests",
+        lambda **kwargs: called.append(kwargs) or [],
+    )
+    bot = FakeBot()
+    message = FakeMessage("/ai_requests_pending", bot, user_id=9002)
+
+    asyncio.run(commercial.admin_ai_requests_pending(message))
+
+    assert message.answers == ["Команда доступна только администратору."]
+    assert called == []
+
+
+def test_ai_pending_queue_command_shows_read_only_reservations(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [
+        {
+            "request_id": "request-123",
+            "user_id": 777,
+            "period": "2026-12",
+            "reserve_kopecks": 125,
+            "created_at": "2026-12-22T12:00:00+00:00",
+        }
+    ]
+    called = []
+    monkeypatch.setattr(
+        commercial, "list_pending_ai_requests",
+        lambda **kwargs: called.append(kwargs) or rows,
+    )
+    bot = FakeBot()
+    message = FakeMessage("/ai_requests_pending", bot, user_id=9001)
+
+    asyncio.run(commercial.admin_ai_requests_pending(message))
+
+    assert called == [{"limit": 100}]
+    assert len(message.answers) == 1
+    assert "request-123" in message.answers[0]
+    assert "1.25 ₽" in message.answers[0]
+    assert "только для чтения" in message.answers[0]
+    assert "Не освобождай резерв" in message.answers[0]
+
+
+def test_ai_pending_queue_command_fails_closed_on_storage_error(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+
+    def fail_read(**kwargs):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(commercial, "list_pending_ai_requests", fail_read)
+    bot = FakeBot()
+    message = FakeMessage("/ai_requests_pending", bot, user_id=9001)
+
+    asyncio.run(commercial.admin_ai_requests_pending(message))
+
+    assert len(message.answers) == 1
+    assert "Данные не изменены" in message.answers[0]
