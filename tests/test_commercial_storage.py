@@ -2147,6 +2147,12 @@ def test_task_reminders_follow_due_date_reschedule_and_completion(commercial_db,
     assert due[0]["task_id"] == task["task_id"]
     assert is_task_reminder_due(user_id, task["task_id"]) is True
 
+    set_reminders(user_id, False)
+    assert get_due_task_reminders() == []
+    assert is_task_reminder_due(user_id, task["task_id"]) is False
+    set_reminders(user_id, True)
+    assert is_task_reminder_due(user_id, task["task_id"]) is True
+
     advance_task_reminder(user_id, task["task_id"])
     assert is_task_reminder_due(user_id, task["task_id"]) is False
     with storage.get_db() as conn:
