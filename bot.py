@@ -427,7 +427,7 @@ async def cmd_info(message: Message):
         "Платный разбор категорий расходов: /expenses, завершить: /expenses_done, отменить: /expenses_cancel. "
         "Уведомление: /privacy; показать уведомление и кнопку согласия: "
         "/accept_privacy; результат: /last_result; "
-        "отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
+        "отзыв согласия: /revoke_privacy; сохранённые расходы: /expenses_view, удалить их: /expenses_delete; удаление аккаунта: /delete_me."
     )
 
 @router.message(Command("last_result"))
