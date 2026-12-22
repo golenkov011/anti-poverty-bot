@@ -1758,3 +1758,36 @@ def test_expense_cancel_clears_draft_without_database_access():
         assert "черновые данные удалены" in message.answers[-1].lower()
 
     asyncio.run(scenario())
+
+
+def test_expense_analysis_is_blocked_without_active_subscription(monkeypatch):
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.fsm.storage.base import StorageKey
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    storage = MemoryStorage()
+    state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
+    message = FakeMessage("/expenses", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.start_expense_analysis(message, state))
+
+    assert asyncio.run(state.get_state()) is None
+    assert "доступно в платных тарифах" in message.answers[-1].lower()
+
+
+def test_expense_analysis_is_blocked_without_current_privacy_consent(monkeypatch):
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.fsm.storage.base import StorageKey
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: False)
+    storage = MemoryStorage()
+    state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
+    message = FakeMessage("/expenses", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.start_expense_analysis(message, state))
+
+    assert asyncio.run(state.get_state()) is None
+    assert "отдельное согласие" in message.answers[-1].lower()
