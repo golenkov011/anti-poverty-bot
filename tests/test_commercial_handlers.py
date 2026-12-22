@@ -2236,3 +2236,57 @@ def test_ai_pending_queue_command_fails_closed_on_storage_error(monkeypatch):
 
     assert len(message.answers) == 1
     assert "Данные не изменены" in message.answers[0]
+
+
+def test_ai_request_review_command_prepares_exact_request_for_admin(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    called=[]
+    row={"request_id":"req-1","user_id":777,"period":"2026-12","reserve_kopecks":75}
+    monkeypatch.setattr(commercial,"prepare_ai_request_reconciliation",
+                        lambda request_id,admin_id: called.append((request_id,admin_id)) or row)
+    message=FakeMessage("/ai_request_review req-1",FakeBot(),user_id=9001)
+    asyncio.run(commercial.admin_prepare_ai_request_review(message))
+    assert called == [("req-1",9001)]
+    assert "confirm_ai_request" in message.answers[0]
+    assert "0.75 ₽" in message.answers[0]
+
+
+def test_ai_request_review_and_confirmation_are_admin_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID","9001")
+    calls=[]
+    monkeypatch.setattr(commercial,"prepare_ai_request_reconciliation",
+                        lambda *args: calls.append("prepare"))
+    monkeypatch.setattr(commercial,"claim_ai_request_reconciliation",
+                        lambda *args: calls.append("claim"))
+    first=FakeMessage("/ai_request_review req-2",FakeBot(),user_id=9002)
+    second=FakeMessage("/confirm_ai_request req-2 failed",FakeBot(),user_id=9002)
+    asyncio.run(commercial.admin_prepare_ai_request_review(first))
+    asyncio.run(commercial.admin_confirm_ai_request_review(second))
+    assert first.answers == ["Команда доступна только администратору."]
+    assert second.answers == ["Команда доступна только администратору."]
+    assert calls == []
+
+
+def test_ai_request_confirmation_applies_provider_verified_failure_once(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID","9001")
+    calls=[]
+    monkeypatch.setattr(commercial,"claim_ai_request_reconciliation",
+                        lambda *args: calls.append(("claim",args)) or True)
+    monkeypatch.setattr(commercial,"reconcile_ai_request",
+                        lambda *args: calls.append(("reconcile",args)) or True)
+    message=FakeMessage("/confirm_ai_request req-3 failed",FakeBot(),user_id=9001)
+    asyncio.run(commercial.admin_confirm_ai_request_review(message))
+    assert [item[0] for item in calls] == ["claim","reconcile"]
+    assert "ровно один раз" in message.answers[0]
+
+
+def test_ai_request_confirmation_rejects_negative_usage_before_claim(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID","9001")
+    calls=[]
+    monkeypatch.setattr(commercial,"claim_ai_request_reconciliation",
+                        lambda *args: calls.append(args) or True)
+    message=FakeMessage("/confirm_ai_request req-4 settled -1 0 0",FakeBot(),user_id=9001)
+    asyncio.run(commercial.admin_confirm_ai_request_review(message))
+    assert calls == []
+    assert "отрицательными" in message.answers[0]
+
