@@ -938,15 +938,66 @@ def get_payment_by_charge_id(charge_id: str):
         ).fetchone()
 
 
-def mark_payment_refunded(charge_id: str) -> bool:
+def mark_payment_refund_pending(charge_id: str) -> bool:
+    """Durably reserve a refund before calling Telegram; safe to retry."""
     with get_db() as conn:
         payment = _execute(
             conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
         ).fetchone()
-        if payment is None or payment["status"] != "paid":
+        if payment is None or payment["status"] == "refunded":
             return False
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (payment["user_id"],),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (payment["user_id"],)).fetchone()
+        current = _execute(
+            conn, "SELECT status FROM payments WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if current is None or current["status"] == "refunded":
+            return False
+        if current["status"] == "paid":
+            updated = _execute(
+                conn,
+                "UPDATE payments SET status='refund_pending' "
+                "WHERE charge_id=? AND status='paid'",
+                (charge_id,),
+            )
+            if updated.rowcount != 1:
+                return False
+        elif current["status"] != "refund_pending":
+            return False
+        conn.commit()
+        return True
+
+
+def mark_payment_refunded(charge_id: str) -> bool:
+    """Finalize only a previously reserved refund."""
+    with get_db() as conn:
+        payment = _execute(
+            conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if payment is None or payment["status"] != "refund_pending":
+            return False
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (payment["user_id"],),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (payment["user_id"],)).fetchone()
         updated = _execute(
-            conn, "UPDATE payments SET status='refunded' WHERE charge_id=? AND status='paid'",
+            conn,
+            "UPDATE payments SET status='refunded' "
+            "WHERE charge_id=? AND status='refund_pending'",
             (charge_id,),
         )
         if updated.rowcount != 1:
