@@ -1409,7 +1409,16 @@ def finalize_diagnostic(
                 answers.income_stability,
                 "complete",
             )
-            if profile is None or tuple(profile.values()) != expected_profile:
+            if profile is None or tuple(
+                profile[field]
+                for field in (
+                    "income_kopecks", "essential_expenses_kopecks",
+                    "discretionary_expenses_kopecks", "debt_payment_kopecks",
+                    "savings_kopecks", "has_overdue", "tracks_expenses",
+                    "has_budget", "impulse_spending", "income_stability",
+                    "current_step",
+                )
+            ) != expected_profile:
                 raise StorageError(
                     "No matching in-progress diagnostic or committed profile exists"
                 )
