@@ -227,6 +227,17 @@ def activate_subscription(
     now = utc_now()
     expiry = _iso(expires_at)
     with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
+
         existing = _execute(
             conn, "SELECT charge_id FROM payments WHERE charge_id = ?", (charge_id,)
         ).fetchone()
@@ -253,8 +264,8 @@ def activate_subscription(
             current = _execute(
                 conn,
                 "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
-                "AND auto_renew=1",
-                (user_id,),
+                "AND (auto_renew=1 OR expires_at>?)",
+                (user_id, _iso(now)),
             ).fetchone()
             if current is not None:
                 raise ValueError("User already has an auto-renewing subscription")
