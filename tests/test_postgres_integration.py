@@ -77,6 +77,7 @@ from commercial_storage import (
     list_tasks,
     task_progress,
     set_reminders,
+    advance_reminder,
     get_reminder_interval_hours,
     set_reminder_interval_hours,
     get_due_reminders,
@@ -2119,5 +2120,29 @@ def test_postgres_reminder_interval_is_persistent_and_controls_repeat(postgres_u
         ).fetchone()
     assert row["interval_hours"] == 48
     assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
+    advance_reminder(user_id)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT next_at FROM user_reminders WHERE user_id=?", (user_id,)
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("pg-reminder-interval", user_id, "Проверить бюджет", utc_now().isoformat(), "open", utc_now().isoformat()),
+        )
+        conn.execute(
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+            "VALUES (?,?,1,?,?)",
+            ("pg-reminder-interval", user_id, utc_now().isoformat(), (utc_now()-timedelta(hours=1)).isoformat()),
+        )
+        conn.commit()
+    assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
+    advance_task_reminder(user_id, "pg-reminder-interval")
+    with storage.get_db() as conn:
+        task = conn.execute(
+            "SELECT next_at,last_sent_at FROM task_reminders WHERE task_id=?",
+            ("pg-reminder-interval",),
+        ).fetchone()
+    assert datetime.fromisoformat(task["next_at"]) - datetime.fromisoformat(task["last_sent_at"]) == timedelta(hours=48)
     with pytest.raises(ValueError):
         set_reminder_interval_hours(user_id, 36)
