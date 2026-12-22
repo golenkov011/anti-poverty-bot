@@ -1635,8 +1635,16 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     assert len(get_financial_snapshots(user_id, limit=20)) == 2
 
     tasks = list_tasks(user_id)
-    completed = [task for task in tasks if task["status"] == "done"]
-    opened = [task for task in tasks if task["status"] == "open"]
-    assert [task["task_id"] for task in completed] == [completed_id]
-    assert {task["title"] for task in opened} == set(second_titles)
-    assert not any(task["title"].startswith("Первый план:") for task in opened)
+    assert {task["title"] for task in tasks} == set(second_titles)
+    assert all(task["status"] == "open" for task in tasks)
+    assert task_progress(user_id) == (0, len(second_titles))
+    with storage.get_db() as conn:
+        archived = storage._execute(
+            conn,
+            "SELECT task_id,title,status FROM action_tasks WHERE user_id=? "
+            "AND status='archived' ORDER BY title",
+            (user_id,),
+        ).fetchall()
+    assert {task["title"] for task in archived} == set(first_titles)
+    assert {task["task_id"] for task in archived} == {task["task_id"] for task in first_tasks}
+    assert {task["status"] for task in archived} == {"archived"}
