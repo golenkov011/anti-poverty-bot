@@ -57,6 +57,13 @@ def init_commercial_db() -> None:
             "is_first_recurring INTEGER, expires_at TEXT, reason TEXT NOT NULL, "
             "status TEXT NOT NULL DEFAULT 'needs_review', created_at TEXT NOT NULL, "
             "resolved_at TEXT)",
+            "CREATE TABLE IF NOT EXISTS telegram_payment_events ("
+            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, payload TEXT NOT NULL, "
+            "currency TEXT NOT NULL, amount BIGINT NOT NULL, is_recurring INTEGER NOT NULL, "
+            "is_first_recurring INTEGER, expires_at TEXT, status TEXT NOT NULL DEFAULT 'received', "
+            "failure_reason TEXT, received_at TEXT NOT NULL, processed_at TEXT)",
+            "CREATE INDEX IF NOT EXISTS idx_telegram_payment_events_status_received "
+            "ON telegram_payment_events(status,received_at)",
             "CREATE TABLE IF NOT EXISTS subscriptions ("
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
@@ -656,6 +663,123 @@ def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100)
             (user_id, limit),
         ).fetchall()
 
+
+
+def record_telegram_payment_event(
+    *,
+    charge_id: str,
+    payload: str,
+    user_id: int,
+    currency: str,
+    amount: int,
+    is_recurring: bool,
+    is_first_recurring: bool | None,
+    expires_at: datetime | None,
+) -> bool:
+    """Durably record Telegram's confirmed payment before entitlement processing.
+
+    Charge ID is the idempotency key. A repeated identical event is harmless;
+    a conflicting event with the same charge ID is rejected for manual review.
+    """
+    if not charge_id or not payload or type(user_id) is not int:
+        raise ValueError("Invalid Telegram payment event identity")
+    if not currency or type(amount) is not int or amount <= 0:
+        raise ValueError("Invalid Telegram payment event amount")
+    if type(is_recurring) is not bool:
+        raise ValueError("Invalid recurring flag")
+    if is_first_recurring is not None and type(is_first_recurring) is not bool:
+        raise ValueError("Invalid first recurring flag")
+    expiry_text = _iso(expires_at) if expires_at is not None else None
+    now = _iso(utc_now())
+    with get_db() as conn:
+        existing = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        expected = (
+            user_id, payload, currency, amount, 1 if is_recurring else 0,
+            None if is_first_recurring is None else (1 if is_first_recurring else 0),
+            expiry_text,
+        )
+        if existing is not None:
+            actual = tuple(existing[key] for key in (
+                "user_id", "payload", "currency", "amount", "is_recurring",
+                "is_first_recurring", "expires_at",
+            ))
+            conn.commit()
+            if actual != expected:
+                raise ValueError("Telegram charge ID conflicts with an existing payment event")
+            return False
+        inserted = _execute(
+            conn,
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status,received_at) VALUES (?,?,?,?,?,?,?,?, 'received',?)",
+            (
+                charge_id, user_id, payload, currency, amount,
+                1 if is_recurring else 0,
+                None if is_first_recurring is None else (1 if is_first_recurring else 0),
+                expiry_text, now,
+            ),
+        )
+        conn.commit()
+        return inserted.rowcount == 1
+
+
+def mark_telegram_payment_event_review(charge_id: str, reason: str) -> bool:
+    """Mark a durably received payment as requiring operator review."""
+    if not charge_id or not reason:
+        raise ValueError("Charge ID and review reason are required")
+    with get_db() as conn:
+        updated = _execute(
+            conn,
+            "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (reason[:500], charge_id),
+        )
+        conn.commit()
+        return updated.rowcount == 1
+
+
+def mark_telegram_payment_event_processed(charge_id: str) -> bool:
+    """Mark an event processed after payment/entitlement state is durably committed."""
+    if not charge_id:
+        raise ValueError("Charge ID is required")
+    now = _iso(utc_now())
+    with get_db() as conn:
+        updated = _execute(
+            conn,
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now, charge_id),
+        )
+        if updated.rowcount == 0:
+            existing = _execute(
+                conn,
+                "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+                (charge_id,),
+            ).fetchone()
+            conn.commit()
+            return existing is not None and existing["status"] == "processed"
+        conn.commit()
+        return True
+
+
+def list_pending_telegram_payment_events(limit: int = 100):
+    """Read-only queue of payment events not yet durably processed."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Payment event limit must be between 1 and 500")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+            "is_first_recurring,expires_at,status,failure_reason,received_at "
+            "FROM telegram_payment_events WHERE status IN ('received','needs_review') "
+            "ORDER BY received_at LIMIT ?",
+            (limit,),
+        ).fetchall()
 
 
 def list_telegram_subscription_chains(
