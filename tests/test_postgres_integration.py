@@ -1408,6 +1408,18 @@ def test_postgres_diagnostic_finalization_is_atomic_and_idempotent(postgres_user
     assert list_tasks(user_id) == after_completion
 
 
+def test_postgres_progress_persists_last_telegram_message_id(postgres_user_id):
+    user_id = postgres_user_id
+    answers = UserAnswers(user_id=user_id, income=50_000, current_step="essential")
+
+    storage.save_progress(answers, "essential", 987655)
+    restored = storage.get_progress(user_id)
+
+    assert restored == answers
+    assert restored.last_message_id == 987655
+    assert "last_message_id" not in __import__("dataclasses").asdict(restored)
+
+
 def test_postgres_progress_rejects_json_step_mismatch_without_deleting_row(postgres_user_id):
     import json
 
