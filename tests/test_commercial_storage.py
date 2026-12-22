@@ -898,6 +898,8 @@ def test_action_plan_and_progress(commercial_db):
     assert add_plan_tasks(123, ["Составить бюджет", "Проверить расходы"]) == 2
     tasks = list_tasks(123)
     assert len(tasks) == 2
+    assert all(len(task["task_id"]) == 32 for task in tasks)
+    assert len({task["task_id"] for task in tasks}) == 2
     assert task_progress(123) == (0, 2)
     assert complete_task(123, tasks[0]["task_id"])
     assert not complete_task(123, tasks[0]["task_id"])
@@ -2138,6 +2140,7 @@ def test_second_completed_diagnostic_replaces_open_plan_without_mixing_runs(comm
 
     first_tasks = list_tasks(user_id)
     assert len(first_tasks) == 2
+    assert all(len(task["task_id"]) == 32 for task in first_tasks)
     completed_id = first_tasks[0]["task_id"]
     assert complete_task(user_id, completed_id)
 
