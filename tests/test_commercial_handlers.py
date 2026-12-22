@@ -1265,3 +1265,28 @@ def test_refund_pending_does_not_repeat_api_call_when_history_is_unavailable(mon
     assert bot.refunds == []
     assert finalized == []
     assert "повторный запрос возврата не отправлялся" in message.answers[-1].lower()
+
+
+def test_buy_blocks_checkout_while_payment_review_is_unresolved(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda _: True)
+    history_scans = []
+    async def scan(*args, **kwargs):
+        history_scans.append((args, kwargs))
+        return False
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", scan)
+
+    bot = FakeBot()
+    message = FakeMessage("/buy_helper", bot)
+    asyncio.run(commercial._buy(message, "helper"))
+
+    assert history_scans == []
+    assert not hasattr(bot, "create_invoice_link")
+    assert "новый счёт пока не создаётся" in message.answers[-1].lower()
