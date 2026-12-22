@@ -43,6 +43,7 @@ from commercial_storage import (
     list_tasks,
     mark_payment_refund_pending,
     mark_payment_refunded,
+    record_confirmed_payment_for_review,
     mark_subscription_cancelled,
     sync_subscription_auto_renew,
     revoke_ai_consent,
@@ -489,6 +490,11 @@ async def successful_payment(message: Message):
             "Доступ не активирован; не оплачивай повторно и обратись в /paysupport."
         )
         return
+    payment_expiry_timestamp = getattr(payment, "subscription_expiration_date", None)
+    payment_expiry = (
+        datetime.fromtimestamp(payment_expiry_timestamp, tz=timezone.utc)
+        if payment_expiry_timestamp else None
+    )
     if (
         intent is None
         or intent["user_id"] != message.from_user.id
@@ -498,12 +504,30 @@ async def successful_payment(message: Message):
         or payment.currency != "XTR"
         or getattr(payment, "is_recurring", False) is not True
         or type(getattr(payment, "is_first_recurring", None)) is not bool
-        or not getattr(payment, "subscription_expiration_date", None)
+        or payment_expiry is None
     ):
-        logging.error("Rejected unmatched successful Telegram payment update")
+        logging.error("Received unmatched or incomplete successful Telegram payment update")
+        try:
+            record_confirmed_payment_for_review(
+                charge_id=payment.telegram_payment_charge_id,
+                payload=payment.invoice_payload,
+                user_id=message.from_user.id,
+                currency=payment.currency,
+                amount=payment.total_amount,
+                is_recurring=bool(getattr(payment, "is_recurring", False)),
+                is_first_recurring=(
+                    getattr(payment, "is_first_recurring", None)
+                    if type(getattr(payment, "is_first_recurring", None)) is bool
+                    else None
+                ),
+                expires_at=payment_expiry,
+                reason="Telegram payment confirmed but invoice intent or subscription metadata did not match",
+            )
+        except Exception:
+            logging.exception("Could not persist unmatched Telegram payment for manual review")
         await message.answer(
-            "Платёж получен, но автоматическая активация требует проверки поддержки. "
-            "Сохрани идентификатор платежа и напиши /paysupport."
+            "Telegram подтвердил платёж, но данные не позволяют безопасно включить доступ. "
+            "Платёж передан на проверку; не оплачивай повторно. Напиши /paysupport."
         )
         return
     expires_at = datetime.fromtimestamp(
@@ -521,11 +545,26 @@ async def successful_payment(message: Message):
             expires_at=expires_at,
             is_first_recurring=payment.is_first_recurring,
         )
-    except Exception:
+    except Exception as exc:
         logging.exception("Payment verified by Telegram but subscription activation failed")
+        try:
+            record_confirmed_payment_for_review(
+                charge_id=payment.telegram_payment_charge_id,
+                payload=payment.invoice_payload,
+                user_id=message.from_user.id,
+                currency=payment.currency,
+                amount=payment.total_amount,
+                is_recurring=True,
+                is_first_recurring=payment.is_first_recurring,
+                expires_at=payment_expiry,
+                reason=f"Activation failed: {type(exc).__name__}: {exc}",
+            )
+        except Exception:
+            logging.exception("Could not persist confirmed payment for manual review")
         await message.answer(
-            "Telegram подтвердил платёж, но доступ пока не активирован из-за ошибки. "
-            "Напиши /paysupport — платёж не нужно оплачивать повторно."
+            "Telegram подтвердил платёж, но доступ пока не активирован. "
+            "Платёж сохранён для проверки, если база доступна. Не оплачивай повторно; "
+            "напиши /paysupport."
         )
         return
     if activated:
