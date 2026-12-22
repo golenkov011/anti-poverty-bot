@@ -1486,3 +1486,33 @@ def test_orphan_stars_refund_lookup_scans_second_history_page():
         "payload": "orphan-payload",
         "amount": 777,
     }
+
+
+
+def test_progress_displays_large_balance_and_one_kopeck_delta_exactly(monkeypatch):
+    latest_kopecks = 8_999_999_999_999_999_999
+    previous_kopecks = latest_kopecks - 1
+    monkeypatch.setattr(commercial, "task_progress", lambda user_id: (0, 0))
+    monkeypatch.setattr(
+        commercial,
+        "get_financial_snapshots",
+        lambda user_id, limit: [
+            {
+                "recorded_at": "2026-12-22T12:00:00+00:00",
+                "balance_kopecks": latest_kopecks,
+                "risk_level": "medium",
+            },
+            {
+                "recorded_at": "2026-12-21T12:00:00+00:00",
+                "balance_kopecks": previous_kopecks,
+                "risk_level": "medium",
+            },
+        ],
+    )
+    message = FakeMessage("/progress", FakeBot())
+
+    asyncio.run(commercial.show_progress(message))
+
+    output = "\\n".join(message.answers)
+    assert "89,999,999,999,999,999.99 ₽" in output
+    assert "увеличился на 0.01 ₽/мес." in output
