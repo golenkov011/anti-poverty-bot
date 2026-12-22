@@ -1669,9 +1669,7 @@ def test_reminder_worker_delivers_task_specific_due_reminder(monkeypatch):
         pass
 
     assert len(bot.notifications) == 1
-    assert bot.notifications[0][0] == (9001,)
-    assert "Проверить расходы" in bot.notifications[0][1]
-    assert "/done task-due-1" in bot.notifications[0][1]
+    assert bot.notifications[0][0] == (9001, "Напоминание о задаче финансового плана:\\n«Проверить расходы»\\nСрок: 22.12.2026.\\nОтметить выполнение: /done task-due-1\\nПеренести срок: /reschedule task-due-1 7\\nОтключить все напоминания: /reminders off.")
     assert advanced == [(9001, "task-due-1")]
 
 
