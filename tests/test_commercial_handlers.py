@@ -2502,3 +2502,32 @@ def test_calendar_command_fails_closed_when_subscription_is_inactive(monkeypatch
     assert reads == []
     assert any("платных тарифах" in answer for answer in message.answers)
 
+def test_reschedule_command_moves_only_requested_task(monkeypatch):
+    moved = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
+    monkeypatch.setattr(
+        commercial, "reschedule_task",
+        lambda user_id, task_id, days: moved.append((user_id, task_id, days)) or True,
+    )
+    message = FakeMessage("/reschedule task-123 7", FakeBot())
+
+    asyncio.run(commercial.reschedule_plan_task(message))
+
+    assert moved == [(9001, "task-123", 7)]
+    assert any("перенесён на 7 дн." in answer for answer in message.answers)
+
+
+def test_reschedule_command_rejects_out_of_range_days_without_mutation(monkeypatch):
+    moved = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
+    monkeypatch.setattr(
+        commercial, "reschedule_task",
+        lambda *args: moved.append(args) or True,
+    )
+    message = FakeMessage("/reschedule task-123 31", FakeBot())
+
+    asyncio.run(commercial.reschedule_plan_task(message))
+
+    assert moved == []
+    assert any("от 1 до 30 дней" in answer for answer in message.answers)
+
