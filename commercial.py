@@ -33,6 +33,7 @@ from commercial_storage import (
     get_payment_intent,
     get_payment_by_charge_id,
     get_subscription,
+    get_subscription_for_cancellation,
     has_accepted_terms,
     has_ai_consent,
     has_privacy_consent,
@@ -157,11 +158,21 @@ async def _buy(message: Message, plan: str):
         return
     user_id = message.from_user.id
     active_subscription = get_subscription(user_id)
-    if active_subscription is not None:
+    auto_renewing_subscription = get_subscription_for_cancellation(user_id)
+    if active_subscription is not None or auto_renewing_subscription is not None:
+        existing = active_subscription or auto_renewing_subscription
+        if active_subscription is None:
+            notice = (
+                "Срок доступа уже истёк, но автопродление ещё включено. "
+                "Сначала отключи его командой /cancel_subscription."
+            )
+        else:
+            notice = (
+                f"У тебя уже действует тариф «{existing['plan']}» до "
+                f"{existing['expires_at']} UTC."
+            )
         await message.answer(
-            f"У тебя уже активен тариф «{active_subscription['plan']}» до "
-            f"{active_subscription['expires_at']} UTC. "
-            "Чтобы избежать двойного списания, второй тариф пока нельзя купить. "
+            notice + " Чтобы избежать двойного списания, новую подписку пока нельзя купить. "
             "При необходимости отключи автопродление: /cancel_subscription."
         )
         return
@@ -310,19 +321,21 @@ async def successful_payment(message: Message):
 
 @router.message(Command("cancel_subscription"))
 async def cancel_subscription(message: Message):
-    subscription = get_subscription(message.from_user.id)
+    user_id = message.from_user.id
+    subscription = get_subscription_for_cancellation(user_id)
     if subscription is None:
-        await message.answer("Активной подписки нет.")
-        return
-    if not subscription["auto_renew"]:
-        await message.answer(
-            "Автопродление уже отключено. Доступ сохранится до "
-            f"{subscription['expires_at']} UTC."
-        )
+        current_access = get_subscription(user_id)
+        if current_access is not None and not current_access["auto_renew"]:
+            await message.answer(
+                "Автопродление уже отключено. Доступ сохранится до "
+                f"{current_access['expires_at']} UTC."
+            )
+        else:
+            await message.answer("Подписки с включённым автопродлением нет.")
         return
     try:
         cancelled = await message.bot.edit_user_star_subscription(
-            user_id=message.from_user.id,
+            user_id=user_id,
             telegram_payment_charge_id=subscription["telegram_charge_id"],
             is_canceled=True,
         )
