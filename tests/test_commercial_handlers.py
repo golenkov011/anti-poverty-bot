@@ -125,6 +125,53 @@ def test_refund_stops_if_telegram_cannot_disable_auto_renewal(monkeypatch):
 
 
 
+
+def test_cancel_subscription_works_after_access_expired(monkeypatch):
+    expired = {
+        "plan": "helper",
+        "expires_at": "2026-01-01T00:00:00+00:00",
+        "telegram_charge_id": "original-charge",
+        "auto_renew": 1,
+    }
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: expired)
+    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda _: None)
+    bot = FakeBot()
+    message = FakeMessage("/cancel_subscription", bot, user_id=9001)
+
+    asyncio.run(commercial.cancel_subscription(message))
+
+    assert bot.cancellations == [{
+        "user_id": 9001,
+        "telegram_payment_charge_id": "original-charge",
+        "is_canceled": True,
+    }]
+    assert any("Автопродление отключено" in answer for answer in message.answers)
+
+
+def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(
+        commercial,
+        "get_subscription_for_cancellation",
+        lambda _: {
+            "plan": "helper",
+            "expires_at": "2026-01-01T00:00:00+00:00",
+            "auto_renew": 1,
+        },
+    )
+    bot = FakeBot()
+    message = FakeMessage("/buy_premium", bot, user_id=9001)
+
+    asyncio.run(commercial._buy(message, "premium"))
+
+    assert any("автопродление ещё включено" in answer for answer in message.answers)
+    assert not hasattr(bot, "create_invoice_link")
+
+
 def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch):
     import asyncio
 
