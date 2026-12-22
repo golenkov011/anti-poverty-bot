@@ -1283,3 +1283,29 @@ def test_delete_me_does_not_delete_records_when_exact_charge_sync_fails(monkeypa
         assert "удаление в базе не подтверждено" in msg.answers[-1][0].lower()
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    "wizard_state",
+    [
+        "ExpenseAnalysisForm:entering",
+        "DebtPlanForm:monthly_income",
+        "SavingsPlanForm:target",
+    ],
+)
+def test_start_warns_before_clearing_paid_financial_draft(wizard_state, monkeypatch):
+    async def scenario():
+        state = make_state()
+        await state.set_state(wizard_state)
+        await state.update_data(private_financial_draft={"amount": 12345})
+        msg = FakeMessage("/start")
+
+        await cmd_start(msg, state)
+
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert "черновик удалён из памяти диалога" in msg.answers[0][0]
+        assert "сохранённый прогресс диагностики не изменён" in msg.answers[0][0]
+        assert "С возвращением" in msg.answers[-1][0]
+
+    run(scenario())
