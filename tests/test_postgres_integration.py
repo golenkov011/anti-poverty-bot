@@ -187,6 +187,44 @@ def postgres_user_id(monkeypatch):
             )
 
 
+def test_postgres_schema_initialization_creates_all_required_tables(postgres_user_id):
+    expected_tables = {
+        "user_answers",
+        "diagnostic_progress",
+        "action_tasks",
+        "ai_consents",
+        "ai_requests",
+        "ai_usage",
+        "confirmed_payment_reviews",
+        "financial_snapshots",
+        "payment_intents",
+        "payment_recovery_confirmations",
+        "payment_user_locks",
+        "payments",
+        "privacy_acceptances",
+        "subscription_cancel_confirmations",
+        "subscriptions",
+        "telegram_payment_events",
+        "telegram_subscription_chains",
+        "terms_acceptances",
+        "user_reminders",
+    }
+
+    # Both initializers are called by the fixture and must remain safe on restart.
+    storage.init_db()
+    init_commercial_db()
+    with storage.get_db() as conn:
+        actual_tables = {
+            row["table_name"]
+            for row in conn.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema='public' AND table_type='BASE TABLE'"
+            ).fetchall()
+        }
+
+    assert expected_tables.issubset(actual_tables)
+
+
 def _create_legacy_postgres_profile_table(conn, income_value):
     conn.execute(
         "ALTER TABLE user_answers RENAME TO user_answers_migration_backup"
