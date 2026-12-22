@@ -454,8 +454,20 @@ async def _buy(message: Message, plan: str):
         await message.answer("Продажи заблокированы: не настроен ответственный администратор для возвратов.")
         return
     user_id = message.from_user.id
-    active_subscription = get_subscription(user_id)
-    auto_renewing_subscription = get_subscription_for_cancellation(user_id)
+    try:
+        active_subscription = get_subscription(user_id)
+        auto_renewing_subscription = get_subscription_for_cancellation(user_id)
+        terms_accepted = has_accepted_terms(user_id, TERMS_VERSION)
+    except Exception as exc:
+        logging.error(
+            "Purchase eligibility check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось безопасно проверить подписку и принятие условий. "
+            "Новый счёт не создан; попробуй позже."
+        )
+        return
     if active_subscription is not None or auto_renewing_subscription is not None:
         existing = active_subscription or auto_renewing_subscription
         if active_subscription is None:
@@ -473,7 +485,7 @@ async def _buy(message: Message, plan: str):
             "При необходимости отключи автопродление: /cancel_subscription."
         )
         return
-    if not has_accepted_terms(user_id, TERMS_VERSION):
+    if not terms_accepted:
         await message.answer("Сначала ознакомься с условиями: /terms, затем отправь /accept_terms.")
         return
     amount = _plan_price(plan)
