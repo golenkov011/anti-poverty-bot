@@ -180,8 +180,8 @@ async def require_current_privacy_consent(
     await state.clear()
     await message.answer(
         "Согласие на обработку данных отсутствует или устарело. "
-        "Диагностика остановлена. Прочитай /privacy и отправь /accept_privacy, "
-        "затем начни заново."
+        "Диагностика остановлена. Прочитай /privacy и нажми кнопку "
+        "«Даю согласие на обработку данных», затем начни заново."
     )
     return False
 
@@ -235,12 +235,17 @@ async def cmd_start(message: Message, state: FSMContext):
     # The FSM state is in RAM; saved progress remains in the database and can be resumed.
     await state.clear()
     await message.answer(
-        "Привет! Перед сбором финансовых ответов ознакомься с уведомлением "
-        "командой /privacy. Чтобы разрешить обработку данных для диагностики, "
-        "отправь /accept_privacy. Начать можно будет только после согласия.",
-        reply_markup=get_kb("Начать диагностику"),
+        "Привет! Это финансовый помощник. Перед диагностикой ознакомься "
+        "с уведомлением об обработке данных ниже. Начать диагностику можно "
+        "только после отдельного явного согласия."
     )
     await message.answer(PRIVACY_NOTICE_TEXT)
+    await message.answer(
+        "Если ты ознакомился с уведомлением и согласен на описанную обработку "
+        "данных, нажми кнопку ниже. Без этого шага финансовые ответы собираться "
+        "не будут.",
+        reply_markup=get_kb("Даю согласие на обработку данных"),
+    )
 
 
 @router.message(Command("privacy"))
@@ -249,6 +254,7 @@ async def cmd_privacy(message: Message):
 
 
 @router.message(Command("accept_privacy"))
+@router.message(F.text == "Даю согласие на обработку данных")
 async def cmd_accept_privacy(message: Message):
     accept_privacy_consent(message.from_user.id)
     await message.answer(
@@ -406,8 +412,9 @@ async def start_diag(message: Message, state: FSMContext):
     if not consented:
         await state.clear()
         await message.answer(
-            "Перед началом диагностики необходимо прочитать /privacy и отправить "
-            "/accept_privacy. До этого финансовые ответы не собираются."
+            "Перед началом диагностики необходимо прочитать /privacy и нажать "
+            "кнопку «Даю согласие на обработку данных». До этого финансовые "
+            "ответы не собираются."
         )
         return
     # Prevent a second button press from restarting or duplicating the active question.
