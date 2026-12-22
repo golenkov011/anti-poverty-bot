@@ -468,3 +468,30 @@ def test_calculated_balance_must_fit_signed_64_bit_storage():
     )
     with pytest.raises(ValueError, match="signed 64-bit database range"):
         diagnose(overflow)
+
+def test_overdue_alone_gets_high_action_priority_without_overstating_total_risk():
+    result = diagnose(base(has_overdue=True))
+
+    overdue = next(item for item in result.findings if item.code == "overdue")
+    assert overdue.severity == "high"
+    # The overall score is cumulative; one high-priority finding does not
+    # automatically mean that the whole financial profile is high risk.
+    assert result.level == "medium"
+    assert result.plan[0] == "Уточнить у кредиторов текущую сумму и статус задолженности"
+
+
+def test_negative_cash_flow_prioritizes_stabilization_before_debt_acceleration():
+    result = diagnose(
+        base(
+            income=100_000,
+            essential_expenses=80_000,
+            discretionary_expenses=30_000,
+            debt_payment=10_000,
+            savings=100_000,
+        )
+    )
+
+    negative = next(item for item in result.findings if item.code == "negative_balance")
+    assert negative.severity == "high"
+    assert result.plan[0] == "В первую очередь обеспечить обязательные расходы"
+    assert not any("досроч" in action.lower() for action in result.plan)
