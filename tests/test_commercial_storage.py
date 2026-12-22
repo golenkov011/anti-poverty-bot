@@ -572,6 +572,57 @@ def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expi
 
 
 
+@pytest.mark.parametrize("missing_record", ["chain", "subscription"])
+def test_chain_cancellation_rolls_back_when_either_ledger_row_is_missing(
+    commercial_db, missing_record
+):
+    user_id = 8290 if missing_record == "chain" else 8291
+    payload = f"chain-cancel-partial-{missing_record}"
+    charge = f"chain-cancel-partial-charge-{missing_record}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    with storage.get_db() as conn:
+        if missing_record == "chain":
+            conn.execute(
+                "DELETE FROM telegram_subscription_chains WHERE initial_charge_id=?",
+                (charge,),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM subscriptions WHERE user_id=?",
+                (user_id,),
+            )
+        conn.commit()
+
+    assert mark_telegram_subscription_chain_cancelled(charge, user_id) is False
+    with storage.get_db() as conn:
+        if missing_record == "chain":
+            row = conn.execute(
+                "SELECT auto_renew,expires_at FROM subscriptions WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+            assert row["auto_renew"] == 1
+            assert row["expires_at"] == expiry.isoformat()
+        else:
+            row = conn.execute(
+                "SELECT auto_renew,expires_at FROM telegram_subscription_chains "
+                "WHERE initial_charge_id=?",
+                (charge,),
+            ).fetchone()
+            assert row["auto_renew"] == "enabled"
+            assert row["expires_at"] == expiry.isoformat()
+
+
 def test_chain_cancel_confirmation_queue_reports_processing_without_mutation(commercial_db):
     user_id = 8202
     charge = "chain-cancel-queue-charge"
