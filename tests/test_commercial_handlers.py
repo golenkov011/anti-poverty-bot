@@ -1427,3 +1427,24 @@ def test_admin_refund_rejects_orphan_charge_not_found_in_telegram_history(monkey
     assert recorded == []
     assert bot.refunds == []
     assert "не найден" in message.answers[-1].lower()
+
+
+def test_payment_event_reconcile_command_is_admin_only_and_does_not_grant_access(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    calls = []
+    monkeypatch.setattr(
+        commercial, "reconcile_payment_event_as_processed",
+        lambda charge: calls.append(charge) or True,
+    )
+    bot = FakeBot()
+    denied = FakeMessage("/payment_event_reconcile stale-charge", bot, user_id=9002)
+    asyncio.run(commercial.admin_reconcile_payment_event(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    admin = FakeMessage("/payment_event_reconcile stale-charge", bot, user_id=9001)
+    asyncio.run(commercial.admin_reconcile_payment_event(admin))
+    assert calls == ["stale-charge"]
+    assert "новый доступ не выдавался" in admin.answers[-1].lower()
+    assert bot.cancellations == []
+    assert bot.refunds == []
