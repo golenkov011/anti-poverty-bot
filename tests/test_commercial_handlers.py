@@ -2,6 +2,11 @@ import asyncio
 from types import SimpleNamespace
 
 import commercial
+import pytest
+
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import StorageKey
 
 
 class FakeBot:
@@ -1831,3 +1836,98 @@ def test_expense_analysis_is_blocked_without_current_privacy_consent(monkeypatch
 
     assert asyncio.run(state.get_state()) is None
     assert "отдельное согласие" in message.answers[-1].lower()
+
+
+def make_debt_state(user_id=9001):
+    storage = MemoryStorage()
+    key = StorageKey(bot_id=1, chat_id=user_id, user_id=user_id)
+    return FSMContext(storage=storage, key=key)
+
+
+def test_parse_debt_line_converts_rubles_and_percentage_to_canonical_units():
+    item = commercial.parse_debt_line("Кредитка | 85000,50 | 5000 | 29,9 | Да")
+    assert item.name == "Кредитка"
+    assert item.balance_kopecks == 8_500_050
+    assert item.minimum_payment_kopecks == 500_000
+    assert item.annual_rate_bps == 2_990
+    assert item.overdue is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Кредитка | -1 | 5000 | 29,9 | Да",
+        "Кредитка | 85000 | 5000 | 1000,01 | Нет",
+        "Кредитка | 85000 | 5000 | - | Иногда",
+        "Кредитка | 85000 | 5000 | 29.999 | Нет",
+        "Кредитка | 85000 | 5000 | 29,9",
+        " | 85000 | 5000 | 29,9 | Нет",
+    ],
+)
+def test_parse_debt_line_rejects_invalid_or_unsafe_values(value):
+    with pytest.raises(ValueError):
+        commercial.parse_debt_line(value)
+
+
+def test_debt_plan_wizard_caps_extra_payment_and_clears_temporary_data(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: {"plan": "helper"})
+
+    async def scenario():
+        state = make_debt_state()
+        await commercial.start_debt_plan(FakeMessage("/debt_plan", FakeBot()), state)
+        assert await state.get_state() == commercial.DebtPlanForm.monthly_income.state
+
+        await commercial.collect_debt_income(FakeMessage("100000", FakeBot()), state)
+        await commercial.collect_debt_essential(FakeMessage("40000", FakeBot()), state)
+        await commercial.collect_debt_fixed_expenses(FakeMessage("10000", FakeBot()), state)
+        await commercial.collect_debt_item(
+            FakeMessage("Кредитка | 200000 | 10000 | 20 | Нет", FakeBot()), state
+        )
+        await commercial.finish_debt_entries(FakeMessage("/debt_done", FakeBot()), state)
+        await commercial.collect_debt_strategy(FakeMessage("avalanche", FakeBot()), state)
+        result_message = FakeMessage("60000", FakeBot())
+        await commercial.finish_debt_plan(result_message, state)
+
+        assert await state.get_state() is None
+        response = result_message.answers[-1]
+        assert "Остаток после обязательных расходов и минимальных платежей: 40 000,00 ₽" in response
+        assert "Безопасный предел дополнительного платежа по введённым данным: 40 000,00 ₽" in response
+        assert "После такого дополнительного платежа останется: 0,00 ₽" in response
+
+    asyncio.run(scenario())
+
+
+def test_debt_plan_wizard_fails_closed_without_current_privacy_consent(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(
+        commercial, "get_subscription",
+        lambda user_id: (_ for _ in ()).throw(AssertionError("subscription must not be checked")),
+    )
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.DebtPlanForm.monthly_income)
+        message = FakeMessage("100000", FakeBot())
+        await commercial.collect_debt_income(message, state)
+        assert await state.get_state() is None
+        assert "согласие" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
+
+
+def test_debt_plan_cancel_clears_fsm_without_database_access(monkeypatch):
+    monkeypatch.setattr(
+        commercial, "has_privacy_consent",
+        lambda user_id: (_ for _ in ()).throw(AssertionError("database must not be accessed")),
+    )
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.DebtPlanForm.debts)
+        message = FakeMessage("/debt_plan_cancel", FakeBot())
+        await commercial.cancel_debt_plan(message, state)
+        assert await state.get_state() is None
+        assert "отменён" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
