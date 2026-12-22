@@ -2689,3 +2689,41 @@ def test_telegram_pagination_splits_unexpectedly_large_single_block():
     pages = commercial._paginate_telegram_blocks(["x" * 2500], limit=900)
     assert [len(page) for page in pages] == [900, 900, 700]
     assert "".join(pages) == "x" * 2500
+
+
+@pytest.mark.parametrize(
+    ("title", "expected_text"),
+    [
+        ("Контрольная точка 30 дней: пересмотри бюджет", "Пересмотри бюджет и расходы"),
+        ("Контрольная точка 60 дней: проверь долги", "Сверь динамику долгов"),
+        ("Контрольная точка 90 дней: повтори диагностику", "повторная финансовая диагностика"),
+    ],
+)
+def test_done_command_provides_checkpoint_specific_next_step(monkeypatch, title, expected_text):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(
+        commercial, "get_plan_calendar",
+        lambda user_id: [{
+            "task_id": "checkpoint-task",
+            "title": title,
+            "status": "open",
+        }],
+    )
+    completed = []
+    monkeypatch.setattr(
+        commercial, "complete_task",
+        lambda user_id, task_id: completed.append((user_id, task_id)) or True,
+    )
+    monkeypatch.setattr(commercial, "task_progress", lambda user_id: (4, 15))
+    message = FakeMessage("/done checkpoint-task", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.mark_task_done(message))
+
+    assert completed == [(9001, "checkpoint-task")]
+    assert expected_text.casefold() in message.answers[-1].casefold()
+    assert "4/15" in message.answers[-1]
+    if "90 дней" in title:
+        assert "/plan_history" in message.answers[-1]
