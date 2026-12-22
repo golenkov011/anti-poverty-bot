@@ -1124,3 +1124,44 @@ def test_cancel_of_account_action_does_not_delete_diagnostic_progress(
         assert "Сохранённые данные не изменены" in msg.answers[-1][0]
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected_kopecks"),
+    [
+        ("50000", 5_000_000),
+        ("50 000,50", 5_000_050),
+        ("50\u00a0000.50 руб.", 5_000_050),
+        ("50000 ₽", 5_000_000),
+        ("0", 0),
+        (",50", 50),
+        (".50", 50),
+    ],
+)
+def test_parse_money_accepts_supported_ruble_formats(raw, expected_kopecks):
+    assert bot_module.parse_money(raw) == expected_kopecks
+
+
+def test_parse_money_accepts_exact_database_money_limit():
+    from models import MAX_MONEY_KOPECKS
+
+    raw = "90000000000000000,00"
+    assert bot_module.parse_money(raw) == MAX_MONEY_KOPECKS
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "-1",
+        "1 00",
+        "1,001",
+        "1.000",
+        "NaN",
+        "Infinity",
+        "1e3",
+        "90000000000000000,01",
+    ],
+)
+def test_parse_money_rejects_negative_malformed_or_out_of_range_values(raw):
+    with pytest.raises(ValueError):
+        bot_module.parse_money(raw)
