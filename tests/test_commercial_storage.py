@@ -155,6 +155,26 @@ def test_parallel_invoice_requests_reserve_only_one_pending_intent(commercial_db
     assert count == 1
 
 
+def test_confirmed_first_payment_can_activate_after_intent_ttl(commercial_db):
+    create_payment_intent(8105, "helper", 300, "late-success-payload")
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET status='expired' WHERE payload='late-success-payload'"
+        )
+        conn.commit()
+    assert activate_subscription(
+        charge_id="late-success-charge",
+        payload="late-success-payload",
+        user_id=8105,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert get_payment_intent("late-success-payload")["status"] == "paid"
+    assert get_subscription(8105) is not None
+
+
 def test_failed_invoice_link_releases_pending_intent(commercial_db):
     assert create_payment_intent(8102, "helper", 300, "failed-link")
     from commercial_storage import mark_payment_intent_failed
