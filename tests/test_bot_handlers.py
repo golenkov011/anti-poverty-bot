@@ -38,7 +38,7 @@ from bot import (
     parse_yes_no,
     start_diag,
 )
-from storage import ProgressDataError
+from storage import ProgressDataError, StorageError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
@@ -791,5 +791,27 @@ def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
         assert "удаление в базе не подтверждено" in response
         assert "могло уже отключиться" in response
         assert "удалены" not in response
+
+    run(scenario())
+
+
+def test_cancel_handles_postgres_storage_error_without_clearing_fsm(monkeypatch):
+    def fail_delete(user_id):
+        raise StorageError("PostgreSQL operation failed")
+
+    monkeypatch.setattr(bot_module, "delete_progress", fail_delete)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.debt)
+        await state.update_data(user_answers=UserAnswers(user_id=101, income=70000))
+        msg = FakeMessage("/cancel")
+        await cmd_cancel(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.debt.state
+        assert (await state.get_data())["user_answers"].income == 70000
+        response = msg.answers[-1][0]
+        assert "Не удалось отменить диагностику" in response
+        assert "Сохранённый прогресс не удалён" in response
 
     run(scenario())
