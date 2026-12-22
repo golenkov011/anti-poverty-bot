@@ -457,6 +457,36 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     assert calls == [{"limit": 100}]
 
 
+
+def test_subscription_chain_view_is_admin_only_and_read_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [{
+        "user_id": 777,
+        "plan": "helper",
+        "initial_charge_id": "chain-initial",
+        "last_charge_id": "chain-renewal",
+        "expires_at": "2027-01-21T00:00:00+00:00",
+        "auto_renew": "enabled",
+        "state": "active",
+    }]
+    calls = []
+    monkeypatch.setattr(
+        commercial, "list_telegram_subscription_chains",
+        lambda **kwargs: calls.append(kwargs) or rows,
+    )
+    bot = FakeBot()
+    admin = FakeMessage("/subscription_chains", bot, user_id=9001)
+    asyncio.run(commercial.admin_subscription_chains(admin))
+    assert calls == [{"limit": 100}]
+    assert any("chain-initial" in answer for answer in admin.answers)
+    assert any("пока не управляет доступом" in answer for answer in admin.answers)
+
+    denied = FakeMessage("/subscription_chains", bot, user_id=9002)
+    asyncio.run(commercial.admin_subscription_chains(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == [{"limit": 100}]
+
+
 def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     transactions = [
