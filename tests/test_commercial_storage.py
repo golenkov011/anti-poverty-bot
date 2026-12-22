@@ -2979,3 +2979,31 @@ def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, 
     with storage.get_db() as conn:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(user_reminders)")}
     assert "interval_hours" in columns
+
+def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commercial_db):
+    user_id = 8817
+    payload = "recovery-lock-reread-payload"
+    charge = "recovery-lock-reread-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
+
+    # Simulate another operator flow updating the selected renewal state while
+    # recovery is waiting to acquire its per-user lock.
+    with storage.get_db() as conn:
+        conn.execute("DELETE FROM payment_user_locks WHERE user_id=?", (user_id,))
+        conn.execute(
+            "CREATE TRIGGER change_recovery_choice_after_lock "
+            "AFTER INSERT ON payment_user_locks "
+            "WHEN NEW.user_id=8817 BEGIN "
+            "UPDATE payment_recovery_confirmations SET auto_renew=0 "
+            "WHERE charge_id='recovery-lock-reread-charge'; END"
+        )
+        conn.commit()
+
+    assert recover_confirmed_first_payment(charge, 9001)
+    subscription = get_subscription(user_id)
+    assert subscription["auto_renew"] == 0
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["auto_renew"] == "disabled"
