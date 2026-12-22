@@ -2104,3 +2104,44 @@ def test_expense_start_clears_previous_fsm_draft_when_paid_access_is_denied(monk
 
     asyncio.run(scenario())
 
+
+
+def test_cancel_subscription_fails_closed_when_subscription_storage_is_unavailable(monkeypatch):
+    def unavailable(_):
+        raise RuntimeError("database unavailable")
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", unavailable)
+    bot = FakeBot()
+    message = FakeMessage("/cancel_subscription", bot, user_id=9001)
+
+    asyncio.run(commercial.cancel_subscription(message))
+
+    assert bot.cancellations == []
+    assert "Автопродление не менялось" in message.answers[-1]
+
+
+def test_cancel_subscription_does_not_repeat_telegram_call_when_local_sync_fails(monkeypatch):
+    subscription = {
+        "plan": "helper",
+        "expires_at": "2027-01-21T00:00:00+00:00",
+        "telegram_charge_id": "original-charge",
+        "auto_renew": 1,
+    }
+    monkeypatch.setattr(
+        commercial, "get_subscription_for_cancellation", lambda _: subscription
+    )
+    monkeypatch.setattr(
+        commercial, "mark_subscription_cancelled",
+        lambda _: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+    )
+    bot = FakeBot(cancellation_result=True)
+    message = FakeMessage("/cancel_subscription", bot, user_id=9001)
+
+    asyncio.run(commercial.cancel_subscription(message))
+
+    assert bot.cancellations == [{
+        "user_id": 9001,
+        "telegram_payment_charge_id": "original-charge",
+        "is_canceled": True,
+    }]
+    assert "Telegram подтвердил отключение" in message.answers[-1]
+    assert "Не повторяй команду" in message.answers[-1]
