@@ -2167,3 +2167,20 @@ def test_postgres_reminder_schedule_uses_selected_timezone_and_local_time(postgr
     assert local_next.strftime("%H:%M") == "09:15"
 
 
+
+
+@pytest.mark.parametrize("invalid_titles", [[], [" "], [None], ["x" * 501]])
+def test_postgres_invalid_replacement_plan_preserves_active_tasks(postgres_user_id, invalid_titles):
+    user_id = postgres_user_id
+    assert add_plan_tasks(user_id, ["Существующая задача"], 30) == 1
+    before = get_plan_calendar(user_id)
+
+    with pytest.raises(ValueError):
+        add_plan_tasks(user_id, invalid_titles, 30)
+
+    after = get_plan_calendar(user_id)
+    assert len(after) == 1
+    assert after[0]["task_id"] == before[0]["task_id"]
+    assert after[0]["title"] == "Существующая задача"
+    assert after[0]["status"] == "open"
+    assert get_plan_history(user_id) == []
