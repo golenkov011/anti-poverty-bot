@@ -1408,6 +1408,41 @@ def test_postgres_diagnostic_finalization_is_atomic_and_idempotent(postgres_user
     assert list_tasks(user_id) == after_completion
 
 
+def test_postgres_finalization_accepts_tenth_answer_and_deduplication_metadata(
+    postgres_user_id,
+):
+    user_id = postgres_user_id
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    persisted_answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=50_000,
+        income_stability="stable",
+        current_step="complete",
+    )
+    storage.save_progress(persisted_answers, "stability", 987656)
+    final_answers = UserAnswers(
+        user_id=user_id,
+        income_kopecks=persisted_answers.income_kopecks,
+        essential_expenses_kopecks=persisted_answers.essential_expenses_kopecks,
+        discretionary_expenses_kopecks=persisted_answers.discretionary_expenses_kopecks,
+        debt_payment_kopecks=persisted_answers.debt_payment_kopecks,
+        savings_kopecks=persisted_answers.savings_kopecks,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+    result = diagnose(final_answers)
+
+    assert finalize_diagnostic(final_answers, result, list(result.plan)) is True
+    assert storage.get_user(user_id) == final_answers
+    assert storage.get_progress(user_id) is None
+    assert len(get_financial_snapshots(user_id, limit=20)) == 1
+
+
 def test_postgres_progress_rejects_invalid_last_message_id_without_deleting_row(postgres_user_id):
     import json
 
