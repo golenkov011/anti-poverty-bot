@@ -1236,3 +1236,32 @@ def test_uncertain_refund_reconciliation_scans_second_telegram_history_page():
     assert asyncio.run(
         commercial._telegram_refund_confirmed(bot, 777, "refund-on-page-two")
     )
+
+
+def test_refund_pending_does_not_repeat_api_call_when_history_is_unavailable(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="uncertain-refund",
+        last_charge="uncertain-refund",
+        original_charge="uncertain-refund",
+        auto_renew=False,
+    )
+    payment["status"] = "refund_pending"
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    finalized = []
+    monkeypatch.setattr(
+        commercial, "mark_payment_refunded",
+        lambda charge: finalized.append(charge) or True,
+    )
+
+    class UnavailableHistoryBot(FakeBot):
+        async def get_star_transactions(self, **kwargs):
+            raise RuntimeError("history unavailable")
+
+    bot = UnavailableHistoryBot()
+    message = FakeMessage("/refund 777 uncertain-refund", bot, user_id=9001)
+    asyncio.run(commercial.admin_refund(message))
+
+    assert bot.refunds == []
+    assert finalized == []
+    assert "повторный запрос возврата не отправлялся" in message.answers[-1].lower()
