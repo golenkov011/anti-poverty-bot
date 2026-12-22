@@ -2612,3 +2612,28 @@ def test_reschedule_command_rejects_out_of_range_days_without_mutation(monkeypat
     assert moved == []
     assert any("от 1 до 30 дней" in answer for answer in message.answers)
 
+
+
+def test_reminders_interval_command_persists_paid_user_preference(monkeypatch):
+    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args: _allow_paid())
+    intervals = []
+    monkeypatch.setattr(
+        commercial, "set_reminder_interval_hours",
+        lambda user_id, hours: intervals.append((user_id, hours)),
+    )
+    message = FakeMessage("/reminders interval 72", FakeBot(), user_id=9123)
+    asyncio.run(commercial.reminders(message))
+    assert intervals == [(9123, 72)]
+    assert any("72" in answer for answer in message.answers)
+
+
+def test_reminders_interval_command_rejects_unsupported_value_without_write(monkeypatch):
+    writes = []
+    monkeypatch.setattr(
+        commercial, "set_reminder_interval_hours",
+        lambda user_id, hours: writes.append((user_id, hours)),
+    )
+    message = FakeMessage("/reminders interval 36", FakeBot(), user_id=9124)
+    asyncio.run(commercial.reminders(message))
+    assert writes == []
+    assert any("24, 48, 72 или 168" in answer for answer in message.answers)
