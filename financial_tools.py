@@ -81,7 +81,7 @@ def plan_debt_repayment(
     income = _money(monthly_income_kopecks, "monthly_income_kopecks")
     essential = _money(essential_expenses_kopecks, "essential_expenses_kopecks")
     fixed = _money(other_fixed_expenses_kopecks, "other_fixed_expenses_kopecks")
-    if strategy not in {"avalanche", "snowball"}:
+    if not isinstance(strategy, str) or strategy not in {"avalanche", "snowball"}:
         raise ValueError("strategy must be avalanche or snowball")
     if requested_extra_payment_kopecks is not None:
         requested = _money(requested_extra_payment_kopecks, "requested_extra_payment_kopecks")
@@ -95,7 +95,7 @@ def plan_debt_repayment(
     for debt in debts:
         if not isinstance(debt, DebtItem):
             raise ValueError("Each debt must be a DebtItem")
-        if not isinstance(debt.name, str) or not debt.name.strip():
+        if not isinstance(debt.name, str) or not 1 <= len(debt.name.strip()) <= 60:
             raise ValueError("Debt name must be a non-empty label")
         key = debt.name.strip().casefold()
         if key in seen:
@@ -114,6 +114,8 @@ def plan_debt_repayment(
         if total_balance > MAX_MONEY_KOPECKS or total_minimums > MAX_MONEY_KOPECKS:
             raise ValueError("Debt totals exceed the supported money range")
         normalized.append(debt)
+        if len(normalized) > 12:
+            raise ValueError("At most 12 debts are supported")
 
     if not normalized:
         raise ValueError("At least one debt is required")
