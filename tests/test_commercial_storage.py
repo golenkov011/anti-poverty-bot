@@ -2482,3 +2482,44 @@ def test_ai_request_settlement_fails_closed_when_usage_reserve_is_missing_or_sho
     assert missing_ledger["status"] == "reserved"
     assert tuple(short_usage) == (79, 0)
     assert {row["request_id"] for row in list_pending_ai_requests()} >= {short_id, missing_id}
+
+
+def test_renewal_rejects_conflicting_original_chain_without_extending_access(commercial_db):
+    user_id = 918273
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, "renewal-chain-original")
+    assert activate_subscription(
+        charge_id="renewal-chain-original-charge",
+        payload="renewal-chain-original",
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_subscription_chains SET invoice_payload=? "
+            "WHERE initial_charge_id=?",
+            ("different-payload", "renewal-chain-original-charge"),
+        )
+        conn.commit()
+
+    with pytest.raises(ValueError, match="conflicts with the original subscription chain"):
+        activate_subscription(
+            charge_id="renewal-chain-conflicting-renewal",
+            payload="renewal-chain-original",
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry + timedelta(days=30),
+            is_first_recurring=False,
+        )
+
+    current = get_subscription(user_id)
+    assert current["telegram_charge_id"] == "renewal-chain-original-charge"
+    assert current["last_payment_charge_id"] == "renewal-chain-original-charge"
+    assert datetime.fromisoformat(current["expires_at"]) == expiry
+    assert get_payment_by_charge_id("renewal-chain-conflicting-renewal") is None
