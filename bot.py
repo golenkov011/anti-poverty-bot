@@ -30,6 +30,7 @@ from commercial_storage import (
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
+    list_tasks,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -151,6 +152,56 @@ def format_months(value: Decimal) -> str:
     """Format reserve months to one decimal using half-up rounding."""
     months = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     return f"{months:.1f}"
+
+
+def format_diagnostic_report(result, actions=None) -> str:
+    """Build the same Russian report for a fresh result and a restored profile."""
+    reserve_display = (
+        f"{format_months(result.reserve_months)} мес."
+        if result.reserve_months is not None
+        else "не рассчитан: обязательные расходы не указаны или равны нулю"
+    )
+    debt_display = (
+        format_percent(result.debt_ratio)
+        if result.debt_ratio is not None
+        else "не рассчитывается (доход равен нулю)"
+    )
+    result_text = (
+        f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\\n\\n"
+        f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\\n"
+        f"Баланс: {format_kopecks(result.balance_kopecks)} руб/мес\\n"
+        f"Долговая нагрузка: {debt_display}\\n"
+        f"Резерв: {reserve_display}\\n\\n"
+        f"{result.summary}\\n"
+    )
+    if result.findings:
+        severity_labels = {
+            "high": "высокий приоритет",
+            "medium": "средний приоритет",
+            "low": "низкий приоритет",
+        }
+        result_text += (
+            "\\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\\n"
+            "Приоритет — срочность отдельной проблемы; уровень риска — "
+            "совокупная оценка финансовой ситуации.\\n"
+        )
+        for finding in result.findings:
+            severity = severity_labels.get(
+                finding.severity, "приоритет не определён"
+            )
+            result_text += (
+                f"• {finding.title} — {severity}.\\n"
+                f"  Основание: {finding.evidence}\\n"
+            )
+    else:
+        result_text += "\\nКРИТИЧНЫХ СИГНАЛОВ НЕ ВЫЯВЛЕНО.\\n"
+
+    result_text += "\\nПЛАН ДЕЙСТВИЙ:\\n"
+    for index, action in enumerate(
+        result.plan if actions is None else actions, 1
+    ):
+        result_text += f"{index}. {action}\\n"
+    return result_text
 
 
 def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
@@ -369,8 +420,45 @@ async def cmd_info(message: Message):
     await message.answer(
         "10 вопросов -> анализ данных -> план действий. "
         "Уведомление: /privacy; показать уведомление и кнопку согласия: "
-        "/accept_privacy; отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
+        "/accept_privacy; результат: /last_result; отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
     )
+
+@router.message(Command("last_result"))
+async def cmd_last_result(message: Message):
+    """Restore the latest committed diagnostic report after a delivery failure/restart."""
+    try:
+        if not has_privacy_consent(message.from_user.id):
+            await message.answer(
+                "Для просмотра финансового результата необходимо действующее "
+                "согласие. Открой /privacy и при необходимости подтверди согласие."
+            )
+            return
+        profile = get_user(message.from_user.id)
+        if profile.current_step != "complete":
+            await message.answer(
+                "Завершённого результата пока нет. Сначала пройди финансовую диагностику."
+            )
+            return
+        result = diagnose(profile)
+        tasks = list_tasks(message.from_user.id)
+        actions = [
+            f"{task['title']} — {'выполнено' if task['status'] == 'done' else 'в работе'}"
+            for task in tasks
+        ]
+        await message.answer(format_diagnostic_report(result, actions or None))
+    except (sqlite3.Error, StorageError):
+        logging.exception("Cannot restore the last diagnostic report")
+        await message.answer(
+            "Не удалось загрузить сохранённый результат из-за ошибки хранилища. "
+            "Данные не изменены; попробуй позже."
+        )
+    except (TypeError, ValueError, OverflowError):
+        logging.exception("Saved diagnostic profile cannot be recalculated")
+        await message.answer(
+            "Не удалось безопасно восстановить результат из сохранённого профиля. "
+            "Данные не изменены; обратись в поддержку."
+        )
+
 
 @router.message(Command("delete_me"))
 async def cmd_delete_me(message: Message, state: FSMContext):
@@ -779,47 +867,7 @@ async def p_stability(message: Message, state: FSMContext):
         )
         return
 
-    reserve_display = (
-        f"{format_months(result.reserve_months)} мес."
-        if result.reserve_months is not None
-        else "не рассчитан: обязательные расходы не указаны или равны нулю"
-    )
-    debt_display = (
-        format_percent(result.debt_ratio)
-        if result.debt_ratio is not None
-        else "не рассчитывается (доход равен нулю)"
-    )
-    result_text = (
-        f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
-        f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\n"
-        f"Баланс: {format_kopecks(result.balance_kopecks)} руб/мес\n"
-        f"Долговая нагрузка: {debt_display}\n"
-        f"Резерв: {reserve_display}\n\n"
-        f"{result.summary}\n"
-    )
-    if result.findings:
-        severity_labels = {
-            "high": "высокий приоритет",
-            "medium": "средний приоритет",
-            "low": "низкий приоритет",
-        }
-        result_text += (
-            "\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\n"
-            "Приоритет — срочность отдельной проблемы; уровень риска — "
-            "совокупная оценка финансовой ситуации.\n"
-        )
-        for finding in result.findings:
-            severity = severity_labels.get(finding.severity, "приоритет не определён")
-            result_text += (
-                f"• {finding.title} — {severity}.\n"
-                f"  Основание: {finding.evidence}\n"
-            )
-    else:
-        result_text += "\nКРИТИЧНЫХ СИГНАЛОВ НЕ ВЫЯВЛЕНО.\n"
-
-    result_text += "\nПЛАН ДЕЙСТВИЙ:\n"
-    for index, action in enumerate(result.plan, 1):
-        result_text += f"{index}. {action}\n"
+    result_text = format_diagnostic_report(result)
 
     await message.answer(
         result_text,
