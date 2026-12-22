@@ -90,6 +90,43 @@ def test_diagnostic_is_blocked_without_privacy_consent(monkeypatch):
     run(scenario())
 
 
+def test_active_diagnostic_stops_if_privacy_consent_is_missing(monkeypatch):
+    persisted = []
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(
+        bot_module, "persist_progress",
+        lambda *args, **kwargs: persisted.append(args),
+    )
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.income)
+        await p_income(FakeMessage("100000"), state)
+
+        assert await state.get_state() is None
+        assert persisted == []
+
+    run(scenario())
+
+
+def test_active_diagnostic_fails_closed_if_consent_storage_is_unavailable(monkeypatch):
+    def fail_lookup(user_id):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(bot_module, "has_privacy_consent", fail_lookup)
+
+    async def scenario():
+        state = make_state()
+        await state.set_state(DiagnosticForm.income)
+        msg = FakeMessage("100000")
+        await p_income(msg, state)
+
+        assert await state.get_state() is None
+        assert "не обработан" in msg.answers[-1][0].lower()
+
+    run(scenario())
+
+
 def test_accept_privacy_records_explicit_consent(monkeypatch):
     accepted = []
     monkeypatch.setattr(
