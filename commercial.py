@@ -1895,6 +1895,11 @@ async def reminder_worker(bot):
                     if not has_privacy_consent(user_id):
                         set_reminders(user_id, False)
                         continue
+                    # A subscription may expire after reminders were enabled.
+                    # Re-check entitlement at delivery time and stop paid reminders.
+                    if get_subscription(user_id) is None:
+                        set_reminders(user_id, False)
+                        continue
                     if not is_reminder_due(user_id):
                         continue
                     await bot.send_message(
