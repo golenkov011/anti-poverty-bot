@@ -37,6 +37,8 @@ from commercial_storage import (
     release_payment_recovery_confirmation,
     list_payment_recovery_confirmations,
     recover_confirmed_first_payment,
+    prepare_payment_renewal_recovery_confirmation,
+    recover_confirmed_renewal_payment,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
@@ -1451,3 +1453,125 @@ def test_telegram_payment_event_rejects_charge_id_collision(commercial_db):
     conflicting = {**base, "amount": 500}
     with pytest.raises(ValueError, match="conflicts"):
         record_telegram_payment_event(**conflicting)
+
+
+def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db):
+    user_id = 8821
+    payload = "recovery-renewal-payload"
+    first_charge = "recovery-renewal-first"
+    renewal_charge = "recovery-renewal-next"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    first_event = {
+        "charge_id": first_charge,
+        "payload": payload,
+        "user_id": user_id,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": first_expiry,
+    }
+    assert record_telegram_payment_event(**first_event)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=first_expiry,
+    )
+
+    renewal_event = {
+        "charge_id": renewal_charge,
+        "payload": payload,
+        "user_id": user_id,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": False,
+        "expires_at": renewal_expiry,
+    }
+    assert record_telegram_payment_event(**renewal_event)
+    assert mark_telegram_payment_event_review(
+        renewal_charge, "simulated interrupted renewal activation"
+    )
+    assert record_confirmed_payment_for_review(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=renewal_expiry,
+        reason="Simulated interrupted renewal activation",
+    )
+
+    candidate = prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001)
+    assert candidate is not None
+    assert candidate["is_first_recurring"] == 0
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, False)
+    assert recover_confirmed_renewal_payment(renewal_charge, 9001)
+
+    subscription = get_subscription(user_id)
+    assert subscription["telegram_charge_id"] == first_charge
+    assert subscription["last_payment_charge_id"] == renewal_charge
+    assert subscription["expires_at"] == renewal_expiry.isoformat()
+    assert subscription["auto_renew"] == 0
+    chain = get_telegram_subscription_chain(first_charge)
+    assert chain["initial_charge_id"] == first_charge
+    assert chain["last_charge_id"] == renewal_charge
+    assert chain["expires_at"] == renewal_expiry.isoformat()
+    assert chain["auto_renew"] == "disabled"
+    assert get_telegram_payment_event_status(renewal_charge) == "processed"
+    assert list_confirmed_payment_reviews(user_id) == []
+    assert list_payment_recovery_confirmations() == []
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+
+
+def test_renewal_recovery_rejects_non_extending_expiry_and_ambiguous_chain(commercial_db):
+    user_id = 8822
+    payload = "recovery-renewal-reject-payload"
+    first_charge = "recovery-renewal-reject-first"
+    renewal_charge = "recovery-renewal-reject-next"
+    first_expiry = utc_now() + timedelta(days=20)
+
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=first_expiry,
+    )
+    assert record_telegram_payment_event(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=first_expiry,
+    )
+    assert mark_telegram_payment_event_review(renewal_charge, "simulated")
+    assert record_confirmed_payment_for_review(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=first_expiry,
+        reason="Non-extending renewal test",
+    )
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is None
+    assert get_subscription(user_id)["last_payment_charge_id"] == first_charge
+    assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
