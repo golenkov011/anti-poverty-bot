@@ -754,6 +754,9 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert chain["state"] == "active"
     assert chain["auto_renew"] == "enabled"
     assert not claim_payment_recovery_confirmation(charge, 9001, True)
+    with pytest.raises(ValueError, match="not confirmed"):
+        recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
 def test_payment_recovery_confirmation_lease_can_be_reclaimed_only_when_stale(commercial_db):
