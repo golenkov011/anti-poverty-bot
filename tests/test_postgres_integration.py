@@ -27,6 +27,7 @@ from commercial_storage import (
     mark_payment_refund_pending,
     mark_payment_refunded,
     get_payment_by_charge_id,
+    has_unresolved_payment_activity,
     record_confirmed_payment_for_review,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1214,3 +1215,21 @@ def test_postgres_delayed_renewal_preserves_disabled_auto_renew(postgres_user_id
     chain = get_telegram_subscription_chain(first_charge)
     assert chain["auto_renew"] == "disabled"
     assert chain["last_charge_id"] == renewal_charge
+
+
+def test_postgres_unresolved_payment_activity_guard(postgres_user_id):
+    charge = f"postgres-unresolved-payment:{abs(postgres_user_id)}"
+    payload = f"postgres-unresolved-payload:{abs(postgres_user_id)}"
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=postgres_user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert has_unresolved_payment_activity(postgres_user_id)
+    assert mark_telegram_payment_event_processed(charge)
+    assert not has_unresolved_payment_activity(postgres_user_id)
