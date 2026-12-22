@@ -982,7 +982,11 @@ def mark_payment_refunded(charge_id: str) -> bool:
         payment = _execute(
             conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
         ).fetchone()
-        if payment is None or payment["status"] != "refund_pending":
+        if payment is None:
+            return False
+        if payment["status"] == "refunded":
+            return True
+        if payment["status"] != "refund_pending":
             return False
         _execute(
             conn,
