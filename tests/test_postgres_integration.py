@@ -934,6 +934,35 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
         ).fetchone()["count"] == 0
 
 
+
+def test_postgres_privacy_revoke_rolls_back_on_storage_failure(postgres_user_id, monkeypatch):
+    import psycopg
+
+    user_id = postgres_user_id
+    accept_privacy_consent(user_id)
+    storage.save_user(UserAnswers(user_id=user_id, income=61000, current_step="complete"))
+    storage.save_progress(UserAnswers(user_id=user_id, income=62000), "income")
+
+    real_execute = commercial_storage._execute
+
+    def fail_before_progress_delete(conn, query, params=()):
+        if query.startswith("DELETE FROM diagnostic_progress"):
+            raise psycopg.OperationalError("simulated privacy revoke failure")
+        return real_execute(conn, query, params)
+
+    monkeypatch.setattr(commercial_storage, "_execute", fail_before_progress_delete)
+    with pytest.raises(storage.StorageError, match="PostgreSQL operation failed"):
+        revoke_privacy_consent(user_id)
+
+    assert has_privacy_consent(user_id)
+    assert storage.get_user(user_id) == UserAnswers(
+        user_id=user_id, income=61000, current_step="complete"
+    )
+    assert storage.get_progress(user_id) == UserAnswers(
+        user_id=user_id, income=62000, current_step="income"
+    )
+
+
 def test_postgres_allows_only_one_pending_payment_intent(postgres_user_id):
     first = f"postgres-pending:{abs(postgres_user_id)}:first"
     second = f"postgres-pending:{abs(postgres_user_id)}:second"
