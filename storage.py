@@ -447,11 +447,20 @@ def complete_diagnostic(answers: UserAnswers):
         conn.commit()
 
 
-def save_progress(answers: UserAnswers, current_step: str):
-    """Persist an unfinished diagnostic separately from the last completed profile."""
+def save_progress(
+    answers: UserAnswers,
+    current_step: str,
+    last_message_id: int | None = None,
+):
+    """Persist an unfinished diagnostic and the last accepted Telegram message ID."""
+    if last_message_id is not None and (
+        type(last_message_id) is not int or last_message_id <= 0
+    ):
+        raise ValueError("last_message_id must be a positive integer")
     payload = asdict(answers)
     payload["schema_version"] = SCHEMA_VERSION
     payload["current_step"] = current_step
+    payload["last_message_id"] = last_message_id
     with get_db() as conn:
         _execute(
             conn,
@@ -481,8 +490,17 @@ def get_progress(user_id: int):
         if not isinstance(payload, dict):
             raise ValueError("Progress payload must be a JSON object")
         _validate_progress_payload(payload, user_id, row["current_step"])
+        last_message_id = payload.pop("last_message_id", None)
+        if last_message_id is not None and (
+            type(last_message_id) is not int or last_message_id <= 0
+        ):
+            raise ValueError("Progress last_message_id is invalid")
         payload["current_step"] = row["current_step"]
-        return UserAnswers(**payload)
+        answers = UserAnswers(**payload)
+        # Runtime metadata is deliberately kept outside the dataclass fields so
+        # completed profiles and financial calculations never include Telegram IDs.
+        answers.last_message_id = last_message_id
+        return answers
     except (json.JSONDecodeError, TypeError, ValueError, KeyError, OverflowError) as exc:
         raise ProgressDataError(
             "Saved diagnostic progress is invalid"
