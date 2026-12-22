@@ -2410,3 +2410,48 @@ def has_unresolved_payment_activity(user_id: int) -> bool:
             (user_id,),
         ).fetchone()
         return refund is not None
+
+
+def record_orphan_star_payment_for_refund(
+    charge_id: str, user_id: int, payload: str, amount: int
+) -> bool:
+    """Create a refund-only ledger marker from an exact Telegram Stars invoice transaction."""
+    if (
+        not charge_id or not payload or type(user_id) is not int
+        or type(amount) is not int or amount <= 0
+    ):
+        raise ValueError("Invalid orphan Stars payment identity")
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
+        existing = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,plan,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is not None:
+            if (
+                existing["user_id"] != user_id
+                or existing["payload"] != payload
+                or existing["currency"] != "XTR"
+                or existing["amount"] != amount
+            ):
+                raise ValueError("Orphan Stars charge conflicts with the local payment ledger")
+            conn.commit()
+            return True
+        _execute(
+            conn,
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,'unmatched','XTR',?, 'paid',?)",
+            (charge_id, payload, user_id, amount, _iso(utc_now())),
+        )
+        conn.commit()
+        return True
