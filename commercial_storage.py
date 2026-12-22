@@ -988,6 +988,26 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             lock_query += " FOR UPDATE"
         _execute(conn, lock_query, (user_id,)).fetchone()
 
+        # The confirmation can be released/reclaimed while the user lock is
+        # being acquired. Lock and re-read it so the selected auto-renew state
+        # belongs to this exact processing lease.
+        confirmation_query = (
+            "SELECT admin_id,user_id,auto_renew,status FROM payment_recovery_confirmations "
+            "WHERE charge_id=?"
+        )
+        if _backend() == "postgres":
+            confirmation_query += " FOR UPDATE"
+        confirmation = _execute(conn, confirmation_query, (charge_id,)).fetchone()
+        if (
+            confirmation is None
+            or confirmation["admin_id"] != admin_id
+            or confirmation["user_id"] != user_id
+            or confirmation["status"] != "processing"
+            or confirmation["auto_renew"] not in (0, 1)
+        ):
+            raise ValueError("Payment recovery confirmation changed before processing")
+        auto_renew = confirmation["auto_renew"]
+
         # Re-read every source under the user lock; preparation is not authority.
         candidate = _payment_recovery_candidate(conn, charge_id)
         if (
@@ -3102,6 +3122,22 @@ def recover_confirmed_renewal_payment(charge_id: str, admin_id: int) -> bool:
         if _backend() == "postgres":
             lock_query += " FOR UPDATE"
         _execute(conn, lock_query, (user_id,)).fetchone()
+
+        confirmation_query = (
+            "SELECT admin_id,user_id,auto_renew,status FROM payment_recovery_confirmations "
+            "WHERE charge_id=?"
+        )
+        if _backend() == "postgres":
+            confirmation_query += " FOR UPDATE"
+        confirmation = _execute(conn, confirmation_query, (charge_id,)).fetchone()
+        if (
+            confirmation is None
+            or confirmation["admin_id"] != admin_id
+            or confirmation["user_id"] != user_id
+            or confirmation["status"] != "processing"
+            or confirmation["auto_renew"] not in (0, 1)
+        ):
+            raise ValueError("Renewal recovery confirmation changed before processing")
 
         candidate = _payment_recovery_candidate(conn, charge_id)
         state = _renewal_recovery_state(conn, candidate)
