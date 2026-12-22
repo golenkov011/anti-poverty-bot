@@ -1763,10 +1763,19 @@ async def start_expense_analysis(message: Message, state: FSMContext):
         "Жильё — 20000\n\n"
         "Можно указать до 12 категорий. Суммы — за месяц, в рублях; "
         "копейки можно указать через точку или запятую. "
-        "Когда закончишь, отправь /expenses_done. Для отмены — /cancel.\n\n"
+        "Когда закончишь, отправь /expenses_done. Для отмены — /expenses_cancel (или /cancel, если хранилище доступно).\n\n"
         "Важно: данные этого чернового сценария хранятся только в оперативной памяти "
         "диалога и не сохраняются в базе. При перезапуске процесса ввод придётся повторить."
     )
+
+
+@router.message(Command("expenses_cancel"))
+async def cancel_expense_analysis(message: Message, state: FSMContext):
+    if await state.get_state() != ExpenseAnalysisForm.entering.state:
+        await message.answer("Активного анализа расходов нет.")
+        return
+    await state.clear()
+    await message.answer("Ввод категорий расходов отменён. Черновые данные удалены из памяти диалога.")
 
 
 @router.message(Command("expenses_done"))
