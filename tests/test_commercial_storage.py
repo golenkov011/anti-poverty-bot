@@ -1943,3 +1943,24 @@ def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_f
     tasks = list_tasks(user_id)
     assert len(tasks) == 1
     assert tasks[0]["title"] == "Существующая задача"
+
+
+def test_finalize_diagnostic_refuses_progress_not_at_final_question(commercial_db):
+    user_id = 55103
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    answers = UserAnswers(
+        user_id=user_id,
+        income=90_000,
+        essential_expenses=30_000,
+        current_step="complete",
+    )
+    storage.save_progress(answers, "income")
+    result = diagnose(answers)
+
+    with pytest.raises(storage.StorageError, match="final questionnaire step"):
+        finalize_diagnostic(answers, result, list(result.plan))
+
+    assert storage.get_user(user_id) == previous
+    assert storage.get_progress(user_id).current_step == "income"
+    assert get_financial_snapshots(user_id, limit=20) == []
