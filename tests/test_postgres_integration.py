@@ -564,11 +564,17 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert mark_payment_refunded(first_charge)
     assert get_payment_by_charge_id(first_charge)["status"] == "refunded"
     assert get_subscription(user_id) is not None
+    chain = list_telegram_subscription_chains(user_id)[0]
+    assert chain["state"] == "review_required"
+    assert first_charge in chain["review_reason"]
 
     assert mark_payment_refund_pending(renewal_charge)
     assert mark_payment_refunded(renewal_charge)
     assert get_payment_by_charge_id(renewal_charge)["status"] == "refunded"
     assert get_subscription(user_id) is None
+    chain = list_telegram_subscription_chains(user_id)[0]
+    assert chain["state"] == "review_required"
+    assert renewal_charge in chain["review_reason"]
 
 
 def test_postgres_confirmed_payment_can_activate_after_intent_ttl(postgres_user_id):
