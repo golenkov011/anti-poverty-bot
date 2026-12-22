@@ -642,3 +642,21 @@ def test_expired_active_subscription_is_still_found_for_cancellation(commercial_
     assert subscription is not None
     assert subscription["telegram_charge_id"] == "charge-expired"
     assert subscription["auto_renew"] == 1
+
+
+def test_ai_reservation_settlement_uses_original_period(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+    assert reserve_ai_request(9090, 5, 60, "2026-12")
+    # Settle after the calendar month has changed: the original period is explicit.
+    settle_ai_request(9090, 60, 100, 20, 15, "2026-12")
+    with storage.get_db() as conn:
+        december = conn.execute(
+            "SELECT cost_kopecks,input_tokens,output_tokens FROM ai_usage "
+            "WHERE user_id=9090 AND period='2026-12'"
+        ).fetchone()
+        january = conn.execute(
+            "SELECT COUNT(*) FROM ai_usage WHERE user_id=9090 AND period='2027-01'"
+        ).fetchone()[0]
+    assert tuple(december) == (15, 100, 20)
+    assert january == 0
