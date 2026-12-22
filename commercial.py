@@ -23,8 +23,9 @@ from commercial_storage import (
     add_plan_tasks,
     advance_reminder,
     complete_task,
-    reserve_ai_request,
-    settle_ai_request,
+    begin_ai_request,
+    settle_ai_request_by_id,
+    utc_now,
     create_payment_intent,
     get_due_reminders,
     is_reminder_due,
@@ -577,9 +578,8 @@ async def ask_ai(message: Message):
         return
     plan = subscription["plan"]
     limit = PLANS.get(plan, PLANS["helper"])["quota"]
-    reserve_kopecks = None
-    reservation_active = False
-    reservation_period = datetime.now(timezone.utc).strftime("%Y-%m")
+    request_id = None
+    reservation_period = utc_now().strftime("%Y-%m")
     try:
         profile = get_user(message.from_user.id)
         if profile.current_step != "complete":
@@ -600,12 +600,14 @@ async def ask_ai(message: Message):
         }
         safe_question = _redact_question(question)[:800]
         reserve_kopecks = estimate_max_cost_kopecks(safe_question, summary)
-        if not reserve_ai_request(message.from_user.id, limit, reserve_kopecks, reservation_period):
+        request_id = begin_ai_request(
+            message.from_user.id, limit, reserve_kopecks, reservation_period
+        )
+        if request_id is None:
             await message.answer(
                 "Месячный бюджет ИИ или лимит запросов исчерпан либо недостаточен."
             )
             return
-        reservation_active = True
     except Exception as exc:
         logging.error("AI assistant preparation failed (exception_type=%s)", type(exc).__name__)
         await message.answer("Не удалось подготовить запрос к ИИ. Попробуй позже.")
@@ -616,29 +618,23 @@ async def ask_ai(message: Message):
             safe_question, summary
         )
     except Exception as exc:
-        # Provider failure: release only the reservation in the month it was created.
-        if reservation_active and reserve_kopecks is not None:
-            try:
-                settle_ai_request(
-                    message.from_user.id, reserve_kopecks, 0, 0, 0, reservation_period
-                )
-            except Exception as release_error:
-                logging.error(
-                    "AI budget reservation release failed (exception_type=%s)",
-                    type(release_error).__name__,
-                )
+        # A provider exception may be a timeout after the provider accepted the
+        # request. Keep its reservation pending for manual reconciliation rather
+        # than risking an undercount by releasing a potentially billable request.
         logging.error("AI assistant request failed (exception_type=%s)", type(exc).__name__)
-        await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
+        await message.answer(
+            "ИИ не подтвердил завершение запроса. Зарезервированный лимит временно "
+            "сохранён для сверки; повторять запрос сразу не нужно."
+        )
         return
 
     try:
         # Once the provider succeeded, never release the reserve on a local
         # settlement failure: keep the conservative amount for reconciliation.
-        settle_ai_request(
-            message.from_user.id, reserve_kopecks, input_tokens,
-            output_tokens, cost_kopecks, reservation_period
-        )
-        reservation_active = False
+        if not settle_ai_request_by_id(
+            request_id, input_tokens, output_tokens, cost_kopecks
+        ):
+            raise RuntimeError("AI request reservation was already finalized or missing")
     except Exception as exc:
         logging.error("AI usage settlement failed (exception_type=%s)", type(exc).__name__)
         await message.answer(
