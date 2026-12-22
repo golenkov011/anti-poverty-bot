@@ -1568,6 +1568,31 @@ def test_telegram_subscription_updates_only_change_matching_subscription(commerc
     assert get_subscription(4321)["auto_renew"] == 0
 
 
+def test_subscription_webhook_sync_requires_matching_entitlement_and_chain(commercial_db):
+    user_id = 4322
+    payload = "webhook-atomic-payload"
+    charge_id = "webhook-atomic-charge"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn, "DELETE FROM subscriptions WHERE user_id=?", (user_id,)
+        )
+        conn.commit()
+
+    assert sync_subscription_auto_renew(payload, user_id, False) is False
+    assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
+
+
 def test_expired_active_subscription_is_still_found_for_cancellation(commercial_db):
     with storage.get_db() as conn:
         conn.execute(
