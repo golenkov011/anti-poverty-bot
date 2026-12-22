@@ -10,6 +10,10 @@ RISK_LEVEL_LABELS = {
     "high": "высокий",
 }
 
+# Both SQLite INTEGER and PostgreSQL BIGINT use signed 64-bit storage.
+MIN_DB_INTEGER = -(1 << 63)
+MAX_DB_INTEGER = (1 << 63) - 1
+
 
 @dataclass
 class Finding:
@@ -79,6 +83,10 @@ def diagnose(answers: UserAnswers) -> DiagnosticResult:
 
     # All monetary arithmetic remains in integer kopecks.
     balance_kopecks = income - essential - discretionary - debt_payment
+    if not MIN_DB_INTEGER <= balance_kopecks <= MAX_DB_INTEGER:
+        raise ValueError(
+            "Calculated balance exceeds the signed 64-bit database range"
+        )
     # Ratios use Decimal so no binary floating-point arithmetic enters the result.
     debt_ratio = Decimal(debt_payment) / Decimal(income) if income > 0 else None
     # A reserve estimate needs verified essential living costs.
