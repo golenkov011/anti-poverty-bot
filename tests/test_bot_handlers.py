@@ -548,6 +548,30 @@ def test_state_advances_before_telegram_prompt_is_sent(
     run(scenario())
 
 
+def test_start_does_not_overwrite_progress_when_storage_read_fails(monkeypatch):
+    attempted_saves = []
+
+    def fail_read(user_id):
+        raise StorageError("PostgreSQL operation failed")
+
+    monkeypatch.setattr(bot_module, "get_progress", fail_read)
+    monkeypatch.setattr(
+        bot_module, "persist_progress",
+        lambda *args, **kwargs: attempted_saves.append(args),
+    )
+
+    async def scenario():
+        state = make_state()
+        msg = FakeMessage("Начать диагностику")
+        await start_diag(msg, state)
+
+        assert await state.get_state() is None
+        assert "сохранённые ответы не удалены" in msg.answers[-1][0].lower()
+        assert attempted_saves == []
+
+    run(scenario())
+
+
 def test_corrupt_saved_progress_is_reported_without_automatic_deletion(monkeypatch):
     deleted = []
     monkeypatch.setattr(
