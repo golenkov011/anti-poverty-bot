@@ -605,6 +605,74 @@ def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
     assert "уже обработан" in message.answers[-1].lower()
 
 
+def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "manual-recovery-charge"
+    candidate = {
+        "charge_id": charge,
+        "user_id": 777,
+        "intent_plan": "helper",
+        "amount": 300,
+        "currency": "XTR",
+        "expires_at": "2027-01-21T00:00:00+00:00",
+    }
+    prepared, claimed, recovered = [], [], []
+    monkeypatch.setattr(
+        commercial, "prepare_payment_recovery_confirmation",
+        lambda *args: prepared.append(args) or candidate,
+    )
+    monkeypatch.setattr(
+        commercial, "claim_payment_recovery_confirmation",
+        lambda *args: claimed.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "recover_confirmed_first_payment",
+        lambda *args: recovered.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "release_payment_recovery_confirmation",
+        lambda *args: (_ for _ in ()).throw(AssertionError("successful recovery must not release")),
+    )
+    bot = FakeBot()
+    denied = FakeMessage(f"/payment_recover {charge}", bot, user_id=9002)
+    asyncio.run(commercial.admin_prepare_payment_recovery(denied))
+    assert "только администратору" in denied.answers[0]
+    assert prepared == []
+
+    prepare = FakeMessage(f"/payment_recover {charge}", bot, user_id=9001)
+    asyncio.run(commercial.admin_prepare_payment_recovery(prepare))
+    assert prepared == [(charge, 9001)]
+    assert "не меняет" in prepare.answers[0].lower()
+    assert f"/confirm_payment_recover {charge}" in prepare.answers[0]
+    assert claimed == [] and recovered == []
+
+    confirm = FakeMessage(f"/confirm_payment_recover {charge}", bot, user_id=9001)
+    asyncio.run(commercial.admin_confirm_payment_recovery(confirm))
+    assert claimed == [(charge, 9001)]
+    assert recovered == [(charge, 9001)]
+    assert "доступ восстановлен" in confirm.answers[0].lower()
+    assert bot.cancellations == [] and bot.refunds == []
+
+
+def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "manual-recovery-failure"
+    monkeypatch.setattr(commercial, "claim_payment_recovery_confirmation", lambda *args: True)
+    monkeypatch.setattr(
+        commercial, "recover_confirmed_first_payment",
+        lambda *args: (_ for _ in ()).throw(RuntimeError("temporary storage failure")),
+    )
+    released = []
+    monkeypatch.setattr(
+        commercial, "release_payment_recovery_confirmation",
+        lambda *args: released.append(args) or True,
+    )
+    message = FakeMessage(f"/confirm_payment_recover {charge}", FakeBot(), user_id=9001)
+    asyncio.run(commercial.admin_confirm_payment_recovery(message))
+    assert released == [(charge, 9001)]
+    assert "доступ не подтверждён" in message.answers[-1].lower()
+
+
 def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
