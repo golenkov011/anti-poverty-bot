@@ -447,7 +447,7 @@ def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monk
 
     asyncio.run(commercial.admin_subscription_audit(message))
 
-    report = "\\n".join(message.answers)
+    report = "\n".join(message.answers)
     assert "ПОДОЗРЕНИЕ НА НЕСКОЛЬКО ПЛАТЁЖНЫХ ЦЕПОЧЕК" in report
     assert "audit-payload-one" in report
     assert "audit-payload-two" in report
