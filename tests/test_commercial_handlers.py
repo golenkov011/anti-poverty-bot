@@ -654,6 +654,23 @@ def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
     assert bot.cancellations == [] and bot.refunds == []
 
 
+def test_payment_recovery_requires_explicit_auto_renew_state(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    claimed = []
+    monkeypatch.setattr(
+        commercial, "claim_payment_recovery_confirmation",
+        lambda *args: claimed.append(args) or True,
+    )
+    message = FakeMessage(
+        "/confirm_payment_recover missing-state",
+        FakeBot(),
+        user_id=9001,
+    )
+    asyncio.run(commercial.admin_confirm_payment_recovery(message))
+    assert "enabled|disabled" in message.answers[0]
+    assert claimed == []
+
+
 def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "manual-recovery-failure"
