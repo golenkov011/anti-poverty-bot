@@ -1584,6 +1584,11 @@ def finalize_diagnostic(
             "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
+        _execute(
+            conn,
+            "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
+            (user_id,),
+        )
         total = max(len(selected_titles), 1)
         for index, title in enumerate(selected_titles, start=1):
             due_days = max(1, round(index * horizon_days / total))
@@ -1657,6 +1662,11 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
             "UPDATE action_tasks SET status=CASE WHEN status='done' "
             "THEN 'archived_done' ELSE 'archived' END "
             "WHERE user_id=? AND status IN ('open','done')",
+            (user_id,),
+        )
+        _execute(
+            conn,
+            "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
             (user_id,),
         )
         selected_titles = titles[:10]
@@ -2503,7 +2513,7 @@ def revoke_privacy_consent(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
-            "financial_snapshots", "action_tasks", "user_reminders",
+            "financial_snapshots", "task_reminders", "action_tasks", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
@@ -2515,7 +2525,7 @@ def delete_account_data(user_id: int) -> None:
     """Delete user profile and product data in one transaction; retain payment ledger."""
     with get_db() as conn:
         for table in (
-            "action_tasks", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
+            "task_reminders", "action_tasks", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
             "terms_acceptances", "privacy_acceptances", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations", "financial_snapshots",
             "diagnostic_progress", "user_answers",
