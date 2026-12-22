@@ -25,6 +25,8 @@ from commercial_storage import (
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
+    save_expense_breakdown,
+    get_expense_breakdown,
     mark_payment_refund_pending,
     mark_payment_refunded,
     get_payment_by_charge_id,
@@ -977,6 +979,8 @@ def test_postgres_ai_request_ledger_is_idempotent(postgres_user_id, monkeypatch)
 
 def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
     accept_privacy_consent(postgres_user_id)
+    save_expense_breakdown(postgres_user_id, [{"category": "Продукты", "amount_kopecks": 125000}])
+    assert get_expense_breakdown(postgres_user_id)["items"][0]["category"] == "Продукты"
     assert has_privacy_consent(postgres_user_id)
 
     with storage.get_db() as conn:
@@ -994,6 +998,7 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
     revoke_privacy_consent(postgres_user_id)
 
     assert not has_privacy_consent(postgres_user_id)
+    assert get_expense_breakdown(postgres_user_id) is None
     with storage.get_db() as conn:
         assert conn.execute(
             "SELECT COUNT(*) FROM user_answers WHERE user_id=%s",
