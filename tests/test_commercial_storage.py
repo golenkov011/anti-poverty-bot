@@ -82,6 +82,9 @@ from commercial_storage import (
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
+    get_due_task_reminders,
+    is_task_reminder_due,
+    advance_task_reminder,
     task_progress,
     utc_now,
 )
@@ -117,6 +120,7 @@ def test_commercial_schema_initialization_creates_all_required_tables(commercial
         "telegram_subscription_chains",
         "terms_acceptances",
         "user_reminders",
+        "task_reminders",
     }
 
     # Startup may be repeated after a restart; schema initialization must be idempotent.
@@ -2120,6 +2124,59 @@ def test_plan_task_rescheduling_updates_only_open_task(commercial_db, monkeypatc
     assert reschedule_task(user_id, task["task_id"], 3) is False
     with pytest.raises(ValueError, match="between 1 and 30"):
         reschedule_task(user_id, task["task_id"], 0)
+
+
+def test_task_reminders_follow_due_date_reschedule_and_completion(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = 55205
+
+    assert add_plan_tasks(user_id, ["Проверить бюджет"], 30) == 1
+    task = get_plan_calendar(user_id)[0]
+    set_reminders(user_id, True)
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "UPDATE task_reminders SET next_at=? WHERE task_id=? AND user_id=?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], user_id),
+        )
+        conn.commit()
+
+    due = get_due_task_reminders()
+    assert len(due) == 1
+    assert due[0]["task_id"] == task["task_id"]
+    assert is_task_reminder_due(user_id, task["task_id"]) is True
+
+    advance_task_reminder(user_id, task["task_id"])
+    assert is_task_reminder_due(user_id, task["task_id"]) is False
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT next_at,last_sent_at FROM task_reminders WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()
+    assert row["next_at"] == (base + timedelta(hours=24)).isoformat()
+    assert row["last_sent_at"] == base.isoformat()
+
+    assert reschedule_task(user_id, task["task_id"], 5) is True
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT next_at,last_sent_at,enabled FROM task_reminders WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()
+    assert row["next_at"] == (base + timedelta(days=5)).isoformat()
+    assert row["last_sent_at"] is None
+    assert row["enabled"] == 1
+
+    assert complete_task(user_id, task["task_id"]) is True
+    assert is_task_reminder_due(user_id, task["task_id"]) is False
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn, "SELECT enabled FROM task_reminders WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()
+    assert row["enabled"] == 0
 
 
 def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db, monkeypatch):
