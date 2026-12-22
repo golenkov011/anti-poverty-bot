@@ -122,3 +122,28 @@ def test_refund_stops_if_telegram_cannot_disable_auto_renewal(monkeypatch):
     assert len(bot.cancellations) == 1
     assert bot.refunds == []
     assert any("Возврат не выполнен" in answer for answer in message.answers)
+
+
+
+def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch):
+    import asyncio
+
+    due_lookups = []
+    advanced = []
+    monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(commercial, "advance_reminder", advanced.append)
+
+    async def stop_worker(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(commercial.asyncio, "sleep", stop_worker)
+    bot = FakeBot()
+
+    try:
+        asyncio.run(commercial.reminder_worker(bot))
+    except asyncio.CancelledError:
+        pass
+
+    assert bot.notifications == []
+    assert advanced == [9001]
