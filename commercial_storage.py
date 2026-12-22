@@ -2059,3 +2059,226 @@ def mark_payment_refunded(charge_id: str) -> bool:
         )
         conn.commit()
         return True
+
+
+def _renewal_recovery_state(conn, candidate):
+    """Return exact legacy subscription/chain evidence for one unprocessed renewal."""
+    if (
+        candidate is None
+        or candidate["review_status"] != "needs_review"
+        or candidate["currency"] != "XTR"
+        or candidate["is_recurring"] != 1
+        or candidate["is_first_recurring"] != 0
+        or candidate["expires_at"] is None
+        or candidate["event_status"] not in {"received", "needs_review"}
+        or candidate["event_user_id"] != candidate["user_id"]
+        or candidate["event_payload"] != candidate["payload"]
+        or candidate["event_currency"] != candidate["currency"]
+        or candidate["event_amount"] != candidate["amount"]
+        or candidate["event_is_recurring"] != 1
+        or candidate["event_is_first_recurring"] != 0
+        or candidate["event_expires_at"] != candidate["expires_at"]
+        or candidate["payment_status"] != "paid"
+        or candidate["payment_user_id"] != candidate["user_id"]
+        or candidate["payment_payload"] != candidate["payload"]
+        or candidate["payment_currency"] != candidate["currency"]
+        or candidate["payment_amount"] != candidate["amount"]
+        or candidate["payment_plan"] != candidate["intent_plan"]
+        or candidate["intent_plan"] not in {"helper", "premium"}
+        or candidate["intent_status"] != "paid"
+        or candidate["intent_user_id"] != candidate["user_id"]
+        or candidate["intent_currency"] != candidate["currency"]
+        or candidate["intent_amount"] != candidate["amount"]
+    ):
+        return None
+
+    expiry = datetime.fromisoformat(candidate["expires_at"])
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if expiry <= utc_now():
+        return None
+
+    current = _execute(
+        conn,
+        "SELECT user_id,plan,status,telegram_charge_id,last_payment_charge_id,"
+        "expires_at,auto_renew FROM subscriptions WHERE user_id=?",
+        (candidate["user_id"],),
+    ).fetchone()
+    if (
+        current is None
+        or current["status"] != "active"
+        or current["plan"] != candidate["intent_plan"]
+        or not current["telegram_charge_id"]
+    ):
+        return None
+
+    original = _execute(
+        conn,
+        "SELECT charge_id,payload,user_id,plan,currency,amount,status,created_at "
+        "FROM payments WHERE charge_id=? AND payload=? AND user_id=? AND status='paid'",
+        (current["telegram_charge_id"], candidate["payload"], candidate["user_id"]),
+    ).fetchone()
+    if (
+        original is None
+        or original["plan"] != candidate["intent_plan"]
+        or original["currency"] != candidate["currency"]
+        or original["amount"] != candidate["amount"]
+    ):
+        return None
+
+    chain_rows = _execute(
+        conn,
+        "SELECT initial_charge_id FROM telegram_subscription_chains "
+        "WHERE user_id=? AND invoice_payload=?",
+        (candidate["user_id"], candidate["payload"]),
+    ).fetchall()
+    if len(chain_rows) > 1 or (
+        chain_rows and chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
+    ):
+        return None
+
+    current_expiry = datetime.fromisoformat(current["expires_at"])
+    if current_expiry.tzinfo is None:
+        current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+    if expiry <= current_expiry:
+        return None
+
+    return current, original, chain_rows
+
+
+def prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int):
+    """Prepare manual recovery only for an exact, unprocessed recurring renewal."""
+    if not charge_id or type(admin_id) is not int:
+        raise ValueError("Invalid renewal recovery identity")
+    with get_db() as conn:
+        candidate = _payment_recovery_candidate(conn, charge_id)
+        if _renewal_recovery_state(conn, candidate) is None:
+            return None
+        stale_cutoff = _iso(utc_now() - timedelta(minutes=10))
+        _execute(
+            conn,
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL "
+            "WHERE charge_id=? AND status='processing' AND created_at<=? "
+            "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
+            "WHERE confirmed_payment_reviews.charge_id=? "
+            "AND confirmed_payment_reviews.status='needs_review')",
+            (charge_id, stale_cutoff, charge_id),
+        )
+        created = _execute(
+            conn,
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,created_at,status) VALUES (?,?,?,?,'pending') "
+            "ON CONFLICT(charge_id) DO UPDATE SET user_id=excluded.user_id,"
+            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
+            "WHERE payment_recovery_confirmations.status!='processing'",
+            (charge_id, candidate["user_id"], admin_id, _iso(utc_now())),
+        )
+        conn.commit()
+        if created.rowcount != 1:
+            return None
+        return candidate
+
+
+def recover_confirmed_renewal_payment(charge_id: str, admin_id: int) -> bool:
+    """Atomically extend one exact subscription using Telegram's confirmed renewal expiry."""
+    if not charge_id or type(admin_id) is not int:
+        raise ValueError("Invalid renewal recovery identity")
+    with get_db() as conn:
+        confirmation = _execute(
+            conn,
+            "SELECT admin_id,user_id,auto_renew,status FROM payment_recovery_confirmations "
+            "WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if (
+            confirmation is None
+            or confirmation["admin_id"] != admin_id
+            or confirmation["status"] != "processing"
+            or confirmation["auto_renew"] not in (0, 1)
+        ):
+            raise ValueError("Renewal recovery was not confirmed by this administrator")
+
+        candidate = _payment_recovery_candidate(conn, charge_id)
+        user_id = candidate["user_id"] if candidate is not None else None
+        if user_id is None or confirmation["user_id"] != user_id:
+            raise ValueError("Renewal recovery user does not match the payment")
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
+
+        candidate = _payment_recovery_candidate(conn, charge_id)
+        state = _renewal_recovery_state(conn, candidate)
+        if state is None:
+            raise ValueError("Renewal evidence no longer meets recovery requirements")
+        current, original, chain_rows = state
+        auto_renew = confirmation["auto_renew"]
+        now = _iso(utc_now())
+        updated = _execute(
+            conn,
+            "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,auto_renew=?,"
+            "updated_at=? WHERE user_id=? AND status='active' AND telegram_charge_id=? "
+            "AND expires_at=?",
+            (
+                candidate["expires_at"], charge_id, auto_renew, now, user_id,
+                current["telegram_charge_id"], current["expires_at"],
+            ),
+        )
+        if updated.rowcount != 1:
+            raise ValueError("Subscription changed before renewal recovery")
+
+        chain_update = _execute(
+            conn,
+            "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
+            "auto_renew=?,state='active',review_reason=NULL,updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+            (
+                charge_id, candidate["expires_at"],
+                "enabled" if auto_renew else "disabled", now,
+                current["telegram_charge_id"], user_id, candidate["payload"],
+            ),
+        )
+        if chain_update.rowcount == 0:
+            if chain_rows:
+                raise ValueError("Subscription chain changed before renewal recovery")
+            _execute(
+                conn,
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,'active',?,?)",
+                (
+                    current["telegram_charge_id"], user_id, candidate["payload"],
+                    candidate["intent_plan"], candidate["currency"], candidate["amount"],
+                    charge_id, original["created_at"], candidate["expires_at"],
+                    "enabled" if auto_renew else "disabled", now, now,
+                ),
+            )
+
+        review = _execute(
+            conn,
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND status='needs_review'",
+            (now, charge_id),
+        )
+        event = _execute(
+            conn,
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now, charge_id),
+        )
+        confirmation_deleted = _execute(
+            conn,
+            "DELETE FROM payment_recovery_confirmations WHERE charge_id=? AND admin_id=? "
+            "AND status='processing'",
+            (charge_id, admin_id),
+        )
+        if review.rowcount != 1 or event.rowcount != 1 or confirmation_deleted.rowcount != 1:
+            raise ValueError("Renewal recovery records changed before commit")
+        conn.commit()
+        return True
