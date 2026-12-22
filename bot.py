@@ -421,7 +421,7 @@ async def confirm_privacy_revoke(message: Message, state: FSMContext):
 async def cmd_info(message: Message):
     await message.answer(
         "10 вопросов -> анализ данных -> план действий. "
-        "Платный разбор категорий расходов: /expenses, завершить: /expenses_done. "
+        "Платный разбор категорий расходов: /expenses, завершить: /expenses_done, отменить: /expenses_cancel. "
         "Уведомление: /privacy; показать уведомление и кнопку согласия: "
         "/accept_privacy; результат: /last_result; "
         "отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
