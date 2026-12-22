@@ -912,6 +912,10 @@ async def p_stability(message: Message, state: FSMContext):
                 "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
                 "Контрольная точка 90 дней: повтори диагностику и обнови план.",
             ])
+        elif subscription and subscription["plan"] == "helper":
+            task_titles.append(
+                "Контрольная точка 30 дней: пересмотри бюджет, оцени прогресс и обнови диагностику."
+            )
         finalize_diagnostic(
             answers,
             result,
