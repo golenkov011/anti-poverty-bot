@@ -259,8 +259,11 @@ def activate_subscription(
             raise ValueError("Payment does not match a valid payment intent")
 
         if is_first_recurring:
-            if intent["status"] != "pending":
-                raise ValueError("First recurring payment intent is not pending")
+            # A successful_payment update is authoritative even if it arrives
+            # after the local invoice TTL. Pre-checkout already approved the
+            # payment; delayed delivery must not strand a confirmed charge.
+            if intent["status"] not in {"pending", "expired"}:
+                raise ValueError("First recurring payment intent is not payable")
             current = _execute(
                 conn,
                 "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
