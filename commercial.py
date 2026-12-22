@@ -1661,8 +1661,20 @@ async def payment_support(message: Message):
 
 
 async def _require_paid_followup(message: Message, feature: str) -> bool:
-    """Require a currently active paid plan for ongoing follow-up features."""
-    if get_subscription(message.from_user.id) is None:
+    """Require a currently active paid plan; deny access if entitlement cannot be checked."""
+    try:
+        subscription = get_subscription(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Paid entitlement check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить подписку. Платная функция временно недоступна; "
+            "попробуй позже. Доступ не изменён."
+        )
+        return False
+    if subscription is None:
         await message.answer(
             f"{feature} доступно в платных тарифах. Посмотреть условия: /plans."
         )
