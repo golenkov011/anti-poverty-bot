@@ -998,6 +998,15 @@ def mark_payment_refunded(charge_id: str) -> bool:
         if _backend() == "postgres":
             lock_query += " FOR UPDATE"
         _execute(conn, lock_query, (payment["user_id"],)).fetchone()
+        current = _execute(
+            conn, "SELECT status FROM payments WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if current is None:
+            return False
+        if current["status"] == "refunded":
+            return True
+        if current["status"] != "refund_pending":
+            return False
         updated = _execute(
             conn,
             "UPDATE payments SET status='refunded' "
