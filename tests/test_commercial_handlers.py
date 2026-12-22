@@ -542,6 +542,69 @@ def test_successful_payment_keeps_inbox_event_when_intent_lookup_fails(monkeypat
     assert "событие сохранено" in message.answers[-1].lower()
 
 
+def test_duplicate_payment_already_in_review_is_not_marked_processed(monkeypatch):
+    monkeypatch.setattr(commercial, "record_telegram_payment_event", lambda **kwargs: False)
+    monkeypatch.setattr(commercial, "get_payment_intent", lambda _: {
+        "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
+    })
+    monkeypatch.setattr(commercial, "activate_subscription", lambda **kwargs: False)
+    monkeypatch.setattr(commercial, "get_telegram_payment_event_status", lambda _: "needs_review")
+    reviewed = []
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_review",
+        lambda *args: reviewed.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_processed",
+        lambda _: (_ for _ in ()).throw(AssertionError("review event must not be processed")),
+    )
+    payment = SimpleNamespace(
+        invoice_payload="review-duplicate-payload",
+        telegram_payment_charge_id="review-duplicate-charge",
+        currency="XTR",
+        total_amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert len(reviewed) == 1
+    assert "ручную сверку" in message.answers[-1].lower()
+    assert "не оплачивай повторно" in message.answers[-1].lower()
+
+
+def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
+    monkeypatch.setattr(commercial, "record_telegram_payment_event", lambda **kwargs: False)
+    monkeypatch.setattr(commercial, "get_payment_intent", lambda _: {
+        "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
+    })
+    monkeypatch.setattr(commercial, "activate_subscription", lambda **kwargs: False)
+    monkeypatch.setattr(commercial, "get_telegram_payment_event_status", lambda _: "processed")
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_review",
+        lambda *args: (_ for _ in ()).throw(AssertionError("processed event must not be downgraded")),
+    )
+    payment = SimpleNamespace(
+        invoice_payload="processed-duplicate-payload",
+        telegram_payment_charge_id="processed-duplicate-charge",
+        currency="XTR",
+        total_amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert "уже обработан" in message.answers[-1].lower()
+
+
 def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
