@@ -522,9 +522,15 @@ async def confirm_delete_me(message: Message, state: FSMContext):
             )
             if not cancelled:
                 raise RuntimeError("Telegram did not confirm subscription cancellation")
-            # Persist the external cancellation before the all-or-nothing data deletion.
-            # A retry then skips the Telegram call if the database deletion fails.
-            mark_subscription_cancelled(message.from_user.id)
+            # Persist the external cancellation against the exact Telegram charge
+            # before deleting the account's remaining application data.
+            synced = mark_subscription_cancelled(
+                message.from_user.id, subscription["telegram_charge_id"]
+            )
+            if not synced:
+                raise RuntimeError(
+                    "Local subscription does not match the Telegram charge being cancelled"
+                )
         delete_account_data(message.from_user.id)
     except Exception:
         logging.exception(
