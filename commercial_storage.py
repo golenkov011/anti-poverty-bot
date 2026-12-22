@@ -66,7 +66,7 @@ def init_commercial_db() -> None:
             "ON telegram_payment_events(status,received_at)",
             "CREATE TABLE IF NOT EXISTS payment_recovery_confirmations ("
             "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, admin_id BIGINT NOT NULL, "
-            "created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')",
+            "auto_renew INTEGER, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')",
             "CREATE TABLE IF NOT EXISTS subscriptions ("
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
@@ -514,7 +514,7 @@ def activate_subscription(
             chain_update = _execute(
                 conn,
                 "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
-                "auto_renew='enabled',state='active',review_reason=NULL,updated_at=? "
+                "auto_renew=?,state='active',review_reason=NULL,updated_at=? "
                 "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
                 (
                     charge_id, expiry, _iso(now), current["telegram_charge_id"],
@@ -768,16 +768,18 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
         return candidate
 
 
-def claim_payment_recovery_confirmation(charge_id: str, admin_id: int) -> bool:
-    if not charge_id or type(admin_id) is not int:
+def claim_payment_recovery_confirmation(
+    charge_id: str, admin_id: int, auto_renew: bool
+) -> bool:
+    if not charge_id or type(admin_id) is not int or type(auto_renew) is not bool:
         return False
     cutoff = _iso(utc_now() - timedelta(minutes=10))
     with get_db() as conn:
         claimed = _execute(
             conn,
-            "UPDATE payment_recovery_confirmations SET status='processing' "
+            "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=? "
             "WHERE charge_id=? AND admin_id=? AND status='pending' AND created_at>=?",
-            (charge_id, admin_id, cutoff),
+            (1 if auto_renew else 0, charge_id, admin_id, cutoff),
         )
         conn.commit()
         return claimed.rowcount == 1
@@ -808,13 +810,14 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
     with get_db() as conn:
         confirmation = _execute(
             conn,
-            "SELECT admin_id,status FROM payment_recovery_confirmations WHERE charge_id=?",
+            "SELECT admin_id,user_id,auto_renew,status FROM payment_recovery_confirmations WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
         if (
             confirmation is None
             or confirmation["admin_id"] != admin_id
             or confirmation["status"] != "processing"
+            or confirmation["auto_renew"] not in (0, 1)
         ):
             raise ValueError("Payment recovery was not confirmed by this administrator")
 
@@ -822,6 +825,9 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
         if candidate is None or candidate["review_status"] != "needs_review":
             raise ValueError("Payment review record is missing or already resolved")
         user_id = candidate["user_id"]
+        if confirmation["user_id"] != user_id:
+            raise ValueError("Payment recovery confirmation user does not match the payment")
+        auto_renew = confirmation["auto_renew"]
         _execute(
             conn,
             "INSERT INTO payment_user_locks (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
@@ -910,7 +916,7 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             "last_payment_charge_id=excluded.last_payment_charge_id,updated_at=excluded.updated_at",
             (
                 user_id,candidate["intent_plan"],now,candidate["expires_at"],
-                charge_id,1,charge_id,now,
+                charge_id,auto_renew,charge_id,now,
             ),
         )
         chain_update = _execute(
@@ -918,7 +924,7 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
             "auto_renew='enabled',state='active',review_reason=NULL,updated_at=? "
             "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
-            (charge_id,candidate["expires_at"],now,charge_id,user_id,candidate["payload"]),
+            ("enabled" if auto_renew else "disabled",charge_id,candidate["expires_at"],now,charge_id,user_id,candidate["payload"]),
         )
         if chain_update.rowcount == 0:
             _execute(
@@ -926,11 +932,11 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
                 "INSERT INTO telegram_subscription_chains "
                 "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
                 "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,'active',?,?)",
                 (
                     charge_id,user_id,candidate["payload"],candidate["intent_plan"],
                     candidate["currency"],candidate["amount"],charge_id,now,
-                    candidate["expires_at"],now,now,
+                    candidate["expires_at"],"enabled" if auto_renew else "disabled",now,now,
                 ),
             )
         _execute(
