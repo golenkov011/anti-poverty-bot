@@ -1809,7 +1809,7 @@ async def view_expense_analysis(message: Message, state: FSMContext):
         share = f"{item.share_percent}%" if item.share_percent is not None else "доля не рассчитывается"
         lines.append(f"• {item.category}: {amount_text} ₽ — {share}")
     lines.append(f"Срок хранения до: {saved['expires_at']}. Удалить: /expenses_delete.")
-    await message.answer("\\n".join(lines))
+    await message.answer("\n".join(lines))
 
 
 @router.message(Command("expenses_delete"))
