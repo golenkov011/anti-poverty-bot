@@ -605,6 +605,35 @@ def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
     assert "уже обработан" in message.answers[-1].lower()
 
 
+def test_payment_recovery_pending_command_is_admin_only_and_read_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [{
+        "charge_id": "pending-recovery-charge",
+        "user_id": 777,
+        "admin_id": 9001,
+        "auto_renew": None,
+        "created_at": "2026-12-22T09:00:00+00:00",
+        "status": "processing",
+    }]
+    calls = []
+    monkeypatch.setattr(
+        commercial, "list_payment_recovery_confirmations",
+        lambda **kwargs: calls.append(kwargs) or rows,
+    )
+    bot = FakeBot()
+    denied = FakeMessage("/payment_recovery_pending", bot, user_id=9002)
+    asyncio.run(commercial.admin_payment_recovery_pending(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    admin = FakeMessage("/payment_recovery_pending", bot, user_id=9001)
+    asyncio.run(commercial.admin_payment_recovery_pending(admin))
+    assert calls == [{"limit": 100}]
+    assert "pending-recovery-charge" in admin.answers[0]
+    assert "Только чтение" in admin.answers[0]
+    assert bot.cancellations == [] and bot.refunds == []
+
+
 def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "manual-recovery-charge"
