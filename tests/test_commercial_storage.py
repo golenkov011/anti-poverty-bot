@@ -20,6 +20,10 @@ from commercial_storage import (
     record_ai_cost,
     reserve_ai_request,
     settle_ai_request,
+    begin_ai_request,
+    settle_ai_request_by_id,
+    fail_ai_request_by_id,
+    list_pending_ai_requests,
     create_payment_intent,
     get_payment_intent,
     get_subscription,
@@ -566,6 +570,11 @@ def _seed_account_data():
             "INSERT INTO ai_usage (user_id,period,request_count) VALUES (123,'2026-01',1)"
         )
         conn.execute(
+            "INSERT INTO ai_requests "
+            "(request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES ('request-123',123,'2026-01',10,'reserved','2026-01-01')"
+        )
+        conn.execute(
             "INSERT INTO financial_snapshots "
             "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
             "VALUES ('snapshot-123',123,'2026-01-01',100000,50000,'medium')"
@@ -581,7 +590,7 @@ def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
     with storage.get_db() as conn:
         for table in (
             "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "terms_acceptances", "privacy_acceptances", "payment_intents",
+            "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "privacy_acceptances", "payment_intents",
             "financial_snapshots",
         ):
             assert conn.execute(
@@ -642,6 +651,60 @@ def test_expired_active_subscription_is_still_found_for_cancellation(commercial_
     assert subscription is not None
     assert subscription["telegram_charge_id"] == "charge-expired"
     assert subscription["auto_renew"] == 1
+
+
+def test_ai_request_ledger_settles_exactly_once(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
+
+    request_id = begin_ai_request(9091, 5, 60, "2026-12")
+    assert request_id
+    pending = list_pending_ai_requests()
+    assert len(pending) == 1
+    assert pending[0]["request_id"] == request_id
+    assert pending[0]["reserve_kopecks"] == 60
+
+    assert settle_ai_request_by_id(request_id, 120, 30, 17)
+    assert not settle_ai_request_by_id(request_id, 120, 30, 17)
+    assert not fail_ai_request_by_id(request_id)
+
+    with storage.get_db() as conn:
+        usage = conn.execute(
+            "SELECT request_count,input_tokens,output_tokens,cost_kopecks "
+            "FROM ai_usage WHERE user_id=9091 AND period='2026-12'"
+        ).fetchone()
+        ledger = conn.execute(
+            "SELECT status,input_tokens,output_tokens,actual_cost_kopecks "
+            "FROM ai_requests WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+    assert tuple(usage) == (1, 120, 30, 17)
+    assert tuple(ledger) == ("settled", 120, 30, 17)
+    assert list_pending_ai_requests() == []
+
+
+def test_ai_request_ledger_failure_releases_reservation_once(commercial_db, monkeypatch):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "0.50")
+
+    request_id = begin_ai_request(9092, 5, 50, "2026-12")
+    assert request_id
+    assert fail_ai_request_by_id(request_id)
+    assert not fail_ai_request_by_id(request_id)
+    assert not settle_ai_request_by_id(request_id, 1, 1, 1)
+
+    with storage.get_db() as conn:
+        usage = conn.execute(
+            "SELECT request_count,cost_kopecks FROM ai_usage "
+            "WHERE user_id=9092 AND period='2026-12'"
+        ).fetchone()
+        ledger = conn.execute(
+            "SELECT status,actual_cost_kopecks FROM ai_requests WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+    assert tuple(usage) == (1, 0)
+    assert tuple(ledger) == ("failed", 0)
+    assert list_pending_ai_requests() == []
 
 
 def test_ai_reservation_settlement_uses_original_period(commercial_db, monkeypatch):
