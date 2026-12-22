@@ -2122,7 +2122,10 @@ def test_plan_task_rescheduling_updates_only_open_task(commercial_db, monkeypatc
         reschedule_task(user_id, task["task_id"], 0)
 
 
-def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db):
+def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    moments = iter([base, base + timedelta(days=1), base + timedelta(days=2)])
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: next(moments))
     user_id = 55204
     first = UserAnswers(
         user_id=user_id,
