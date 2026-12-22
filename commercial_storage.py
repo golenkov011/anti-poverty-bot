@@ -2738,6 +2738,23 @@ def mark_payment_refunded(charge_id: str) -> bool:
         ).fetchone()
         if payment is None:
             return False
+        # Serialize even the idempotent already-refunded path with inbox
+        # reconciliation and other payment transitions for this user.
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (payment["user_id"],),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (payment["user_id"],)).fetchone()
+        payment = _execute(
+            conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if payment is None:
+            return False
         if payment["status"] == "refunded":
             now = _iso(utc_now())
             _execute(
@@ -2756,16 +2773,6 @@ def mark_payment_refunded(charge_id: str) -> bool:
             return True
         if payment["status"] != "refund_pending":
             return False
-        _execute(
-            conn,
-            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
-            "ON CONFLICT(user_id) DO NOTHING",
-            (payment["user_id"],),
-        )
-        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
-        if _backend() == "postgres":
-            lock_query += " FOR UPDATE"
-        _execute(conn, lock_query, (payment["user_id"],)).fetchone()
         current = _execute(
             conn, "SELECT status FROM payments WHERE charge_id=?", (charge_id,)
         ).fetchone()
