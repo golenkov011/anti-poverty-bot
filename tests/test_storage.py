@@ -592,6 +592,94 @@ def test_version_two_progress_rejects_float_money_values(tmp_path, monkeypatch):
         pass
 
 
+def test_progress_rejects_mismatched_json_and_database_steps_without_deleting_row(
+    tmp_path, monkeypatch
+):
+    import json
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    payload = {
+        "schema_version": 2,
+        "user_id": 449,
+        "income_kopecks": 5_000_000,
+        "essential_expenses_kopecks": 1_000_000,
+        "discretionary_expenses_kopecks": 0,
+        "debt_payment_kopecks": 0,
+        "savings_kopecks": 0,
+        "has_overdue": False,
+        "tracks_expenses": False,
+        "has_budget": False,
+        "impulse_spending": False,
+        "income_stability": "stable",
+        "current_step": "income",
+    }
+    raw_json = json.dumps(payload)
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (449, raw_json, "essential"),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.ProgressDataError, match="does not match"):
+        storage.get_progress(449)
+
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json, current_step FROM diagnostic_progress WHERE user_id=?",
+            (449,),
+        ).fetchone()
+    assert row["answers_json"] == raw_json
+    assert row["current_step"] == "essential"
+
+
+def test_progress_rejects_unsupported_database_step_without_deleting_row(
+    tmp_path, monkeypatch
+):
+    import json
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    payload = {
+        "schema_version": 2,
+        "user_id": 450,
+        "income_kopecks": 5_000_000,
+        "essential_expenses_kopecks": 1_000_000,
+        "discretionary_expenses_kopecks": 0,
+        "debt_payment_kopecks": 0,
+        "savings_kopecks": 0,
+        "has_overdue": False,
+        "tracks_expenses": False,
+        "has_budget": False,
+        "impulse_spending": False,
+        "income_stability": "stable",
+        "current_step": "income",
+    }
+    raw_json = json.dumps(payload)
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (450, raw_json, "unknown-step"),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.ProgressDataError, match="unsupported"):
+        storage.get_progress(450)
+
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json, current_step FROM diagnostic_progress WHERE user_id=?",
+            (450,),
+        ).fetchone()
+    assert row["answers_json"] == raw_json
+    assert row["current_step"] == "unknown-step"
+
+
 def test_progress_accepts_all_supported_income_stability_variants(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     storage.init_db()
