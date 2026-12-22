@@ -11,6 +11,7 @@ import json
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone, time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from models import MAX_MONEY_KOPECKS
 
