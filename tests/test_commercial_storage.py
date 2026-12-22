@@ -33,6 +33,7 @@ from commercial_storage import (
     get_payment_by_charge_id,
     record_confirmed_payment_for_review,
     list_confirmed_payment_reviews,
+    list_telegram_subscription_chains,
     mark_payment_refund_pending,
     mark_payment_refunded,
     get_financial_snapshots,
@@ -294,6 +295,11 @@ def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement
     )
     assert get_payment_intent("review-second")["status"] == "paid"
     assert get_payment_by_charge_id("review-second-charge")["status"] == "paid"
+    conflict_chains = list_telegram_subscription_chains(user_id)
+    assert len(conflict_chains) == 2
+    review_chain = next(row for row in conflict_chains if row["initial_charge_id"] == "review-second-charge")
+    assert review_chain["state"] == "review_required"
+    assert review_chain["auto_renew"] == "unknown"
     current = get_subscription(user_id)
     assert current["telegram_charge_id"] == original["telegram_charge_id"]
     assert current["last_payment_charge_id"] == original["last_payment_charge_id"]
