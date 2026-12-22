@@ -28,6 +28,7 @@ from commercial_storage import (
     mark_payment_refunded,
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
+    record_orphan_star_payment_for_refund,
     record_confirmed_payment_for_review,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1269,4 +1270,22 @@ def test_postgres_unmatched_stars_payment_remains_refundable(postgres_user_id):
     assert get_subscription(postgres_user_id) is None
     assert list_confirmed_payment_reviews(postgres_user_id) == []
     assert get_telegram_payment_event_status(charge) == "processed"
+    assert not has_unresolved_payment_activity(postgres_user_id)
+
+
+def test_postgres_orphan_stars_refund_marker_blocks_checkout_until_refunded(postgres_user_id):
+    charge = f"postgres-orphan-refund:{abs(postgres_user_id)}"
+    payload = f"postgres-orphan-payload:{abs(postgres_user_id)}"
+    assert record_orphan_star_payment_for_refund(
+        charge, postgres_user_id, payload, 777
+    )
+    payment = get_payment_by_charge_id(charge)
+    assert payment["plan"] == "unmatched"
+    assert payment["currency"] == "XTR"
+    assert payment["amount"] == 777
+    assert has_unresolved_payment_activity(postgres_user_id)
+
+    assert mark_payment_refund_pending(charge)
+    assert mark_payment_refunded(charge)
+    assert get_payment_by_charge_id(charge)["status"] == "refunded"
     assert not has_unresolved_payment_activity(postgres_user_id)
