@@ -46,7 +46,11 @@ async def main():
     # (e.g. a rapid second answer or /delete_me overlapping an answer handler).
     reminder_task = asyncio.create_task(reminder_worker(bot))
     try:
-        await dp.start_polling(bot, handle_as_tasks=False)
+        await dp.start_polling(
+            bot,
+            handle_as_tasks=False,
+            allowed_updates=dp.resolve_used_update_types(),
+        )
     finally:
         reminder_task.cancel()
         try:
