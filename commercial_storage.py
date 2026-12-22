@@ -1961,7 +1961,7 @@ def set_reminder_timezone(user_id: int, timezone_name: str) -> bool:
     timezone_name = timezone_name.strip()
     try:
         ZoneInfo(timezone_name)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise ValueError("Unknown IANA timezone") from exc
     now = utc_now()
     with get_db() as conn:
