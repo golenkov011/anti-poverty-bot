@@ -128,10 +128,10 @@ def test_refund_stops_if_telegram_cannot_disable_auto_renewal(monkeypatch):
 def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch):
     import asyncio
 
-    due_lookups = []
     advanced = []
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
     monkeypatch.setattr(commercial, "advance_reminder", advanced.append)
 
     async def stop_worker(_):
