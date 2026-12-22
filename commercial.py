@@ -1184,8 +1184,9 @@ async def admin_prepare_payment_recovery(message: Message):
         "payment ledger и invoice intent.\n\n"
         "Перед продолжением самостоятельно сверь в Telegram исходный charge ID, "
         "пользователя, сумму и срок подписки. Если всё совпадает, в течение 10 минут отправь:\n"
-        f"/confirm_payment_recover {charge_id}\n"
-        "Первая команда доступ не меняет."
+        f"/confirm_payment_recover {charge_id} enabled|disabled\n"
+        "Во второй команде обязательно укажи фактическое состояние автопродления в Telegram: enabled или disabled. "
+        "Бот не будет угадывать его. Первая команда доступ не меняет."
     )
 
 
@@ -1197,13 +1198,17 @@ async def admin_confirm_payment_recovery(message: Message):
         await message.answer("Команда доступна только администратору.")
         return
     parts = (message.text or "").split()
-    if len(parts) != 2:
-        await message.answer("Формат: /confirm_payment_recover TELEGRAM_CHARGE_ID")
+    if len(parts) != 3 or parts[2].lower() not in {"enabled", "disabled"}:
+        await message.answer(
+            "Формат: /confirm_payment_recover TELEGRAM_CHARGE_ID enabled|disabled\n"
+            "Укажи фактическое состояние автопродления, предварительно проверив его в Telegram."
+        )
         return
     charge_id = parts[1].strip()
+    auto_renew = parts[2].lower() == "enabled"
     admin_id = message.from_user.id
     try:
-        claimed = claim_payment_recovery_confirmation(charge_id, admin_id)
+        claimed = claim_payment_recovery_confirmation(charge_id, admin_id, auto_renew)
     except Exception as exc:
         logging.error(
             "Could not claim payment recovery confirmation (exception_type=%s)",
