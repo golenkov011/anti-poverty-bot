@@ -622,7 +622,7 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
     with storage.get_db() as conn:
         for table in (
             "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "terms_acceptances", "payment_intents",
+            "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "payment_intents",
             "financial_snapshots",
         ):
             assert conn.execute(
