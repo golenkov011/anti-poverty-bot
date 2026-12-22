@@ -34,6 +34,11 @@ from commercial_storage import (
     record_confirmed_payment_for_review,
     list_confirmed_payment_reviews,
     list_telegram_subscription_chains,
+    get_telegram_subscription_chain,
+    prepare_chain_cancel_confirmation,
+    claim_chain_cancel_confirmation,
+    finish_chain_cancel_confirmation,
+    mark_telegram_subscription_chain_cancelled,
     mark_payment_refund_pending,
     mark_payment_refunded,
     get_financial_snapshots,
@@ -346,6 +351,49 @@ def test_renewal_fails_closed_when_only_chain_has_different_original_charge(comm
         )
     assert not sync_subscription_auto_renew(payload, user_id, False)
     assert get_payment_by_charge_id("wrong-original-renewal") is None
+
+
+
+def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expiry(commercial_db):
+    user_id = 8201
+    expiry = utc_now() + timedelta(days=30)
+    payload = "chain-cancel-safe-payload"
+    charge = "chain-cancel-safe-original"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    assert get_telegram_subscription_chain(charge)["auto_renew"] == "enabled"
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert not claim_chain_cancel_confirmation(charge, 9002)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+    assert not claim_chain_cancel_confirmation(charge, 9001)
+    assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert finish_chain_cancel_confirmation(charge, 9001)
+
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscription_cancel_confirmations SET created_at=? "
+            "WHERE initial_charge_id=?",
+            ((utc_now() - timedelta(minutes=11)).isoformat(), charge),
+        )
+        conn.commit()
+    assert not claim_chain_cancel_confirmation(charge, 9001)
+    assert finish_chain_cancel_confirmation(charge, 9001) is False
+
+    assert mark_telegram_subscription_chain_cancelled(charge, user_id)
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["auto_renew"] == "disabled"
+    assert chain["expires_at"] == expiry.isoformat()
+    assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
 
 
 def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement(commercial_db):
