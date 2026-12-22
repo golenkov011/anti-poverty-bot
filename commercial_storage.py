@@ -3188,6 +3188,35 @@ def reconcile_payment_event_as_processed(charge_id: str) -> bool:
         ):
             return False
 
+        # Serialize stale-inbox reconciliation with activation, renewal and
+        # refund operations for this user. The initial read only identifies
+        # the lock key; every source record is re-read after acquiring it.
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (event["user_id"],),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (event["user_id"],)).fetchone()
+        event = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at,status "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if (
+            event is None
+            or event["status"] not in {"received", "needs_review"}
+            or event["currency"] != "XTR"
+            or event["is_recurring"] != 1
+            or event["is_first_recurring"] not in (0, 1)
+            or event["expires_at"] is None
+        ):
+            return False
+
         payment = _execute(
             conn,
             "SELECT user_id,payload,plan,currency,amount,status,created_at "
