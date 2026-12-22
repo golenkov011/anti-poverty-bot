@@ -1632,6 +1632,49 @@ def test_reminder_worker_delivers_with_active_subscription(monkeypatch):
     assert advanced == [9001]
 
 
+def test_reminder_worker_delivers_task_specific_due_reminder(monkeypatch):
+    advanced = []
+    monkeypatch.setattr(commercial, "get_due_reminders", lambda: [])
+    monkeypatch.setattr(
+        commercial, "get_due_task_reminders",
+        lambda: [{
+            "task_id": "task-due-1",
+            "user_id": 9001,
+            "title": "Проверить расходы",
+            "due_at": "2026-12-22T10:00:00+00:00",
+        }],
+    )
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(
+        commercial, "get_subscription",
+        lambda _: {"plan": "helper", "status": "active"},
+    )
+    monkeypatch.setattr(
+        commercial, "is_task_reminder_due",
+        lambda user_id, task_id: (user_id, task_id) == (9001, "task-due-1"),
+    )
+    monkeypatch.setattr(
+        commercial, "advance_task_reminder",
+        lambda user_id, task_id: advanced.append((user_id, task_id)),
+    )
+
+    async def stop_worker(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(commercial.asyncio, "sleep", stop_worker)
+    bot = FakeBot()
+    try:
+        asyncio.run(commercial.reminder_worker(bot))
+    except asyncio.CancelledError:
+        pass
+
+    assert len(bot.notifications) == 1
+    assert bot.notifications[0][0] == (9001,)
+    assert "Проверить расходы" in bot.notifications[0][1]
+    assert "/done task-due-1" in bot.notifications[0][1]
+    assert advanced == [(9001, "task-due-1")]
+
+
 def test_done_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
     completed = []
 
