@@ -1846,8 +1846,8 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
             message.from_user.id,
             [{"category": item.category, "amount_kopecks": item.amount_kopecks} for item in items],
         )
-    except (ValueError, Exception) as exc:
-        logging.exception("Invalid in-memory expense analysis data")
+    except Exception as exc:
+        logging.exception("Expense analysis could not be calculated or saved")
         await state.clear()
         await message.answer("Не удалось рассчитать разбивку. Начни заново командой /expenses.")
         return
