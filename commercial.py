@@ -50,6 +50,10 @@ from commercial_storage import (
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
+    prepare_payment_recovery_confirmation,
+    claim_payment_recovery_confirmation,
+    release_payment_recovery_confirmation,
+    recover_confirmed_first_payment,
     list_telegram_subscription_chains,
     get_telegram_subscription_chain,
     prepare_chain_cancel_confirmation,
@@ -1136,6 +1140,108 @@ async def admin_payment_review(message: Message):
     if len(reviews) > 20:
         lines.append("Показаны первые 20 записей из 100.")
     await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("payment_recover"))
+async def admin_prepare_payment_recovery(message: Message):
+    """First step: validate an exact first recurring payment and request confirmation."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer(
+            "Формат: /payment_recover TELEGRAM_CHARGE_ID\n"
+            "Команда только проверяет доказательства и готовит восстановление. "
+            "Для выдачи доступа потребуется отдельное подтверждение."
+        )
+        return
+    charge_id = parts[1].strip()
+    try:
+        candidate = prepare_payment_recovery_confirmation(charge_id, message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Could not prepare confirmed payment recovery (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось подготовить восстановление. Доступ не изменён.")
+        return
+    if candidate is None:
+        await message.answer(
+            "Платёж не подходит для безопасного автоматизированного восстановления. "
+            "Нужна ручная сверка в Telegram и платёжных записях. Доступ не изменён."
+        )
+        return
+    await message.answer(
+        "ПРОВЕРКА ПЛАТЕЖА ДЛЯ ВОССТАНОВЛЕНИЯ\n"
+        f"Charge ID: {candidate['charge_id']}\n"
+        f"Telegram user ID: {candidate['user_id']}\n"
+        f"Тариф из локального счёта: {candidate['intent_plan']}\n"
+        f"Сумма: {candidate['amount']} {candidate['currency']}\n"
+        f"Подтверждённый Telegram срок: {candidate['expires_at']}\n"
+        "Проверки пройдены: первичный recurring-платёж, совпадение Telegram event, "
+        "payment ledger и invoice intent.\n\n"
+        "Перед продолжением самостоятельно сверь в Telegram исходный charge ID, "
+        "пользователя, сумму и срок подписки. Если всё совпадает, в течение 10 минут отправь:\n"
+        f"/confirm_payment_recover {charge_id}\n"
+        "Первая команда доступ не меняет."
+    )
+
+
+@router.message(Command("confirm_payment_recover"))
+async def admin_confirm_payment_recovery(message: Message):
+    """Second step: restore only the exact, still-valid first recurring payment."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /confirm_payment_recover TELEGRAM_CHARGE_ID")
+        return
+    charge_id = parts[1].strip()
+    admin_id = message.from_user.id
+    try:
+        claimed = claim_payment_recovery_confirmation(charge_id, admin_id)
+    except Exception as exc:
+        logging.error(
+            "Could not claim payment recovery confirmation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось проверить подтверждение. Доступ не изменён.")
+        return
+    if not claimed:
+        await message.answer(
+            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
+        )
+        return
+    try:
+        recovered = recover_confirmed_first_payment(charge_id, admin_id)
+    except Exception as exc:
+        logging.error(
+            "Confirmed payment recovery failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        try:
+            release_payment_recovery_confirmation(charge_id, admin_id)
+        except Exception:
+            logging.exception("Could not release failed payment recovery confirmation")
+        await message.answer(
+            "Восстановление не завершено: доступ не подтверждён. "
+            "Если причина временная, процедуру можно начать заново; "
+            "если данные противоречивы — нужна ручная сверка."
+        )
+        return
+    if not recovered:
+        await message.answer(
+            "Восстановление не выполнено. Проверь очередь платежей; доступ не изменён."
+        )
+        return
+    await message.answer(
+        "Платёж повторно сверён. Доступ восстановлен до срока, который Telegram "
+        "передал в исходном successful_payment. Повторное списание не выполнялось."
+    )
 
 
 @router.message(Command("payment_events"))
