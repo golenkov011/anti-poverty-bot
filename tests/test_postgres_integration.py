@@ -567,6 +567,30 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert get_subscription(user_id) is None
 
 
+def test_postgres_confirmed_payment_can_activate_after_intent_ttl(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"late-success:{abs(user_id)}"
+    charge = f"late-success-charge:{abs(user_id)}"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET status='expired' WHERE payload=%s",
+            (payload,),
+        )
+        conn.commit()
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert get_payment_intent(payload)["status"] == "paid"
+    assert get_subscription(user_id) is not None
+
+
 def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
     user_id = postgres_user_id
     payload = f"refund-state:{abs(user_id)}"
