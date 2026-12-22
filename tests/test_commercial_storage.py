@@ -2182,3 +2182,5 @@ def test_second_completed_diagnostic_replaces_open_plan_without_mixing_runs(comm
     assert {task["title"] for task in archived} == set(first_titles)
     assert {task["task_id"] for task in archived} == {task["task_id"] for task in first_tasks}
     assert {task["status"] for task in archived} == {"archived"}
+    assert not complete_task(user_id, completed_id)
+    assert task_progress(user_id) == (0, len(second_titles))
