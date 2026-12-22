@@ -272,6 +272,17 @@ async def cmd_privacy(message: Message):
 
 
 @router.message(Command("accept_privacy"))
+async def cmd_accept_privacy_command(message: Message):
+    # The command is a shortcut to the notice, not consent by itself.
+    await message.answer(PRIVACY_NOTICE_TEXT)
+    await message.answer(
+        "Если ты ознакомился с уведомлением и согласен на описанную обработку "
+        "данных, нажми кнопку ниже. Отправка команды сама по себе согласием "
+        "не является.",
+        reply_markup=get_kb("Даю согласие на обработку данных"),
+    )
+
+
 @router.message(F.text == "Даю согласие на обработку данных")
 async def cmd_accept_privacy(message: Message):
     accept_privacy_consent(message.from_user.id)
