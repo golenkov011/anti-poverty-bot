@@ -1249,13 +1249,25 @@ async def admin_refund(message: Message):
                 )
                 if not cancelled:
                     raise RuntimeError("Telegram did not confirm subscription cancellation")
+            except Exception:
+                logging.exception("Could not confirm Telegram auto-renewal cancellation before refund")
+                await message.answer(
+                    "Не удалось подтвердить отключение автопродления через Telegram. "
+                    "Возврат не выполнен; сначала проверь состояние подписки."
+                )
+                return
+            try:
                 if not mark_subscription_cancelled(user_id, payment["telegram_charge_id"]):
                     raise RuntimeError("Local subscription no longer matches the cancelled Telegram charge")
-            except Exception:
-                logging.exception("Could not cancel auto-renewal before refund")
+            except Exception as exc:
+                logging.error(
+                    "Telegram confirmed auto-renewal cancellation before refund but local sync failed "
+                    "(exception_type=%s)",
+                    type(exc).__name__,
+                )
                 await message.answer(
-                    "Не удалось отключить автопродление через Telegram. "
-                    "Возврат не выполнен; проверь подписку и повтори позже."
+                    "Telegram подтвердил отключение автопродления, но локальная база не обновилась. "
+                    "Возврат пока не выполнялся. Не повторяй /refund до сверки состояния подписки."
                 )
                 return
         try:
