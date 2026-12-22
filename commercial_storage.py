@@ -729,6 +729,31 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
             expiry = expiry.replace(tzinfo=timezone.utc)
         if expiry <= utc_now():
             return None
+        current = _execute(
+            conn,
+            "SELECT telegram_charge_id,expires_at,auto_renew,status FROM subscriptions WHERE user_id=?",
+            (candidate["user_id"],),
+        ).fetchone()
+        if current is not None and current["status"] == "active":
+            current_expiry = datetime.fromisoformat(current["expires_at"])
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+            if current["auto_renew"] == 1 or current_expiry > utc_now():
+                if not (
+                    current["telegram_charge_id"] == charge_id
+                    and current["expires_at"] == candidate["expires_at"]
+                ):
+                    return None
+        chain_rows = _execute(
+            conn,
+            "SELECT initial_charge_id FROM telegram_subscription_chains "
+            "WHERE user_id=? AND invoice_payload=?",
+            (candidate["user_id"], candidate["payload"]),
+        ).fetchall()
+        if len(chain_rows) > 1 or (
+            chain_rows and chain_rows[0]["initial_charge_id"] != charge_id
+        ):
+            return None
         created = _execute(
             conn,
             "INSERT INTO payment_recovery_confirmations (charge_id,admin_id,created_at,status) "
