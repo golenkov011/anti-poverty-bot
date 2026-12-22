@@ -18,6 +18,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 import bot as bot_module
 from models import UserAnswers
+from diagnostic import diagnose
 import storage
 from commercial_storage import (
     activate_subscription,
@@ -67,6 +68,7 @@ from commercial_storage import (
     get_financial_snapshots,
     init_commercial_db,
     record_financial_snapshot,
+    finalize_diagnostic,
     list_tasks,
     task_progress,
     utc_now,
@@ -1336,3 +1338,35 @@ def test_postgres_stale_payment_event_reconciles_exact_existing_entitlement(post
     assert after["expires_at"] == before["expires_at"]
     assert after["last_payment_charge_id"] == before["last_payment_charge_id"]
     assert not reconcile_payment_event_as_processed(charge)
+
+
+def test_postgres_diagnostic_finalization_is_atomic_and_idempotent(postgres_user_id):
+    user_id = postgres_user_id
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=50_000,
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    result = diagnose(answers)
+    titles = list(result.plan)
+
+    assert finalize_diagnostic(answers, result, titles, horizon_days=30) is True
+    assert storage.get_user(user_id) == answers
+    assert storage.get_progress(user_id) is None
+    assert len(get_financial_snapshots(user_id, limit=20)) == 1
+    assert len(list_tasks(user_id)) == len(titles)
+
+    existing = list_tasks(user_id)
+    if existing:
+        assert complete_task(user_id, existing[0]["task_id"])
+    after_completion = list_tasks(user_id)
+    assert finalize_diagnostic(answers, result, titles, horizon_days=30) is False
+    assert len(get_financial_snapshots(user_id, limit=20)) == 1
+    assert list_tasks(user_id) == after_completion
