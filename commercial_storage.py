@@ -673,8 +673,12 @@ def _payment_recovery_candidate(conn, charge_id: str):
         conn,
         "SELECT r.charge_id,r.user_id,r.payload,r.currency,r.amount,r.is_recurring,"
         "r.is_first_recurring,r.expires_at,r.reason,r.status AS review_status,"
-        "e.status AS event_status,e.is_recurring AS event_is_recurring,"
+        "e.status AS event_status,e.user_id AS event_user_id,e.payload AS event_payload,"
+        "e.currency AS event_currency,e.amount AS event_amount,"
+        "e.is_recurring AS event_is_recurring,"
         "e.is_first_recurring AS event_is_first_recurring,e.expires_at AS event_expires_at,"
+        "p.user_id AS payment_user_id,p.payload AS payment_payload,"
+        "p.currency AS payment_currency,p.amount AS payment_amount,"
         "p.plan AS payment_plan,p.status AS payment_status,"
         "i.plan AS intent_plan,i.user_id AS intent_user_id,i.currency AS intent_currency,"
         "i.amount AS intent_amount,i.status AS intent_status "
@@ -696,24 +700,25 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
         if candidate is None or candidate["review_status"] != "needs_review":
             return None
         if (
-            candidate["user_id"] != candidate["intent_user_id"]
-            or candidate["user_id"] != candidate["event_user_id"]
-            if "event_user_id" in candidate.keys()
-            else False
-        ):
-            return None
-        if (
             candidate["currency"] != "XTR"
             or candidate["is_recurring"] != 1
             or candidate["is_first_recurring"] != 1
             or candidate["expires_at"] is None
             or candidate["event_status"] not in {"received", "needs_review"}
+            or candidate["event_user_id"] != candidate["user_id"]
+            or candidate["event_payload"] != candidate["payload"]
+            or candidate["event_currency"] != candidate["currency"]
+            or candidate["event_amount"] != candidate["amount"]
             or candidate["event_is_recurring"] != 1
             or candidate["event_is_first_recurring"] != 1
             or candidate["event_expires_at"] != candidate["expires_at"]
             or candidate["payment_status"] != "paid"
-            or candidate["intent_status"] != "paid"
+            or candidate["payment_user_id"] != candidate["user_id"]
+            or candidate["payment_payload"] != candidate["payload"]
+            or candidate["payment_currency"] != candidate["currency"]
+            or candidate["payment_amount"] != candidate["amount"]
             or candidate["payment_plan"] != candidate["intent_plan"]
+            or candidate["intent_status"] != "paid"
             or candidate["intent_user_id"] != candidate["user_id"]
             or candidate["intent_currency"] != candidate["currency"]
             or candidate["intent_amount"] != candidate["amount"]
@@ -794,12 +799,20 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             or candidate["is_first_recurring"] != 1
             or candidate["expires_at"] is None
             or candidate["event_status"] not in {"received", "needs_review"}
+            or candidate["event_user_id"] != user_id
+            or candidate["event_payload"] != candidate["payload"]
+            or candidate["event_currency"] != candidate["currency"]
+            or candidate["event_amount"] != candidate["amount"]
             or candidate["event_is_recurring"] != 1
             or candidate["event_is_first_recurring"] != 1
             or candidate["event_expires_at"] != candidate["expires_at"]
             or candidate["payment_status"] != "paid"
-            or candidate["intent_status"] != "paid"
+            or candidate["payment_user_id"] != user_id
+            or candidate["payment_payload"] != candidate["payload"]
+            or candidate["payment_currency"] != candidate["currency"]
+            or candidate["payment_amount"] != candidate["amount"]
             or candidate["payment_plan"] != candidate["intent_plan"]
+            or candidate["intent_status"] != "paid"
             or candidate["intent_user_id"] != user_id
             or candidate["intent_currency"] != candidate["currency"]
             or candidate["intent_amount"] != candidate["amount"]
