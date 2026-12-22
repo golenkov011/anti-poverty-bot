@@ -283,7 +283,7 @@ async def accept_terms_handler(message: Message):
 
 @router.callback_query(F.data == "accept_terms")
 async def accept_terms_callback(query: CallbackQuery):
-    if not isinstance(query.message, Message):
+    if query.message is None or not callable(getattr(query.message, "answer", None)):
         await query.answer("Открой условия в личном чате с ботом.")
         return
     try:
