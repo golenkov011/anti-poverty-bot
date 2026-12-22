@@ -32,6 +32,7 @@ from commercial_storage import (
     claim_payment_recovery_confirmation,
     recover_confirmed_first_payment,
     release_payment_recovery_confirmation,
+    list_payment_recovery_confirmations,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
@@ -1067,8 +1068,11 @@ def test_postgres_confirmed_first_payment_recovery_is_atomic(postgres_user_id):
     )
 
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    pending = list_payment_recovery_confirmations()
+    assert any(row["charge_id"] == charge and row["status"] == "pending" for row in pending)
     assert claim_payment_recovery_confirmation(charge, 9001, True)
     assert recover_confirmed_first_payment(charge, 9001)
+    assert not any(row["charge_id"] == charge for row in list_payment_recovery_confirmations())
     assert get_subscription(user_id)["telegram_charge_id"] == charge
     assert get_telegram_payment_event_status(charge) == "processed"
     assert list_confirmed_payment_reviews(user_id) == []
