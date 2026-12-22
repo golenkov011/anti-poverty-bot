@@ -86,6 +86,41 @@ def commercial_db(tmp_path, monkeypatch):
     init_commercial_db()
 
 
+def test_commercial_schema_initialization_creates_all_required_tables(commercial_db):
+    expected_tables = {
+        "action_tasks",
+        "ai_consents",
+        "ai_requests",
+        "ai_usage",
+        "confirmed_payment_reviews",
+        "financial_snapshots",
+        "payment_intents",
+        "payment_recovery_confirmations",
+        "payment_user_locks",
+        "payments",
+        "privacy_acceptances",
+        "subscription_cancel_confirmations",
+        "subscriptions",
+        "telegram_payment_events",
+        "telegram_subscription_chains",
+        "terms_acceptances",
+        "user_reminders",
+    }
+
+    # Startup may be repeated after a restart; schema initialization must be idempotent.
+    init_commercial_db()
+    with storage.get_db() as conn:
+        actual_tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+
+    assert expected_tables.issubset(actual_tables)
+
+
 def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
     accept_privacy_consent(456)
     assert has_privacy_consent(456)
