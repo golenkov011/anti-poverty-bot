@@ -10,7 +10,7 @@ import os
 import json
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time
 
 from models import MAX_MONEY_KOPECKS
 
@@ -89,7 +89,9 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
-            "interval_hours INTEGER NOT NULL DEFAULT 24)",
+            "interval_hours INTEGER NOT NULL DEFAULT 24, "
+            "timezone_name TEXT NOT NULL DEFAULT 'UTC', "
+            "daily_time TEXT NOT NULL DEFAULT '09:00')",
             "CREATE TABLE IF NOT EXISTS task_reminders ("
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, last_sent_at TEXT)",
@@ -210,6 +212,16 @@ def init_commercial_db() -> None:
             _execute(
                 conn,
                 "ALTER TABLE user_reminders ADD COLUMN interval_hours INTEGER NOT NULL DEFAULT 24",
+            )
+        if "timezone_name" not in user_reminder_columns:
+            _execute(
+                conn,
+                "ALTER TABLE user_reminders ADD COLUMN timezone_name TEXT NOT NULL DEFAULT 'UTC'",
+            )
+        if "daily_time" not in user_reminder_columns:
+            _execute(
+                conn,
+                "ALTER TABLE user_reminders ADD COLUMN daily_time TEXT NOT NULL DEFAULT '09:00'",
             )
         if "user_id" not in payment_recovery_columns:
             _execute(
@@ -1857,12 +1869,56 @@ def get_plan_history(user_id: int, limit: int = 5):
 REMINDER_INTERVAL_OPTIONS = (24, 48, 72, 168)
 
 
-def get_reminder_interval_hours(user_id: int) -> int:
+def _next_daily_reminder_at(
+    now: datetime, interval_hours: int, timezone_name: str, daily_time: str
+) -> datetime:
+    try:
+        zone = ZoneInfo(timezone_name)
+        target_time = time.fromisoformat(daily_time)
+    except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+        raise ValueError("Invalid reminder timezone or local time") from exc
+    local_now = now.astimezone(zone)
+    candidate = datetime.combine(local_now.date(), target_time, tzinfo=zone)
+    if candidate <= local_now:
+        candidate = datetime.combine(
+            local_now.date() + timedelta(days=interval_hours // 24),
+            target_time,
+            tzinfo=zone,
+        )
+    return candidate.astimezone(timezone.utc)
+
+
+def get_reminder_settings(user_id: int) -> dict:
     with get_db() as conn:
         row = _execute(
-            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=?", (user_id,)
+            conn,
+            "SELECT interval_hours,timezone_name,daily_time FROM user_reminders WHERE user_id=?",
+            (user_id,),
         ).fetchone()
-    return int(row["interval_hours"]) if row is not None else 24
+    if row is None:
+        return {"interval_hours": 24, "timezone_name": "UTC", "daily_time": "09:00"}
+    return {
+        "interval_hours": int(row["interval_hours"]),
+        "timezone_name": row["timezone_name"],
+        "daily_time": row["daily_time"],
+    }
+
+
+def get_reminder_interval_hours(user_id: int) -> int:
+    return get_reminder_settings(user_id)["interval_hours"]
+
+
+def _upsert_reminder_settings(conn, user_id: int, *, interval_hours: int, timezone_name: str, daily_time: str, now: datetime, enabled: int, next_at: datetime | str) -> None:
+    _execute(
+        conn,
+        "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time) "
+        "VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+        "interval_hours=excluded.interval_hours,timezone_name=excluded.timezone_name,"
+        "daily_time=excluded.daily_time,next_at=CASE WHEN user_reminders.enabled=1 "
+        "THEN excluded.next_at ELSE user_reminders.next_at END,updated_at=excluded.updated_at",
+        (user_id, enabled, _iso(next_at) if isinstance(next_at, datetime) else next_at,
+         _iso(now), interval_hours, timezone_name, daily_time),
+    )
 
 
 def set_reminder_interval_hours(user_id: int, interval_hours: int) -> bool:
@@ -1871,18 +1927,13 @@ def set_reminder_interval_hours(user_id: int, interval_hours: int) -> bool:
     now = utc_now()
     with get_db() as conn:
         current = _execute(
-            conn, "SELECT enabled,next_at FROM user_reminders WHERE user_id=?", (user_id,)
+            conn, "SELECT enabled,timezone_name,daily_time FROM user_reminders WHERE user_id=?", (user_id,)
         ).fetchone()
-        next_at = _iso(now + timedelta(hours=interval_hours)) if current is None or current["enabled"] else current["next_at"]
-        _execute(
-            conn,
-            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours) "
-            "VALUES (?,0,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
-            "interval_hours=excluded.interval_hours,next_at=CASE "
-            "WHEN user_reminders.enabled=1 THEN excluded.next_at ELSE user_reminders.next_at END,"
-            "updated_at=excluded.updated_at",
-            (user_id, next_at, _iso(now), interval_hours),
-        )
+        enabled = int(current["enabled"]) if current is not None else 0
+        timezone_name = current["timezone_name"] if current is not None else "UTC"
+        daily_time = current["daily_time"] if current is not None else "09:00"
+        next_at = _next_daily_reminder_at(now, interval_hours, timezone_name, daily_time) if enabled else _iso(now + timedelta(hours=interval_hours))
+        _upsert_reminder_settings(conn,user_id,interval_hours=interval_hours,timezone_name=timezone_name,daily_time=daily_time,now=now,enabled=enabled,next_at=next_at)
         sent = _execute(
             conn,
             "SELECT tr.task_id,tr.last_sent_at FROM task_reminders tr "
@@ -1903,20 +1954,66 @@ def set_reminder_interval_hours(user_id: int, interval_hours: int) -> bool:
     return True
 
 
+def set_reminder_timezone(user_id: int, timezone_name: str) -> bool:
+    if not isinstance(timezone_name, str) or not timezone_name.strip():
+        raise ValueError("Reminder timezone is required")
+    timezone_name = timezone_name.strip()
+    try:
+        ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError("Unknown IANA timezone") from exc
+    now = utc_now()
+    with get_db() as conn:
+        current = _execute(
+            conn, "SELECT enabled,interval_hours,daily_time FROM user_reminders WHERE user_id=?", (user_id,)
+        ).fetchone()
+        enabled = int(current["enabled"]) if current is not None else 0
+        interval_hours = int(current["interval_hours"]) if current is not None else 24
+        daily_time = current["daily_time"] if current is not None else "09:00"
+        next_at = _next_daily_reminder_at(now,interval_hours,timezone_name,daily_time) if enabled else _iso(now + timedelta(hours=interval_hours))
+        _upsert_reminder_settings(conn,user_id,interval_hours=interval_hours,timezone_name=timezone_name,daily_time=daily_time,now=now,enabled=enabled,next_at=next_at)
+        conn.commit()
+    return True
+
+
+def set_reminder_daily_time(user_id: int, daily_time: str) -> bool:
+    try:
+        parsed_time = time.fromisoformat(daily_time)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Reminder time must use HH:MM") from exc
+    if parsed_time.second or parsed_time.microsecond:
+        raise ValueError("Reminder time must use HH:MM")
+    daily_time = parsed_time.strftime("%H:%M")
+    now = utc_now()
+    with get_db() as conn:
+        current = _execute(
+            conn, "SELECT enabled,interval_hours,timezone_name FROM user_reminders WHERE user_id=?", (user_id,)
+        ).fetchone()
+        enabled = int(current["enabled"]) if current is not None else 0
+        interval_hours = int(current["interval_hours"]) if current is not None else 24
+        timezone_name = current["timezone_name"] if current is not None else "UTC"
+        next_at = _next_daily_reminder_at(now,interval_hours,timezone_name,daily_time) if enabled else _iso(now + timedelta(hours=interval_hours))
+        _upsert_reminder_settings(conn,user_id,interval_hours=interval_hours,timezone_name=timezone_name,daily_time=daily_time,now=now,enabled=enabled,next_at=next_at)
+        conn.commit()
+    return True
+
+
 def set_reminders(user_id: int, enabled: bool) -> None:
     now = utc_now()
     with get_db() as conn:
         current = _execute(
-            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=?", (user_id,)
+            conn, "SELECT interval_hours,timezone_name,daily_time FROM user_reminders WHERE user_id=?", (user_id,)
         ).fetchone()
         interval_hours = int(current["interval_hours"]) if current is not None else 24
-        next_at = now + timedelta(hours=interval_hours)
+        timezone_name = current["timezone_name"] if current is not None else "UTC"
+        daily_time = current["daily_time"] if current is not None else "09:00"
+        next_at = _next_daily_reminder_at(now,interval_hours,timezone_name,daily_time) if enabled else _iso(now + timedelta(hours=interval_hours))
         _execute(
             conn,
-            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours) "
-            "VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time) "
+            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
             "enabled=excluded.enabled,next_at=excluded.next_at,updated_at=excluded.updated_at",
-            (user_id, 1 if enabled else 0, _iso(next_at), _iso(now), interval_hours),
+            (user_id, 1 if enabled else 0, _iso(next_at) if isinstance(next_at, datetime) else next_at, _iso(now), interval_hours, timezone_name, daily_time),
         )
         conn.commit()
 
@@ -1950,16 +2047,17 @@ def advance_reminder(user_id: int) -> None:
     now = utc_now()
     with get_db() as conn:
         row = _execute(
-            conn, "SELECT interval_hours FROM user_reminders WHERE user_id=? AND enabled=1", (user_id,)
+            conn, "SELECT interval_hours,timezone_name,daily_time FROM user_reminders WHERE user_id=? AND enabled=1", (user_id,)
         ).fetchone()
         if row is None:
             return
         interval_hours = int(row["interval_hours"])
+        next_at = _next_daily_reminder_at(now,interval_hours,row["timezone_name"],row["daily_time"])
         _execute(
             conn,
             "UPDATE user_reminders SET next_at=?,updated_at=? "
             "WHERE user_id=? AND enabled=1",
-            (_iso(now + timedelta(hours=interval_hours)), _iso(now), user_id),
+            (_iso(next_at), _iso(now), user_id),
         )
         conn.commit()
 
