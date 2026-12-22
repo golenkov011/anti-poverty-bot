@@ -1173,3 +1173,43 @@ def test_postgres_standard_renewal_rejects_non_extending_expiry(postgres_user_id
     assert current["telegram_charge_id"] == first_charge
     assert current["last_payment_charge_id"] == first_charge
     assert current["expires_at"] == expiry.isoformat()
+
+
+def test_postgres_delayed_renewal_preserves_disabled_auto_renew(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"postgres-cancelled-before-renewal:{abs(user_id)}"
+    first_charge = f"postgres-cancelled-first:{abs(user_id)}"
+    renewal_charge = f"postgres-cancelled-next:{abs(user_id)}"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=first_expiry,
+    )
+    mark_subscription_cancelled(user_id)
+    assert get_subscription(user_id)["auto_renew"] == 0
+
+    assert activate_subscription(
+        charge_id=renewal_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=renewal_expiry,
+        is_first_recurring=False,
+    )
+    subscription = get_subscription(user_id)
+    assert subscription["expires_at"] == renewal_expiry.isoformat()
+    assert subscription["last_payment_charge_id"] == renewal_charge
+    assert subscription["auto_renew"] == 0
+    chain = get_telegram_subscription_chain(first_charge)
+    assert chain["auto_renew"] == "disabled"
+    assert chain["last_charge_id"] == renewal_charge
