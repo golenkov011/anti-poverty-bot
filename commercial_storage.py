@@ -1886,6 +1886,11 @@ def _next_daily_reminder_at(
             target_time,
             tzinfo=zone,
         )
+    # ZoneInfo permits constructing a wall time inside a DST gap. Round-trip
+    # through UTC to move such a nonexistent time to the first valid local time.
+    normalized = candidate.astimezone(timezone.utc).astimezone(zone)
+    if normalized.replace(tzinfo=None) != candidate.replace(tzinfo=None):
+        candidate = normalized
     return candidate.astimezone(timezone.utc)
 
 
