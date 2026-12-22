@@ -1238,6 +1238,17 @@ def test_postgres_unresolved_payment_activity_guard(postgres_user_id):
 def test_postgres_unmatched_stars_payment_remains_refundable(postgres_user_id):
     charge = f"postgres-unmatched-refund:{abs(postgres_user_id)}"
     payload = f"postgres-unmatched-payload:{abs(postgres_user_id)}"
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=postgres_user_id,
+        currency="XTR",
+        amount=777,
+        is_recurring=True,
+        is_first_recurring=None,
+        expires_at=None,
+    )
+    assert mark_telegram_payment_event_review(charge, "No matching local invoice intent")
     assert record_confirmed_payment_for_review(
         charge_id=charge,
         payload=payload,
@@ -1256,3 +1267,6 @@ def test_postgres_unmatched_stars_payment_remains_refundable(postgres_user_id):
     assert mark_payment_refunded(charge)
     assert get_payment_by_charge_id(charge)["status"] == "refunded"
     assert get_subscription(postgres_user_id) is None
+    assert list_confirmed_payment_reviews(postgres_user_id) == []
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert not has_unresolved_payment_activity(postgres_user_id)
