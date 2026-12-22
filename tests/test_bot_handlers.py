@@ -255,7 +255,7 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
     monkeypatch.setattr(bot_module, "get_progress", lambda user_id: None)
     monkeypatch.setattr(
         bot_module, "save_progress",
-        lambda answers, step: saved_progress.append((step, answers.current_step)),
+        lambda answers, step, message_id=None: saved_progress.append((step, answers.current_step, message_id)),
     )
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
 
