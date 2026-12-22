@@ -716,6 +716,44 @@ def test_database_save_failure_preserves_every_question_and_fsm_answers(
     run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("handler", "initial_state", "answer_text"),
+    [
+        (p_income, DiagnosticForm.income, "50000"),
+        (p_essential, DiagnosticForm.essential, "20000"),
+        (p_discretionary, DiagnosticForm.discretionary, "5000"),
+        (p_debt, DiagnosticForm.debt, "10000"),
+        (p_savings, DiagnosticForm.savings, "30000"),
+        (p_overdue, DiagnosticForm.overdue, "Нет"),
+        (p_tracking, DiagnosticForm.tracking, "Да"),
+        (p_budget, DiagnosticForm.budget, "Да"),
+        (p_impulse, DiagnosticForm.impulse, "Нет"),
+    ],
+)
+def test_postgres_storage_error_keeps_question_and_answers_unchanged(
+    monkeypatch, handler, initial_state, answer_text
+):
+    def fail_save(*args):
+        raise StorageError("PostgreSQL operation failed")
+
+    monkeypatch.setattr(bot_module, "save_progress", fail_save)
+
+    async def scenario():
+        state = make_state()
+        original = UserAnswers(user_id=101, income=50_000, savings=10_000)
+        await state.set_state(initial_state)
+        await state.update_data(user_answers=original)
+        msg = FakeMessage(answer_text)
+
+        await handler(msg, state)
+
+        assert await state.get_state() == initial_state.state
+        assert "не удалось сохранить ответ" in msg.answers[-1][0].lower()
+        assert (await state.get_data())["user_answers"] == original
+
+    run(scenario())
+
+
 def test_database_completion_failure_keeps_final_question_active(monkeypatch):
     def fail_complete(*args, **kwargs):
         raise sqlite3.OperationalError("database is locked")
