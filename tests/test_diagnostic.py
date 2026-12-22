@@ -444,3 +444,27 @@ def test_risk_level_and_summary_are_displayed_in_russian():
             ("high", high),
         )
     )
+
+
+def test_calculated_balance_must_fit_signed_64_bit_storage():
+    import pytest
+
+    boundary = UserAnswers(
+        user_id=1030,
+        income_kopecks=0,
+        essential_expenses_kopecks=3_000_000_000_000_000_000,
+        discretionary_expenses_kopecks=3_000_000_000_000_000_000,
+        debt_payment_kopecks=3_000_000_000_000_000_000,
+    )
+    result = diagnose(boundary)
+    assert result.balance_kopecks == -9_000_000_000_000_000_000
+
+    overflow = UserAnswers(
+        user_id=1031,
+        income_kopecks=0,
+        essential_expenses_kopecks=3_100_000_000_000_000_000,
+        discretionary_expenses_kopecks=3_100_000_000_000_000_000,
+        debt_payment_kopecks=3_100_000_000_000_000_000,
+    )
+    with pytest.raises(ValueError, match="signed 64-bit database range"):
+        diagnose(overflow)
