@@ -188,7 +188,7 @@ async def require_current_privacy_consent(
 async def persist_progress(message: Message, answers: UserAnswers, next_step: str) -> bool:
     """Save progress before advancing the in-memory conversation state."""
     try:
-        save_progress(answers, next_step, last_message_id=getattr(message, "message_id", None))
+        save_progress(answers, next_step, getattr(message, "message_id", None))
     except (sqlite3.Error, StorageError):
         logging.exception(
             "Cannot save diagnostic progress"
