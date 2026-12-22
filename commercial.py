@@ -36,6 +36,9 @@ from commercial_storage import (
     get_due_reminders,
     is_reminder_due,
     get_financial_snapshots,
+    save_expense_breakdown,
+    get_expense_breakdown,
+    delete_expense_breakdown,
     get_payment_intent,
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
@@ -1778,6 +1781,50 @@ async def cancel_expense_analysis(message: Message, state: FSMContext):
     await message.answer("Ввод категорий расходов отменён. Черновые данные удалены из памяти диалога.")
 
 
+
+@router.message(Command("expenses_view"))
+async def view_expense_analysis(message: Message, state: FSMContext):
+    if not await _require_expense_privacy_consent(message, state):
+        return
+    if not await _require_paid_followup(message, "Просмотр сохранённого анализа расходов"):
+        return
+    try:
+        saved = get_expense_breakdown(message.from_user.id)
+        if saved is None:
+            await message.answer("Сохранённой разбивки нет или срок её хранения истёк. Начни новый анализ: /expenses.")
+            return
+        items = [ExpenseItem(item["category"], item["amount_kopecks"]) for item in saved["items"]]
+        result = analyze_expenses(items)
+    except Exception as exc:
+        logging.error("Saved expense breakdown could not be loaded (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось безопасно загрузить сохранённую разбивку. Данные не изменены; попробуй позже.")
+        return
+    lines = ["СОХРАНЁННАЯ СТРУКТУРА РАСХОДОВ"]
+    total = (Decimal(result.total_kopecks) / Decimal(100)).quantize(Decimal("0.01"))
+    lines.append("Всего: " + f"{total:,.2f}".replace(",", " ").replace(".", ",") + " ₽")
+    for item in result.categories:
+        amount = (Decimal(item.amount_kopecks) / Decimal(100)).quantize(Decimal("0.01"))
+        amount_text = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
+        share = f"{item.share_percent}%" if item.share_percent is not None else "доля не рассчитывается"
+        lines.append(f"• {item.category}: {amount_text} ₽ — {share}")
+    lines.append(f"Срок хранения до: {saved['expires_at']}. Удалить: /expenses_delete.")
+    await message.answer("\\n".join(lines))
+
+
+@router.message(Command("expenses_delete"))
+async def delete_saved_expense_analysis(message: Message):
+    try:
+        deleted = delete_expense_breakdown(message.from_user.id)
+    except Exception as exc:
+        logging.error("Saved expense breakdown deletion failed (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось подтвердить удаление. Попробуй позже; не считай данные удалёнными.")
+        return
+    await message.answer(
+        "Сохранённая разбивка расходов удалена из прикладной базы."
+        if deleted else "Сохранённой разбивки расходов нет."
+    )
+
+
 @router.message(Command("expenses_done"))
 async def finish_expense_analysis(message: Message, state: FSMContext):
     if await state.get_state() != ExpenseAnalysisForm.entering.state:
@@ -1795,7 +1842,11 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
         return
     try:
         result = analyze_expenses(items)
-    except ValueError:
+        save_expense_breakdown(
+            message.from_user.id,
+            [{"category": item.category, "amount_kopecks": item.amount_kopecks} for item in items],
+        )
+    except (ValueError, Exception) as exc:
         logging.exception("Invalid in-memory expense analysis data")
         await state.clear()
         await message.answer("Не удалось рассчитать разбивку. Начни заново командой /expenses.")
@@ -1817,7 +1868,7 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
         "",
         "Это описание введённых сумм, а не оценка того, какие расходы можно безопасно сократить. "
         "Проверь, что обязательные платежи, жильё, питание и лекарства учтены полностью.",
-        "Черновик удалён из памяти диалога после расчёта.",
+        "Результат сохранён в прикладной базе на срок до 30 дней. Его можно открыть через /expenses_view или удалить через /expenses_delete.",
     ])
     await state.clear()
     await message.answer("\n".join(lines))
