@@ -2086,3 +2086,21 @@ def test_buy_fails_closed_when_subscription_or_terms_storage_is_unavailable(
     assert any("Новый счёт не создан" in answer for answer in message.answers)
     assert not hasattr(bot, "create_invoice_link")
 
+def test_expense_start_clears_previous_fsm_draft_when_paid_access_is_denied(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    state = make_debt_state()
+
+    async def scenario():
+        await state.set_state(commercial.DebtPlanForm.income)
+        await state.update_data(income_kopecks=5000000)
+        message = FakeMessage("/expenses", FakeBot(), user_id=9001)
+
+        await commercial.start_expense_analysis(message, state)
+
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert "доступно в платных тарифах" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
+
