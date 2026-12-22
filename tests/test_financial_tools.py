@@ -185,6 +185,8 @@ def test_debt_plan_snowball_orders_smallest_balance_after_overdue():
         {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0, overdue=1)]},
         {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0, 100001)]},
         {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0), DebtItem("a", 1, 0)]},
+        {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem(str(i), 1, 0) for i in range(13)]},
+        {"monthly_income_kopecks": 1, "essential_expenses_kopecks": 0, "other_fixed_expenses_kopecks": 0, "debts": [DebtItem("A", 1, 0)], "strategy": []},
     ],
 )
 def test_debt_plan_rejects_invalid_inputs(kwargs):
