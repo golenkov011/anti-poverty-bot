@@ -310,6 +310,44 @@ def test_renewal_fails_closed_when_payload_maps_to_multiple_chains(commercial_db
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
+
+def test_renewal_fails_closed_when_only_chain_has_different_original_charge(commercial_db):
+    user_id = 8123
+    expiry = utc_now() + timedelta(days=30)
+    payload = "wrong-original-chain-payload"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id="legacy-original-charge",
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_subscription_chains SET initial_charge_id=? "
+            "WHERE initial_charge_id=?",
+            ("different-original-charge", "legacy-original-charge"),
+        )
+        conn.commit()
+
+    with pytest.raises(ValueError, match="different subscription chain"):
+        activate_subscription(
+            charge_id="wrong-original-renewal",
+            payload=payload,
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry + timedelta(days=30),
+            is_first_recurring=False,
+        )
+    assert not sync_subscription_auto_renew(payload, user_id, False)
+    assert get_payment_by_charge_id("wrong-original-renewal") is None
+
+
 def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement(commercial_db):
     user_id = 8120
     expiry = utc_now() + timedelta(days=30)
