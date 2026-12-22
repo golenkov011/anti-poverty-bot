@@ -1931,3 +1931,95 @@ def test_debt_plan_cancel_clears_fsm_without_database_access(monkeypatch):
         assert "отменён" in message.answers[-1].lower()
 
     asyncio.run(scenario())
+
+
+def test_savings_horizon_parser_accepts_optional_and_bounded_values():
+    assert commercial._parse_savings_horizon("нет") is None
+    assert commercial._parse_savings_horizon("-") is None
+    assert commercial._parse_savings_horizon("12") == 12
+    with pytest.raises(ValueError):
+        commercial._parse_savings_horizon("0")
+    with pytest.raises(ValueError):
+        commercial._parse_savings_horizon("1201")
+    with pytest.raises(ValueError):
+        commercial._parse_savings_horizon("12 месяцев")
+
+
+def test_savings_plan_wizard_calculates_months_and_required_contribution(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: {"plan": "helper"})
+
+    async def scenario():
+        state = make_debt_state()
+        await commercial.start_savings_plan(FakeMessage("/savings_plan", FakeBot()), state)
+        assert await state.get_state() == commercial.SavingsPlanForm.target.state
+
+        await commercial.collect_savings_target(FakeMessage("100000", FakeBot()), state)
+        await commercial.collect_savings_current(FakeMessage("20000", FakeBot()), state)
+        await commercial.collect_savings_contribution(FakeMessage("10000", FakeBot()), state)
+        result_message = FakeMessage("12", FakeBot())
+        await commercial.finish_savings_plan(result_message, state)
+
+        assert await state.get_state() is None
+        response = result_message.answers[-1]
+        assert "Осталось до цели: 80 000,00 ₽" in response
+        assert "ориентировочный срок — 8 мес." in response
+        assert "потребуется в среднем 6 666,67 ₽ в месяц" in response
+        assert "не является рекомендацией" not in response.lower()
+
+    asyncio.run(scenario())
+
+
+def test_savings_plan_zero_contribution_does_not_invent_completion_date(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: {"plan": "premium"})
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.SavingsPlanForm.target)
+        await commercial.collect_savings_target(FakeMessage("50000", FakeBot()), state)
+        await commercial.collect_savings_current(FakeMessage("10000", FakeBot()), state)
+        await commercial.collect_savings_contribution(FakeMessage("0", FakeBot()), state)
+        result_message = FakeMessage("нет", FakeBot())
+        await commercial.finish_savings_plan(result_message, state)
+        assert "срок пока нельзя рассчитать" in result_message.answers[-1].lower()
+        assert await state.get_state() is None
+
+    asyncio.run(scenario())
+
+
+def test_savings_plan_fails_closed_without_current_privacy_consent(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(
+        commercial, "get_subscription",
+        lambda user_id: (_ for _ in ()).throw(AssertionError("subscription must not be checked")),
+    )
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.SavingsPlanForm.target)
+        message = FakeMessage("100000", FakeBot())
+        await commercial.collect_savings_target(message, state)
+        assert await state.get_state() is None
+        assert "согласие" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
+
+
+def test_savings_plan_cancel_clears_temporary_data_without_database_access(monkeypatch):
+    monkeypatch.setattr(
+        commercial, "has_privacy_consent",
+        lambda user_id: (_ for _ in ()).throw(AssertionError("database must not be accessed")),
+    )
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.SavingsPlanForm.monthly_contribution)
+        await state.update_data(target_kopecks=100_000, current_kopecks=20_000)
+        message = FakeMessage("/savings_plan_cancel", FakeBot())
+        await commercial.cancel_savings_plan(message, state)
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert "отменён" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
