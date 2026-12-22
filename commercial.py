@@ -60,6 +60,7 @@ from commercial_storage import (
     get_telegram_payment_event,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
+    list_pending_ai_requests,
     list_confirmed_payment_reviews,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1365,6 +1366,47 @@ async def admin_refund(message: Message):
         "Возврат Stars подтверждён Telegram и записан в журнал. "
         "Текущая подписка затронута только если возвращён её последний оплаченный платёж."
     )
+
+@router.message(Command("ai_requests_pending"))
+async def admin_ai_requests_pending(message: Message):
+    """Read-only admin queue for AI requests awaiting provider reconciliation."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        requests = list_pending_ai_requests(limit=100)
+    except Exception as exc:
+        logging.error(
+            "Could not read pending AI request queue (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось прочитать очередь запросов ИИ для сверки. Данные не изменены."
+        )
+        return
+    if not requests:
+        await message.answer("Очередь запросов ИИ для сверки пуста.")
+        return
+    lines = [
+        "ЗАПРОСЫ ИИ, ОЖИДАЮЩИЕ СВЕРКИ",
+        "Список только для чтения. Резервы и лимиты не изменены.",
+    ]
+    for item in requests[:20]:
+        reserve = Decimal(int(item["reserve_kopecks"])) / Decimal(100)
+        lines.append(
+            f"ID: {item['request_id']}\n"
+            f"Пользователь: {item['user_id']} · период: {item['period']}\n"
+            f"Резерв: {reserve:.2f} ₽ · создан: {item['created_at']}"
+        )
+    lines.append(f"Всего в очереди (первые 100): {len(requests)}.")
+    if len(requests) > 20:
+        lines.append("Показаны первые 20 записей.")
+    lines.append(
+        "Не освобождай резерв только по факту тайм-аута: сначала проверь статус и списание у ИИ-провайдера."
+    )
+    await message.answer("\n\n".join(lines)[:3900])
+
 
 @router.message(Command("payment_reconcile"))
 async def admin_payment_reconcile(message: Message):
