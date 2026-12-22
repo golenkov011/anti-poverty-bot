@@ -11,7 +11,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from storage import (
-    complete_diagnostic,
     delete_progress,
     get_progress,
     get_user,
@@ -22,12 +21,11 @@ from storage import (
 from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import MAX_MONEY_KOPECKS, UserAnswers
 from commercial_storage import (
-    add_plan_tasks,
+    finalize_diagnostic,
     delete_account_data,
     get_subscription,
     get_subscription_for_cancellation,
     mark_subscription_cancelled,
-    record_financial_snapshot,
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
@@ -713,19 +711,6 @@ async def p_stability(message: Message, state: FSMContext):
         return
 
     try:
-        complete_diagnostic(answers)
-    except sqlite3.Error:
-        logging.exception(
-            "Cannot complete diagnostic"
-        )
-        await message.answer(
-            "Не удалось сохранить итог диагностики из-за ошибки базы данных. "
-            "Ответы сохранены на предыдущем шаге; повтори последний ответ позже."
-        )
-        return
-
-    try:
-        record_financial_snapshot(message.from_user.id, answers, result)
         subscription = get_subscription(message.from_user.id)
         horizon_days = 90 if subscription and subscription["plan"] == "premium" else 30
         task_titles = list(result.plan)
@@ -735,13 +720,20 @@ async def p_stability(message: Message, state: FSMContext):
                 "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
                 "Контрольная точка 90 дней: повтори диагностику и обнови план.",
             ])
-        add_plan_tasks(message.from_user.id, task_titles, horizon_days=horizon_days)
-    except sqlite3.Error:
-        logging.exception("Cannot create action plan tasks")
-        await message.answer(
-            "Диагностика сохранена, но список задач временно не удалось создать. "
-            "Попробуй открыть план позже или обратись в поддержку."
+        finalize_diagnostic(
+            answers,
+            result,
+            task_titles,
+            horizon_days=horizon_days,
         )
+    except sqlite3.Error:
+        logging.exception("Cannot atomically finalize diagnostic and action plan")
+        await message.answer(
+            "Не удалось завершить диагностику из-за ошибки базы данных. "
+            "Предыдущий профиль и сохранённый прогресс не изменены; "
+            "повтори последний ответ позже."
+        )
+        return
 
     reserve_display = (
         f"{format_months(result.reserve_months)} мес."
