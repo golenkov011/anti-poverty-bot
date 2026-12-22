@@ -803,7 +803,11 @@ async def p_stability(message: Message, state: FSMContext):
             "medium": "средний приоритет",
             "low": "низкий приоритет",
         }
-        result_text += "\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\n"
+        result_text += (
+            "\\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\\n"
+            "Приоритет — срочность отдельной проблемы; уровень риска — "
+            "совокупная оценка финансовой ситуации.\\n"
+        )
         for finding in result.findings:
             severity = severity_labels.get(finding.severity, "приоритет не определён")
             result_text += (
