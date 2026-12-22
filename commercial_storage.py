@@ -2626,11 +2626,14 @@ def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> b
         updated = _execute(
             conn,
             "UPDATE subscriptions SET auto_renew=?,updated_at=? "
-            "WHERE user_id=? AND telegram_charge_id=?",
+            "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
             (1 if enabled else 0, now, user_id, subscription["telegram_charge_id"]),
         )
-        if updated.rowcount == 1:
-            _execute(
+        if updated.rowcount != 1:
+            conn.rollback()
+            return False
+        if chain_rows:
+            chain_update = _execute(
                 conn,
                 "UPDATE telegram_subscription_chains SET auto_renew=?,updated_at=? "
                 "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
@@ -2639,8 +2642,11 @@ def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> b
                     subscription["telegram_charge_id"], user_id, payload,
                 ),
             )
+            if chain_update.rowcount != 1:
+                conn.rollback()
+                return False
         conn.commit()
-        return updated.rowcount == 1
+        return True
 
 
 def get_payment_by_charge_id(charge_id: str):
