@@ -2926,7 +2926,7 @@ def test_reminder_interval_is_persistent_and_controls_daily_and_task_repeats(com
             (user_id,),
         ).fetchone()
         assert row["interval_hours"] == 72
-        assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=71)
+        assert datetime.fromisoformat(row["next_at"]).astimezone(ZoneInfo("UTC")).strftime("%H:%M") == "09:00"
         conn.execute(
             "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
             "VALUES ('interval-task',?,'Проверить бюджет',?,'open',?)",
@@ -2948,8 +2948,10 @@ def test_reminder_interval_is_persistent_and_controls_daily_and_task_repeats(com
         set_reminder_interval_hours(user_id, 36)
 
 
-def test_daily_reminder_advance_uses_configured_interval(commercial_db):
+def test_daily_reminder_advance_uses_configured_interval(commercial_db, monkeypatch):
     user_id = 7812
+    fixed_now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: fixed_now)
     set_reminder_interval_hours(user_id, 48)
     set_reminders(user_id, True)
     advance_reminder(user_id)
@@ -2959,7 +2961,8 @@ def test_daily_reminder_advance_uses_configured_interval(commercial_db):
             (user_id,),
         ).fetchone()
     assert row["interval_hours"] == 48
-    assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
+    # 09:00 UTC is three hours earlier than the fixed noon reference.
+    assert datetime.fromisoformat(row["next_at"]) == fixed_now + timedelta(hours=45)
 
 
 def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, monkeypatch):
