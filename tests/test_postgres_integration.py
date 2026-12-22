@@ -80,6 +80,9 @@ from commercial_storage import (
     get_due_reminders,
     is_reminder_due,
     advance_reminder,
+    get_due_task_reminders,
+    is_task_reminder_due,
+    advance_task_reminder,
     utc_now,
 )
 
@@ -1897,6 +1900,46 @@ def test_postgres_plan_task_rescheduling_updates_only_open_task(postgres_user_id
     assert reschedule_task(user_id, task["task_id"], 3) is False
     with pytest.raises(ValueError, match="between 1 and 30"):
         reschedule_task(user_id, task["task_id"], 0)
+
+
+def test_postgres_task_reminders_follow_due_date_reschedule_and_completion(postgres_user_id, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import commercial_storage
+
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = postgres_user_id
+    assert add_plan_tasks(user_id, ["Проверить бюджет"], 30) == 1
+    task = get_plan_calendar(user_id)[0]
+    set_reminders(user_id, True)
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "UPDATE task_reminders SET next_at=? WHERE task_id=? AND user_id=?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], user_id),
+        )
+        conn.commit()
+
+    due = get_due_task_reminders()
+    assert any(row["task_id"] == task["task_id"] for row in due)
+    assert is_task_reminder_due(user_id, task["task_id"]) is True
+    advance_task_reminder(user_id, task["task_id"])
+    assert is_task_reminder_due(user_id, task["task_id"]) is False
+
+    assert reschedule_task(user_id, task["task_id"], 5) is True
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT next_at,last_sent_at,enabled FROM task_reminders WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()
+    assert row["next_at"] == (base + timedelta(days=5)).isoformat()
+    assert row["last_sent_at"] is None
+    assert row["enabled"] == 1
+
+    assert complete_task(user_id, task["task_id"]) is True
+    assert is_task_reminder_due(user_id, task["task_id"]) is False
 
 
 def test_postgres_reminder_enable_due_recheck_advance_and_disable(postgres_user_id):
