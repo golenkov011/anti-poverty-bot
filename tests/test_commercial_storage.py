@@ -30,6 +30,7 @@ from commercial_storage import (
     get_subscription_for_cancellation,
     sync_subscription_auto_renew,
     get_payment_by_charge_id,
+    mark_payment_refund_pending,
     mark_payment_refunded,
     get_financial_snapshots,
     record_financial_snapshot,
@@ -286,16 +287,39 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert current["last_payment_charge_id"] == "refund-charge-renewal"
     assert get_payment_by_charge_id("refund-charge")["status"] == "paid"
 
-    # Refunding an older charge must preserve the newer paid entitlement.
+    # A refund must be reserved before it can be finalized.
+    assert mark_payment_refund_pending("refund-charge")
+    assert not mark_payment_refund_pending("refund-charge")
     assert mark_payment_refunded("refund-charge")
     assert get_payment_by_charge_id("refund-charge")["status"] == "refunded"
     assert get_subscription(777) is not None
     assert not mark_payment_refunded("refund-charge")
 
     # Refunding the charge that backs the current entitlement revokes it.
+    assert mark_payment_refund_pending("refund-charge-renewal")
     assert mark_payment_refunded("refund-charge-renewal")
     assert get_payment_by_charge_id("refund-charge-renewal")["status"] == "refunded"
     assert get_subscription(777) is None
+
+
+def test_refund_state_requires_pending_and_finalizes_once(commercial_db):
+    create_payment_intent(7771, "helper", 300, "refund-state-payload")
+    assert activate_subscription(
+        charge_id="refund-state-charge",
+        payload="refund-state-payload",
+        user_id=7771,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert not mark_payment_refunded("refund-state-charge")
+    assert mark_payment_refund_pending("refund-state-charge")
+    assert get_payment_by_charge_id("refund-state-charge")["status"] == "refund_pending"
+    assert mark_payment_refunded("refund-state-charge")
+    assert not mark_payment_refund_pending("refund-state-charge")
+    assert not mark_payment_refunded("refund-state-charge")
+    assert get_payment_by_charge_id("refund-state-charge")["status"] == "refunded"
 
 
 def test_ai_reservations_serialize_global_quota_and_budget(commercial_db, monkeypatch):
