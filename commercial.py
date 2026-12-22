@@ -1993,7 +1993,10 @@ async def _require_debt_plan_access(message: Message, state: FSMContext) -> bool
             "и дай отдельное согласие, затем начни заново."
         )
         return False
-    return await _require_paid_followup(message, "Сценарий расчёта долгов")
+    allowed = await _require_paid_followup(message, "Сценарий расчёта долгов")
+    if not allowed:
+        await state.clear()
+    return allowed
 
 
 def _format_debt_money(kopecks: int) -> str:
