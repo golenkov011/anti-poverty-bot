@@ -1367,6 +1367,9 @@ def test_postgres_confirmed_renewal_recovery_is_atomic(postgres_user_id):
     assert chain["auto_renew"] == "disabled"
     assert get_telegram_payment_event_status(renewal_charge) == "processed"
     assert list_confirmed_payment_reviews(user_id) == []
+    with pytest.raises(ValueError, match="not confirmed"):
+        recover_confirmed_renewal_payment(renewal_charge, 9001)
+    assert get_subscription(user_id)["expires_at"] == renewal_expiry.isoformat()
 
 
 def test_postgres_standard_renewal_rejects_non_extending_expiry(postgres_user_id):
