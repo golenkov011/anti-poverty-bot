@@ -2631,6 +2631,10 @@ def test_reminders_interval_command_persists_paid_user_preference(monkeypatch):
 
 
 def test_reminders_interval_command_rejects_unsupported_value_without_write(monkeypatch):
+    async def allow_paid(*args):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     writes = []
     monkeypatch.setattr(
         commercial, "set_reminder_interval_hours",
