@@ -143,6 +143,35 @@ async def plans(message: Message):
     )
 
 
+async def _has_unrecorded_paid_invoice(bot, user_id: int) -> bool:
+    """Detect a Telegram Stars invoice payment missing from the local charge ledger."""
+    history = await bot.get_star_transactions(limit=100)
+    for transaction in getattr(history, "transactions", []):
+        source = getattr(transaction, "source", None)
+        source_user = getattr(source, "user", None)
+        payload = getattr(source, "invoice_payload", None)
+        if (
+            getattr(source, "type", None) != "user"
+            or getattr(source, "transaction_type", None) != "invoice_payment"
+            or getattr(source_user, "id", None) != user_id
+            or not payload
+            or getattr(source, "subscription_period", None) != SUBSCRIPTION_PERIOD_SECONDS
+            or getattr(transaction, "amount", 0) <= 0
+        ):
+            continue
+        intent = get_payment_intent(payload)
+        if (
+            intent is None
+            or intent["user_id"] != user_id
+            or intent["currency"] != "XTR"
+            or intent["amount"] != transaction.amount
+        ):
+            continue
+        if get_payment_by_charge_id(transaction.id) is None:
+            return True
+    return False
+
+
 async def _buy(message: Message, plan: str):
     if os.getenv("PAYMENTS_ENABLED", "").strip() != "1":
         await message.answer("Оплата пока выключена. Коммерческий запуск ещё не разрешён.")
@@ -186,6 +215,24 @@ async def _buy(message: Message, plan: str):
     amount = _plan_price(plan)
     if amount is None:
         await message.answer("Цена тарифа не настроена. Покупка временно недоступна.")
+        return
+    try:
+        orphan_payment = await _has_unrecorded_paid_invoice(message.bot, user_id)
+    except Exception as exc:
+        logging.error(
+            "Could not reconcile Telegram Stars history before purchase (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить историю предыдущих платежей Telegram. "
+            "Чтобы избежать двойного списания, новый счёт пока не создан. Попробуй позже."
+        )
+        return
+    if orphan_payment:
+        await message.answer(
+            "В истории Telegram найден подтверждённый платёж, которого пока нет в журнале "
+            "сервиса. Не оплачивай повторно. Напиши /paysupport для сверки и восстановления доступа."
+        )
         return
     payload = f"ab:{plan}:{user_id}:{uuid.uuid4().hex[:16]}"
     try:
