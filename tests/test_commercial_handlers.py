@@ -1516,3 +1516,52 @@ def test_progress_displays_large_balance_and_one_kopeck_delta_exactly(monkeypatc
     output = "\\n".join(message.answers)
     assert "89,999,999,999,999,999.99 ₽" in output
     assert "увеличился на 0.01 ₽/мес." in output
+
+
+def test_done_command_requires_active_paid_subscription(monkeypatch):
+    completed = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "complete_task", lambda user_id, task_id: completed.append(task_id) or True)
+    message = FakeMessage("/done task-1", FakeBot())
+
+    asyncio.run(commercial.mark_task_done(message))
+
+    assert completed == []
+    assert any("платных тарифах" in answer for answer in message.answers)
+
+
+def test_progress_command_requires_active_paid_subscription(monkeypatch):
+    reads = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "task_progress", lambda _: reads.append("tasks") or (1, 2))
+    monkeypatch.setattr(commercial, "get_financial_snapshots", lambda *_: reads.append("snapshots") or [])
+    message = FakeMessage("/progress", FakeBot())
+
+    asyncio.run(commercial.show_progress(message))
+
+    assert reads == []
+    assert any("платных тарифах" in answer for answer in message.answers)
+
+
+def test_enabling_reminders_requires_active_paid_subscription(monkeypatch):
+    writes = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: writes.append(enabled))
+    message = FakeMessage("/reminders on", FakeBot())
+
+    asyncio.run(commercial.reminders(message))
+
+    assert writes == []
+    assert any("платных тарифах" in answer for answer in message.answers)
+
+
+def test_disabling_reminders_remains_available_after_subscription_expiry(monkeypatch):
+    writes = []
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: writes.append(enabled))
+    message = FakeMessage("/reminders off", FakeBot())
+
+    asyncio.run(commercial.reminders(message))
+
+    assert writes == [False]
+    assert any("выключены" in answer for answer in message.answers)
