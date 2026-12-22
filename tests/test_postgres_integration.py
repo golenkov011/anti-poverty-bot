@@ -2146,3 +2146,21 @@ def test_postgres_reminder_interval_is_persistent_and_controls_repeat(postgres_u
     assert datetime.fromisoformat(task["next_at"]) - datetime.fromisoformat(task["last_sent_at"]) == timedelta(hours=48)
     with pytest.raises(ValueError):
         set_reminder_interval_hours(user_id, 36)
+
+
+def test_postgres_reminder_schedule_uses_selected_timezone_and_local_time(postgres_user_id):
+    user_id = postgres_user_id
+    assert set_reminder_timezone(user_id, "Europe/Moscow")
+    assert set_reminder_daily_time(user_id, "09:15")
+    set_reminders(user_id, True)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT next_at,timezone_name,daily_time FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    local_next = datetime.fromisoformat(row["next_at"]).astimezone(ZoneInfo("Europe/Moscow"))
+    assert row["timezone_name"] == "Europe/Moscow"
+    assert row["daily_time"] == "09:15"
+    assert local_next.strftime("%H:%M") == "09:15"
+
+
