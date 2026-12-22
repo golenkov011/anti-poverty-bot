@@ -2556,22 +2556,36 @@ def mark_subscription_cancelled(user_id: int, telegram_charge_id: str) -> bool:
         raise ValueError("Invalid subscription cancellation identity")
     now = _iso(utc_now())
     with get_db() as conn:
+        chain_exists = _execute(
+            conn,
+            "SELECT initial_charge_id FROM telegram_subscription_chains "
+            "WHERE initial_charge_id=? AND user_id=?",
+            (telegram_charge_id, user_id),
+        ).fetchone() is not None
         subscription = _execute(
             conn,
             "UPDATE subscriptions SET auto_renew=0,updated_at=? "
             "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
             (now, user_id, telegram_charge_id),
         )
-        chain = _execute(
-            conn,
-            "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
-            "WHERE initial_charge_id=? AND user_id=?",
-            (now, telegram_charge_id, user_id),
-        )
+        if subscription.rowcount != 1:
+            conn.rollback()
+            return False
+        # Legacy subscriptions may predate the shadow chain ledger. If a chain
+        # exists, both exact records must be updated atomically; never report
+        # success after changing only one side of a modern subscription.
+        if chain_exists:
+            chain = _execute(
+                conn,
+                "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=?",
+                (now, telegram_charge_id, user_id),
+            )
+            if chain.rowcount != 1:
+                conn.rollback()
+                return False
         conn.commit()
-        # A chain may outlive/replace the single-row entitlement record. Updating
-        # either exact record is sufficient; never mutate a newer subscription.
-        return subscription.rowcount == 1 or chain.rowcount == 1
+        return True
 
 
 def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> bool:
