@@ -27,6 +27,8 @@ from commercial_storage import (
     mark_payment_refund_pending,
     mark_payment_refunded,
     get_payment_by_charge_id,
+    record_confirmed_payment_for_review,
+    list_confirmed_payment_reviews,
     reserve_ai_request,
     begin_ai_request,
     settle_ai_request_by_id,
@@ -146,7 +148,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "payment_intents", "payment_user_locks",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
@@ -611,6 +613,47 @@ def test_postgres_first_payment_can_activate_from_claimed_checkout(postgres_user
     )
     assert get_payment_intent(payload)["status"] == "paid"
     assert get_subscription(user_id) is not None
+
+
+
+def test_postgres_confirmed_payment_conflict_is_retained_without_overwriting_entitlement(
+    postgres_user_id,
+):
+    user_id = postgres_user_id
+    first_payload = f"review-first:{abs(user_id)}"
+    second_payload = f"review-second:{abs(user_id)}"
+    first_charge = f"review-first-charge:{abs(user_id)}"
+    second_charge = f"review-second-charge:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+
+    assert create_payment_intent(user_id, "helper", 300, first_payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=first_payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert create_payment_intent(user_id, "premium", 500, second_payload)
+    assert record_confirmed_payment_for_review(
+        charge_id=second_charge,
+        payload=second_payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=500,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry + timedelta(days=30),
+        reason="Concurrent first payment conflict",
+    )
+    assert get_payment_intent(second_payload)["status"] == "paid"
+    assert get_payment_by_charge_id(second_charge)["status"] == "paid"
+    assert get_subscription(user_id)["telegram_charge_id"] == first_charge
+    reviews = list_confirmed_payment_reviews(user_id)
+    assert len(reviews) == 1
+    assert reviews[0]["charge_id"] == second_charge
 
 
 def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
