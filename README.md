@@ -72,6 +72,7 @@ pytest -q
 - Операторские команды (только для `ADMIN_TELEGRAM_ID`): `/payment_events` — очередь подтверждённых Telegram-платежей, ожидающих обработки/сверки; команда работает только на чтение и не активирует доступ.
 - `/payment_recover CHARGE_ID` и `/confirm_payment_recover CHARGE_ID enabled|disabled` — двухэтапное ручное восстановление только проверенного первичного платежа; перед второй командой оператор обязан сверить платёж и состояние автопродления в Telegram.
 - `/payment_recovery_pending` — read-only очередь незавершённых подтверждений восстановления платежей; не меняет статусы и не выдаёт доступ.
+- `/payment_event_reconcile TELEGRAM_CHARGE_ID` — администраторская сверка stale inbox только если точный entitlement уже существует; доступ повторно не выдаётся.
 - `/payment_renewal_recover CHARGE_ID` и `/confirm_payment_renewal_recover CHARGE_ID enabled|disabled` — двухэтапное восстановление только проверенного продления с точным сроком из Telegram; исходная цепочка подписки сохраняется.
 - `/cancel_chain ORIGINAL_CHARGE_ID` и `/confirm_cancel_chain ORIGINAL_CHARGE_ID` — двухэтапная отмена автопродления конкретной цепочки; доступ сохраняется до оплаченного срока.
 - `/reconcile_chain_cancel ORIGINAL_CHARGE_ID disabled` — ручная локальная сверка неопределённой отмены после проверки точной подписки в Telegram; повторный API вызов не выполняется.
