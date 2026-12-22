@@ -592,6 +592,22 @@ def test_version_two_progress_rejects_float_money_values(tmp_path, monkeypatch):
         pass
 
 
+def test_progress_persists_last_telegram_message_id_without_adding_it_to_answers(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    answers = UserAnswers(user_id=451, income=50_000, current_step="essential")
+
+    storage.save_progress(answers, "essential", 987654)
+    restored = storage.get_progress(451)
+
+    assert restored == answers
+    assert restored.last_message_id == 987654
+    assert "last_message_id" not in answers.__dict__
+    assert "last_message_id" not in __import__("dataclasses").asdict(restored)
+
+
 def test_progress_rejects_mismatched_json_and_database_steps_without_deleting_row(
     tmp_path, monkeypatch
 ):
