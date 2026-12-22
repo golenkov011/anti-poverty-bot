@@ -1716,7 +1716,7 @@ def test_expense_flow_collects_and_reports_without_persisting(monkeypatch):
         assert "СТРУКТУРА РАСХОДОВ ЗА МЕСЯЦ" in report
         assert "Продукты: 12 000,00 ₽ — 80%" in report
         assert "Транспорт: 3 000,50 ₽ — 20%" in report
-        assert "не является оценкой" in report
+        assert "а не оценка того" in report
 
     asyncio.run(scenario())
 
