@@ -249,6 +249,80 @@ def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
     assert not hasattr(bot, "create_invoice_link")
 
 
+def test_unrecorded_paid_stars_invoice_is_detected(monkeypatch):
+    transaction = SimpleNamespace(
+        id="orphan-charge",
+        amount=300,
+        source=SimpleNamespace(
+            type="user",
+            transaction_type="invoice_payment",
+            user=SimpleNamespace(id=777),
+            invoice_payload="orphan-payload",
+            subscription_period=commercial.SUBSCRIPTION_PERIOD_SECONDS,
+        ),
+    )
+    monkeypatch.setattr(
+        commercial,
+        "get_payment_intent",
+        lambda payload: {
+            "user_id": 777,
+            "currency": "XTR",
+            "amount": 300,
+            "status": "expired",
+        },
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda charge: None)
+    bot = FakeBot(transactions=[transaction])
+
+    assert asyncio.run(commercial._has_unrecorded_paid_invoice(bot, 777))
+
+
+def test_buy_blocks_new_invoice_when_previous_telegram_payment_is_unrecorded(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
+
+    async def has_orphan(_, user_id):
+        return True
+
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", has_orphan)
+    bot = FakeBot()
+    message = FakeMessage("/buy_helper", bot)
+
+    asyncio.run(commercial._buy(message, "helper"))
+
+    assert not hasattr(bot, "create_invoice_link")
+    assert any("Не оплачивай повторно" in answer for answer in message.answers)
+
+
+def test_buy_fails_closed_when_telegram_payment_history_is_unavailable(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
+
+    async def unavailable(_, user_id):
+        raise RuntimeError("Telegram history unavailable")
+
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", unavailable)
+    bot = FakeBot()
+    message = FakeMessage("/buy_helper", bot)
+
+    asyncio.run(commercial._buy(message, "helper"))
+
+    assert not hasattr(bot, "create_invoice_link")
+    assert any("новый счёт пока не создан" in answer for answer in message.answers)
+
+
 def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch):
     changes = []
     monkeypatch.setattr(
