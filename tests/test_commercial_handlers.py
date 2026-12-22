@@ -1289,3 +1289,56 @@ def test_buy_blocks_checkout_while_payment_review_is_unresolved(monkeypatch):
     assert history_scans == []
     assert not hasattr(bot, "create_invoice_link")
     assert "новый счёт пока не создаётся" in message.answers[-1].lower()
+
+
+def test_chain_cancel_reconciliation_requires_verified_disabled_state(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "uncertain-chain-cancel"
+    calls = []
+    monkeypatch.setattr(
+        commercial, "list_chain_cancel_confirmations",
+        lambda **kwargs: [{
+            "initial_charge_id": charge,
+            "user_id": 777,
+            "admin_id": 9001,
+            "status": "processing",
+        }],
+    )
+    monkeypatch.setattr(
+        commercial, "get_telegram_subscription_chain",
+        lambda _: {"user_id": 777, "auto_renew": "enabled"},
+    )
+    monkeypatch.setattr(
+        commercial, "mark_telegram_subscription_chain_cancelled",
+        lambda *args: calls.append(("mark", args)) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "finish_chain_cancel_confirmation",
+        lambda *args: calls.append(("finish", args)) or True,
+    )
+    bot = FakeBot()
+
+    invalid = FakeMessage(
+        f"/reconcile_chain_cancel {charge} enabled", bot, user_id=9001
+    )
+    asyncio.run(commercial.admin_reconcile_chain_cancellation(invalid))
+    assert "disabled" in invalid.answers[0]
+    assert calls == []
+
+    denied = FakeMessage(
+        f"/reconcile_chain_cancel {charge} disabled", bot, user_id=9002
+    )
+    asyncio.run(commercial.admin_reconcile_chain_cancellation(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    admin = FakeMessage(
+        f"/reconcile_chain_cancel {charge} disabled", bot, user_id=9001
+    )
+    asyncio.run(commercial.admin_reconcile_chain_cancellation(admin))
+    assert calls == [
+        ("mark", (charge, 777)),
+        ("finish", (charge, 9001)),
+    ]
+    assert "новый запрос отмены" in admin.answers[0].lower()
+    assert bot.cancellations == []
