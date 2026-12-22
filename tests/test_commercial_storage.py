@@ -21,6 +21,8 @@ from commercial_storage import (
     revoke_privacy_consent,
     activate_subscription,
     add_plan_tasks,
+    get_plan_calendar,
+    get_plan_history,
     complete_task,
     can_spend_ai_budget,
     consume_ai_quota,
@@ -2072,6 +2074,31 @@ def test_stale_payment_event_reconciliation_refuses_without_entitlement(commerci
     assert not reconcile_payment_event_as_processed(charge)
     assert get_telegram_payment_event_status(charge) == "received"
     assert get_subscription(user_id) is None
+
+
+def test_plan_calendar_and_history_preserve_completed_tasks_when_replanning(commercial_db, monkeypatch):
+    from datetime import timedelta
+
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    moments = iter([base, base + timedelta(days=1), base + timedelta(days=2)])
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: next(moments))
+    user_id = 55201
+
+    assert add_plan_tasks(user_id, ["Составить бюджет", "Проверить расходы"], 30) == 2
+    first_plan = get_plan_calendar(user_id)
+    assert len(first_plan) == 2
+    assert complete_task(user_id, first_plan[0]["task_id"]) is True
+
+    assert add_plan_tasks(user_id, ["Повторно оценить бюджет"], 30) == 1
+    current = get_plan_calendar(user_id)
+    assert len(current) == 1
+    assert current[0]["title"] == "Повторно оценить бюджет"
+    assert current[0]["status"] == "open"
+
+    history = get_plan_history(user_id)
+    assert len(history) == 1
+    assert history[0]["total"] == 2
+    assert history[0]["completed"] == 1
 
 
 def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_db):
