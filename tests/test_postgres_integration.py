@@ -1586,3 +1586,57 @@ def test_postgres_finalization_rejects_stale_in_memory_answers(postgres_user_id)
     assert storage.get_user(user_id) == previous
     assert storage.get_progress(user_id).income_kopecks == answers.income_kopecks + 100
     assert get_financial_snapshots(user_id, limit=20) == []
+
+
+def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_open_plan(
+    postgres_user_id,
+):
+    user_id = postgres_user_id
+    first = UserAnswers(
+        user_id=user_id,
+        income=70_000,
+        essential_expenses=28_000,
+        discretionary_expenses=9_000,
+        debt_payment=5_000,
+        savings=35_000,
+        income_stability="стабильный",
+        current_step="complete",
+    )
+    storage.save_progress(first, "stability")
+    first_titles = ["Первый план: задача A", "Первый план: задача B"]
+    assert finalize_diagnostic(first, diagnose(first), first_titles) is True
+
+    first_tasks = list_tasks(user_id)
+    assert len(first_tasks) == 2
+    completed_id = first_tasks[0]["task_id"]
+    assert complete_task(user_id, completed_id)
+    previous_profile = storage.get_user(user_id)
+
+    second = UserAnswers(
+        user_id=user_id,
+        income=110_000,
+        essential_expenses=40_000,
+        discretionary_expenses=7_000,
+        debt_payment=15_000,
+        savings=80_000,
+        has_overdue=True,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+    second_titles = ["Второй план: приоритет 1", "Второй план: приоритет 2"]
+    storage.save_progress(second, "stability")
+
+    assert storage.get_user(user_id) == previous_profile
+    assert storage.get_progress(user_id).income_kopecks == second.income_kopecks
+
+    assert finalize_diagnostic(second, diagnose(second), second_titles) is True
+    assert storage.get_user(user_id) == second
+    assert storage.get_progress(user_id) is None
+    assert len(get_financial_snapshots(user_id, limit=20)) == 2
+
+    tasks = list_tasks(user_id)
+    completed = [task for task in tasks if task["status"] == "done"]
+    opened = [task for task in tasks if task["status"] == "open"]
+    assert [task["task_id"] for task in completed] == [completed_id]
+    assert {task["title"] for task in opened} == set(second_titles)
+    assert not any(task["title"].startswith("Первый план:") for task in opened)
