@@ -38,6 +38,7 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
+    list_chain_cancel_confirmations,
     mark_telegram_subscription_chain_cancelled,
     mark_payment_refund_pending,
     mark_payment_refunded,
@@ -394,6 +395,32 @@ def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expi
     assert chain["auto_renew"] == "disabled"
     assert chain["expires_at"] == expiry.isoformat()
     assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
+
+
+
+def test_chain_cancel_confirmation_queue_reports_processing_without_mutation(commercial_db):
+    user_id = 8202
+    charge = "chain-cancel-queue-charge"
+    payload = "chain-cancel-queue-payload"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+
+    rows = list_chain_cancel_confirmations()
+    assert len(rows) == 1
+    assert rows[0]["initial_charge_id"] == charge
+    assert rows[0]["status"] == "processing"
+    assert get_telegram_subscription_chain(charge)["auto_renew"] == "enabled"
+    assert list_chain_cancel_confirmations() == rows
 
 
 def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement(commercial_db):
