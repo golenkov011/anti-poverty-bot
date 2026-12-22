@@ -1416,6 +1416,37 @@ def test_postgres_standard_renewal_rejects_non_extending_expiry(postgres_user_id
     assert current["expires_at"] == expiry.isoformat()
 
 
+def test_postgres_subscription_cancellation_requires_exact_atomic_chain_match(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"postgres-cancel-atomic:{abs(user_id)}"
+    charge_id = f"postgres-cancel-atomic-charge:{abs(user_id)}"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+
+    assert mark_subscription_cancelled(user_id, "wrong-charge") is False
+    assert get_subscription(user_id)["auto_renew"] == 1
+    assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "DELETE FROM telegram_subscription_chains WHERE initial_charge_id=?",
+            (charge_id,),
+        )
+        conn.commit()
+
+    assert mark_subscription_cancelled(user_id, charge_id) is False
+    assert get_subscription(user_id)["auto_renew"] == 1
+
+
 def test_postgres_delayed_renewal_preserves_disabled_auto_renew(postgres_user_id):
     user_id = postgres_user_id
     payload = f"postgres-cancelled-before-renewal:{abs(user_id)}"
@@ -1434,7 +1465,7 @@ def test_postgres_delayed_renewal_preserves_disabled_auto_renew(postgres_user_id
         amount=300,
         expires_at=first_expiry,
     )
-    mark_subscription_cancelled(user_id)
+    mark_subscription_cancelled(user_id, first_charge)
     assert get_subscription(user_id)["auto_renew"] == 0
 
     assert activate_subscription(
