@@ -22,7 +22,9 @@ class FakeBot:
         return self.refund_result
 
     async def get_star_transactions(self, **kwargs):
-        return SimpleNamespace(transactions=self.transactions)
+        offset = kwargs.get("offset") or 0
+        limit = kwargs.get("limit") or 100
+        return SimpleNamespace(transactions=self.transactions[offset:offset + limit])
 
     async def send_message(self, *args, **kwargs):
         self.notifications.append((args, kwargs))
@@ -274,6 +276,104 @@ def test_unrecorded_paid_stars_invoice_is_detected(monkeypatch):
     bot = FakeBot(transactions=[transaction])
 
     assert asyncio.run(commercial._has_unrecorded_paid_invoice(bot, 777))
+
+
+def test_unrecorded_paid_stars_invoice_is_found_after_first_history_page(monkeypatch):
+    noise = [
+        SimpleNamespace(
+            id=f"noise-{index}",
+            amount=1,
+            source=SimpleNamespace(
+                type="user",
+                transaction_type="other",
+                user=SimpleNamespace(id=777),
+                invoice_payload="unrelated",
+            ),
+        )
+        for index in range(100)
+    ]
+    orphan = SimpleNamespace(
+        id="orphan-on-page-two",
+        amount=300,
+        date=1797897600,
+        source=SimpleNamespace(
+            type="user",
+            transaction_type="invoice_payment",
+            user=SimpleNamespace(id=777),
+            invoice_payload="orphan-payload",
+        ),
+    )
+    monkeypatch.setattr(
+        commercial,
+        "get_payment_intent",
+        lambda payload: {
+            "user_id": 777,
+            "currency": "XTR",
+            "amount": 300,
+            "plan": "helper",
+            "status": "expired",
+        },
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
+    bot = FakeBot(transactions=noise + [orphan])
+
+    candidates, complete = asyncio.run(commercial._scan_unrecorded_paid_invoices(bot))
+
+    assert complete is True
+    assert [item["charge_id"] for item in candidates] == ["orphan-on-page-two"]
+
+
+def test_unrecorded_paid_stars_scan_reports_incomplete_at_page_limit():
+    bot = FakeBot(transactions=[
+        SimpleNamespace(id=f"tx-{index}", amount=1, source=None)
+        for index in range(100)
+    ])
+
+    candidates, complete = asyncio.run(
+        commercial._scan_unrecorded_paid_invoices(bot, max_pages=1)
+    )
+
+    assert candidates == []
+    assert complete is False
+
+
+def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    transaction = SimpleNamespace(
+        id="admin-orphan-charge",
+        amount=300,
+        date=1797897600,
+        source=SimpleNamespace(
+            type="user",
+            transaction_type="invoice_payment",
+            user=SimpleNamespace(id=777),
+            invoice_payload="admin-orphan-payload",
+        ),
+    )
+    monkeypatch.setattr(
+        commercial,
+        "get_payment_intent",
+        lambda _: {
+            "user_id": 777,
+            "currency": "XTR",
+            "amount": 300,
+            "plan": "helper",
+            "status": "expired",
+        },
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
+    monkeypatch.setattr(
+        commercial,
+        "activate_subscription",
+        lambda **_: (_ for _ in ()).throw(AssertionError("must not auto-activate")),
+    )
+    bot = FakeBot(transactions=[transaction])
+    message = FakeMessage("/payment_reconcile", bot, user_id=9001)
+
+    asyncio.run(commercial.admin_payment_reconcile(message))
+
+    assert any("admin-orphan-charge" in answer for answer in message.answers)
+    assert any("Автоматическая активация не выполнялась" in answer for answer in message.answers)
 
 
 def test_buy_blocks_new_invoice_when_previous_telegram_payment_is_unrecorded(monkeypatch):

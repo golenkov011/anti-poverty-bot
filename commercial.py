@@ -143,32 +143,76 @@ async def plans(message: Message):
     )
 
 
+async def _scan_unrecorded_paid_invoices(
+    bot,
+    *,
+    user_id: int | None = None,
+    max_pages: int = 100,
+) -> tuple[list[dict], bool]:
+    """Scan Telegram Stars history in pages; never infer or activate access."""
+    offset = 0
+    candidates = []
+    seen_charge_ids = set()
+    complete = False
+    for _ in range(max_pages):
+        history = await bot.get_star_transactions(offset=offset, limit=100)
+        transactions = list(getattr(history, "transactions", []) or [])
+        if not transactions:
+            complete = True
+            break
+        for transaction in transactions:
+            charge_id = getattr(transaction, "id", None)
+            if not charge_id or charge_id in seen_charge_ids:
+                continue
+            seen_charge_ids.add(charge_id)
+            source = getattr(transaction, "source", None)
+            source_user = getattr(source, "user", None)
+            payload = getattr(source, "invoice_payload", None)
+            if (
+                getattr(source, "type", None) != "user"
+                or getattr(source, "transaction_type", None) != "invoice_payment"
+                or not getattr(source_user, "id", None)
+                or not payload
+                or getattr(transaction, "amount", 0) <= 0
+            ):
+                continue
+            intent = get_payment_intent(payload)
+            if (
+                intent is None
+                or intent["currency"] != "XTR"
+                or intent["amount"] != transaction.amount
+                or (user_id is not None and intent["user_id"] != user_id)
+                or intent["user_id"] != source_user.id
+            ):
+                continue
+            if get_payment_by_charge_id(charge_id) is not None:
+                continue
+            transaction_date = getattr(transaction, "date", None)
+            candidates.append({
+                "charge_id": charge_id,
+                "user_id": intent["user_id"],
+                "plan": intent["plan"],
+                "amount": transaction.amount,
+                "date": (
+                    datetime.fromtimestamp(transaction_date, tz=timezone.utc)
+                    if isinstance(transaction_date, (int, float))
+                    else None
+                ),
+                "payload": payload,
+            })
+        offset += len(transactions)
+        if len(transactions) < 100:
+            complete = True
+            break
+    return candidates, complete
+
+
 async def _has_unrecorded_paid_invoice(bot, user_id: int) -> bool:
-    """Detect a Telegram Stars invoice payment missing from the local charge ledger."""
-    history = await bot.get_star_transactions(limit=100)
-    for transaction in getattr(history, "transactions", []):
-        source = getattr(transaction, "source", None)
-        source_user = getattr(source, "user", None)
-        payload = getattr(source, "invoice_payload", None)
-        if (
-            getattr(source, "type", None) != "user"
-            or getattr(source, "transaction_type", None) != "invoice_payment"
-            or getattr(source_user, "id", None) != user_id
-            or not payload
-            or getattr(transaction, "amount", 0) <= 0
-        ):
-            continue
-        intent = get_payment_intent(payload)
-        if (
-            intent is None
-            or intent["user_id"] != user_id
-            or intent["currency"] != "XTR"
-            or intent["amount"] != transaction.amount
-        ):
-            continue
-        if get_payment_by_charge_id(transaction.id) is None:
-            return True
-    return False
+    """Fail closed if the complete bounded Telegram history scan cannot finish."""
+    candidates, complete = await _scan_unrecorded_paid_invoices(bot, user_id=user_id)
+    if not complete:
+        raise RuntimeError("Telegram Stars history scan reached its safety page limit")
+    return bool(candidates)
 
 
 async def _buy(message: Message, plan: str):
@@ -600,6 +644,57 @@ async def admin_refund(message: Message):
         "Возврат Stars подтверждён Telegram и записан в журнал. "
         "Текущая подписка затронута только если возвращён её последний оплаченный платёж."
     )
+
+@router.message(Command("payment_reconcile"))
+async def admin_payment_reconcile(message: Message):
+    """Read-only operator report for Telegram-confirmed payments missing locally."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        candidates, complete = await _scan_unrecorded_paid_invoices(message.bot)
+    except Exception as exc:
+        logging.error(
+            "Could not scan Telegram Stars history for reconciliation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось выполнить сверку истории Telegram Stars. "
+            "Никакие платежи не активированы и данные не изменены."
+        )
+        return
+    if not candidates:
+        if complete:
+            await message.answer(
+                "Сверка истории Telegram Stars завершена: платежей, требующих ручного "
+                "сопоставления с локальным журналом, не найдено."
+            )
+        else:
+            await message.answer(
+                "Сверка не завершена: достигнут защитный предел страниц. "
+                "Результат неполный; повтори позже или проверь историю вручную."
+            )
+        return
+    lines = [
+        "НАЙДЕНЫ ПЛАТЕЖИ ДЛЯ РУЧНОЙ СВЕРКИ",
+        "Автоматическая активация не выполнялась.",
+    ]
+    for item in candidates[:20]:
+        paid_at = item["date"].strftime("%Y-%m-%d %H:%M UTC") if item["date"] else "дата не указана"
+        lines.append(
+            f"Платёж: {item['charge_id']}\n"
+            f"Пользователь: {item['user_id']} · тариф: {item['plan']}\n"
+            f"Сумма: {item['amount']} XTR · {paid_at}"
+        )
+    lines.append(f"Всего найдено: {len(candidates)}.")
+    if len(candidates) > 20:
+        lines.append("Показаны первые 20 записей.")
+    if not complete:
+        lines.append("ВНИМАНИЕ: история просмотрена не полностью — достигнут предел страниц.")
+    lines.append("Сверь дату окончания подписки по подтверждённому событию Telegram; не вычисляй её по истории Stars.")
+    await message.answer("\n\n".join(lines)[:3900])
+
 
 @router.message(Command("paysupport"))
 async def payment_support(message: Message):
