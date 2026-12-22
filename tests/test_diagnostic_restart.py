@@ -15,9 +15,9 @@ import bot as bot_module
 import storage
 from commercial_storage import add_plan_tasks, init_commercial_db
 from bot import (
-    cmd_last_result,
     DiagnosticForm,
     cmd_cancel,
+    cmd_last_result,
     cmd_start,
     start_diag,
 )
@@ -44,6 +44,7 @@ def make_state(user_id=101):
 def isolated_sqlite(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.delenv("SQLITE_DB_PATH", raising=False)
     storage.init_db()
     init_commercial_db()
     monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: True)
