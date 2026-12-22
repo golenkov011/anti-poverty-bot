@@ -390,6 +390,44 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
 
 
 
+
+def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch):
+    monkeypatch.setattr(
+        commercial, "get_payment_intent",
+        lambda payload: {
+            "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
+        },
+    )
+    monkeypatch.setattr(
+        commercial, "activate_subscription",
+        lambda **kwargs: (_ for _ in ()).throw(ValueError("already active")),
+    )
+    saved = []
+    monkeypatch.setattr(
+        commercial, "record_confirmed_payment_for_review",
+        lambda **kwargs: saved.append(kwargs) or True,
+    )
+    payment = SimpleNamespace(
+        invoice_payload="confirmed-conflict-payload",
+        telegram_payment_charge_id="confirmed-conflict-charge",
+        currency="XTR",
+        total_amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    bot = FakeBot()
+    message = FakeMessage("payment", bot, user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert len(saved) == 1
+    assert saved[0]["charge_id"] == "confirmed-conflict-charge"
+    assert saved[0]["is_first_recurring"] is True
+    assert "Не оплачивай повторно" in message.answers[-1]
+
+
 def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
