@@ -795,8 +795,25 @@ async def p_stability(message: Message, state: FSMContext):
         f"Баланс: {format_kopecks(result.balance_kopecks)} руб/мес\n"
         f"Долговая нагрузка: {debt_display}\n"
         f"Резерв: {reserve_display}\n\n"
-        f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
+        f"{result.summary}\n"
     )
+    if result.findings:
+        severity_labels = {
+            "high": "высокий приоритет",
+            "medium": "средний приоритет",
+            "low": "низкий приоритет",
+        }
+        result_text += "\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\n"
+        for finding in result.findings:
+            severity = severity_labels.get(finding.severity, "приоритет не определён")
+            result_text += (
+                f"• {finding.title} — {severity}.\n"
+                f"  Основание: {finding.evidence}\n"
+            )
+    else:
+        result_text += "\nКРИТИЧНЫХ СИГНАЛОВ НЕ ВЫЯВЛЕНО.\n"
+
+    result_text += "\nПЛАН ДЕЙСТВИЙ:\n"
     for index, action in enumerate(result.plan, 1):
         result_text += f"{index}. {action}\n"
 
