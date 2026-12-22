@@ -414,8 +414,15 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
     )
     renewed = get_subscription(123)
     assert renewed["telegram_charge_id"] == "charge-1"
+    chains = list_telegram_subscription_chains(123)
+    assert len(chains) == 1
+    assert chains[0]["initial_charge_id"] == "charge-1"
+    assert chains[0]["last_charge_id"] == "charge-2"
+    assert chains[0]["expires_at"] == (expiry + timedelta(days=30)).isoformat()
+    assert chains[0]["auto_renew"] == "enabled"
     mark_subscription_cancelled(123)
     assert get_subscription(123)["auto_renew"] == 0
+    assert list_telegram_subscription_chains(123)[0]["auto_renew"] == "disabled"
 
 
 @pytest.mark.parametrize(
