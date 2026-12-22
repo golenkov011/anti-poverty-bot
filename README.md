@@ -75,7 +75,7 @@ pytest -q
 - `/payment_renewal_recover CHARGE_ID` и `/confirm_payment_renewal_recover CHARGE_ID enabled|disabled` — двухэтапное восстановление только проверенного продления с точным сроком из Telegram; исходная цепочка подписки сохраняется.
 - `/cancel_chain ORIGINAL_CHARGE_ID` и `/confirm_cancel_chain ORIGINAL_CHARGE_ID` — двухэтапная отмена автопродления конкретной цепочки; доступ сохраняется до оплаченного срока.
 - `/reconcile_chain_cancel ORIGINAL_CHARGE_ID disabled` — ручная локальная сверка неопределённой отмены после проверки точной подписки в Telegram; повторный API вызов не выполняется.
-- `/refund TELEGRAM_USER_ID TELEGRAM_CHARGE_ID` — операторский возврат Telegram Stars с предварительной сверкой и состоянием refund_pending.
+- `/refund TELEGRAM_USER_ID TELEGRAM_CHARGE_ID` — операторский возврат Telegram Stars с предварительной сверкой и состоянием refund_pending; если локальной записи нет, команда сначала ищет точную входящую транзакцию в Telegram Stars history и создаёт только refund-only marker без доступа.
 
 Оплата цифрового сопровождения в Telegram реализована через Stars (XTR). Реальные продажи выключены по умолчанию. Полные юридические документы, проверка локализации данных, тестовые платежи и утверждение тарифов обязательны до включения. ИИ подключается через Yandex AI Studio по OpenAI-совместимому API; для включения нужны ключ сервисного аккаунта и ID каталога. По умолчанию содержимое запросов не логируется для улучшения сервиса. Без конфигурации ИИ не отправляет запросы.
 
