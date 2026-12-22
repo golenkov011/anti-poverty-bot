@@ -47,6 +47,7 @@ from commercial_storage import (
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
+    get_telegram_payment_event,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
@@ -1336,6 +1337,65 @@ async def admin_payment_events(message: Message):
     if len(rows) > 20:
         lines.append("Показаны первые 20 записей из 100.")
     await message.answer("\n\n".join(lines)[:3900])
+
+
+@router.message(Command("payment_event_review"))
+async def admin_payment_event_review(message: Message):
+    """Promote one durable inbox event into the review ledger; never grants access."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].strip():
+        await message.answer("Формат: /payment_event_review CHARGE_ID")
+        return
+    charge_id = parts[1].strip()
+    try:
+        event = get_telegram_payment_event(charge_id)
+        if event is None:
+            await message.answer("Событие с таким charge_id не найдено. Данные не изменены.")
+            return
+        if event["status"] == "processed":
+            await message.answer("Событие уже обработано. Повторная сверка не требуется.")
+            return
+        expiry = (
+            datetime.fromisoformat(event["expires_at"])
+            if event["expires_at"] else None
+        )
+        record_confirmed_payment_for_review(
+            charge_id=event["charge_id"],
+            payload=event["payload"],
+            user_id=event["user_id"],
+            currency=event["currency"],
+            amount=event["amount"],
+            is_recurring=bool(event["is_recurring"]),
+            is_first_recurring=(
+                None if event["is_first_recurring"] is None
+                else bool(event["is_first_recurring"])
+            ),
+            expires_at=expiry,
+            reason="Promoted from durable Telegram payment inbox by administrator",
+        )
+        mark_telegram_payment_event_review(
+            charge_id,
+            "Promoted to confirmed payment review by administrator",
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not promote Telegram payment event to review (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось перенести событие в журнал ручной сверки. "
+            "Доступ не активирован; проверь /payment_events."
+        )
+        return
+    await message.answer(
+        "Событие перенесено в журнал ручной сверки. Подписка не активирована, "
+        "срок доступа не изменён и запросов к Telegram API не выполнялось. "
+        "Для проверки используй /payment_review."
+    )
 
 
 @router.message(Command("subscription_chains"))
