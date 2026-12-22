@@ -1141,3 +1141,83 @@ def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch)
 
     assert bot.notifications == []
     assert disabled == [(9001, False)]
+
+
+def test_payment_renewal_recovery_commands_are_two_step_admin_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "renewal-recovery-charge"
+    candidate = {
+        "user_id": 777,
+        "intent_plan": "helper",
+        "amount": 300,
+        "expires_at": "2027-02-20T00:00:00+00:00",
+    }
+    prepared = []
+    claims = []
+    recovered = []
+    monkeypatch.setattr(
+        commercial,
+        "prepare_payment_renewal_recovery_confirmation",
+        lambda *args: prepared.append(args) or candidate,
+    )
+    monkeypatch.setattr(
+        commercial,
+        "claim_payment_recovery_confirmation",
+        lambda *args: claims.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial,
+        "recover_confirmed_renewal_payment",
+        lambda *args: recovered.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial,
+        "release_payment_recovery_confirmation",
+        lambda *args: True,
+    )
+    bot = FakeBot()
+
+    denied = FakeMessage(f"/payment_renewal_recover {charge}", bot, user_id=9002)
+    asyncio.run(commercial.admin_prepare_payment_renewal_recovery(denied))
+    assert "только администратору" in denied.answers[0]
+    assert prepared == []
+
+    admin = FakeMessage(f"/payment_renewal_recover {charge}", bot, user_id=9001)
+    asyncio.run(commercial.admin_prepare_payment_renewal_recovery(admin))
+    assert prepared == [(charge, 9001)]
+    assert "доступ не изменён" in admin.answers[0].lower()
+    assert f"/confirm_payment_renewal_recover {charge}" in admin.answers[0]
+
+    confirm_denied = FakeMessage(
+        f"/confirm_payment_renewal_recover {charge disabled}", bot, user_id=9002
+    )
+    asyncio.run(commercial.admin_confirm_payment_renewal_recovery(confirm_denied))
+    assert "только администратору" in confirm_denied.answers[0]
+    assert claims == []
+
+    confirm = FakeMessage(
+        f"/confirm_payment_renewal_recover {charge} disabled", bot, user_id=9001
+    )
+    asyncio.run(commercial.admin_confirm_payment_renewal_recovery(confirm))
+    assert claims == [(charge, 9001, False)]
+    assert recovered == [(charge, 9001)]
+    assert "повторное списание" in confirm.answers[0].lower()
+    assert bot.cancellations == []
+    assert bot.refunds == []
+
+
+def test_payment_renewal_recovery_requires_explicit_auto_renew(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    claims = []
+    monkeypatch.setattr(
+        commercial, "claim_payment_recovery_confirmation",
+        lambda *args: claims.append(args) or True,
+    )
+    message = FakeMessage(
+        "/confirm_payment_renewal_recover renewal-recovery-charge",
+        FakeBot(),
+        user_id=9001,
+    )
+    asyncio.run(commercial.admin_confirm_payment_renewal_recovery(message))
+    assert "enabled|disabled" in message.answers[0]
+    assert claims == []
