@@ -234,6 +234,24 @@ PRIVACY_NOTICE_TEXT = (
 async def cmd_start(message: Message, state: FSMContext):
     # The FSM state is in RAM; saved progress remains in the database and can be resumed.
     await state.clear()
+    try:
+        consented = has_privacy_consent(message.from_user.id)
+    except Exception:
+        logging.exception("Cannot verify privacy consent during /start")
+        await message.answer(
+            "Не удалось проверить согласие из-за ошибки хранилища. "
+            "Финансовые ответы не собираются; попробуй позже."
+        )
+        return
+
+    if consented:
+        await message.answer(
+            "С возвращением! Твоё согласие на обработку данных действует. "
+            "Можешь продолжить работу с финансовой диагностикой.",
+            reply_markup=get_kb("Начать диагностику"),
+        )
+        return
+
     await message.answer(
         "Привет! Это финансовый помощник. Перед диагностикой ознакомься "
         "с уведомлением об обработке данных ниже. Начать диагностику можно "
