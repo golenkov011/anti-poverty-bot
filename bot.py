@@ -420,6 +420,17 @@ async def confirm_delete_me(message: Message, state: FSMContext):
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext):
+    current_state = await state.get_state()
+    if current_state in {
+        AccountActions.delete_confirmation.state,
+        PrivacyActions.revoke_confirmation.state,
+    }:
+        await state.clear()
+        await message.answer(
+            "Текущее действие отменено. Сохранённые данные не изменены."
+        )
+        return
+
     try:
         delete_progress(message.from_user.id)
     except (sqlite3.Error, StorageError):
