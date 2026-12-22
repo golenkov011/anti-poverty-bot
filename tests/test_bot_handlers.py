@@ -190,6 +190,25 @@ def test_accept_privacy_command_shows_notice_but_does_not_record_consent(monkeyp
     run(scenario())
 
 
+def test_accept_privacy_storage_failure_does_not_claim_consent(monkeypatch):
+    def fail_accept(user_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(bot_module, "accept_privacy_consent", fail_accept)
+
+    async def scenario():
+        msg = FakeMessage("Даю согласие на обработку данных", user_id=606)
+        await cmd_accept_privacy(msg)
+
+        response = msg.answers[-1][0].lower()
+        assert "не удалось сохранить согласие" in response
+        assert "согласие не подтверждено" in response
+        assert len(msg.answers) == 1
+        assert "Начать диагностику" not in str(msg.answers[-1][1])
+
+    run(scenario())
+
+
 def test_accept_privacy_records_explicit_consent(monkeypatch):
     accepted = []
     monkeypatch.setattr(
