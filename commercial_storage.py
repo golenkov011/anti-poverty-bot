@@ -2556,6 +2556,16 @@ def mark_subscription_cancelled(user_id: int, telegram_charge_id: str) -> bool:
         raise ValueError("Invalid subscription cancellation identity")
     now = _iso(utc_now())
     with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
         chain_exists = _execute(
             conn,
             "SELECT initial_charge_id FROM telegram_subscription_chains "
@@ -2593,6 +2603,16 @@ def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> b
     if type(enabled) is not bool:
         raise ValueError("enabled must be a boolean")
     with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
         subscription = _execute(
             conn,
             "SELECT telegram_charge_id FROM subscriptions "
