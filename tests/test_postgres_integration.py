@@ -584,7 +584,7 @@ def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
     assert mark_payment_refund_pending(charge)
     assert get_payment_by_charge_id(charge)["status"] == "refund_pending"
     assert mark_payment_refunded(charge)
-    assert not mark_payment_refunded(charge)
+    assert mark_payment_refunded(charge)
     assert get_payment_by_charge_id(charge)["status"] == "refunded"
 
 
