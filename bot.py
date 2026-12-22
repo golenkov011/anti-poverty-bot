@@ -561,6 +561,21 @@ async def cmd_cancel(message: Message, state: FSMContext):
         )
         return
 
+    # Paid financial wizards keep drafts only in FSM memory. /cancel must clear
+    # that draft without deleting a separately persisted diagnostic questionnaire.
+    paid_wizard_prefixes = (
+        "ExpenseAnalysisForm:",
+        "DebtPlanForm:",
+        "SavingsPlanForm:",
+    )
+    if isinstance(current_state, str) and current_state.startswith(paid_wizard_prefixes):
+        await state.clear()
+        await message.answer(
+            "Текущий финансовый расчёт отменён. Черновые данные удалены из памяти диалога; "
+            "сохранённый прогресс диагностики не изменён."
+        )
+        return
+
     try:
         delete_progress(message.from_user.id)
     except (sqlite3.Error, StorageError):
