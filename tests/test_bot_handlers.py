@@ -863,6 +863,28 @@ def test_database_completion_failure_keeps_final_question_active(monkeypatch):
 
 
 
+def test_postgres_finalization_failure_keeps_final_question_active(monkeypatch):
+    def fail_complete(*args, **kwargs):
+        raise StorageError("PostgreSQL operation failed")
+
+    monkeypatch.setattr(bot_module, "finalize_diagnostic", fail_complete)
+
+    async def scenario():
+        state = make_state()
+        answers = UserAnswers(user_id=101, income=50_000)
+        await state.set_state(DiagnosticForm.stability)
+        await state.update_data(user_answers=answers)
+        msg = FakeMessage("Нестабильный", message_id=880)
+
+        await p_stability(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.stability.state
+        assert "ошибки базы данных" in msg.answers[-1][0].lower()
+        assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" not in msg.answers[-1][0]
+
+    run(scenario())
+
+
 def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch):
     completed = []
     monkeypatch.setattr(
