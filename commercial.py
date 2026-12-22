@@ -155,7 +155,6 @@ async def _has_unrecorded_paid_invoice(bot, user_id: int) -> bool:
             or getattr(source, "transaction_type", None) != "invoice_payment"
             or getattr(source_user, "id", None) != user_id
             or not payload
-            or getattr(source, "subscription_period", None) != SUBSCRIPTION_PERIOD_SECONDS
             or getattr(transaction, "amount", 0) <= 0
         ):
             continue
