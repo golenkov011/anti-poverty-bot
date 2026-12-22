@@ -46,6 +46,11 @@ from commercial_storage import (
     record_confirmed_payment_for_review,
     list_confirmed_payment_reviews,
     list_telegram_subscription_chains,
+    get_telegram_subscription_chain,
+    prepare_chain_cancel_confirmation,
+    claim_chain_cancel_confirmation,
+    finish_chain_cancel_confirmation,
+    mark_telegram_subscription_chain_cancelled,
     mark_subscription_cancelled,
     sync_subscription_auto_renew,
     revoke_ai_consent,
@@ -589,6 +594,141 @@ async def successful_payment(message: Message):
         )
     else:
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
+
+
+@router.message(Command("cancel_chain"))
+async def admin_prepare_chain_cancellation(message: Message):
+    """First step: select one exact chain and request a separate confirmation."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer(
+            "Формат: /cancel_chain ORIGINAL_CHARGE_ID\n"
+            "Команда только подготавливает отмену. Для выполнения потребуется отдельное подтверждение."
+        )
+        return
+    charge_id = parts[1].strip()
+    try:
+        chain = get_telegram_subscription_chain(charge_id)
+        if chain is None:
+            await message.answer("Цепочка с таким исходным charge ID не найдена.")
+            return
+        if chain["auto_renew"] != "enabled":
+            await message.answer(
+                "Автопродление этой цепочки не отмечено как включённое. "
+                "Автоматическая отмена запрещена; сначала сверь состояние в Telegram."
+            )
+            return
+        prepared = prepare_chain_cancel_confirmation(
+            charge_id, chain["user_id"], message.from_user.id
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not prepare chain cancellation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось подготовить отмену. Telegram не вызывался.")
+        return
+    if not prepared:
+        await message.answer(
+            "Не удалось создать подтверждение. Возможно, отмена уже выполняется."
+        )
+        return
+    await message.answer(
+        "ПОДТВЕРЖДЕНИЕ ОТМЕНЫ АВТОПРОДЛЕНИЯ\n"
+        f"Пользователь: {chain['user_id']}\n"
+        f"Исходный charge ID: {charge_id}\n"
+        f"Срок доступа: {chain['expires_at'] or 'не подтверждён'}\n"
+        "Проверь эту цепочку в Telegram. Если всё верно, в течение 10 минут отправь:\n"
+        f"/confirm_cancel_chain {charge_id}\n"
+        "До второй команды Telegram не вызывается."
+    )
+
+
+@router.message(Command("confirm_cancel_chain"))
+async def admin_confirm_chain_cancellation(message: Message):
+    """Second step: claim the exact confirmation and cancel only that chain."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /confirm_cancel_chain ORIGINAL_CHARGE_ID")
+        return
+    charge_id = parts[1].strip()
+    admin_id = message.from_user.id
+    try:
+        claimed = claim_chain_cancel_confirmation(charge_id, admin_id)
+    except Exception as exc:
+        logging.error(
+            "Could not claim chain cancellation confirmation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось проверить подтверждение. Telegram не вызывался.")
+        return
+    if not claimed:
+        await message.answer(
+            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
+        )
+        return
+
+    try:
+        chain = get_telegram_subscription_chain(charge_id)
+        if chain is None or chain["auto_renew"] != "enabled":
+            finish_chain_cancel_confirmation(charge_id, admin_id)
+            await message.answer(
+                "Цепочка больше не отмечена как автоматически продлеваемая. Telegram не вызывался."
+            )
+            return
+        cancelled = await message.bot.edit_user_star_subscription(
+            user_id=chain["user_id"],
+            telegram_payment_charge_id=charge_id,
+            is_canceled=True,
+        )
+        if not cancelled:
+            finish_chain_cancel_confirmation(charge_id, admin_id)
+            await message.answer(
+                "Telegram не подтвердил отмену. Локальный статус не изменён; проверь подписку и повтори процедуру."
+            )
+            return
+    except Exception as exc:
+        # The API outcome may be uncertain. Keep the claim locked to prevent
+        # a blind second call; the operator must inspect Telegram first.
+        logging.error(
+            "Telegram chain cancellation outcome is uncertain (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Ответ Telegram не удалось подтвердить. Повторный вызов заблокирован, "
+            "чтобы не отправлять отмену вслепую. Проверь эту подписку в Telegram; "
+            "локальная запись пока не изменена."
+        )
+        return
+
+    try:
+        recorded = mark_telegram_subscription_chain_cancelled(charge_id, chain["user_id"])
+        if not recorded:
+            raise RuntimeError("Telegram cancellation succeeded but local chain state was not updated")
+        finish_chain_cancel_confirmation(charge_id, admin_id)
+    except Exception as exc:
+        logging.error(
+            "Telegram chain cancellation succeeded but local sync failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Telegram подтвердил отмену, но локальный реестр не удалось обновить. "
+            "Доступ не сокращён. Нужна ручная сверка; повторно команду не отправляй."
+        )
+        return
+    await message.answer(
+        "Автопродление именно этой цепочки отключено в Telegram и отмечено в локальном реестре. "
+        f"Доступ сохраняется до {chain['expires_at'] or 'подтверждённого Telegram срока'}. "
+        "Другие цепочки пользователя не затронуты."
+    )
 
 
 @router.message(Command("cancel_subscription"))
