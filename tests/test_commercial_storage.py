@@ -113,6 +113,11 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
             "VALUES ('privacy-pending',456,'helper','XTR',300,'pending','2026-12-22')"
         )
         conn.execute(
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,created_at,status) "
+            "VALUES ('privacy-recovery',456,9001,'2026-12-22','pending')"
+        )
+        conn.execute(
             "INSERT INTO payments "
             "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
             "VALUES ('privacy-paid','privacy-payload',456,'helper','XTR',300,'paid','2026-12-22')"
@@ -134,6 +139,7 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "action_tasks", "user_reminders",
             "ai_consents", "ai_usage", "payment_intents",
+            "payment_recovery_confirmations",
         ):
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=456"
