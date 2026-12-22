@@ -127,6 +127,21 @@ def test_active_diagnostic_fails_closed_if_consent_storage_is_unavailable(monkey
     run(scenario())
 
 
+def test_start_does_not_request_consent_again_when_current_consent_exists(monkeypatch):
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: True)
+
+    async def scenario():
+        msg = FakeMessage("/start", user_id=404)
+        await cmd_start(msg, make_state(user_id=404))
+
+        assert len(msg.answers) == 1
+        assert "согласие" in msg.answers[0][0].lower()
+        keyboard = msg.answers[0][1]["reply_markup"]
+        assert keyboard.keyboard[0][0].text == "Начать диагностику"
+
+    run(scenario())
+
+
 def test_start_shows_separate_consent_button_and_button_records_consent(monkeypatch):
     accepted = []
     monkeypatch.setattr(
