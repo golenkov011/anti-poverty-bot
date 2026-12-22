@@ -968,7 +968,7 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
     assert chains[0]["last_charge_id"] == "charge-2"
     assert chains[0]["expires_at"] == (expiry + timedelta(days=30)).isoformat()
     assert chains[0]["auto_renew"] == "enabled"
-    mark_subscription_cancelled(123)
+    mark_subscription_cancelled(123, "charge-1")
     assert get_subscription(123)["auto_renew"] == 0
     assert list_telegram_subscription_chains(123)[0]["auto_renew"] == "disabled"
 
@@ -982,6 +982,38 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
         {"amount": 301},
     ],
 )
+def test_subscription_cancellation_requires_exact_atomic_chain_match(commercial_db):
+    user_id = 1234
+    payload = "cancel-atomic-payload"
+    charge_id = "cancel-atomic-charge"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+
+    assert mark_subscription_cancelled(user_id, "wrong-charge") is False
+    assert get_subscription(user_id)["auto_renew"] == 1
+    assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "DELETE FROM telegram_subscription_chains WHERE initial_charge_id=?",
+            (charge_id,),
+        )
+        conn.commit()
+
+    # A modern subscription with a missing chain must not be half-cancelled.
+    assert mark_subscription_cancelled(user_id, charge_id) is False
+    assert get_subscription(user_id)["auto_renew"] == 1
+
+
 def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
     create_payment_intent(123, "helper", 300, "payload-123")
     values = {
@@ -1935,7 +1967,7 @@ def test_delayed_renewal_preserves_previously_disabled_auto_renew(commercial_db)
         amount=300,
         expires_at=first_expiry,
     )
-    mark_subscription_cancelled(user_id)
+    mark_subscription_cancelled(user_id, first_charge)
     assert get_subscription(user_id)["auto_renew"] == 0
 
     assert activate_subscription(
