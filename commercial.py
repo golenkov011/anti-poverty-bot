@@ -2015,7 +2015,7 @@ async def start_debt_plan(message: Message, state: FSMContext):
         "РАСЧЁТ ПЛАНА ПО ДОЛГАМ\n\n"
         "Ввод временный: данные не записываются в базу и удаляются после расчёта, "
         "отмены или перезапуска бота. Не указывай номера договоров и другие идентификаторы.\n\n"
-        "Шаг 1/4. Укажи среднемесячный доход в рублях. Для отмены: /debt_plan_cancel."
+        "Шаг 1/6. Укажи среднемесячный доход в рублях. Для отмены: /debt_plan_cancel."
     )
 
 
@@ -2043,7 +2043,7 @@ async def collect_debt_income(message: Message, state: FSMContext):
         return
     await state.update_data(monthly_income_kopecks=amount)
     await state.set_state(DebtPlanForm.essential_expenses)
-    await message.answer("Шаг 2/4. Укажи обязательные расходы в месяц: жильё, питание, транспорт, лекарства и другие необходимые траты.")
+    await message.answer("Шаг 2/6. Укажи обязательные расходы в месяц: жильё, питание, транспорт, лекарства и другие необходимые траты.")
 
 
 @router.message(DebtPlanForm.essential_expenses)
@@ -2057,7 +2057,7 @@ async def collect_debt_essential(message: Message, state: FSMContext):
         return
     await state.update_data(essential_expenses_kopecks=amount)
     await state.set_state(DebtPlanForm.other_fixed_expenses)
-    await message.answer("Шаг 3/4. Укажи прочие фиксированные расходы в месяц (например, связь, страховки, обязательные подписки). Если их нет — 0.")
+    await message.answer("Шаг 3/6. Укажи прочие фиксированные расходы в месяц (например, связь, страховки, обязательные подписки). Если их нет — 0.")
 
 
 @router.message(DebtPlanForm.other_fixed_expenses)
@@ -2072,7 +2072,7 @@ async def collect_debt_fixed_expenses(message: Message, state: FSMContext):
     await state.update_data(other_fixed_expenses_kopecks=amount, debts=[])
     await state.set_state(DebtPlanForm.debts)
     await message.answer(
-        "Шаг 4/4. Добавь долги по одному в формате:\n"
+        "Шаг 4/6. Добавь долги по одному в формате:\n"
         "Кредитка | 85000 | 5000 | 29,9 | Да\n"
         "Поля: название | остаток ₽ | минимальный платёж ₽ | годовая ставка % (или -) | просрочка Да/Нет.\n"
         "Можно добавить до 12 долгов. Когда закончишь, отправь /debt_done."
@@ -2092,7 +2092,7 @@ async def finish_debt_entries(message: Message, state: FSMContext):
         return
     await state.set_state(DebtPlanForm.strategy)
     await message.answer(
-        "Выбери порядок приоритетов: отправь avalanche (сначала просрочки, затем максимальная известная ставка) "
+        "Шаг 5/6. Выбери порядок приоритетов: отправь avalanche (сначала просрочки, затем максимальная известная ставка) "
         "или snowball (сначала просрочки, затем наименьший остаток)."
     )
 
@@ -2135,7 +2135,7 @@ async def collect_debt_strategy(message: Message, state: FSMContext):
     await state.update_data(strategy=strategy)
     await state.set_state(DebtPlanForm.extra_payment)
     await message.answer(
-        "Какой дополнительный платёж сверх всех минимальных платежей ты хочешь рассмотреть в месяц? "
+        "Шаг 6/6. Какой дополнительный платёж сверх всех минимальных платежей ты хочешь рассмотреть в месяц? "
         "Укажи сумму в рублях; если не планируешь дополнительный платёж — отправь 0."
     )
 
