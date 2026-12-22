@@ -14,6 +14,7 @@ from aiogram.types import (
     LabeledPrice,
     Message,
     PreCheckoutQuery,
+    BotSubscriptionUpdated,
 )
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
@@ -40,6 +41,7 @@ from commercial_storage import (
     list_tasks,
     mark_payment_refunded,
     mark_subscription_cancelled,
+    sync_subscription_auto_renew,
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
@@ -246,6 +248,30 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
         ok=bool(valid),
         error_message=None if valid else "Счёт недействителен или уже использован.",
     )
+
+
+@router.subscription()
+async def subscription_updated(event: BotSubscriptionUpdated):
+    """Keep local auto-renewal state aligned with Telegram subscription events."""
+    if event.state not in {"canceled", "active", "failed"}:
+        logging.warning("Unknown Telegram subscription state received")
+        return
+    try:
+        updated = sync_subscription_auto_renew(
+            event.invoice_payload,
+            event.user.id,
+            enabled=(event.state == "active"),
+        )
+        if not updated:
+            logging.info(
+                "Ignored unmatched Telegram subscription update (state=%s)",
+                event.state,
+            )
+    except Exception as exc:
+        logging.error(
+            "Could not sync Telegram subscription update (exception_type=%s)",
+            type(exc).__name__,
+        )
 
 
 @router.message(F.successful_payment)
