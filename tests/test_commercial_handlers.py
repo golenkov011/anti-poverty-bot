@@ -393,6 +393,12 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
 
 def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch):
     monkeypatch.setattr(
+        commercial, "record_telegram_payment_event", lambda **kwargs: True,
+    )
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_review", lambda *args: True,
+    )
+    monkeypatch.setattr(
         commercial, "get_payment_intent",
         lambda payload: {
             "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
@@ -458,6 +464,116 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
 
 
 
+
+
+def test_successful_payment_persists_event_before_lookup_and_marks_processed(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        commercial, "record_telegram_payment_event",
+        lambda **kwargs: calls.append(("inbox", kwargs)) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "get_payment_intent",
+        lambda payload: calls.append(("intent", payload)) or {
+            "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
+        },
+    )
+    monkeypatch.setattr(
+        commercial, "activate_subscription",
+        lambda **kwargs: calls.append(("activate", kwargs)) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_processed",
+        lambda charge: calls.append(("processed", charge)) or True,
+    )
+    payment = SimpleNamespace(
+        invoice_payload="durable-payload",
+        telegram_payment_charge_id="durable-charge",
+        currency="XTR",
+        total_amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert [item[0] for item in calls] == [
+        "inbox", "intent", "activate", "processed"
+    ]
+    assert calls[0][1]["charge_id"] == "durable-charge"
+    assert calls[2][1]["charge_id"] == "durable-charge"
+    assert "активен до" in message.answers[-1]
+
+
+def test_successful_payment_keeps_inbox_event_when_intent_lookup_fails(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(
+        commercial, "record_telegram_payment_event",
+        lambda **kwargs: recorded.append(kwargs) or True,
+    )
+    def unavailable(_):
+        raise RuntimeError("database temporarily unavailable")
+    monkeypatch.setattr(commercial, "get_payment_intent", unavailable)
+    processed = []
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_processed",
+        lambda charge: processed.append(charge) or True,
+    )
+    payment = SimpleNamespace(
+        invoice_payload="pending-payload",
+        telegram_payment_charge_id="pending-charge",
+        currency="XTR",
+        total_amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert len(recorded) == 1
+    assert recorded[0]["charge_id"] == "pending-charge"
+    assert processed == []
+    assert "событие сохранено" in message.answers[-1].lower()
+
+
+def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [{
+        "charge_id": "inbox-admin-charge",
+        "user_id": 777,
+        "payload": "inbox-admin-payload",
+        "currency": "XTR",
+        "amount": 300,
+        "is_first_recurring": 1,
+        "expires_at": "2027-01-21T00:00:00+00:00",
+        "status": "needs_review",
+        "failure_reason": "activation conflict",
+        "received_at": "2026-12-22T09:00:00+00:00",
+    }]
+    calls = []
+    monkeypatch.setattr(
+        commercial, "list_pending_telegram_payment_events",
+        lambda **kwargs: calls.append(kwargs) or rows,
+    )
+    bot = FakeBot()
+    denied = FakeMessage("/payment_events", bot, user_id=9002)
+    asyncio.run(commercial.admin_payment_events(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    admin = FakeMessage("/payment_events", bot, user_id=9001)
+    asyncio.run(commercial.admin_payment_events(admin))
+    assert calls == [{"limit": 100}]
+    assert "inbox-admin-charge" in admin.answers[0]
+    assert "Только чтение" in admin.answers[0]
+    assert bot.cancellations == []
+    assert bot.refunds == []
 
 
 def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
