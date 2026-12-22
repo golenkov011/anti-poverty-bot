@@ -97,6 +97,9 @@ def init_commercial_db() -> None:
             "user_id BIGINT NOT NULL, period TEXT NOT NULL, request_count BIGINT NOT NULL, "
             "input_tokens BIGINT NOT NULL DEFAULT 0, output_tokens BIGINT NOT NULL DEFAULT 0, "
             "cost_kopecks BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (user_id, period))",
+            "CREATE TABLE IF NOT EXISTS expense_breakdowns ("
+            "user_id BIGINT PRIMARY KEY, data_json TEXT NOT NULL, "
+            "updated_at TEXT NOT NULL, expires_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS ai_requests ("
             "request_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, period TEXT NOT NULL, "
             "reserve_kopecks BIGINT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
@@ -2018,7 +2021,78 @@ def has_accepted_terms(user_id: int, version: str = "2026-12-21") -> bool:
     return row is not None
 
 
-PRIVACY_NOTICE_VERSION = "2026-12-22-expense-analysis-v2"
+PRIVACY_NOTICE_VERSION = "2026-12-22-expense-analysis-v3"
+
+
+
+def save_expense_breakdown(user_id: int, items: list[dict]) -> None:
+    """Replace the user's completed expense breakdown; expire it after 30 days."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("Invalid user id")
+    if not isinstance(items, list) or not 1 <= len(items) <= 12:
+        raise ValueError("Expense breakdown must contain 1 to 12 items")
+    normalized = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid expense item")
+        category = item.get("category")
+        amount = item.get("amount_kopecks")
+        if not isinstance(category, str) or not 1 <= len(category.strip()) <= 40:
+            raise ValueError("Invalid expense category")
+        if type(amount) is not int or amount < 0:
+            raise ValueError("Invalid expense amount")
+        key = category.strip().casefold()
+        if key in seen:
+            raise ValueError("Duplicate expense category")
+        seen.add(key)
+        normalized.append({"category": category.strip(), "amount_kopecks": amount})
+    now = utc_now()
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO expense_breakdowns (user_id,data_json,updated_at,expires_at) "
+            "VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "data_json=excluded.data_json,updated_at=excluded.updated_at,"
+            "expires_at=excluded.expires_at",
+            (user_id, json.dumps(normalized, ensure_ascii=False), _iso(now),
+             _iso(now + timedelta(days=30))),
+        )
+        conn.commit()
+
+
+def get_expense_breakdown(user_id: int):
+    """Return a non-expired completed breakdown; lazily erase expired records."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        _execute(
+            conn,
+            "DELETE FROM expense_breakdowns WHERE user_id=? AND expires_at<=?",
+            (user_id, now),
+        )
+        row = _execute(
+            conn,
+            "SELECT data_json,updated_at,expires_at FROM expense_breakdowns "
+            "WHERE user_id=? AND expires_at>?",
+            (user_id, now),
+        ).fetchone()
+        conn.commit()
+    if row is None:
+        return None
+    try:
+        items = json.loads(row["data_json"])
+    except (TypeError, ValueError):
+        raise StorageError("Saved expense breakdown is invalid")
+    if not isinstance(items, list) or not 1 <= len(items) <= 12:
+        raise StorageError("Saved expense breakdown has an invalid shape")
+    return {"items": items, "updated_at": row["updated_at"], "expires_at": row["expires_at"]}
+
+
+def delete_expense_breakdown(user_id: int) -> bool:
+    with get_db() as conn:
+        result = _execute(conn, "DELETE FROM expense_breakdowns WHERE user_id=?", (user_id,))
+        conn.commit()
+        return result.rowcount > 0
 
 
 def accept_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> None:
@@ -2055,7 +2129,7 @@ def revoke_privacy_consent(user_id: int) -> None:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "ai_requests", "payment_intents",
+            "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
             _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
@@ -2067,7 +2141,7 @@ def delete_account_data(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "action_tasks", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-            "terms_acceptances", "privacy_acceptances", "payment_intents",
+            "terms_acceptances", "privacy_acceptances", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations", "financial_snapshots",
             "diagnostic_progress", "user_answers",
         ):
