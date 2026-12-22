@@ -2070,3 +2070,34 @@ def test_postgres_ai_settlement_keeps_ledger_reserved_when_usage_is_inconsistent
     assert missing_ledger["status"] == "reserved"
     assert short_usage["cost_kopecks"] == 79
     assert short_usage["input_tokens"] == 0
+
+
+def test_postgres_stale_payment_event_reconciliation_refuses_payment_in_refund_pending(postgres_db):
+    user_id = 8831
+    payload = "pg-stale-inbox-refund-pending"
+    charge = "pg-stale-inbox-refund-pending-charge"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert mark_payment_refund_pending(charge)
+    assert not reconcile_payment_event_as_processed(charge)
+    assert get_telegram_payment_event_status(charge) == "received"
+    assert get_subscription(user_id)["status"] == "active"
