@@ -728,6 +728,19 @@ def record_telegram_payment_event(
         return inserted.rowcount == 1
 
 
+def get_telegram_payment_event_status(charge_id: str):
+    """Return the durable inbox status for one Telegram charge, if recorded."""
+    if not charge_id:
+        return None
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        return row["status"] if row is not None else None
+
+
 def mark_telegram_payment_event_review(charge_id: str, reason: str) -> bool:
     """Mark a durably received payment as requiring operator review."""
     if not charge_id or not reason:
