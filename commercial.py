@@ -577,6 +577,8 @@ async def ask_ai(message: Message):
         return
     plan = subscription["plan"]
     limit = PLANS.get(plan, PLANS["helper"])["quota"]
+    reserve_kopecks = None
+    reservation_active = False
     try:
         profile = get_user(message.from_user.id)
         if profile.current_step != "complete":
@@ -602,6 +604,7 @@ async def ask_ai(message: Message):
                 "Месячный бюджет ИИ или лимит запросов исчерпан либо недостаточен."
             )
             return
+        reservation_active = True
         answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
             safe_question, summary
         )
@@ -609,7 +612,17 @@ async def ask_ai(message: Message):
             message.from_user.id, reserve_kopecks, input_tokens,
             output_tokens, cost_kopecks
         )
+        reservation_active = False
     except Exception as exc:
+        # A failed provider call must not permanently consume the estimated money reserve.
+        if reservation_active and reserve_kopecks is not None:
+            try:
+                settle_ai_request(message.from_user.id, reserve_kopecks, 0, 0, 0)
+            except Exception as release_error:
+                logging.error(
+                    "AI budget reservation release failed (exception_type=%s)",
+                    type(release_error).__name__,
+                )
         # Provider exceptions may contain request/response details. Keep logs metadata-only.
         logging.error("AI assistant request failed (exception_type=%s)", type(exc).__name__)
         await message.answer("ИИ временно недоступен. Попробуй позже; повторно платить не нужно.")
