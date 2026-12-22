@@ -138,7 +138,7 @@ def test_refund_stops_if_telegram_cannot_disable_auto_renewal(monkeypatch):
         original_charge="initial-charge",
     )
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda _: None)
+    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda *_: True)
     monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda charge: True)
     monkeypatch.setattr(commercial, "mark_payment_refunded", lambda _: True)
 
