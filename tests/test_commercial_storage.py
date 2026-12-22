@@ -872,6 +872,7 @@ def test_telegram_subscription_updates_only_change_matching_subscription(commerc
     assert sync_subscription_auto_renew("payload-first", 4321, True)
     assert get_subscription(4321)["auto_renew"] == 1
 
+    sync_subscription_auto_renew("payload-first", 4321, False)
     with storage.get_db() as conn:
         conn.execute(
             "UPDATE subscriptions SET expires_at=? WHERE user_id=4321",
