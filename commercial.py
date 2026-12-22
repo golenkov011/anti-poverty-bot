@@ -27,6 +27,7 @@ from commercial_storage import (
     settle_ai_request,
     create_payment_intent,
     get_due_reminders,
+    is_reminder_due,
     get_financial_snapshots,
     get_payment_intent,
     get_payment_by_charge_id,
@@ -624,7 +625,7 @@ async def reminder_worker(bot):
                 try:
                     # Re-check immediately before sending: the due list may have been
                     # fetched before the user revoked consent or disabled reminders.
-                    if not has_privacy_consent(user_id):
+                    if not has_privacy_consent(user_id) or not is_reminder_due(user_id):
                         advance_reminder(user_id)
                         continue
                     await bot.send_message(
