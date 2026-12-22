@@ -1660,6 +1660,16 @@ async def payment_support(message: Message):
     )
 
 
+async def _require_paid_followup(message: Message, feature: str) -> bool:
+    """Require a currently active paid plan for ongoing follow-up features."""
+    if get_subscription(message.from_user.id) is None:
+        await message.answer(
+            f"{feature} доступно в платных тарифах. Посмотреть условия: /plans."
+        )
+        return False
+    return True
+
+
 @router.message(Command("plan"))
 async def show_plan(message: Message):
     tasks = list_tasks(message.from_user.id)
@@ -1679,6 +1689,8 @@ async def show_plan(message: Message):
 
 @router.message(Command("done"))
 async def mark_task_done(message: Message):
+    if not await _require_paid_followup(message, "Отслеживание выполнения плана"):
+        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
         await message.answer("Укажи ID задачи из команды /plan. Пример: /done a1b2c3d4")
@@ -1692,6 +1704,8 @@ async def mark_task_done(message: Message):
 
 @router.message(Command("progress"))
 async def show_progress(message: Message):
+    if not await _require_paid_followup(message, "Контроль прогресса и динамики финансов"):
+        return
     done, total = task_progress(message.from_user.id)
     snapshots = get_financial_snapshots(message.from_user.id, 2)
     if not total and not snapshots:
@@ -1729,6 +1743,9 @@ async def reminders(message: Message):
         await message.answer("Напоминания: /reminders on или /reminders off. По умолчанию выключены.")
         return
     enabled = parts[1].strip().lower() in {"on", "вкл"}
+    # Turning reminders off remains available after subscription expiry.
+    if enabled and not await _require_paid_followup(message, "Напоминания"):
+        return
     set_reminders(message.from_user.id, enabled)
     await message.answer(
         "Ежедневные напоминания включены (первое придёт примерно через 24 часа)."
