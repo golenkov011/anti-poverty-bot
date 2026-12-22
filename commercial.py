@@ -2788,7 +2788,10 @@ async def ask_ai(message: Message):
     if not ai_is_configured():
         await message.answer("ИИ-провайдер пока не подключён. Администратор завершает настройку.")
         return
-    plan = subscription.get("plan") if isinstance(subscription, dict) else None
+    try:
+        plan = subscription["plan"]
+    except (KeyError, IndexError, TypeError):
+        plan = None
     if plan not in PLANS:
         logging.error("AI assistant denied unknown subscription plan")
         await message.answer(
