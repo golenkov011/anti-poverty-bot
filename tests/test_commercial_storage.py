@@ -32,6 +32,10 @@ from commercial_storage import (
     sync_subscription_auto_renew,
     get_payment_by_charge_id,
     record_confirmed_payment_for_review,
+    prepare_payment_recovery_confirmation,
+    claim_payment_recovery_confirmation,
+    release_payment_recovery_confirmation,
+    recover_confirmed_first_payment,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
@@ -480,6 +484,91 @@ def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement
         expires_at=expiry + timedelta(days=30),
         reason="duplicate delivery",
     )
+
+
+def _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry):
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    event = {
+        "charge_id": charge,
+        "payload": payload,
+        "user_id": user_id,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": expiry,
+    }
+    assert record_telegram_payment_event(**event)
+    assert mark_telegram_payment_event_review(charge, "simulated interrupted activation")
+    assert record_confirmed_payment_for_review(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="Simulated interrupted activation",
+    )
+
+
+def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(commercial_db):
+    user_id = 8811
+    payload = "recovery-first-payload"
+    charge = "recovery-first-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
+
+    candidate = prepare_payment_recovery_confirmation(charge, 9001)
+    assert candidate is not None
+    assert candidate["intent_plan"] == "helper"
+    assert get_subscription(user_id) is None
+
+    assert claim_payment_recovery_confirmation(charge, 9001)
+    assert recover_confirmed_first_payment(charge, 9001) is True
+
+    subscription = get_subscription(user_id)
+    assert subscription["telegram_charge_id"] == charge
+    assert subscription["expires_at"] == expiry.isoformat()
+    assert subscription["auto_renew"] == 1
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert list_confirmed_payment_reviews(user_id) == []
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["state"] == "active"
+    assert chain["auto_renew"] == "enabled"
+    assert not claim_payment_recovery_confirmation(charge, 9001)
+
+
+def test_confirmed_first_payment_recovery_rejects_active_other_subscription(commercial_db):
+    user_id = 8812
+    first_payload = "recovery-active-first"
+    first_charge = "recovery-active-first-charge"
+    second_payload = "recovery-active-second"
+    second_charge = "recovery-active-second-charge"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, first_payload)
+    assert activate_subscription(
+        charge_id=first_charge,payload=first_payload,user_id=user_id,plan="helper",
+        currency="XTR",amount=300,expires_at=expiry,
+    )
+    _seed_recoverable_confirmed_first_payment(
+        user_id, second_payload, second_charge, expiry + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(second_charge, 9001) is None
+    assert get_subscription(user_id)["telegram_charge_id"] == first_charge
+
+
+def test_confirmed_first_payment_recovery_releases_claim_after_safe_failure(commercial_db):
+    user_id = 8813
+    charge = "recovery-release-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id,"recovery-release-payload",charge,utc_now()+timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001)
+    assert release_payment_recovery_confirmation(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001)
 
 
 def test_unmatched_confirmed_payment_is_retained_without_inventing_plan(commercial_db):
