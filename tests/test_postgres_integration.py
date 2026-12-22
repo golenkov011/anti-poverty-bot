@@ -588,6 +588,27 @@ def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
     assert get_payment_by_charge_id(charge)["status"] == "refunded"
 
 
+def test_postgres_parallel_refund_finalization_is_idempotent(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"refund-parallel:{abs(user_id)}"
+    charge = f"refund-parallel-charge:{abs(user_id)}"
+    create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert mark_payment_refund_pending(charge)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: mark_payment_refunded(charge), range(2)))
+    assert results == [True, True]
+    assert get_payment_by_charge_id(charge)["status"] == "refunded"
+
+
 def test_postgres_ai_request_ledger_is_idempotent(postgres_user_id, monkeypatch):
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
     monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
