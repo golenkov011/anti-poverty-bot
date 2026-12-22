@@ -1138,3 +1138,38 @@ def test_postgres_confirmed_renewal_recovery_is_atomic(postgres_user_id):
     assert chain["auto_renew"] == "disabled"
     assert get_telegram_payment_event_status(renewal_charge) == "processed"
     assert list_confirmed_payment_reviews(user_id) == []
+
+
+def test_postgres_standard_renewal_rejects_non_extending_expiry(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"postgres-stale-renewal:{abs(user_id)}"
+    first_charge = f"postgres-stale-first:{abs(user_id)}"
+    stale_charge = f"postgres-stale-old:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    with pytest.raises(ValueError, match="does not extend"):
+        activate_subscription(
+            charge_id=stale_charge,
+            payload=payload,
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry,
+            is_first_recurring=False,
+        )
+    assert get_payment_by_charge_id(stale_charge) is None
+    current = get_subscription(user_id)
+    assert current["telegram_charge_id"] == first_charge
+    assert current["last_payment_charge_id"] == first_charge
+    assert current["expires_at"] == expiry.isoformat()
