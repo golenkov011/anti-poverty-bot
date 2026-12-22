@@ -256,7 +256,7 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
         bot_module, "save_progress",
         lambda answers, step: saved_progress.append((step, answers.current_step)),
     )
-    monkeypatch.setattr(bot_module, "finalize_diagnostic", completed_users.append)
+    monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
 
     async def scenario():
         state = make_state()
@@ -413,7 +413,7 @@ def test_invalid_binary_answer_does_not_advance_or_save(
 
 def test_invalid_stability_answer_does_not_complete_profile(monkeypatch):
     completed_users = []
-    monkeypatch.setattr(bot_module, "finalize_diagnostic", completed_users.append)
+    monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
 
     async def scenario():
         state = make_state()
@@ -508,7 +508,7 @@ def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
 
 def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch):
     completed_users = []
-    monkeypatch.setattr(bot_module, "finalize_diagnostic", completed_users.append)
+    monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
 
     async def scenario():
         state = make_state()
@@ -682,7 +682,7 @@ def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch
         lambda answers: (_ for _ in ()).throw(ValueError("invalid financial profile")),
     )
     monkeypatch.setattr(
-        bot_module, "finalize_diagnostic", completed.append
+        bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed.append(args[0]) or True
     )
 
     async def scenario():
@@ -704,7 +704,7 @@ def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch
 
 def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
     completed = []
-    monkeypatch.setattr(bot_module, "finalize_diagnostic", completed.append)
+    monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed.append(args[0]) or True)
 
     async def scenario():
         state = make_state()
