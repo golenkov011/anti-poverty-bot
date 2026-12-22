@@ -1001,17 +1001,16 @@ def test_subscription_cancellation_requires_exact_atomic_chain_match(commercial_
     assert get_subscription(user_id)["auto_renew"] == 1
     assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
 
+    # An existing chain without its matching entitlement must not be
+    # treated as a successful cancellation or changed on its own.
     with storage.get_db() as conn:
         storage._execute(
-            conn,
-            "DELETE FROM telegram_subscription_chains WHERE initial_charge_id=?",
-            (charge_id,),
+            conn, "DELETE FROM subscriptions WHERE user_id=?", (user_id,)
         )
         conn.commit()
 
-    # A modern subscription with a missing chain must not be half-cancelled.
     assert mark_subscription_cancelled(user_id, charge_id) is False
-    assert get_subscription(user_id)["auto_renew"] == 1
+    assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
 
 
 def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
