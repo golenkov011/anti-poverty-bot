@@ -18,11 +18,11 @@ from commercial import router as commercial_router, reminder_worker
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
-if not BOT_TOKEN:
-    print("ERROR: BOT_TOKEN not found")
-    sys.exit(1)
-
 async def main():
+    if not BOT_TOKEN:
+        print("ERROR: BOT_TOKEN not found")
+        raise SystemExit(1)
+
     # Fail before opening a Telegram HTTP session if the configured storage
     # cannot initialize or its schema is unavailable.
     init_db()
