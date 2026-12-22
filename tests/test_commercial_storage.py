@@ -134,6 +134,26 @@ def test_only_one_pending_payment_intent_per_user(commercial_db):
     assert get_payment_intent("pending-second") is None
 
 
+def test_parallel_invoice_requests_reserve_only_one_pending_intent(commercial_db):
+    attempts = [
+        ("helper", 300, "parallel-one"),
+        ("premium", 500, "parallel-two"),
+    ]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(
+                lambda item: create_payment_intent(8104, item[0], item[1], item[2]),
+                attempts,
+            )
+        )
+    assert sum(results) == 1
+    with storage.get_db() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM payment_intents WHERE user_id=8104 AND status='pending'"
+        ).fetchone()[0]
+    assert count == 1
+
+
 def test_failed_invoice_link_releases_pending_intent(commercial_db):
     assert create_payment_intent(8102, "helper", 300, "failed-link")
     from commercial_storage import mark_payment_intent_failed
@@ -183,6 +203,16 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
         amount=300,
         expires_at=expiry,
     )
+    with pytest.raises(ValueError, match="not pending"):
+        activate_subscription(
+            charge_id="charge-replay",
+            payload="payload-123",
+            user_id=123,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry,
+        )
     assert get_subscription(123)["plan"] == "helper"
 
     # A recurring charge extends access but keeps the original charge ID,
