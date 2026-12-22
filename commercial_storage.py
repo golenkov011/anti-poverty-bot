@@ -47,6 +47,10 @@ def init_commercial_db() -> None:
             "ON telegram_subscription_chains(user_id,invoice_payload)",
             "CREATE INDEX IF NOT EXISTS idx_subscription_chains_last_charge "
             "ON telegram_subscription_chains(last_charge_id)",
+            "CREATE TABLE IF NOT EXISTS subscription_cancel_confirmations ("
+            "initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
+            "admin_id BIGINT NOT NULL, created_at TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'pending')",
             "CREATE TABLE IF NOT EXISTS confirmed_payment_reviews ("
             "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, payload TEXT NOT NULL, "
             "currency TEXT NOT NULL, amount BIGINT NOT NULL, is_recurring INTEGER NOT NULL, "
@@ -675,6 +679,119 @@ def list_telegram_subscription_chains(
             "ORDER BY created_at DESC LIMIT ?",
             (user_id, limit),
         ).fetchall()
+
+
+
+def get_telegram_subscription_chain(initial_charge_id: str):
+    if not initial_charge_id:
+        return None
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT * FROM telegram_subscription_chains WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+
+
+def prepare_chain_cancel_confirmation(
+    initial_charge_id: str,
+    user_id: int,
+    admin_id: int,
+) -> bool:
+    """Create a short-lived second-step confirmation for one exact chain."""
+    if not initial_charge_id or type(user_id) is not int or type(admin_id) is not int:
+        raise ValueError("Invalid subscription cancellation identity")
+    now = _iso(utc_now())
+    with get_db() as conn:
+        chain = _execute(
+            conn,
+            "SELECT user_id,auto_renew FROM telegram_subscription_chains "
+            "WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+        if (
+            chain is None
+            or chain["user_id"] != user_id
+            or chain["auto_renew"] != "enabled"
+        ):
+            return False
+        created = _execute(
+            conn,
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (?,?,?,?, 'pending') "
+            "ON CONFLICT(initial_charge_id) DO UPDATE SET "
+            "user_id=excluded.user_id,admin_id=excluded.admin_id,"
+            "created_at=excluded.created_at,status='pending' "
+            "WHERE subscription_cancel_confirmations.status!='processing'",
+            (initial_charge_id, user_id, admin_id, now),
+        )
+        conn.commit()
+        return created.rowcount == 1
+
+
+def claim_chain_cancel_confirmation(
+    initial_charge_id: str,
+    admin_id: int,
+) -> bool:
+    """Atomically claim a pending confirmation; only one handler may call Telegram."""
+    if not initial_charge_id or type(admin_id) is not int:
+        return False
+    cutoff = _iso(utc_now() - timedelta(minutes=10))
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT admin_id,created_at,status FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+        if (
+            row is None
+            or row["admin_id"] != admin_id
+            or row["status"] != "pending"
+            or row["created_at"] < cutoff
+        ):
+            return False
+        claimed = _execute(
+            conn,
+            "UPDATE subscription_cancel_confirmations SET status='processing' "
+            "WHERE initial_charge_id=? AND admin_id=? AND status='pending' AND created_at>=?",
+            (initial_charge_id, admin_id, cutoff),
+        )
+        conn.commit()
+        return claimed.rowcount == 1
+
+
+def finish_chain_cancel_confirmation(
+    initial_charge_id: str,
+    admin_id: int,
+) -> bool:
+    with get_db() as conn:
+        deleted = _execute(
+            conn,
+            "DELETE FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=? AND admin_id=? AND status='processing'",
+            (initial_charge_id, admin_id),
+        )
+        conn.commit()
+        return deleted.rowcount == 1
+
+
+def mark_telegram_subscription_chain_cancelled(
+    initial_charge_id: str,
+    user_id: int,
+) -> bool:
+    """Record cancellation of auto-renewal for this exact chain; preserve expiry."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        updated = _execute(
+            conn,
+            "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND auto_renew='enabled'",
+            (now, initial_charge_id, user_id),
+        )
+        conn.commit()
+        return updated.rowcount == 1
 
 
 def get_subscription(user_id: int):
