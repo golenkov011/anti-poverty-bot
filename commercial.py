@@ -39,6 +39,7 @@ from commercial_storage import (
     save_expense_breakdown,
     get_expense_breakdown,
     delete_expense_breakdown,
+    cleanup_expired_expense_breakdowns,
     get_payment_intent,
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
@@ -1750,7 +1751,7 @@ async def _require_expense_privacy_consent(message: Message, state: FSMContext) 
 
 @router.message(Command("expenses"))
 async def start_expense_analysis(message: Message, state: FSMContext):
-    """Start an ephemeral paid expense breakdown; no category data is persisted."""
+    """Start a paid expense breakdown; only completed reports are persisted."""
     if not await _require_expense_privacy_consent(message, state):
         return
     if not await _require_paid_followup(message, "Детальный анализ расходов"):
@@ -2133,6 +2134,10 @@ async def reminder_worker(bot):
     """Single-process daily reminder loop; run as one task in the bot process."""
     while True:
         try:
+            try:
+                cleanup_expired_expense_breakdowns()
+            except Exception as exc:
+                logging.error("Expired expense cleanup failed (exception_type=%s)", type(exc).__name__)
             for user_id in get_due_reminders():
                 try:
                     # Re-check immediately before sending: the due list may have been
