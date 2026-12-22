@@ -1565,3 +1565,56 @@ def test_disabling_reminders_remains_available_after_subscription_expiry(monkeyp
 
     assert writes == [False]
     assert any("выключены" in answer for answer in message.answers)
+
+
+def test_reminder_worker_disables_paid_reminders_after_subscription_expiry(monkeypatch):
+    disabled = []
+    monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
+    monkeypatch.setattr(
+        commercial, "set_reminders",
+        lambda user_id, enabled: disabled.append((user_id, enabled)),
+    )
+
+    async def stop_worker(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(commercial.asyncio, "sleep", stop_worker)
+    bot = FakeBot()
+
+    try:
+        asyncio.run(commercial.reminder_worker(bot))
+    except asyncio.CancelledError:
+        pass
+
+    assert bot.notifications == []
+    assert disabled == [(9001, False)]
+
+
+def test_reminder_worker_delivers_with_active_subscription(monkeypatch):
+    advanced = []
+    monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(
+        commercial, "get_subscription",
+        lambda user_id: {"plan": "helper", "status": "active"},
+    )
+    monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
+    monkeypatch.setattr(commercial, "advance_reminder", lambda user_id: advanced.append(user_id))
+
+    async def stop_worker(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(commercial.asyncio, "sleep", stop_worker)
+    bot = FakeBot()
+
+    try:
+        asyncio.run(commercial.reminder_worker(bot))
+    except asyncio.CancelledError:
+        pass
+
+    assert len(bot.notifications) == 1
+    assert bot.notifications[0][0] == (9001,)
+    assert advanced == [9001]
