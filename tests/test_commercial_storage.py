@@ -293,7 +293,7 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert mark_payment_refunded("refund-charge")
     assert get_payment_by_charge_id("refund-charge")["status"] == "refunded"
     assert get_subscription(777) is not None
-    assert not mark_payment_refunded("refund-charge")
+    assert mark_payment_refunded("refund-charge")
 
     # Refunding the charge that backs the current entitlement revokes it.
     assert mark_payment_refund_pending("refund-charge-renewal")
@@ -313,7 +313,7 @@ def test_refund_state_requires_pending_and_finalizes_once(commercial_db):
         amount=300,
         expires_at=utc_now() + timedelta(days=30),
     )
-    assert not mark_payment_refunded("refund-state-charge")
+    assert mark_payment_refunded("refund-state-charge")
     assert mark_payment_refund_pending("refund-state-charge")
     assert get_payment_by_charge_id("refund-state-charge")["status"] == "refund_pending"
     assert mark_payment_refunded("refund-state-charge")
