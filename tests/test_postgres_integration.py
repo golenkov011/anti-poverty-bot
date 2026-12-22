@@ -1307,6 +1307,9 @@ def test_postgres_confirmed_first_payment_recovery_is_atomic(postgres_user_id):
     assert get_subscription(user_id)["telegram_charge_id"] == charge
     assert get_telegram_payment_event_status(charge) == "processed"
     assert list_confirmed_payment_reviews(user_id) == []
+    with pytest.raises(ValueError, match="not confirmed"):
+        recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
 def test_postgres_confirmed_renewal_recovery_is_atomic(postgres_user_id):
