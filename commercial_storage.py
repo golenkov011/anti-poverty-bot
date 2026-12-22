@@ -428,7 +428,7 @@ def activate_subscription(
             intent_updated = _execute(
                 conn,
                 "UPDATE payment_intents SET status='paid' "
-                "WHERE payload=? AND status IN ('pending','expired')",
+                "WHERE payload=? AND status IN ('pending','expired','checkout')",
                 (payload,),
             )
             if intent_updated.rowcount != 1:
