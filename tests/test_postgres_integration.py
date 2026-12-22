@@ -187,7 +187,7 @@ def postgres_user_id(monkeypatch):
                 (user_id,),
             )
             for table in (
-                "user_reminders", "ai_consents", "ai_usage", "ai_requests",
+                "user_reminders", "task_reminders", "ai_consents", "ai_usage", "ai_requests",
                 "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_payment_events", "telegram_subscription_chains", "subscription_cancel_confirmations", "payment_recovery_confirmations", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
