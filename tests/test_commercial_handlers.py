@@ -54,9 +54,11 @@ class FakeMessage:
         self.bot = bot
         self.from_user = SimpleNamespace(id=user_id)
         self.answers = []
+        self.answer_kwargs = []
 
-    async def answer(self, text):
+    async def answer(self, text, **kwargs):
         self.answers.append(text)
+        self.answer_kwargs.append(kwargs)
 
 
 def _payment(*, charge_id, last_charge, original_charge, auto_renew=True):
@@ -2290,3 +2292,47 @@ def test_ai_request_confirmation_rejects_negative_usage_before_claim(monkeypatch
     assert calls == []
     assert "отрицательными" in message.answers[0]
 
+
+
+@pytest.mark.asyncio
+async def test_plans_show_purchase_buttons_only_for_configured_prices(monkeypatch):
+    monkeypatch.setenv("PLAN_HELPER_STARS", "299")
+    monkeypatch.delenv("PLAN_PREMIUM_STARS", raising=False)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    message = FakeMessage("/plans", FakeBot(), user_id=9001)
+
+    await commercial.plans(message)
+
+    assert "Помощник — 299 ⭐ / 30 дней" in message.answers[0]
+    assert "Премиум — цена ещё не настроена" in message.answers[0]
+    markup = message.answer_kwargs[0]["reply_markup"]
+    assert len(markup.inline_keyboard) == 1
+    assert markup.inline_keyboard[0][0].callback_data == "buy:helper"
+
+
+@pytest.mark.asyncio
+async def test_tariff_callback_uses_clicking_user_identity(monkeypatch):
+    calls = []
+
+    async def fake_buy(message, plan, user_id=None):
+        calls.append((message, plan, user_id))
+
+    monkeypatch.setattr(commercial, "_buy", fake_buy)
+    message = FakeMessage("/plans", FakeBot(), user_id=1)
+
+    class Query:
+        data = "buy:premium"
+        from_user = SimpleNamespace(id=9002)
+
+        def __init__(self):
+            self.message = message
+            self.answered = False
+
+        async def answer(self, *args, **kwargs):
+            self.answered = True
+
+    query = Query()
+    await commercial.buy_plan_callback(query)
+
+    assert query.answered is True
+    assert calls == [(message, "premium", 9002)]
