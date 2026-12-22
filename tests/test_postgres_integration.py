@@ -24,6 +24,7 @@ from commercial_storage import (
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
+    mark_payment_refund_pending,
     mark_payment_refunded,
     get_payment_by_charge_id,
     reserve_ai_request,
@@ -554,13 +555,36 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     first_charge = f"refund-charge:{abs(user_id)}:first"
     renewal_charge = f"refund-charge:{abs(user_id)}:renewal"
     assert get_payment_by_charge_id(first_charge)["status"] == "paid"
+    assert mark_payment_refund_pending(first_charge)
     assert mark_payment_refunded(first_charge)
     assert get_payment_by_charge_id(first_charge)["status"] == "refunded"
     assert get_subscription(user_id) is not None
 
+    assert mark_payment_refund_pending(renewal_charge)
     assert mark_payment_refunded(renewal_charge)
     assert get_payment_by_charge_id(renewal_charge)["status"] == "refunded"
     assert get_subscription(user_id) is None
+
+
+def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"refund-state:{abs(user_id)}"
+    charge = f"refund-state-charge:{abs(user_id)}"
+    create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert mark_payment_refund_pending(charge)
+    assert get_payment_by_charge_id(charge)["status"] == "refund_pending"
+    assert mark_payment_refunded(charge)
+    assert not mark_payment_refunded(charge)
+    assert get_payment_by_charge_id(charge)["status"] == "refunded"
 
 
 def test_postgres_ai_request_ledger_is_idempotent(postgres_user_id, monkeypatch):
