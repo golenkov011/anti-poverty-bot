@@ -1691,6 +1691,8 @@ def test_expense_flow_collects_and_reports_without_persisting(monkeypatch):
     from aiogram.fsm.storage.base import StorageKey
 
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    saved = []
+    monkeypatch.setattr(commercial, "save_expense_breakdown", lambda user_id, items: saved.append((user_id, items)))
 
     async def paid(*args, **kwargs):
         return True
@@ -1717,6 +1719,44 @@ def test_expense_flow_collects_and_reports_without_persisting(monkeypatch):
         assert "Продукты: 12 000,00 ₽ — 80%" in report
         assert "Транспорт: 3 000,50 ₽ — 20%" in report
         assert "а не оценка того" in report
+        assert saved[0][0] == 9001
+        assert len(saved[0][1]) == 2
+        assert "до 30 дней" in report
+
+    asyncio.run(scenario())
+
+
+
+def test_saved_expense_analysis_can_be_viewed_and_deleted(monkeypatch):
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.fsm.storage.base import StorageKey
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    async def paid(*args, **kwargs):
+        return True
+    monkeypatch.setattr(commercial, "_require_paid_followup", paid)
+    monkeypatch.setattr(commercial, "get_expense_breakdown", lambda _: {
+        "items": [{"category": "Продукты", "amount_kopecks": 1200000}],
+        "updated_at": "2026-12-22T00:00:00+00:00",
+        "expires_at": "2027-01-21T00:00:00+00:00",
+    })
+    deleted = []
+    monkeypatch.setattr(commercial, "delete_expense_breakdown", lambda user_id: deleted.append(user_id) or True)
+    state = FSMContext(
+        storage=MemoryStorage(),
+        key=StorageKey(bot_id=1, chat_id=9001, user_id=9001),
+    )
+
+    async def scenario():
+        view = FakeMessage("/expenses_view", FakeBot(), user_id=9001)
+        await commercial.view_expense_analysis(view, state)
+        assert "Продукты" in view.answers[-1]
+        assert "30 дней" not in view.answers[-1]
+        delete = FakeMessage("/expenses_delete", FakeBot(), user_id=9001)
+        await commercial.delete_saved_expense_analysis(delete)
+        assert deleted == [9001]
+        assert "удалена" in delete.answers[-1].lower()
 
     asyncio.run(scenario())
 
