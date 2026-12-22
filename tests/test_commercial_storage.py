@@ -525,7 +525,7 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert candidate["intent_plan"] == "helper"
     assert get_subscription(user_id) is None
 
-    assert claim_payment_recovery_confirmation(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
     assert recover_confirmed_first_payment(charge, 9001) is True
 
     subscription = get_subscription(user_id)
