@@ -648,6 +648,32 @@ def test_postgres_allows_only_one_pending_payment_intent(postgres_user_id):
     assert get_payment_intent(second) is None
 
 
+def test_postgres_parallel_invoice_requests_reserve_only_one(postgres_user_id):
+    from concurrent.futures import ThreadPoolExecutor
+
+    attempts = [
+        ("helper", 300, f"postgres-parallel:{abs(postgres_user_id)}:one"),
+        ("premium", 500, f"postgres-parallel:{abs(postgres_user_id)}:two"),
+    ]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(
+                lambda item: create_payment_intent(
+                    postgres_user_id, item[0], item[1], item[2]
+                ),
+                attempts,
+            )
+        )
+    assert sum(results) == 1
+    with storage.get_db() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM payment_intents "
+            "WHERE user_id=%s AND status='pending'",
+            (postgres_user_id,),
+        ).fetchone()["count"]
+    assert count == 1
+
+
 def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_id):
     from datetime import timedelta
     from commercial_storage import utc_now
