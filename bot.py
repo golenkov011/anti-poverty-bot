@@ -322,6 +322,17 @@ PRIVACY_NOTICE_TEXT = (
 @router.message(Command("start"))
 async def cmd_start(message: Message, state: FSMContext):
     # The FSM state is in RAM; saved progress remains in the database and can be resumed.
+    current_state = await state.get_state()
+    paid_wizard_prefixes = (
+        "ExpenseAnalysisForm:",
+        "DebtPlanForm:",
+        "SavingsPlanForm:",
+    )
+    if isinstance(current_state, str) and current_state.startswith(paid_wizard_prefixes):
+        await message.answer(
+            "Команда /start завершает текущий временный финансовый расчёт. "
+            "Его черновик удалён из памяти диалога; сохранённый прогресс диагностики не изменён."
+        )
     await state.clear()
     try:
         consented = has_privacy_consent(message.from_user.id)
@@ -400,7 +411,8 @@ async def cmd_revoke_privacy(message: Message, state: FSMContext):
     await message.answer(
         "Отзыв согласия удалит из прикладной базы финансовый профиль, "
         "незавершённую диагностику, результаты, задачи, напоминания и связанные "
-        "данные ИИ. Платёжная история и запись подписки сохраняются; подписка "
+        "данные ИИ. Активный временный черновик платного расчёта также будет "
+        "удалён из памяти диалога. Платёжная история и запись подписки сохраняются; подписка "
         "не отменяется этой командой. Для подтверждения отправь ОТКАЗ. "
         "Для отмены отправь ОТМЕНА."
     )
@@ -494,7 +506,8 @@ async def cmd_delete_me(message: Message, state: FSMContext):
         "Ты запросил удаление своих данных из «Моего Финансового Помощника». "
         "Будут удалены финансовый профиль, незавершённая диагностика, сохранённая разбивка расходов, задачи плана, "
         "напоминания, согласие на обработку данных и согласие на ИИ; "
-        "подписка будет помечена отменённой. "
+        "активный временный черновик платного расчёта будет удалён из памяти диалога, "
+        "а подписка будет помечена отменённой. "
         "Платёжные записи сохраняются для учёта. "
         "Для подтверждения отправь УДАЛИТЬ. Для отмены отправь ОТМЕНА. "
         "Это не удаляет сообщения из истории Telegram."
