@@ -1030,6 +1030,58 @@ def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
     assert get_subscription(123) is None
 
 
+@pytest.mark.parametrize(
+    "table_name",
+    ["subscriptions", "telegram_subscription_chains"],
+)
+def test_renewal_rolls_back_if_either_entitlement_ledger_update_is_skipped(
+    commercial_db, table_name
+):
+    user_id = 7788
+    payload = f"renewal-atomic-{table_name}"
+    first_charge = f"renewal-atomic-first-{table_name}"
+    renewal_charge = f"renewal-atomic-next-{table_name}"
+    first_expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=first_expiry,
+    )
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            f"CREATE TRIGGER skip_renewal_update BEFORE UPDATE ON {table_name} "
+            f"WHEN OLD.user_id={user_id} BEGIN SELECT RAISE(IGNORE); END",
+        )
+        conn.commit()
+
+    with pytest.raises(ValueError, match="subscription|chain|renewal"):
+        activate_subscription(
+            charge_id=renewal_charge,
+            payload=payload,
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=first_expiry + timedelta(days=30),
+            is_first_recurring=False,
+        )
+
+    assert get_payment_by_charge_id(renewal_charge) is None
+    current = get_subscription(user_id)
+    assert current["last_payment_charge_id"] == first_charge
+    assert current["expires_at"] == first_expiry.isoformat()
+    chain = list_telegram_subscription_chains(user_id)[0]
+    assert chain["last_charge_id"] == first_charge
+    assert chain["expires_at"] == first_expiry.isoformat()
+
+
 def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_db):
     create_payment_intent(777, "helper", 300, "refund-payload")
     activate_subscription(
