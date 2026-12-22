@@ -1723,6 +1723,13 @@ def get_financial_snapshots(user_id: int, limit: int = 2):
 def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> int:
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
         raise ValueError("Plan horizon must be between 1 and 90 days")
+    if not isinstance(titles, (list, tuple)) or not titles:
+        raise ValueError("An action plan must contain at least one task")
+    selected_titles = []
+    for title in titles:
+        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
+            raise ValueError("Every action-plan task must be a non-empty title of at most 500 characters")
+        selected_titles.append(title.strip())
     now = utc_now()
     created = 0
     with get_db() as conn:
@@ -1739,8 +1746,7 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
             "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
             (user_id,),
         )
-        selected_titles = titles[:10]
-        total = max(len(selected_titles), 1)
+        total = len(selected_titles)
         for index, title in enumerate(selected_titles, start=1):
             task_id = uuid.uuid4().hex
             due_days = max(1, round(index * horizon_days / total))
@@ -1751,7 +1757,7 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
                 "INSERT INTO action_tasks "
                 "(task_id,user_id,title,due_at,status,created_at,completed_at) "
                 "VALUES (?,?,?,?, 'open',?,NULL)",
-                (task_id, user_id, title[:500], due_at_iso, _iso(now)),
+                (task_id, user_id, title, due_at_iso, _iso(now)),
             )
             _execute(
                 conn,
