@@ -1618,3 +1618,22 @@ def test_reminder_worker_delivers_with_active_subscription(monkeypatch):
     assert len(bot.notifications) == 1
     assert bot.notifications[0][0] == (9001,)
     assert advanced == [9001]
+
+
+def test_done_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
+    completed = []
+
+    def fail_lookup(_):
+        raise RuntimeError("simulated storage outage")
+
+    monkeypatch.setattr(commercial, "get_subscription", fail_lookup)
+    monkeypatch.setattr(
+        commercial, "complete_task",
+        lambda user_id, task_id: completed.append(task_id) or True,
+    )
+    message = FakeMessage("/done task-1", FakeBot())
+
+    asyncio.run(commercial.mark_task_done(message))
+
+    assert completed == []
+    assert any("не удалось проверить подписку" in answer.lower() for answer in message.answers)
