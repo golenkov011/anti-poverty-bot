@@ -154,6 +154,23 @@ def format_months(value: Decimal) -> str:
     return f"{months:.1f}"
 
 
+def build_action_plan_titles(plan: list[str], subscription) -> list[str]:
+    """Add tariff-appropriate review checkpoints without changing diagnostic actions."""
+    titles = list(plan)
+    plan_name = subscription["plan"] if subscription else None
+    if plan_name == "premium":
+        titles.extend([
+            "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+            "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+            "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+        ])
+    elif plan_name == "helper":
+        titles.append(
+            "Контрольная точка 30 дней: пересмотри бюджет, оцени прогресс и обнови диагностику."
+        )
+    return titles
+
+
 def format_diagnostic_report(result, actions=None) -> str:
     """Build the same Russian report for a fresh result and a restored profile."""
     reserve_display = (
@@ -905,17 +922,7 @@ async def p_stability(message: Message, state: FSMContext):
     try:
         subscription = get_subscription(message.from_user.id)
         horizon_days = 90 if subscription and subscription["plan"] == "premium" else 30
-        task_titles = list(result.plan)
-        if horizon_days == 90:
-            task_titles.extend([
-                "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
-                "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
-                "Контрольная точка 90 дней: повтори диагностику и обнови план.",
-            ])
-        elif subscription and subscription["plan"] == "helper":
-            task_titles.append(
-                "Контрольная точка 30 дней: пересмотри бюджет, оцени прогресс и обнови диагностику."
-            )
+        task_titles = build_action_plan_titles(result.plan, subscription)
         finalize_diagnostic(
             answers,
             result,
