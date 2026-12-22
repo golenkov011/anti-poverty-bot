@@ -1930,6 +1930,20 @@ def test_finalize_diagnostic_accepts_tenth_answer_and_deduplication_metadata(com
     assert len(get_financial_snapshots(user_id, limit=20)) == 1
 
 
+def test_finalize_diagnostic_rejects_invalid_tenth_answer(commercial_db):
+    user_id = 55107
+    answers = UserAnswers(user_id=user_id, income=80_000, current_step="complete")
+    answers.income_stability = "maybe"
+    result = diagnose(UserAnswers(user_id=user_id, income=80_000))
+
+    with pytest.raises(ValueError, match="Final income stability answer is invalid"):
+        finalize_diagnostic(answers, result, list(result.plan))
+
+    assert storage.get_progress(user_id) is None
+    assert storage.get_user(user_id).current_step == "start"
+    assert get_financial_snapshots(user_id, limit=20) == []
+
+
 def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_failure(
     commercial_db, monkeypatch
 ):
