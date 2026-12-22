@@ -1309,3 +1309,28 @@ def test_start_warns_before_clearing_paid_financial_draft(wizard_state, monkeypa
         assert "С возвращением" in msg.answers[-1][0]
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("command_handler", "expected_state"),
+    [
+        (cmd_revoke_privacy, PrivacyActions.revoke_confirmation),
+        (cmd_delete_me, AccountActions.delete_confirmation),
+    ],
+)
+def test_account_privacy_commands_warn_before_clearing_paid_draft(
+    command_handler, expected_state
+):
+    async def scenario():
+        state = make_state()
+        await state.set_state("DebtPlanForm:monthly_income")
+        await state.update_data(private_financial_draft={"income": 90000})
+        msg = FakeMessage("/account_action")
+
+        await command_handler(msg, state)
+
+        assert await state.get_state() == expected_state.state
+        assert "активный временный черновик платного расчёта" in msg.answers[-1][0].lower()
+        assert "памяти диалога" in msg.answers[-1][0].lower()
+
+    run(scenario())
