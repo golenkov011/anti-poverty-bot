@@ -53,6 +53,7 @@ from commercial_storage import (
     list_tasks,
     get_plan_calendar,
     get_plan_history,
+    reschedule_task,
     mark_payment_refund_pending,
     mark_payment_refunded,
     record_confirmed_payment_for_review,
@@ -337,7 +338,7 @@ async def plans(message: Message):
         f"Помощник — {helper}: доступ на 30 дней, до 10 ИИ-вопросов и план сопровождения на 30 дней.\n"
         f"Премиум — {premium}: доступ на 30 дней, до 30 ИИ-вопросов и план действий с горизонтом 90 дней.\n"
         "Детальный анализ расходов, расчёт приоритетов погашения долгов и планирование накоплений доступны в обоих платных тарифах.\n"
-        "В платное сопровождение также входят недельный календарь задач (/calendar), история планов (/plan_history), контроль выполнения и прогресса.\n"
+        "В платное сопровождение также входят недельный календарь задач (/calendar), перенос срока задачи (/reschedule), история планов (/plan_history), контроль выполнения и прогресса.\n"
         + current
         + "\n\nОплата производится в Telegram Stars. Покупка доступна только после включения платежей владельцем; до этого кнопка сообщит, что продажи выключены.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None,
@@ -2710,7 +2711,7 @@ async def show_plan_calendar(message: Message):
                 f"{marker} День {day} · {due:%d.%m.%Y}: {task['title']}\n"
                 f"   ID: {task['task_id']}"
             )
-    lines.append("\nОтметить выполнение: /done ID_ЗАДАЧИ · История планов: /plan_history")
+    lines.append("\nОтметить выполнение: /done ID_ЗАДАЧИ · Перенести срок: /reschedule ID_ЗАДАЧИ 7 · История планов: /plan_history")
     await message.answer("\n".join(lines)[:3900])
 
 
@@ -2757,6 +2758,38 @@ async def mark_task_done(message: Message):
         await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
     else:
         await message.answer("Открытая задача с таким ID не найдена. Проверь /plan.")
+
+
+@router.message(Command("reschedule"))
+async def reschedule_plan_task(message: Message):
+    if not await _require_paid_followup(message, "Перенос сроков задач"):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[2].isdigit():
+        await message.answer(
+            "Формат: /reschedule ID_ЗАДАЧИ КОЛИЧЕСТВО_ДНЕЙ. "
+            "Например: /reschedule a1b2c3d4 7. Срок будет перенесён на указанное число дней от сегодня."
+        )
+        return
+    days = int(parts[2])
+    if not 1 <= days <= 30:
+        await message.answer("Можно перенести задачу на срок от 1 до 30 дней от сегодняшней даты.")
+        return
+    try:
+        updated = reschedule_task(message.from_user.id, parts[1], days)
+    except Exception as exc:
+        logging.error(
+            "Plan task reschedule failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer("Не удалось перенести срок. Данные не изменены; попробуй позже.")
+        return
+    if not updated:
+        await message.answer("Открытая задача с таким ID не найдена. Проверь /calendar.")
+        return
+    await message.answer(
+        f"Срок задачи перенесён на {days} дн. от сегодняшней даты. "
+        "Новый срок и неделю можно посмотреть в /calendar."
+    )
 
 
 @router.message(Command("progress"))
