@@ -773,9 +773,9 @@ async def p_stability(message: Message, state: FSMContext):
     except (sqlite3.Error, StorageError):
         logging.exception("Cannot atomically finalize diagnostic and action plan")
         await message.answer(
-            "Не удалось завершить диагностику из-за ошибки базы данных. "
-            "Предыдущий профиль и сохранённый прогресс не изменены; "
-            "повтори последний ответ позже."
+            "Не удалось подтвердить завершение диагностики из-за ошибки базы данных. "
+            "Повтори последний ответ позже: если результат уже успел сохраниться, "
+            "бот покажет его без повторного создания снимка и задач."
         )
         return
 
