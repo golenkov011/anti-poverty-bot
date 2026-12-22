@@ -662,6 +662,51 @@ def test_postgres_confirmed_payment_conflict_is_retained_without_overwriting_ent
     assert reviews[0]["charge_id"] == second_charge
 
 
+
+def test_postgres_renewal_fails_closed_for_ambiguous_payload(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"ambiguous-chain:{abs(user_id)}"
+    first_charge = f"ambiguous-first:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'unknown','review_required',%s,%s)",
+            (
+                f"ambiguous-second:{abs(user_id)}", user_id, payload, "helper", "XTR",
+                300, f"ambiguous-second:{abs(user_id)}", "2026-12-22", None,
+                "2026-12-22", "2026-12-22",
+            ),
+        )
+        conn.commit()
+
+    with pytest.raises(ValueError, match="multiple subscription chains"):
+        activate_subscription(
+            charge_id=f"ambiguous-renewal:{abs(user_id)}",
+            payload=payload,
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry + timedelta(days=30),
+            is_first_recurring=False,
+        )
+    assert not sync_subscription_auto_renew(payload, user_id, False)
+    assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
+
+
 def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
     user_id = postgres_user_id
     payload = f"refund-state:{abs(user_id)}"
