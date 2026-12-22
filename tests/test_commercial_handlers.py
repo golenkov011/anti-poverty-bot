@@ -458,6 +458,81 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
 
 
 
+
+def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "exact-chain-original-charge"
+    chain = {
+        "user_id": 777,
+        "auto_renew": "enabled",
+        "expires_at": "2027-01-21T00:00:00+00:00",
+    }
+    prepared, claimed, marked, finished = [], [], [], []
+    monkeypatch.setattr(commercial, "get_telegram_subscription_chain", lambda value: chain if value == charge else None)
+    monkeypatch.setattr(
+        commercial, "prepare_chain_cancel_confirmation",
+        lambda *args: prepared.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "claim_chain_cancel_confirmation",
+        lambda *args: claimed.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "mark_telegram_subscription_chain_cancelled",
+        lambda *args: marked.append(args) or True,
+    )
+    monkeypatch.setattr(
+        commercial, "finish_chain_cancel_confirmation",
+        lambda *args: finished.append(args) or True,
+    )
+    bot = FakeBot(cancellation_result=True)
+    first = FakeMessage(f"/cancel_chain {charge}", bot, user_id=9001)
+    asyncio.run(commercial.admin_prepare_chain_cancellation(first))
+    assert prepared == [(charge, 777, 9001)]
+    assert bot.cancellations == []
+    assert f"/confirm_cancel_chain {charge}" in first.answers[0]
+
+    second = FakeMessage(f"/confirm_cancel_chain {charge}", bot, user_id=9001)
+    asyncio.run(commercial.admin_confirm_chain_cancellation(second))
+    assert claimed == [(charge, 9001)]
+    assert bot.cancellations == [{
+        "user_id": 777,
+        "telegram_payment_charge_id": charge,
+        "is_canceled": True,
+    }]
+    assert marked == [(charge, 777)]
+    assert finished == [(charge, 9001)]
+    assert "Другие цепочки пользователя не затронуты" in second.answers[-1]
+
+
+def test_admin_chain_cancellation_uncertain_api_result_is_not_retried(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = "uncertain-chain-charge"
+    monkeypatch.setattr(
+        commercial, "claim_chain_cancel_confirmation", lambda *args: True
+    )
+    monkeypatch.setattr(
+        commercial, "get_telegram_subscription_chain",
+        lambda value: {"user_id": 777, "auto_renew": "enabled", "expires_at": None},
+    )
+    finished = []
+    monkeypatch.setattr(
+        commercial, "finish_chain_cancel_confirmation",
+        lambda *args: finished.append(args) or True,
+    )
+    bot = FakeBot()
+    async def uncertain(**kwargs):
+        raise TimeoutError("network timeout")
+    bot.edit_user_star_subscription = uncertain
+    message = FakeMessage(f"/confirm_cancel_chain {charge}", bot, user_id=9001)
+
+    asyncio.run(commercial.admin_confirm_chain_cancellation(message))
+
+    assert finished == []
+    assert "Повторный вызов заблокирован" in message.answers[-1]
+
+
+
 def test_subscription_chain_view_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
