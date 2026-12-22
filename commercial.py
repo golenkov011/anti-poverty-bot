@@ -4,7 +4,7 @@ import logging
 import os
 import re
 import uuid
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
@@ -84,7 +84,9 @@ from commercial_storage import (
 )
 from diagnostic import diagnose
 from storage import get_user
-from financial_tools import ExpenseItem, analyze_expenses
+from financial_tools import (
+    DebtItem, ExpenseItem, analyze_expenses, plan_debt_repayment,
+)
 from models import MAX_MONEY_KOPECKS
 
 router = Router()
@@ -96,6 +98,75 @@ SUBSCRIPTION_PERIOD_SECONDS = 30 * 24 * 60 * 60
 
 class ExpenseAnalysisForm(StatesGroup):
     entering = State()
+
+
+class DebtPlanForm(StatesGroup):
+    monthly_income = State()
+    essential_expenses = State()
+    other_fixed_expenses = State()
+    debts = State()
+    strategy = State()
+    extra_payment = State()
+
+
+def _parse_ruble_amount(value: str) -> int:
+    """Parse a non-negative ruble amount into bounded integer kopecks."""
+    raw = (value or "").strip().replace(",", ".")
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", raw):
+        raise ValueError("Укажи неотрицательную сумму в рублях, например 25000 или 25000,50")
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation as exc:
+        raise ValueError("Некорректная сумма") from exc
+    scaled = amount * 100
+    if not amount.is_finite() or scaled != scaled.to_integral_value():
+        raise ValueError("Сумма должна быть указана с точностью до копеек")
+    kopecks = int(scaled)
+    if kopecks > MAX_MONEY_KOPECKS:
+        raise ValueError("Сумма превышает допустимый диапазон")
+    return kopecks
+
+
+def parse_debt_line(value: str) -> DebtItem:
+    """Parse: name | balance RUB | minimum RUB | annual rate % or - | overdue yes/no."""
+    parts = [part.strip() for part in (value or "").split("|")]
+    if len(parts) != 5:
+        raise ValueError(
+            "Формат: Название | остаток | минимальный платёж | ставка % или - | просрочка Да/Нет"
+        )
+    name, balance_text, minimum_text, rate_text, overdue_text = parts
+    if not 1 <= len(name) <= 60:
+        raise ValueError("Название долга должно содержать от 1 до 60 символов")
+    balance = _parse_ruble_amount(balance_text)
+    minimum = _parse_ruble_amount(minimum_text)
+    rate = None
+    if rate_text != "-":
+        normalized_rate = rate_text.replace(",", ".")
+        if not re.fullmatch(r"\d+(?:\.\d{1,2})?", normalized_rate):
+            raise ValueError("Ставка должна быть числом в процентах или символом -")
+        try:
+            rate_value = Decimal(normalized_rate)
+        except InvalidOperation as exc:
+            raise ValueError("Некорректная ставка") from exc
+        basis_points = rate_value * 100
+        if (
+            not rate_value.is_finite()
+            or basis_points != basis_points.to_integral_value()
+            or basis_points < 0
+            or basis_points > 100_000
+        ):
+            raise ValueError("Ставка должна быть от 0 до 1000 процентов")
+        rate = int(basis_points)
+    overdue_value = overdue_text.casefold()
+    if overdue_value not in {"да", "нет"}:
+        raise ValueError("В последнем поле укажи Да или Нет")
+    return DebtItem(
+        name=name,
+        balance_kopecks=balance,
+        minimum_payment_kopecks=minimum,
+        annual_rate_bps=rate,
+        overdue=(overdue_value == "да"),
+    )
 
 
 def parse_expense_line(value: str) -> ExpenseItem:
@@ -1902,6 +1973,226 @@ async def collect_expense_category(message: Message, state: FSMContext):
         f"Добавлено: {item.category} — {Decimal(item.amount_kopecks) / Decimal(100):.2f} ₽. "
         f"Категорий: {len(items)}/12. Добавь следующую или отправь /expenses_done."
     )
+
+
+async def _require_debt_plan_access(message: Message, state: FSMContext) -> bool:
+    """Require current privacy consent and paid entitlement at every wizard step."""
+    try:
+        consented = has_privacy_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error("Debt plan consent check failed (exception_type=%s)", type(exc).__name__)
+        await state.clear()
+        await message.answer(
+            "Не удалось проверить согласие. Ввод долгов остановлен; данные не обрабатываются. Попробуй позже."
+        )
+        return False
+    if not consented:
+        await state.clear()
+        await message.answer(
+            "Согласие отсутствует или устарело. Ввод долгов остановлен. Прочитай /privacy "
+            "и дай отдельное согласие, затем начни заново."
+        )
+        return False
+    return await _require_paid_followup(message, "Сценарий расчёта долгов")
+
+
+def _format_debt_money(kopecks: int) -> str:
+    amount = (Decimal(kopecks) / Decimal(100)).quantize(Decimal("0.01"))
+    return f"{amount:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+
+
+@router.message(Command("debt_plan"))
+async def start_debt_plan(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    await state.clear()
+    await state.set_state(DebtPlanForm.monthly_income)
+    await state.update_data(debts=[])
+    await message.answer(
+        "РАСЧЁТ ПЛАНА ПО ДОЛГАМ\n\n"
+        "Ввод временный: данные не записываются в базу и удаляются после расчёта, "
+        "отмены или перезапуска бота. Не указывай номера договоров и другие идентификаторы.\n\n"
+        "Шаг 1/4. Укажи среднемесячный доход в рублях. Для отмены: /debt_plan_cancel."
+    )
+
+
+@router.message(Command("debt_plan_cancel"))
+async def cancel_debt_plan(message: Message, state: FSMContext):
+    if await state.get_state() not in {item.state for item in (
+        DebtPlanForm.monthly_income, DebtPlanForm.essential_expenses,
+        DebtPlanForm.other_fixed_expenses, DebtPlanForm.debts,
+        DebtPlanForm.strategy, DebtPlanForm.extra_payment,
+    )}:
+        await message.answer("Активного расчёта долгов нет.")
+        return
+    await state.clear()
+    await message.answer("Расчёт долгов отменён. Черновые данные удалены из временной памяти диалога.")
+
+
+@router.message(DebtPlanForm.monthly_income)
+async def collect_debt_income(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    try:
+        amount = _parse_ruble_amount(message.text or "")
+    except ValueError as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /debt_plan_cancel.")
+        return
+    await state.update_data(monthly_income_kopecks=amount)
+    await state.set_state(DebtPlanForm.essential_expenses)
+    await message.answer("Шаг 2/4. Укажи обязательные расходы в месяц: жильё, питание, транспорт, лекарства и другие необходимые траты.")
+
+
+@router.message(DebtPlanForm.essential_expenses)
+async def collect_debt_essential(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    try:
+        amount = _parse_ruble_amount(message.text or "")
+    except ValueError as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /debt_plan_cancel.")
+        return
+    await state.update_data(essential_expenses_kopecks=amount)
+    await state.set_state(DebtPlanForm.other_fixed_expenses)
+    await message.answer("Шаг 3/4. Укажи прочие фиксированные расходы в месяц (например, связь, страховки, обязательные подписки). Если их нет — 0.")
+
+
+@router.message(DebtPlanForm.other_fixed_expenses)
+async def collect_debt_fixed_expenses(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    try:
+        amount = _parse_ruble_amount(message.text or "")
+    except ValueError as exc:
+        await message.answer(f"{exc}. Повтори ввод или отправь /debt_plan_cancel.")
+        return
+    await state.update_data(other_fixed_expenses_kopecks=amount, debts=[])
+    await state.set_state(DebtPlanForm.debts)
+    await message.answer(
+        "Шаг 4/4. Добавь долги по одному в формате:\n"
+        "Кредитка | 85000 | 5000 | 29,9 | Да\n"
+        "Поля: название | остаток ₽ | минимальный платёж ₽ | годовая ставка % (или -) | просрочка Да/Нет.\n"
+        "Можно добавить до 12 долгов. Когда закончишь, отправь /debt_done."
+    )
+
+
+@router.message(Command("debt_done"))
+async def finish_debt_entries(message: Message, state: FSMContext):
+    if await state.get_state() != DebtPlanForm.debts.state:
+        await message.answer("Сначала начни расчёт командой /debt_plan.")
+        return
+    if not await _require_debt_plan_access(message, state):
+        return
+    data = await state.get_data()
+    if not data.get("debts"):
+        await message.answer("Добавь хотя бы один долг перед продолжением.")
+        return
+    await state.set_state(DebtPlanForm.strategy)
+    await message.answer(
+        "Выбери порядок приоритетов: отправь avalanche (сначала просрочки, затем максимальная известная ставка) "
+        "или snowball (сначала просрочки, затем наименьший остаток)."
+    )
+
+
+@router.message(DebtPlanForm.debts)
+async def collect_debt_item(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    try:
+        item = parse_debt_line(message.text or "")
+    except ValueError as exc:
+        await message.answer(f"{exc}\nПример: Кредитка | 85000 | 5000 | 29,9 | Да")
+        return
+    data = await state.get_data()
+    debts = list(data.get("debts", []))
+    if len(debts) >= 12:
+        await message.answer("Достигнут лимит 12 долгов. Отправь /debt_done для расчёта.")
+        return
+    if any(existing.name.casefold() == item.name.casefold() for existing in debts):
+        await message.answer("Название уже использовано. Укажи уникальное название долга.")
+        return
+    debts.append(item)
+    await state.update_data(debts=debts)
+    await message.answer(f"Добавлено: {item.name}. Долгов: {len(debts)}/12. Добавь следующий или отправь /debt_done.")
+
+
+@router.message(DebtPlanForm.strategy)
+async def collect_debt_strategy(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    value = (message.text or "").strip().casefold()
+    aliases = {
+        "avalanche": "avalanche", "лавина": "avalanche",
+        "snowball": "snowball", "снежный ком": "snowball",
+    }
+    strategy = aliases.get(value)
+    if strategy is None:
+        await message.answer("Отправь avalanche (лавина) или snowball (снежный ком).")
+        return
+    await state.update_data(strategy=strategy)
+    await state.set_state(DebtPlanForm.extra_payment)
+    await message.answer(
+        "Какой дополнительный платёж сверх всех минимальных платежей ты хочешь рассмотреть в месяц? "
+        "Укажи сумму в рублях; если не планируешь дополнительный платёж — отправь 0."
+    )
+
+
+@router.message(DebtPlanForm.extra_payment)
+async def finish_debt_plan(message: Message, state: FSMContext):
+    if not await _require_debt_plan_access(message, state):
+        return
+    try:
+        requested = _parse_ruble_amount(message.text or "")
+        data = await state.get_data()
+        result = plan_debt_repayment(
+            monthly_income_kopecks=data["monthly_income_kopecks"],
+            essential_expenses_kopecks=data["essential_expenses_kopecks"],
+            other_fixed_expenses_kopecks=data["other_fixed_expenses_kopecks"],
+            debts=data["debts"],
+            strategy=data["strategy"],
+            requested_extra_payment_kopecks=requested,
+        )
+    except (ValueError, KeyError) as exc:
+        logging.error("Debt plan calculation rejected input (exception_type=%s)", type(exc).__name__)
+        await state.clear()
+        await message.answer("Не удалось безопасно рассчитать план из введённых данных. Начни заново: /debt_plan.")
+        return
+
+    lines = [
+        "РАСЧЁТ ДОЛГОВ",
+        f"Общий остаток долгов: {_format_debt_money(result.total_debt_kopecks)}",
+        f"Сумма минимальных платежей: {_format_debt_money(result.total_minimum_payments_kopecks)} в месяц",
+        f"Остаток после обязательных расходов и минимальных платежей: {_format_debt_money(result.monthly_surplus_after_minimums_kopecks)}",
+    ]
+    if result.status == "cash_flow_deficit":
+        lines.extend([
+            "Денежный дефицит: дополнительный платёж сверх минимумов равен 0 ₽.",
+            "Приоритет сейчас — устойчивость денежного потока и обязательные расходы. Не увеличивай платежи за счёт необходимых расходов.",
+        ])
+    elif result.status == "no_surplus":
+        lines.append("Свободного остатка нет: дополнительный платёж сверх минимумов равен 0 ₽.")
+    else:
+        lines.append(
+            f"Запрошенный дополнительный платёж: {_format_debt_money(result.requested_extra_payment_kopecks or 0)}."
+        )
+        lines.append(
+            f"Безопасный предел дополнительного платежа по введённым данным: {_format_debt_money(result.safe_extra_payment_limit_kopecks)}."
+        )
+        lines.append(
+            f"После такого дополнительного платежа останется: {_format_debt_money(result.monthly_surplus_after_minimums_kopecks - result.safe_extra_payment_limit_kopecks)}."
+        )
+    lines.append("Очередность приоритетов:")
+    lines.extend(f"{index}. {name}" for index, name in enumerate(result.priority_order, 1))
+    lines.append(
+        "Просроченные долги выводятся первыми. Avalanche далее сортирует по известной ставке от высокой к низкой; "
+        "Snowball — по наименьшему остатку. Это порядок внимания, а не указание пропускать минимальные платежи."
+    )
+    lines.append(
+        "Расчёт не определяет дату полного погашения и сумму будущей переплаты; он не учитывает изменение ставок, "
+        "штрафы и условия договоров. Проверь введённые суммы и условия кредиторов."
+    )
+    await state.clear()
+    await message.answer("\n".join(lines))
 
 
 @router.message(Command("plan"))
