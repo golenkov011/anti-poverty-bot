@@ -3,6 +3,7 @@ import sqlite3
 import pytest
 
 import storage
+from models import UserAnswers
 
 
 def test_database_url_alone_does_not_switch_away_from_sqlite(monkeypatch):
@@ -132,7 +133,7 @@ def test_sqlite_database_path_can_target_a_persistent_mount(monkeypatch, tmp_pat
     monkeypatch.setenv("SQLITE_DB_PATH", str(database_file))
 
     storage.init_db()
-    storage.save_user(__import__("models").UserAnswers(user_id=5150, income=12345))
+    storage.save_user(UserAnswers(user_id=5150, income=12345))
 
     assert database_file.is_file()
     assert storage.get_user(5150).income_kopecks == 1_234_500
