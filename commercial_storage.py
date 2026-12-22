@@ -1384,9 +1384,13 @@ def finalize_diagnostic(
     with get_db() as conn:
         progress = _execute(
             conn,
-            "SELECT user_id FROM diagnostic_progress WHERE user_id=?",
+            "SELECT user_id,current_step FROM diagnostic_progress WHERE user_id=?",
             (user_id,),
         ).fetchone()
+        if progress is not None and progress["current_step"] != "stability":
+            raise StorageError(
+                "Saved diagnostic progress is not at the final questionnaire step"
+            )
         if progress is None:
             profile = _execute(
                 conn,
