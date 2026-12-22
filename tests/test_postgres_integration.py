@@ -34,6 +34,7 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
+    list_chain_cancel_confirmations,
     mark_telegram_subscription_chain_cancelled,
     reserve_ai_request,
     begin_ai_request,
@@ -741,6 +742,11 @@ def test_postgres_chain_cancellation_requires_confirmation_and_preserves_expiry(
     assert not claim_chain_cancel_confirmation(charge, 9002)
     assert claim_chain_cancel_confirmation(charge, 9001)
     assert not claim_chain_cancel_confirmation(charge, 9001)
+    pending = list_chain_cancel_confirmations()
+    assert any(
+        row["initial_charge_id"] == charge and row["status"] == "processing"
+        for row in pending
+    )
     assert finish_chain_cancel_confirmation(charge, 9001)
     assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
     assert claim_chain_cancel_confirmation(charge, 9001)
