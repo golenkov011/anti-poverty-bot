@@ -28,6 +28,7 @@ from commercial_storage import (
     settle_ai_request_by_id,
     utc_now,
     create_payment_intent,
+    mark_payment_intent_failed,
     get_due_reminders,
     is_reminder_due,
     get_financial_snapshots,
@@ -186,7 +187,21 @@ async def _buy(message: Message, plan: str):
         await message.answer("Цена тарифа не настроена. Покупка временно недоступна.")
         return
     payload = f"ab:{plan}:{user_id}:{uuid.uuid4().hex[:16]}"
-    create_payment_intent(user_id, plan, amount, payload)
+    try:
+        intent_reserved = create_payment_intent(user_id, plan, amount, payload)
+    except Exception as exc:
+        logging.error(
+            "Could not reserve payment intent (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось безопасно подготовить счёт. Попробуй позже.")
+        return
+    if not intent_reserved:
+        await message.answer(
+            "У тебя уже есть незавершённый счёт. Заверши оплату или подожди 30 минут, "
+            "после чего можно будет запросить новый."
+        )
+        return
     try:
         # Telegram recurring Stars subscriptions are created through
         # createInvoiceLink; sendInvoice does not expose subscription_period.
@@ -208,6 +223,13 @@ async def _buy(message: Message, plan: str):
             ),
         )
     except Exception:
+        try:
+            mark_payment_intent_failed(payload)
+        except Exception as exc:
+            logging.error(
+                "Could not close failed payment intent (exception_type=%s)",
+                type(exc).__name__,
+            )
         logging.exception("Could not create Telegram Stars subscription link")
         await message.answer("Не удалось создать счёт. Попробуй позже.")
 
