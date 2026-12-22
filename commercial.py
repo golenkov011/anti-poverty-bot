@@ -2799,11 +2799,46 @@ async def mark_task_done(message: Message):
     if len(parts) != 2:
         await message.answer("Укажи ID задачи из команды /plan. Пример: /done a1b2c3d4")
         return
-    if complete_task(message.from_user.id, parts[1].strip()):
+    task_id = parts[1].strip()
+    try:
+        task = next(
+            (
+                item for item in get_plan_calendar(message.from_user.id)
+                if item["task_id"] == task_id and item["status"] == "open"
+            ),
+            None,
+        )
+        if task is None or not complete_task(message.from_user.id, task_id):
+            await message.answer("Открытая задача с таким ID не найдена. Проверь /plan.")
+            return
         done, total = task_progress(message.from_user.id)
-        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
+    except Exception as exc:
+        logging.error("Task completion failed (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось отметить задачу. Данные не изменены; попробуй позже.")
+        return
+
+    title = task["title"].strip().casefold()
+    if title.startswith("контрольная точка 90 дней:"):
+        await message.answer(
+            f"Контрольная точка 90 дней завершена. Прогресс плана: {done}/{total}.\\n\\n"
+            "Следующий этап — повторная финансовая диагностика: отправь /start и выбери "
+            "«Начать диагностику». По её результатам будет сформирован новый план, "
+            "а предыдущий останется в /plan_history."
+        )
+    elif title.startswith("контрольная точка 60 дней:"):
+        await message.answer(
+            f"Контрольная точка 60 дней завершена. Прогресс плана: {done}/{total}.\\n\\n"
+            "Сверь динамику долгов, обязательных платежей и финансового резерва в /progress; "
+            "при изменении обстоятельств обнови данные повторной диагностикой."
+        )
+    elif title.startswith("контрольная точка 30 дней:"):
+        await message.answer(
+            f"Контрольная точка 30 дней завершена. Прогресс плана: {done}/{total}.\\n\\n"
+            "Пересмотри бюджет и расходы, затем проверь изменения в /progress. "
+            "Если финансовая ситуация существенно изменилась, пройди диагностику повторно."
+        )
     else:
-        await message.answer("Открытая задача с таким ID не найдена. Проверь /plan.")
+        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
 
 
 @router.message(Command("reschedule"))
