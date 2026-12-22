@@ -36,6 +36,9 @@ from commercial_storage import (
     mark_payment_intent_failed,
     get_due_reminders,
     is_reminder_due,
+    get_due_task_reminders,
+    is_task_reminder_due,
+    advance_task_reminder,
     get_financial_snapshots,
     save_expense_breakdown,
     get_expense_breakdown,
@@ -3031,6 +3034,36 @@ async def reminder_worker(bot):
                     )
                     # Avoid tight retry loops for blocked or unreachable chats.
                     advance_reminder(user_id)
+            for reminder in get_due_task_reminders():
+                user_id = int(reminder["user_id"])
+                task_id = reminder["task_id"]
+                try:
+                    if not has_privacy_consent(user_id):
+                        set_reminders(user_id, False)
+                        continue
+                    if get_subscription(user_id) is None:
+                        set_reminders(user_id, False)
+                        continue
+                    if not is_task_reminder_due(user_id, task_id):
+                        continue
+                    due_at = datetime.fromisoformat(reminder["due_at"])
+                    await bot.send_message(
+                        user_id,
+                        "Напоминание о задаче финансового плана:\\n"
+                        f"«{reminder['title']}»\\n"
+                        f"Срок: {due_at:%d.%m.%Y}.\\n"
+                        f"Отметить выполнение: /done {task_id}\\n"
+                        f"Перенести срок: /reschedule {task_id} 7\\n"
+                        "Отключить все напоминания: /reminders off.",
+                    )
+                    advance_task_reminder(user_id, task_id)
+                except Exception as exc:
+                    logging.error(
+                        "Task reminder delivery failed (exception_type=%s)",
+                        type(exc).__name__,
+                    )
+                    # Avoid tight retry loops after a delivery/API failure.
+                    advance_task_reminder(user_id, task_id)
         except Exception as exc:
             logging.error(
                 "Reminder worker iteration failed (exception_type=%s)",
