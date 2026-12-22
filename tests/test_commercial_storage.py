@@ -3029,3 +3029,14 @@ def test_reminder_schedule_uses_selected_iana_timezone_and_local_time(commercial
         set_reminder_daily_time(user_id, "25:61")
 
 
+
+def test_daily_reminder_schedule_normalizes_nonexistent_dst_local_time(commercial_db):
+    now = datetime(2027, 3, 27, 12, 0, tzinfo=timezone.utc)
+    next_at = commercial_storage._next_daily_reminder_at(
+        now, 24, "Europe/Riga", "03:30"
+    )
+    local_next = next_at.astimezone(ZoneInfo("Europe/Riga"))
+    assert local_next.date().isoformat() == "2027-03-28"
+    assert local_next.strftime("%H:%M") == "04:30"
+
+
