@@ -3047,3 +3047,20 @@ def test_daily_reminder_schedule_normalizes_nonexistent_dst_local_time(commercia
     assert local_next.strftime("%H:%M") == "04:30"
 
 
+
+
+@pytest.mark.parametrize("invalid_titles", [[], [" "], [None], ["x" * 501]])
+def test_invalid_replacement_plan_does_not_archive_existing_tasks(commercial_db, invalid_titles):
+    user_id = 773301
+    assert add_plan_tasks(user_id, ["Существующая задача"], 30) == 1
+    before = get_plan_calendar(user_id)
+
+    with pytest.raises(ValueError):
+        add_plan_tasks(user_id, invalid_titles, 30)
+
+    after = get_plan_calendar(user_id)
+    assert len(after) == 1
+    assert after[0]["task_id"] == before[0]["task_id"]
+    assert after[0]["title"] == "Существующая задача"
+    assert after[0]["status"] == "open"
+    assert get_plan_history(user_id) == []
