@@ -982,7 +982,19 @@ async def admin_refund(message: Message):
         await message.answer("Оплаченная транзакция с такими данными не найдена.")
         return
     if payment["status"] == "refunded":
-        await message.answer("Этот платёж уже отмечен как возвращённый.")
+        try:
+            mark_payment_refunded(charge_id)
+        except Exception as exc:
+            logging.error(
+                "Could not reconcile already-refunded payment records (exception_type=%s)",
+                type(exc).__name__,
+            )
+            await message.answer(
+                "Возврат уже отмечен, но связанные review/inbox записи не удалось сверить. "
+                "Повтори /refund позже; новый запрос к Telegram не отправлялся."
+            )
+            return
+        await message.answer("Этот платёж уже возвращён; связанные записи журнала сверены.")
         return
     if payment["status"] not in {"paid", "refund_pending"}:
         await message.answer("Платёж находится в неподдерживаемом состоянии. Нужна ручная проверка.")
