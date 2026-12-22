@@ -643,12 +643,12 @@ def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
     asyncio.run(commercial.admin_prepare_payment_recovery(prepare))
     assert prepared == [(charge, 9001)]
     assert "не меняет" in prepare.answers[0].lower()
-    assert f"/confirm_payment_recover {charge}" in prepare.answers[0]
+    assert f"/confirm_payment_recover {charge} enabled|disabled" in prepare.answers[0]
     assert claimed == [] and recovered == []
 
-    confirm = FakeMessage(f"/confirm_payment_recover {charge}", bot, user_id=9001)
+    confirm = FakeMessage(f"/confirm_payment_recover {charge} enabled", bot, user_id=9001)
     asyncio.run(commercial.admin_confirm_payment_recovery(confirm))
-    assert claimed == [(charge, 9001)]
+    assert claimed == [(charge, 9001, True)]
     assert recovered == [(charge, 9001)]
     assert "доступ восстановлен" in confirm.answers[0].lower()
     assert bot.cancellations == [] and bot.refunds == []
@@ -667,7 +667,7 @@ def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypa
         commercial, "release_payment_recovery_confirmation",
         lambda *args: released.append(args) or True,
     )
-    message = FakeMessage(f"/confirm_payment_recover {charge}", FakeBot(), user_id=9001)
+    message = FakeMessage(f"/confirm_payment_recover {charge} disabled", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_confirm_payment_recovery(message))
     assert released == [(charge, 9001)]
     assert "доступ не подтверждён" in message.answers[-1].lower()
