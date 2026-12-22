@@ -2166,28 +2166,28 @@ def delete_account_data(user_id: int) -> None:
         # The payment ledger is intentionally retained for accounting/audit.
         conn.commit()
 
-def mark_subscription_cancelled(user_id: int) -> None:
-    """Record Telegram auto-renewal cancellation without shortening paid access."""
+def mark_subscription_cancelled(user_id: int, telegram_charge_id: str) -> bool:
+    """Record cancellation only against the exact Telegram subscription charge."""
+    if type(user_id) is not int or user_id <= 0 or not telegram_charge_id:
+        raise ValueError("Invalid subscription cancellation identity")
     now = _iso(utc_now())
     with get_db() as conn:
         subscription = _execute(
             conn,
-            "SELECT telegram_charge_id FROM subscriptions WHERE user_id=?",
-            (user_id,),
-        ).fetchone()
-        _execute(
-            conn,
-            "UPDATE subscriptions SET auto_renew=0,updated_at=? WHERE user_id=?",
-            (now, user_id),
+            "UPDATE subscriptions SET auto_renew=0,updated_at=? "
+            "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+            (now, user_id, telegram_charge_id),
         )
-        if subscription is not None:
-            _execute(
-                conn,
-                "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
-                "WHERE initial_charge_id=? AND user_id=?",
-                (now, subscription["telegram_charge_id"], user_id),
-            )
+        chain = _execute(
+            conn,
+            "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=?",
+            (now, telegram_charge_id, user_id),
+        )
         conn.commit()
+        # A chain may outlive/replace the single-row entitlement record. Updating
+        # either exact record is sufficient; never mutate a newer subscription.
+        return subscription.rowcount == 1 or chain.rowcount == 1
 
 def sync_subscription_auto_renew(payload: str, user_id: int, enabled: bool) -> bool:
     """Sync Telegram's subscription state only for the matching original charge."""
