@@ -266,6 +266,50 @@ def test_confirmed_first_payment_can_activate_after_intent_ttl(commercial_db):
 
 
 
+
+def test_renewal_fails_closed_when_payload_maps_to_multiple_chains(commercial_db):
+    user_id = 8122
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, "ambiguous-chain-payload")
+    assert activate_subscription(
+        charge_id="ambiguous-original-charge",
+        payload="ambiguous-chain-payload",
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'unknown','review_required','2026-12-22','2026-12-22')",
+            (
+                "ambiguous-second-chain", user_id, "ambiguous-chain-payload",
+                "helper", "XTR", 300, "ambiguous-second-chain",
+                "2026-12-22", None,
+            ),
+        )
+        conn.commit()
+
+    with pytest.raises(ValueError, match="multiple subscription chains"):
+        activate_subscription(
+            charge_id="ambiguous-renewal-charge",
+            payload="ambiguous-chain-payload",
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry + timedelta(days=30),
+            is_first_recurring=False,
+        )
+    assert get_payment_by_charge_id("ambiguous-renewal-charge") is None
+    assert not sync_subscription_auto_renew("ambiguous-chain-payload", user_id, False)
+    assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
+
+
 def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement(commercial_db):
     user_id = 8120
     expiry = utc_now() + timedelta(days=30)
