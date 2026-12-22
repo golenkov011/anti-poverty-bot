@@ -2463,3 +2463,102 @@ def record_orphan_star_payment_for_refund(
         )
         conn.commit()
         return True
+
+
+def reconcile_payment_event_as_processed(charge_id: str) -> bool:
+    """Resolve a stale inbox only when the exact paid entitlement already exists."""
+    if not charge_id:
+        raise ValueError("Invalid Telegram payment charge ID")
+    with get_db() as conn:
+        event = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at,status "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if (
+            event is None
+            or event["status"] not in {"received", "needs_review"}
+            or event["currency"] != "XTR"
+            or event["is_recurring"] != 1
+            or event["is_first_recurring"] not in (0, 1)
+            or event["expires_at"] is None
+        ):
+            return False
+
+        payment = _execute(
+            conn,
+            "SELECT user_id,payload,plan,currency,amount,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if (
+            payment is None
+            or payment["user_id"] != event["user_id"]
+            or payment["payload"] != event["payload"]
+            or payment["currency"] != event["currency"]
+            or payment["amount"] != event["amount"]
+            or payment["status"] != "paid"
+        ):
+            return False
+
+        subscription = _execute(
+            conn,
+            "SELECT user_id,plan,status,telegram_charge_id,last_payment_charge_id,expires_at "
+            "FROM subscriptions WHERE user_id=?",
+            (event["user_id"],),
+        ).fetchone()
+        if (
+            subscription is None
+            or subscription["status"] != "active"
+            or subscription["plan"] != payment["plan"]
+            or subscription["expires_at"] != event["expires_at"]
+        ):
+            return False
+
+        chains = _execute(
+            conn,
+            "SELECT initial_charge_id,last_charge_id,expires_at,state "
+            "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
+            (event["user_id"], event["payload"]),
+        ).fetchall()
+        if len(chains) != 1:
+            return False
+        chain = chains[0]
+        if (
+            chain["state"] != "active"
+            or chain["expires_at"] != event["expires_at"]
+            or chain["last_charge_id"] != charge_id
+        ):
+            return False
+        if event["is_first_recurring"] == 1:
+            if (
+                subscription["telegram_charge_id"] != charge_id
+                or subscription["last_payment_charge_id"] != charge_id
+                or chain["initial_charge_id"] != charge_id
+            ):
+                return False
+        else:
+            if (
+                subscription["telegram_charge_id"] != chain["initial_charge_id"]
+                or subscription["last_payment_charge_id"] != charge_id
+                or chain["initial_charge_id"] == charge_id
+            ):
+                return False
+
+        now = _iso(utc_now())
+        review = _execute(
+            conn,
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND status='needs_review'",
+            (now, charge_id),
+        )
+        updated = _execute(
+            conn,
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now, charge_id),
+        )
+        if updated.rowcount != 1:
+            return False
+        conn.commit()
+        return True
