@@ -10,7 +10,7 @@ import os
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone
 
-from storage import get_db, _execute, _backend
+from storage import get_db, _execute, _backend, _save_user_record, StorageError
 
 
 def utc_now() -> datetime:
@@ -1359,6 +1359,129 @@ def get_subscription_for_cancellation(user_id: int):
             "WHERE user_id=? AND status='active' AND auto_renew=1",
             (user_id,),
         ).fetchone()
+
+
+def finalize_diagnostic(
+    answers, result, task_titles: list[str], horizon_days: int = 30
+) -> bool:
+    """Atomically commit profile, clear progress, record snapshot and create its plan.
+
+    A retry after a successful commit is idempotent: the progress row is gone and
+    the exact completed profile/snapshot pair proves that this run already committed.
+    """
+    if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
+        raise ValueError("Plan horizon must be between 1 and 90 days")
+    if not isinstance(task_titles, list) or any(
+        not isinstance(title, str) or not title.strip() for title in task_titles
+    ):
+        raise ValueError("Diagnostic plan titles must be non-empty strings")
+
+    user_id = answers.user_id
+    selected_titles = task_titles[:10]
+    now = utc_now()
+    now_iso = _iso(now)
+
+    with get_db() as conn:
+        progress = _execute(
+            conn,
+            "SELECT user_id FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if progress is None:
+            profile = _execute(
+                conn,
+                "SELECT income_kopecks,essential_expenses_kopecks,"
+                "discretionary_expenses_kopecks,debt_payment_kopecks,savings_kopecks,"
+                "has_overdue,tracks_expenses,has_budget,impulse_spending,income_stability,"
+                "current_step FROM user_answers WHERE user_id=?",
+                (user_id,),
+            ).fetchone()
+            expected_profile = (
+                answers.income_kopecks,
+                answers.essential_expenses_kopecks,
+                answers.discretionary_expenses_kopecks,
+                answers.debt_payment_kopecks,
+                answers.savings_kopecks,
+                bool(answers.has_overdue),
+                bool(answers.tracks_expenses),
+                bool(answers.has_budget),
+                bool(answers.impulse_spending),
+                answers.income_stability,
+                "complete",
+            )
+            if profile is None or tuple(profile.values()) != expected_profile:
+                raise StorageError(
+                    "No matching in-progress diagnostic or committed profile exists"
+                )
+            snapshot = _execute(
+                conn,
+                "SELECT snapshot_id FROM financial_snapshots WHERE user_id=? "
+                "AND income_kopecks=? AND balance_kopecks=? AND risk_level=? "
+                "ORDER BY recorded_at DESC LIMIT 1",
+                (user_id, answers.income_kopecks, result.balance_kopecks, result.level),
+            ).fetchone()
+            if snapshot is None:
+                raise StorageError(
+                    "Completed profile exists without its diagnostic snapshot"
+                )
+            conn.commit()
+            return False
+
+        _save_user_record(conn, answers)
+        deleted = _execute(
+            conn,
+            "DELETE FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        )
+        if deleted.rowcount != 1:
+            raise StorageError("Diagnostic progress changed during finalization")
+
+        _execute(
+            conn,
+            "INSERT INTO financial_snapshots "
+            "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,"
+            "debt_ratio,reserve_months,risk_level) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                uuid.uuid4().hex,
+                user_id,
+                now_iso,
+                answers.income_kopecks,
+                result.balance_kopecks,
+                str(result.debt_ratio) if result.debt_ratio is not None else None,
+                str(result.reserve_months) if result.reserve_months is not None else None,
+                str(result.level),
+            ),
+        )
+        _execute(
+            conn,
+            "DELETE FROM financial_snapshots WHERE user_id=? AND snapshot_id NOT IN "
+            "(SELECT snapshot_id FROM financial_snapshots WHERE user_id=? "
+            "ORDER BY recorded_at DESC LIMIT 12)",
+            (user_id, user_id),
+        )
+        _execute(
+            conn,
+            "DELETE FROM action_tasks WHERE user_id=? AND status='open'",
+            (user_id,),
+        )
+        total = max(len(selected_titles), 1)
+        for index, title in enumerate(selected_titles, start=1):
+            due_days = max(1, round(index * horizon_days / total))
+            _execute(
+                conn,
+                "INSERT INTO action_tasks "
+                "(task_id,user_id,title,due_at,status,created_at,completed_at) "
+                "VALUES (?,?,?,?, 'open',?,NULL)",
+                (
+                    uuid.uuid4().hex[:8],
+                    user_id,
+                    title[:500],
+                    _iso(now + timedelta(days=due_days)),
+                    now_iso,
+                ),
+            )
+        conn.commit()
+        return True
 
 
 def record_financial_snapshot(user_id: int, answers, result) -> None:
