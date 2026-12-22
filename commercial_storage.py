@@ -2488,7 +2488,8 @@ def reconcile_payment_event_as_processed(charge_id: str) -> bool:
 
         payment = _execute(
             conn,
-            "SELECT user_id,payload,plan,currency,amount,status FROM payments WHERE charge_id=?",
+            "SELECT user_id,payload,plan,currency,amount,status,created_at "
+            "FROM payments WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
         if (
@@ -2511,7 +2512,6 @@ def reconcile_payment_event_as_processed(charge_id: str) -> bool:
             subscription is None
             or subscription["status"] != "active"
             or subscription["plan"] != payment["plan"]
-            or subscription["expires_at"] != event["expires_at"]
         ):
             return False
 
@@ -2526,22 +2526,42 @@ def reconcile_payment_event_as_processed(charge_id: str) -> bool:
         chain = chains[0]
         if (
             chain["state"] != "active"
-            or chain["expires_at"] != event["expires_at"]
-            or chain["last_charge_id"] != charge_id
+            or chain["initial_charge_id"] != subscription["telegram_charge_id"]
+            or chain["last_charge_id"] != subscription["last_payment_charge_id"]
+            or chain["expires_at"] != subscription["expires_at"]
         ):
             return False
+
+        event_expiry = datetime.fromisoformat(event["expires_at"])
+        chain_expiry = datetime.fromisoformat(chain["expires_at"])
+        if event_expiry.tzinfo is None:
+            event_expiry = event_expiry.replace(tzinfo=timezone.utc)
+        if chain_expiry.tzinfo is None:
+            chain_expiry = chain_expiry.replace(tzinfo=timezone.utc)
+        if event_expiry > chain_expiry:
+            return False
+
         if event["is_first_recurring"] == 1:
-            if (
-                subscription["telegram_charge_id"] != charge_id
-                or subscription["last_payment_charge_id"] != charge_id
-                or chain["initial_charge_id"] != charge_id
-            ):
+            if chain["initial_charge_id"] != charge_id:
+                return False
+        elif chain["initial_charge_id"] == charge_id:
+            return False
+
+        if chain["last_charge_id"] == charge_id:
+            if chain["expires_at"] != event["expires_at"]:
                 return False
         else:
+            # A later paid renewal may already have superseded this stale inbox event.
+            latest_payment = _execute(
+                conn,
+                "SELECT created_at FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (chain["last_charge_id"], event["payload"], event["user_id"]),
+            ).fetchone()
             if (
-                subscription["telegram_charge_id"] != chain["initial_charge_id"]
-                or subscription["last_payment_charge_id"] != charge_id
-                or chain["initial_charge_id"] == charge_id
+                latest_payment is None
+                or latest_payment["created_at"] < payment["created_at"]
+                or chain_expiry <= event_expiry
             ):
                 return False
 
