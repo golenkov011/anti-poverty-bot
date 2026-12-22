@@ -1667,3 +1667,74 @@ def test_plans_explain_30_day_billing_and_90_day_premium_plan(monkeypatch):
     assert "Премиум — 500 ⭐ / 30 дней" in output
     assert "до 30 ИИ-вопросов" in output
     assert "план действий с горизонтом 90 дней" in output
+
+
+def test_parse_expense_line_accepts_rubles_and_kopecks():
+    item = commercial.parse_expense_line("Продукты — 1234,56")
+    assert item.category == "Продукты"
+    assert item.amount_kopecks == 123456
+
+
+def test_parse_expense_line_rejects_bad_or_unsafe_values():
+    for value in ("Продукты", "Еда — -10", "Еда — 1.001", " — 100", "Еда — 999999999999999999999"):
+        try:
+            commercial.parse_expense_line(value)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected invalid expense line: {value!r}")
+
+
+def test_expense_flow_collects_and_reports_without_persisting(monkeypatch):
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.fsm.storage.base import StorageKey
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+
+    async def paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", paid)
+    storage = MemoryStorage()
+    state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
+    message = FakeMessage("/expenses", FakeBot(), user_id=9001)
+
+    async def scenario():
+        await commercial.start_expense_analysis(message, state)
+        assert await state.get_state() == commercial.ExpenseAnalysisForm.entering.state
+        await commercial.collect_expense_category(
+            FakeMessage("Продукты — 12000", FakeBot(), user_id=9001), state
+        )
+        await commercial.collect_expense_category(
+            FakeMessage("Транспорт — 3000,50", FakeBot(), user_id=9001), state
+        )
+        finish = FakeMessage("/expenses_done", FakeBot(), user_id=9001)
+        await commercial.finish_expense_analysis(finish, state)
+        assert await state.get_state() is None
+        report = finish.answers[-1]
+        assert "СТРУКТУРА РАСХОДОВ ЗА МЕСЯЦ" in report
+        assert "Продукты: 12 000,00 ₽ — 80%" in report
+        assert "Транспорт: 3 000,50 ₽ — 20%" in report
+        assert "не является оценкой" in report
+
+    asyncio.run(scenario())
+
+
+def test_expense_flow_stops_if_consent_lookup_fails(monkeypatch):
+    from aiogram.fsm.context import FSMContext
+    from aiogram.fsm.storage.memory import MemoryStorage
+    from aiogram.fsm.storage.base import StorageKey
+
+    def fail_lookup(_):
+        raise RuntimeError("storage unavailable")
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", fail_lookup)
+    storage = MemoryStorage()
+    state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
+    message = FakeMessage("/expenses", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.start_expense_analysis(message, state))
+
+    assert asyncio.run(state.get_state()) is None
+    assert "ввод расходов остановлен" in message.answers[-1].lower()
