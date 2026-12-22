@@ -299,6 +299,10 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
         assert profile.savings == 50000
         assert profile.income_stability == "нестабильный"
         assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[-1][0]
+        assert "ВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:" in final_message.answers[-1][0]
+        assert "Нестабильный доход" in final_message.answers[-1][0]
+        assert "Основание: Доход нестабилен" in final_message.answers[-1][0]
+        assert "средний приоритет" in final_message.answers[-1][0]
         assert "Уровень риска: низкий" in final_message.answers[-1][0]
         assert "Долговая нагрузка: 15%" in final_message.answers[-1][0]
         assert "15%%" not in final_message.answers[-1][0]
