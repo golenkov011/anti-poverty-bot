@@ -2662,3 +2662,30 @@ def test_reminders_time_and_timezone_commands_update_paid_user_schedule(monkeypa
     assert zones == [(9125, "Europe/Riga")]
 
 
+
+
+def test_telegram_plan_pagination_keeps_every_task_id_and_respects_limit():
+    blocks = ["ПЛАН ДЕЙСТВИЙ"]
+    expected_ids = []
+    for index in range(10):
+        task_id = f"task-{index:02d}"
+        expected_ids.append(task_id)
+        blocks.append(f"{index + 1}. " + ("Длинное описание задачи. " * 22) + f"\nID: {task_id}")
+    pages = commercial._paginate_telegram_blocks(blocks, limit=900)
+
+    assert len(pages) > 1
+    assert all(len(page) <= 900 for page in pages)
+    joined = "\n".join(pages)
+    for task_id in expected_ids:
+        assert joined.count(task_id) == 1
+    for index in range(10):
+        # The task title and its actionable ID remain in the same page.
+        task_id = f"task-{index:02d}"
+        page = next(page for page in pages if task_id in page)
+        assert f"{index + 1}. Длинное описание задачи." in page
+
+
+def test_telegram_pagination_splits_unexpectedly_large_single_block():
+    pages = commercial._paginate_telegram_blocks(["x" * 2500], limit=900)
+    assert [len(page) for page in pages] == [900, 900, 700]
+    assert "".join(pages) == "x" * 2500
