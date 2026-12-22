@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import storage
 import commercial_storage
+from models import UserAnswers
+from diagnostic import diagnose
 from commercial_storage import (
     delete_account_data,
     accept_terms,
@@ -60,6 +62,7 @@ from commercial_storage import (
     mark_payment_refunded,
     get_financial_snapshots,
     record_financial_snapshot,
+    finalize_diagnostic,
     has_accepted_terms,
     has_ai_consent,
     init_commercial_db,
@@ -1861,3 +1864,78 @@ def test_stale_payment_event_reconciliation_refuses_without_entitlement(commerci
     assert not reconcile_payment_event_as_processed(charge)
     assert get_telegram_payment_event_status(charge) == "received"
     assert get_subscription(user_id) is None
+
+
+def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_db):
+    user_id = 55101
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=50_000,
+        income_stability="стабильный",
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    result = diagnose(answers)
+    titles = list(result.plan)
+
+    assert finalize_diagnostic(answers, result, titles, horizon_days=30) is True
+    assert storage.get_user(user_id) == answers
+    assert storage.get_progress(user_id) is None
+    assert len(get_financial_snapshots(user_id, limit=20)) == 1
+    assert len(list_tasks(user_id)) == len(titles)
+
+    # A retry after Telegram delivery failure must not create another snapshot
+    # or replace tasks (including any task already marked done).
+    existing_tasks = list_tasks(user_id)
+    if existing_tasks:
+        complete_task(user_id, existing_tasks[0]["task_id"])
+    after_completion = list_tasks(user_id)
+    assert finalize_diagnostic(answers, result, titles, horizon_days=30) is False
+    assert len(get_financial_snapshots(user_id, limit=20)) == 1
+    assert list_tasks(user_id) == after_completion
+
+
+def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_failure(
+    commercial_db, monkeypatch
+):
+    user_id = 55102
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    old_task = add_plan_tasks(user_id, ["Существующая задача"])
+    assert old_task == 1
+
+    answers = UserAnswers(
+        user_id=user_id,
+        income=90_000,
+        essential_expenses=30_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=60_000,
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    result = diagnose(answers)
+    original_execute = commercial_storage._execute
+
+    def failing_execute(conn, query, params=()):
+        if query.startswith("INSERT INTO action_tasks"):
+            raise sqlite3.OperationalError("simulated task insert failure")
+        return original_execute(conn, query, params)
+
+    monkeypatch.setattr(commercial_storage, "_execute", failing_execute)
+    with pytest.raises(sqlite3.OperationalError):
+        finalize_diagnostic(answers, result, list(result.plan), horizon_days=30)
+
+    monkeypatch.setattr(commercial_storage, "_execute", original_execute)
+    assert storage.get_user(user_id) == previous
+    assert storage.get_progress(user_id) == answers
+    assert get_financial_snapshots(user_id, limit=20) == []
+    tasks = list_tasks(user_id)
+    assert len(tasks) == 1
+    assert tasks[0]["title"] == "Существующая задача"
