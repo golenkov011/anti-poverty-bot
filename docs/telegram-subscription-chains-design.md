@@ -309,3 +309,6 @@ SQLite и PostgreSQL:
 - Если chain существует, она должна быть единственной, иметь тот же исходный charge ID, тот же последний charge ID, что и legacy subscription, и состояние active. Chain со статусом review_required или несовпадающие записи не могут быть автоматически перезаписаны.
 - Для legacy subscription без chain дополнительно проверяется последний paid payment по точному charge ID, payload и user ID; при несовпадении обработка завершается fail-closed.
 - Добавлены SQLite и PostgreSQL тесты на отказ от renewal с неувеличивающим сроком. Это защищает от позднего/повторного события, которое иначе могло бы сократить уже предоставленный доступ.
+
+
+Уточнение к разделу 13: добавлена команда /reconcile_chain_cancel ORIGINAL_CHARGE_ID disabled. Она доступна только администратору, создавшему незавершённое processing confirmation, и используется только после ручной проверки, что именно эта chain уже отключена в Telegram. Команда не вызывает Telegram; она синхронизирует локальный auto_renew=disabled и закрывает confirmation, сохраняя исходный expiry.
