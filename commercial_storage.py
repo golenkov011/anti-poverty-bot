@@ -373,6 +373,19 @@ def get_due_reminders(limit: int = 100):
     return [int(row["user_id"]) for row in rows]
 
 
+def is_reminder_due(user_id: int) -> bool:
+    """Re-check reminder eligibility immediately before delivery."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT user_id FROM user_reminders "
+            "WHERE user_id=? AND enabled=1 AND next_at<=?",
+            (user_id, now),
+        ).fetchone()
+    return row is not None
+
+
 def advance_reminder(user_id: int) -> None:
     now = utc_now()
     with get_db() as conn:
