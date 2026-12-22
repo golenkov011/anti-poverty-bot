@@ -221,8 +221,9 @@ def activate_subscription(
     currency: str,
     amount: int,
     expires_at: datetime,
+    is_first_recurring: bool = True,
 ) -> bool:
-    """Record a charge once and activate/extend access; returns False for duplicates."""
+    """Record a first recurring payment or a verified renewal exactly once."""
     now = utc_now()
     expiry = _iso(expires_at)
     with get_db() as conn:
@@ -246,29 +247,69 @@ def activate_subscription(
         ):
             raise ValueError("Payment does not match a valid payment intent")
 
+        if is_first_recurring:
+            if intent["status"] != "pending":
+                raise ValueError("First recurring payment intent is not pending")
+            current = _execute(
+                conn,
+                "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
+                "AND auto_renew=1",
+                (user_id,),
+            ).fetchone()
+            if current is not None:
+                raise ValueError("User already has an auto-renewing subscription")
+        else:
+            if intent["status"] != "paid":
+                raise ValueError("Renewal does not match a paid first invoice")
+            current = _execute(
+                conn,
+                "SELECT telegram_charge_id FROM subscriptions "
+                "WHERE user_id=? AND status='active'",
+                (user_id,),
+            ).fetchone()
+            if current is None:
+                raise ValueError("Renewal has no matching active subscription")
+            original = _execute(
+                conn,
+                "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (current["telegram_charge_id"], payload, user_id),
+            ).fetchone()
+            if original is None:
+                raise ValueError("Renewal does not match the original paid charge")
+
         _execute(
             conn,
             "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
             "VALUES (?,?,?,?,?,?,?)",
             (charge_id, payload, user_id, plan, currency, amount, _iso(now)),
         )
-        _execute(
-            conn,
-            "UPDATE payment_intents SET status = 'paid' WHERE payload = ?",
-            (payload,),
-        )
-        _execute(
-            conn,
-            "INSERT INTO subscriptions "
-            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
-            "last_payment_charge_id,updated_at) "
-            "VALUES (?,?, 'active',?,?,?,?,?,?) "
-            "ON CONFLICT(user_id) DO UPDATE SET "
-            "plan=excluded.plan,status='active',starts_at=excluded.starts_at,"
-            "expires_at=excluded.expires_at,last_payment_charge_id=excluded.last_payment_charge_id,"
-            "auto_renew=1,updated_at=excluded.updated_at",
-            (user_id, plan, _iso(now), expiry, charge_id, 1, charge_id, _iso(now)),
-        )
+        if is_first_recurring:
+            _execute(
+                conn,
+                "UPDATE payment_intents SET status = 'paid' WHERE payload = ? AND status='pending'",
+                (payload,),
+            )
+            _execute(
+                conn,
+                "INSERT INTO subscriptions "
+                "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+                "last_payment_charge_id,updated_at) "
+                "VALUES (?,?, 'active',?,?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET "
+                "plan=excluded.plan,status='active',starts_at=excluded.starts_at,"
+                "expires_at=excluded.expires_at,telegram_charge_id=excluded.telegram_charge_id,"
+                "last_payment_charge_id=excluded.last_payment_charge_id,"
+                "auto_renew=1,updated_at=excluded.updated_at",
+                (user_id, plan, _iso(now), expiry, charge_id, 1, charge_id, _iso(now)),
+            )
+        else:
+            _execute(
+                conn,
+                "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,"
+                "auto_renew=1,updated_at=? WHERE user_id=? AND telegram_charge_id=?",
+                (expiry, charge_id, _iso(now), user_id, current["telegram_charge_id"]),
+            )
         conn.commit()
         return True
 
