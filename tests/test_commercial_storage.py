@@ -1964,3 +1964,74 @@ def test_finalize_diagnostic_refuses_progress_not_at_final_question(commercial_d
     assert storage.get_user(user_id) == previous
     assert storage.get_progress(user_id).current_step == "income"
     assert get_financial_snapshots(user_id, limit=20) == []
+
+
+def test_finalize_diagnostic_rejects_answers_that_differ_from_persisted_progress(commercial_db):
+    import json
+
+    user_id = 55104
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=50_000,
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    result = diagnose(answers)
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        payload = json.loads(row["answers_json"])
+        payload["income_kopecks"] += 100
+        storage._execute(
+            conn,
+            "UPDATE diagnostic_progress SET answers_json=? WHERE user_id=?",
+            (json.dumps(payload), user_id),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.StorageError, match="do not match persisted progress"):
+        finalize_diagnostic(answers, result, list(result.plan))
+
+    assert storage.get_user(user_id) == previous
+    restored = storage.get_progress(user_id)
+    assert restored is not None
+    assert restored.income_kopecks == answers.income_kopecks + 100
+    assert get_financial_snapshots(user_id, limit=20) == []
+
+
+def test_finalize_diagnostic_rejects_corrupt_persisted_progress_without_mutation(commercial_db):
+    user_id = 55105
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    result = diagnose(answers)
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "UPDATE diagnostic_progress SET answers_json=? WHERE user_id=?",
+            ("{broken json", user_id),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.StorageError, match="cannot be verified safely"):
+        finalize_diagnostic(answers, result, list(result.plan))
+
+    assert storage.get_user(user_id) == previous
+    assert storage.get_progress(user_id)  # The invalid source row is retained for review.
+    assert get_financial_snapshots(user_id, limit=20) == []
