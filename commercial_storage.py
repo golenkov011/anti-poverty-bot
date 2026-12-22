@@ -1514,7 +1514,8 @@ def finalize_diagnostic(
         )
         _execute(
             conn,
-            "DELETE FROM action_tasks WHERE user_id=? AND status='open'",
+            "UPDATE action_tasks SET status='archived' "
+            "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
         total = max(len(selected_titles), 1)
@@ -1582,10 +1583,11 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
     now = utc_now()
     created = 0
     with get_db() as conn:
-        # Keep unfinished tasks; replace only completed/old plan entries.
+        # Archive every task from the previous plan; keep its history in storage.
         _execute(
             conn,
-            "DELETE FROM action_tasks WHERE user_id = ? AND status = 'open'",
+            "UPDATE action_tasks SET status='archived' "
+            "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
         selected_titles = titles[:10]
@@ -1611,7 +1613,7 @@ def list_tasks(user_id: int):
         return _execute(
             conn,
             "SELECT task_id,title,due_at,status,completed_at FROM action_tasks "
-            "WHERE user_id = ? ORDER BY due_at,created_at",
+            "WHERE user_id = ? AND status IN ('open','done') ORDER BY due_at,created_at",
             (user_id,),
         ).fetchall()
 
@@ -1634,7 +1636,7 @@ def task_progress(user_id: int) -> tuple[int, int]:
             conn,
             "SELECT COUNT(*) AS total, "
             "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done "
-            "FROM action_tasks WHERE user_id = ?",
+            "FROM action_tasks WHERE user_id = ? AND status IN ('open','done')",
             (user_id,),
         ).fetchone()
     return int(row["done"] or 0), int(row["total"] or 0)
