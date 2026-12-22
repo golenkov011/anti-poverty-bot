@@ -1500,6 +1500,29 @@ def get_subscription_for_cancellation(user_id: int):
         ).fetchone()
 
 
+def _plan_task_due_days(titles: list[str], horizon_days: int) -> list[int]:
+    """Schedule ordinary actions across the horizon and keep explicit checkpoints exact."""
+    if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
+        raise ValueError("Plan horizon must be between 1 and 90 days")
+    checkpoint_pattern = re.compile(r"^Контрольная точка\\s+(30|60|90)\\s+дней:", re.IGNORECASE)
+    due_days: list[int | None] = []
+    ordinary_positions: list[int] = []
+    for position, title in enumerate(titles):
+        match = checkpoint_pattern.match(title.strip())
+        if match:
+            checkpoint_day = int(match.group(1))
+            if checkpoint_day > horizon_days:
+                raise ValueError("A plan checkpoint exceeds the selected plan horizon")
+            due_days.append(checkpoint_day)
+        else:
+            due_days.append(None)
+            ordinary_positions.append(position)
+    ordinary_total = len(ordinary_positions)
+    for index, position in enumerate(ordinary_positions, start=1):
+        due_days[position] = max(1, round(index * horizon_days / (ordinary_total + 1)))
+    return [int(day) for day in due_days]
+
+
 def finalize_diagnostic(
     answers, result, task_titles: list[str], horizon_days: int = 30
 ) -> bool:
@@ -1510,10 +1533,11 @@ def finalize_diagnostic(
     """
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
         raise ValueError("Plan horizon must be between 1 and 90 days")
-    if not isinstance(task_titles, list) or any(
-        not isinstance(title, str) or not title.strip() for title in task_titles
+    if not isinstance(task_titles, list) or not task_titles or any(
+        not isinstance(title, str) or not title.strip() or len(title.strip()) > 500
+        for title in task_titles
     ):
-        raise ValueError("Diagnostic plan titles must be non-empty strings")
+        raise ValueError("Diagnostic plan titles must be non-empty strings of at most 500 characters")
 
     if answers.current_step != "complete":
         raise ValueError("Diagnostic answers are not marked complete")
@@ -1523,7 +1547,8 @@ def finalize_diagnostic(
         raise ValueError("Final income stability answer is invalid")
 
     user_id = answers.user_id
-    selected_titles = task_titles[:10]
+    selected_titles = [title.strip() for title in task_titles]
+    due_days_by_task = _plan_task_due_days(selected_titles, horizon_days)
     now = utc_now()
     now_iso = _iso(now)
 
@@ -1659,9 +1684,7 @@ def finalize_diagnostic(
             "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
             (user_id,),
         )
-        total = max(len(selected_titles), 1)
-        for index, title in enumerate(selected_titles, start=1):
-            due_days = max(1, round(index * horizon_days / total))
+        for title, due_days in zip(selected_titles, due_days_by_task):
             task_id = uuid.uuid4().hex
             due_at = _iso(now + timedelta(days=due_days))
             _execute(
@@ -1669,7 +1692,7 @@ def finalize_diagnostic(
                 "INSERT INTO action_tasks "
                 "(task_id,user_id,title,due_at,status,created_at,completed_at) "
                 "VALUES (?,?,?,?, 'open',?,NULL)",
-                (task_id, user_id, title[:500], due_at, now_iso),
+                (task_id, user_id, title, due_at, now_iso),
             )
             _execute(
                 conn,
@@ -1730,6 +1753,8 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
             raise ValueError("Every action-plan task must be a non-empty title of at most 500 characters")
         selected_titles.append(title.strip())
+    selected_titles = [title.strip() for title in selected_titles]
+    due_days_by_task = _plan_task_due_days(selected_titles, horizon_days)
     now = utc_now()
     created = 0
     with get_db() as conn:
@@ -1746,10 +1771,8 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
             "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
             (user_id,),
         )
-        total = len(selected_titles)
-        for index, title in enumerate(selected_titles, start=1):
+        for title, due_days in zip(selected_titles, due_days_by_task):
             task_id = uuid.uuid4().hex
-            due_days = max(1, round(index * horizon_days / total))
             due_at = now + timedelta(days=due_days)
             due_at_iso = _iso(due_at)
             _execute(
