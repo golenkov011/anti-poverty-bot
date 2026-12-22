@@ -32,6 +32,7 @@ from commercial_storage import (
     sync_subscription_auto_renew,
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
+    record_orphan_star_payment_for_refund,
     record_confirmed_payment_for_review,
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
@@ -1771,3 +1772,22 @@ def test_unresolved_payment_activity_blocks_new_checkout_until_reconciled(commer
         reason="Manual review guard test",
     )
     assert has_unresolved_payment_activity(user_id)
+
+
+def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db):
+    charge = "orphan-refund-marker"
+    user_id = 8827
+    payload = "orphan-refund-payload"
+    assert record_orphan_star_payment_for_refund(charge, user_id, payload, 777)
+    payment = get_payment_by_charge_id(charge)
+    assert payment["plan"] == "unmatched"
+    assert payment["currency"] == "XTR"
+    assert payment["amount"] == 777
+    assert payment["status"] == "paid"
+    assert get_subscription(user_id) is None
+    assert has_unresolved_payment_activity(user_id)
+
+    assert mark_payment_refund_pending(charge)
+    assert mark_payment_refunded(charge)
+    assert get_payment_by_charge_id(charge)["status"] == "refunded"
+    assert not has_unresolved_payment_activity(user_id)
