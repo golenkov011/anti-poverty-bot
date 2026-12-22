@@ -82,6 +82,8 @@ from commercial_storage import (
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
+    get_reminder_interval_hours,
+    set_reminder_interval_hours,
     get_due_task_reminders,
     is_task_reminder_due,
     advance_task_reminder,
@@ -2906,3 +2908,37 @@ def test_stale_payment_event_reconciliation_refuses_payment_in_refund_pending(co
     assert not reconcile_payment_event_as_processed(charge)
     assert get_telegram_payment_event_status(charge) == "received"
     assert get_subscription(user_id)["status"] == "active"
+
+
+def test_reminder_interval_is_persistent_and_controls_daily_and_task_repeats(commercial_db):
+    user_id = 7811
+    assert get_reminder_interval_hours(user_id) == 24
+    assert set_reminder_interval_hours(user_id, 72)
+    assert get_reminder_interval_hours(user_id) == 72
+    set_reminders(user_id, True)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT next_at,interval_hours FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        assert row["interval_hours"] == 72
+        assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=71)
+        conn.execute(
+            "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
+            "VALUES ('interval-task',?,'Проверить бюджет',?,'open',?)",
+            (user_id, (utc_now()-timedelta(days=1)).isoformat(), utc_now().isoformat()),
+        )
+        conn.execute(
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+            "VALUES ('interval-task',?,1,?,?)",
+            (user_id, utc_now().isoformat(), (utc_now()-timedelta(hours=1)).isoformat()),
+        )
+        conn.commit()
+    advance_task_reminder(user_id, "interval-task")
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT next_at,last_sent_at FROM task_reminders WHERE task_id='interval-task'"
+        ).fetchone()
+    assert datetime.fromisoformat(row["next_at"]) - datetime.fromisoformat(row["last_sent_at"]) == timedelta(hours=72)
+    with pytest.raises(ValueError):
+        set_reminder_interval_hours(user_id, 36)
