@@ -165,6 +165,38 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
         assert tuple(subscription) == ("active", 1)
 
 
+
+def test_privacy_revoke_rolls_back_all_deletions_on_storage_failure(commercial_db, monkeypatch):
+    accept_privacy_consent(457)
+    with storage.get_db() as conn:
+        conn.execute("INSERT INTO user_answers (user_id) VALUES (457)")
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id,answers_json,current_step) "
+            "VALUES (457,'{}','income')"
+        )
+        conn.commit()
+
+    original_execute = commercial_storage._execute
+
+    def fail_before_progress_delete(conn, query, params=()):
+        if query.startswith("DELETE FROM diagnostic_progress"):
+            raise sqlite3.OperationalError("simulated privacy revoke failure")
+        return original_execute(conn, query, params)
+
+    monkeypatch.setattr(commercial_storage, "_execute", fail_before_progress_delete)
+    with pytest.raises(sqlite3.OperationalError, match="simulated privacy revoke failure"):
+        revoke_privacy_consent(457)
+
+    assert has_privacy_consent(457)
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM user_answers WHERE user_id=457"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM diagnostic_progress WHERE user_id=457"
+        ).fetchone()[0] == 1
+
+
 def test_only_one_pending_payment_intent_per_user(commercial_db):
     assert create_payment_intent(8101, "helper", 300, "pending-first")
     assert not create_payment_intent(8101, "premium", 500, "pending-second")
