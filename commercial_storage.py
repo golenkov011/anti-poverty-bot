@@ -2018,7 +2018,7 @@ def has_accepted_terms(user_id: int, version: str = "2026-12-21") -> bool:
     return row is not None
 
 
-PRIVACY_NOTICE_VERSION = "2026-12-22"
+PRIVACY_NOTICE_VERSION = "2026-12-22-expense-analysis-v2"
 
 
 def accept_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> None:
