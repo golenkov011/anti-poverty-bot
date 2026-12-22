@@ -458,7 +458,7 @@ def activate_subscription(
                 raise ValueError("Renewal does not match a paid first invoice")
             current = _execute(
                 conn,
-                "SELECT telegram_charge_id,expires_at,last_payment_charge_id FROM subscriptions "
+                "SELECT telegram_charge_id,expires_at,last_payment_charge_id,auto_renew FROM subscriptions "
                 "WHERE user_id=? AND status='active'",
                 (user_id,),
             ).fetchone()
@@ -487,7 +487,7 @@ def activate_subscription(
                 raise ValueError("Renewal expiry does not extend the current subscription")
             chain_rows = _execute(
                 conn,
-                "SELECT initial_charge_id,last_charge_id,state FROM telegram_subscription_chains "
+                "SELECT initial_charge_id,last_charge_id,state,auto_renew FROM telegram_subscription_chains "
                 "WHERE user_id=? AND invoice_payload=?",
                 (user_id, payload),
             ).fetchall()
@@ -551,13 +551,13 @@ def activate_subscription(
             _execute(
                 conn,
                 "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,"
-                "auto_renew=1,updated_at=? WHERE user_id=? AND telegram_charge_id=?",
+                "updated_at=? WHERE user_id=? AND telegram_charge_id=?",
                 (expiry, charge_id, _iso(now), user_id, current["telegram_charge_id"]),
             )
             chain_update = _execute(
                 conn,
                 "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
-                "auto_renew=?,state='active',review_reason=NULL,updated_at=? "
+                "state='active',review_reason=NULL,updated_at=? "
                 "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
                 (
                     charge_id, expiry, _iso(now), current["telegram_charge_id"],
@@ -570,11 +570,13 @@ def activate_subscription(
                     "INSERT INTO telegram_subscription_chains "
                     "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
                     "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?, 'active',?,?) "
                     "ON CONFLICT(initial_charge_id) DO NOTHING",
                     (
                         current["telegram_charge_id"], user_id, payload, plan, currency,
-                        amount, charge_id, original["created_at"], expiry, _iso(now), _iso(now),
+                        amount, charge_id, original["created_at"], expiry,
+                        "enabled" if current["auto_renew"] else "disabled",
+                        _iso(now), _iso(now),
                     ),
                 )
         conn.commit()
