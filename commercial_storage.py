@@ -1097,31 +1097,21 @@ def record_telegram_payment_event(
     expiry_text = _iso(expires_at) if expires_at is not None else None
     now = _iso(utc_now())
     with get_db() as conn:
-        existing = _execute(
-            conn,
-            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
-            "FROM telegram_payment_events WHERE charge_id=?",
-            (charge_id,),
-        ).fetchone()
         expected = (
             user_id, payload, currency, amount, 1 if is_recurring else 0,
             None if is_first_recurring is None else (1 if is_first_recurring else 0),
             expiry_text,
         )
-        if existing is not None:
-            actual = tuple(existing[key] for key in (
-                "user_id", "payload", "currency", "amount", "is_recurring",
-                "is_first_recurring", "expires_at",
-            ))
-            conn.commit()
-            if actual != expected:
-                raise ValueError("Telegram charge ID conflicts with an existing payment event")
-            return False
+        # The unique charge_id constraint is the concurrency boundary. Do not
+        # SELECT first and then INSERT: two webhook deliveries can both observe
+        # no row and race into a unique-key violation. The losing delivery
+        # re-reads the winner and validates every immutable event field.
         inserted = _execute(
             conn,
             "INSERT INTO telegram_payment_events "
             "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
-            "expires_at,status,received_at) VALUES (?,?,?,?,?,?,?,?, 'received',?)",
+            "expires_at,status,received_at) VALUES (?,?,?,?,?,?,?,?, 'received',?) "
+            "ON CONFLICT(charge_id) DO NOTHING",
             (
                 charge_id, user_id, payload, currency, amount,
                 1 if is_recurring else 0,
@@ -1129,8 +1119,28 @@ def record_telegram_payment_event(
                 expiry_text, now,
             ),
         )
+        if inserted.rowcount == 1:
+            conn.commit()
+            return True
+
+        existing = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is None:
+            # Defensive fail-closed branch: a conflict must resolve to the
+            # exact unique-key row before the webhook can be acknowledged.
+            raise StorageError("Telegram payment event conflict could not be reconciled")
+        actual = tuple(existing[key] for key in (
+            "user_id", "payload", "currency", "amount", "is_recurring",
+            "is_first_recurring", "expires_at",
+        ))
         conn.commit()
-        return inserted.rowcount == 1
+        if actual != expected:
+            raise ValueError("Telegram charge ID conflicts with an existing payment event")
+        return False
 
 
 def get_telegram_payment_event(charge_id: str):
