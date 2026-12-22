@@ -35,6 +35,7 @@ from commercial_storage import (
     prepare_payment_recovery_confirmation,
     claim_payment_recovery_confirmation,
     release_payment_recovery_confirmation,
+    list_payment_recovery_confirmations,
     recover_confirmed_first_payment,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
@@ -544,6 +545,36 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert chain["state"] == "active"
     assert chain["auto_renew"] == "enabled"
     assert not claim_payment_recovery_confirmation(charge, 9001, True)
+
+
+def test_payment_recovery_confirmation_lease_can_be_reclaimed_only_when_stale(commercial_db):
+    user_id = 8815
+    charge = "recovery-lease-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id,"recovery-lease-payload",charge,utc_now()+timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    rows = list_payment_recovery_confirmations()
+    assert len(rows) == 1 and rows[0]["status"] == "processing"
+
+    # A live processing lease cannot be replaced by a second prepare step.
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+    with storage.get_db() as conn:
+        old = (utc_now() - timedelta(minutes=11)).isoformat()
+        conn.execute(
+            "UPDATE payment_recovery_confirmations SET created_at=? WHERE charge_id=?",
+            (old,charge),
+        )
+        conn.commit()
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    rows = list_payment_recovery_confirmations()
+    assert rows[0]["status"] == "pending"
+    assert rows[0]["auto_renew"] is None
+    assert claim_payment_recovery_confirmation(charge, 9001, False)
+    assert recover_confirmed_first_payment(charge, 9001)
+    assert list_payment_recovery_confirmations() == []
 
 
 def test_confirmed_first_payment_recovery_preserves_verified_disabled_auto_renew(commercial_db):
