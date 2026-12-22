@@ -12,6 +12,8 @@ from dataclasses import asdict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone
 
+from models import MAX_MONEY_KOPECKS
+
 from storage import (
     get_db, _execute, _backend, _save_user_record, _validate_progress_payload, StorageError
 )
@@ -2040,7 +2042,7 @@ def save_expense_breakdown(user_id: int, items: list[dict]) -> None:
         amount = item.get("amount_kopecks")
         if not isinstance(category, str) or not 1 <= len(category.strip()) <= 40:
             raise ValueError("Invalid expense category")
-        if type(amount) is not int or amount < 0:
+        if type(amount) is not int or amount < 0 or amount > MAX_MONEY_KOPECKS:
             raise ValueError("Invalid expense amount")
         key = category.strip().casefold()
         if key in seen:
