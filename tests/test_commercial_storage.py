@@ -322,6 +322,29 @@ def test_refund_state_requires_pending_and_finalizes_once(commercial_db):
     assert get_payment_by_charge_id("refund-state-charge")["status"] == "refunded"
 
 
+def test_parallel_refund_finalization_is_idempotent(commercial_db):
+    create_payment_intent(7772, "helper", 300, "refund-parallel-payload")
+    assert activate_subscription(
+        charge_id="refund-parallel-charge",
+        payload="refund-parallel-payload",
+        user_id=7772,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert mark_payment_refund_pending("refund-parallel-charge")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(
+                lambda _: mark_payment_refunded("refund-parallel-charge"),
+                range(2),
+            )
+        )
+    assert results == [True, True]
+    assert get_payment_by_charge_id("refund-parallel-charge")["status"] == "refunded"
+
+
 def test_ai_reservations_serialize_global_quota_and_budget(commercial_db, monkeypatch):
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "1")
     monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "1.00")
