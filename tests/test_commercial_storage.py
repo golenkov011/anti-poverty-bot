@@ -1634,3 +1634,38 @@ def test_renewal_recovery_rejects_multiple_chains_for_same_payload(commercial_db
     assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is None
     assert get_subscription(user_id)["last_payment_charge_id"] == first_charge
     assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
+
+
+def test_standard_renewal_rejects_non_extending_expiry(commercial_db):
+    user_id = 8824
+    payload = "stale-renewal-payload"
+    first_charge = "stale-renewal-first"
+    stale_charge = "stale-renewal-old"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=first_charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    with pytest.raises(ValueError, match="does not extend"):
+        activate_subscription(
+            charge_id=stale_charge,
+            payload=payload,
+            user_id=user_id,
+            plan="helper",
+            currency="XTR",
+            amount=300,
+            expires_at=expiry,
+            is_first_recurring=False,
+        )
+    assert get_payment_by_charge_id(stale_charge) is None
+    current = get_subscription(user_id)
+    assert current["telegram_charge_id"] == first_charge
+    assert current["last_payment_charge_id"] == first_charge
+    assert current["expires_at"] == expiry.isoformat()
