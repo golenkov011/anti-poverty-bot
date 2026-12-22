@@ -1505,7 +1505,7 @@ def _plan_task_due_days(titles: list[str], horizon_days: int) -> list[int]:
     """Schedule ordinary actions across the horizon and keep explicit checkpoints exact."""
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
         raise ValueError("Plan horizon must be between 1 and 90 days")
-    checkpoint_pattern = re.compile(r"^Контрольная точка\\s+(30|60|90)\\s+дней:", re.IGNORECASE)
+    checkpoint_pattern = re.compile(r"^Контрольная точка\s+(30|60|90)\s+дней:", re.IGNORECASE)
     due_days: list[int | None] = []
     ordinary_positions: list[int] = []
     for position, title in enumerate(titles):
