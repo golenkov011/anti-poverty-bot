@@ -2185,6 +2185,35 @@ def test_task_reminders_follow_due_date_reschedule_and_completion(commercial_db,
     assert row["enabled"] == 0
 
 
+def test_task_reminders_backfill_and_privacy_erasure(commercial_db):
+    user_id = 55206
+    assert add_plan_tasks(user_id, ["Сверить расходы"], 30) == 1
+    task = get_plan_calendar(user_id)[0]
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn, "DELETE FROM task_reminders WHERE task_id=?", (task["task_id"],)
+        )
+        conn.commit()
+
+    init_commercial_db()
+    with storage.get_db() as conn:
+        restored = storage._execute(
+            conn, "SELECT task_id,next_at FROM task_reminders WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()
+    assert restored["task_id"] == task["task_id"]
+    assert restored["next_at"] == task["due_at"]
+
+    revoke_privacy_consent(user_id)
+    with storage.get_db() as conn:
+        remaining = storage._execute(
+            conn, "SELECT COUNT(*) AS count FROM task_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert remaining["count"] == 0
+
+
 def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db, monkeypatch):
     base = datetime(2026, 12, 1, tzinfo=timezone.utc)
     moments = iter([base, base + timedelta(days=1), base + timedelta(days=2)])
