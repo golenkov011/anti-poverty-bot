@@ -320,6 +320,42 @@ def test_postgres_completed_profile_round_trip_and_upsert(postgres_user_id):
     assert storage.get_user(postgres_user_id) == updated
 
 
+def test_postgres_legacy_progress_rubles_restore_as_exact_kopecks(postgres_user_id):
+    import json
+
+    user_id = postgres_user_id
+    legacy_payload = {
+        "user_id": user_id,
+        "income": 12345.67,
+        "essential_expenses": 1000.01,
+        "discretionary_expenses": 0,
+        "debt_payment": 500.5,
+        "savings": 9999.99,
+        "has_overdue": False,
+        "tracks_expenses": False,
+        "has_budget": False,
+        "impulse_spending": False,
+        "income_stability": "stable",
+        "current_step": "debt",
+    }
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (user_id, json.dumps(legacy_payload), "debt"),
+        )
+        conn.commit()
+
+    restored = storage.get_progress(user_id)
+
+    assert restored.income_kopecks == 1_234_567
+    assert restored.essential_expenses_kopecks == 100_001
+    assert restored.debt_payment_kopecks == 50_050
+    assert restored.savings_kopecks == 999_999
+    assert restored.current_step == "debt"
+
+
 def test_postgres_progress_round_trip_and_profile_isolation(postgres_user_id):
     completed = UserAnswers(
         user_id=postgres_user_id,
