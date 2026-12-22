@@ -1072,6 +1072,20 @@ def record_telegram_payment_event(
         return inserted.rowcount == 1
 
 
+def get_telegram_payment_event(charge_id: str):
+    """Return the full durable inbox event for exact-charge manual reconciliation."""
+    if not charge_id:
+        return None
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+            "is_first_recurring,expires_at,status,failure_reason,received_at "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+
+
 def get_telegram_payment_event_status(charge_id: str):
     """Return the durable inbox status for one Telegram charge, if recorded."""
     if not charge_id:
