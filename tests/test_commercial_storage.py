@@ -1,4 +1,5 @@
 from datetime import timedelta
+from dataclasses import replace
 import sqlite3
 
 import pytest
@@ -1900,6 +1901,33 @@ def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_
     assert finalize_diagnostic(answers, result, titles, horizon_days=30) is False
     assert len(get_financial_snapshots(user_id, limit=20)) == 1
     assert list_tasks(user_id) == after_completion
+
+
+def test_finalize_diagnostic_accepts_tenth_answer_and_deduplication_metadata(commercial_db):
+    user_id = 55106
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+
+    persisted_answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=50_000,
+        income_stability="stable",
+        current_step="complete",
+    )
+    storage.save_progress(persisted_answers, "stability", 987654)
+
+    final_answers = replace(persisted_answers, income_stability="нестабильный")
+    final_answers.current_step = "complete"
+    result = diagnose(final_answers)
+
+    assert finalize_diagnostic(final_answers, result, list(result.plan)) is True
+    assert storage.get_user(user_id) == final_answers
+    assert storage.get_progress(user_id) is None
+    assert len(get_financial_snapshots(user_id, limit=20)) == 1
 
 
 def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_failure(
