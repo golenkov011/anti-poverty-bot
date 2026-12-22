@@ -2788,8 +2788,15 @@ async def ask_ai(message: Message):
     if not ai_is_configured():
         await message.answer("ИИ-провайдер пока не подключён. Администратор завершает настройку.")
         return
-    plan = subscription["plan"]
-    limit = PLANS.get(plan, PLANS["helper"])["quota"]
+    plan = subscription.get("plan") if isinstance(subscription, dict) else None
+    if plan not in PLANS:
+        logging.error("AI assistant denied unknown subscription plan")
+        await message.answer(
+            "Не удалось подтвердить тариф подписки. ИИ-сопровождение временно недоступно; "
+            "обратись в поддержку. Запрос не отправлен."
+        )
+        return
+    limit = PLANS[plan]["quota"]
     request_id = None
     reservation_period = utc_now().strftime("%Y-%m")
     try:
