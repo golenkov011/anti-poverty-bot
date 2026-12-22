@@ -1006,15 +1006,32 @@ async def admin_refund(message: Message):
     # recorded the outgoing refund, finalize locally without calling refund again.
     if payment["status"] == "refund_pending":
         try:
-            if await _telegram_refund_confirmed(message.bot, user_id, charge_id):
-                if not mark_payment_refunded(charge_id):
-                    raise RuntimeError("Could not finalize reconciled refund")
-                await message.answer(
-                    "Возврат уже подтверждён историей Telegram Stars; журнал синхронизирован."
-                )
-                return
+            already_refunded = await _telegram_refund_confirmed(
+                message.bot, user_id, charge_id
+            )
         except Exception:
             logging.exception("Could not reconcile pending refund before retry")
+            await message.answer(
+                "Не удалось полностью проверить историю Telegram Stars. "
+                "Повторный запрос возврата не отправлялся; запись остаётся в состоянии "
+                "«ожидает сверки». Повтори проверку позже."
+            )
+            return
+        if already_refunded:
+            try:
+                if not mark_payment_refunded(charge_id):
+                    raise RuntimeError("Could not finalize reconciled refund")
+            except Exception:
+                logging.exception("Telegram refund is confirmed but local finalization failed")
+                await message.answer(
+                    "Telegram подтвердил возврат, но журнал не обновился. "
+                    "Повтори сверку позже; второй запрос возврата не отправлялся."
+                )
+                return
+            await message.answer(
+                "Возврат уже подтверждён историей Telegram Stars; журнал синхронизирован."
+            )
+            return
 
     # Telegram rejects a second refund of the same charge. This makes retrying a
     # refund_pending operation safe; if the API response is uncertain, reconcile
