@@ -231,7 +231,7 @@ def test_cancel_subscription_works_after_access_expired(monkeypatch):
         "auto_renew": 1,
     }
     monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: expired)
-    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda _: None)
+    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda *_: True)
     bot = FakeBot()
     message = FakeMessage("/cancel_subscription", bot, user_id=9001)
 
@@ -250,7 +250,7 @@ def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     monkeypatch.setattr(
         commercial,
         "get_subscription_for_cancellation",
@@ -332,7 +332,7 @@ def test_unrecorded_paid_stars_invoice_is_found_after_first_history_page(monkeyp
             "status": "expired",
         },
     )
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: True)
     bot = FakeBot(transactions=noise + [orphan])
 
     candidates, complete = asyncio.run(commercial._scan_unrecorded_paid_invoices(bot))
@@ -379,7 +379,7 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
             "status": "expired",
         },
     )
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: True)
     monkeypatch.setattr(
         commercial,
         "activate_subscription",
@@ -1030,8 +1030,8 @@ def test_buy_blocks_new_invoice_when_previous_telegram_payment_is_unrecorded(mon
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
-    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: True)
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
     monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
 
@@ -1053,8 +1053,8 @@ def test_buy_fails_closed_when_telegram_payment_history_is_unavailable(monkeypat
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
-    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: True)
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
     monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
 
@@ -1276,8 +1276,8 @@ def test_buy_blocks_checkout_while_payment_review_is_unresolved(monkeypatch):
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
-    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: True)
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
     monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
     monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda _: True)
@@ -1419,7 +1419,7 @@ def test_admin_refund_can_recover_orphan_stars_payment_from_exact_telegram_histo
 
 def test_admin_refund_rejects_orphan_charge_not_found_in_telegram_history(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: True)
     recorded = []
     monkeypatch.setattr(
         commercial, "record_orphan_star_payment_for_refund",
@@ -1525,7 +1525,7 @@ def test_progress_displays_large_balance_and_one_kopeck_delta_exactly(monkeypatc
 
 def test_done_command_requires_active_paid_subscription(monkeypatch):
     completed = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     monkeypatch.setattr(commercial, "complete_task", lambda user_id, task_id: completed.append(task_id) or True)
     message = FakeMessage("/done task-1", FakeBot())
 
@@ -1537,7 +1537,7 @@ def test_done_command_requires_active_paid_subscription(monkeypatch):
 
 def test_progress_command_requires_active_paid_subscription(monkeypatch):
     reads = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     monkeypatch.setattr(commercial, "task_progress", lambda _: reads.append("tasks") or (1, 2))
     monkeypatch.setattr(commercial, "get_financial_snapshots", lambda *_: reads.append("snapshots") or [])
     message = FakeMessage("/progress", FakeBot())
@@ -1550,7 +1550,7 @@ def test_progress_command_requires_active_paid_subscription(monkeypatch):
 
 def test_enabling_reminders_requires_active_paid_subscription(monkeypatch):
     writes = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: writes.append(enabled))
     message = FakeMessage("/reminders on", FakeBot())
 
@@ -1562,7 +1562,7 @@ def test_enabling_reminders_requires_active_paid_subscription(monkeypatch):
 
 def test_disabling_reminders_remains_available_after_subscription_expiry(monkeypatch):
     writes = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: writes.append(enabled))
     message = FakeMessage("/reminders off", FakeBot())
 
@@ -1812,7 +1812,7 @@ def test_expense_analysis_is_blocked_without_active_subscription(monkeypatch):
     from aiogram.fsm.storage.base import StorageKey
 
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     storage = MemoryStorage()
     state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
     message = FakeMessage("/expenses", FakeBot(), user_id=9001)
@@ -2073,8 +2073,8 @@ def test_buy_fails_closed_when_subscription_or_terms_storage_is_unavailable(
     def unavailable(*_args):
         raise RuntimeError("storage unavailable")
 
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
-    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: True)
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
     monkeypatch.setattr(commercial, failing_check, unavailable)
 
@@ -2088,7 +2088,7 @@ def test_buy_fails_closed_when_subscription_or_terms_storage_is_unavailable(
 
 def test_expense_start_clears_previous_fsm_draft_when_paid_access_is_denied(monkeypatch):
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
     state = make_debt_state()
 
     async def scenario():
