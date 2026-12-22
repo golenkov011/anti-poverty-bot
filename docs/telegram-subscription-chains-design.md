@@ -204,3 +204,26 @@ SQLite и PostgreSQL:
 - Добавлены SQLite unit tests, PostgreSQL integration test и handler test. Они добавлены в код, но не запускались в рамках текущего ограничения на Actions/runtime.
 - Если сама БД недоступна, сохранить review-запись невозможно; это ограничение явно сообщается в коде/документации. Механизм polling ack и внешняя сверка остаются отдельными задачами.
 - Очередь review содержит финансовые идентификаторы и Telegram user ID; сроки хранения, законное основание, доступ и псевдонимизация должны быть утверждены до пилота.
+
+
+## 11. Shadow ledger implementation
+
+Дополнительно создана `telegram_subscription_chains` с первичным ключом `initial_charge_id` и индексами по user/state, user/payload и last charge ID.
+
+Текущая реализация:
+- штатный first recurring payment создаёт chain со статусом `active`;
+- однозначный renewal обновляет `last_charge_id` и `expires_at`;
+- renewal для legacy subscription без chain создаёт chain из проверенной связи legacy subscription → original paid payment → invoice intent;
+- конфликтующий новый first payment сохраняется как chain `review_required`, если локальный intent точно совпал;
+- отключение автопродления и BotSubscriptionUpdated синхронизируют chain по точному исходному charge ID/payload;
+- renewal и BotSubscriptionUpdated отклоняются, если один user + payload соответствует более чем одной chain;
+- chain ledger не участвует в выдаче доступа; текущий entitlement по-прежнему определяется legacy `subscriptions`.
+
+Не реализовано:
+- автоматический backfill всей исторической базы;
+- ручное разрешение review_required с явным решением оператора;
+- двухэтапная отмена конкретной дополнительной chain;
+- автоматическое вычисление expiry или entitlement по transaction history;
+- переключение источника прав доступа с legacy subscriptions на chain ledger.
+
+Тесты для SQLite и PostgreSQL добавлены в репозиторий, но пока не исполнялись. Перед любым переключением нужны runtime-тесты, проверка схемы на отдельной тестовой БД, сверка chain ledger с Telegram и отдельное согласование.
