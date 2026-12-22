@@ -89,6 +89,11 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS task_reminders ("
+            "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, enabled INTEGER NOT NULL, "
+            "next_at TEXT NOT NULL, last_sent_at TEXT)",
+            "CREATE INDEX IF NOT EXISTS idx_task_reminders_due "
+            "ON task_reminders(enabled,next_at)",
             "CREATE TABLE IF NOT EXISTS ai_consents ("
             "user_id BIGINT PRIMARY KEY, consented_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS privacy_acceptances ("
@@ -1582,18 +1587,20 @@ def finalize_diagnostic(
         total = max(len(selected_titles), 1)
         for index, title in enumerate(selected_titles, start=1):
             due_days = max(1, round(index * horizon_days / total))
+            task_id = uuid.uuid4().hex
+            due_at = _iso(now + timedelta(days=due_days))
             _execute(
                 conn,
                 "INSERT INTO action_tasks "
                 "(task_id,user_id,title,due_at,status,created_at,completed_at) "
                 "VALUES (?,?,?,?, 'open',?,NULL)",
-                (
-                    uuid.uuid4().hex,
-                    user_id,
-                    title[:500],
-                    _iso(now + timedelta(days=due_days)),
-                    now_iso,
-                ),
+                (task_id, user_id, title[:500], due_at, now_iso),
+            )
+            _execute(
+                conn,
+                "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+                "VALUES (?,?,1,?,NULL)",
+                (task_id, user_id, due_at),
             )
         conn.commit()
         return True
@@ -1658,12 +1665,19 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
             task_id = uuid.uuid4().hex
             due_days = max(1, round(index * horizon_days / total))
             due_at = now + timedelta(days=due_days)
+            due_at_iso = _iso(due_at)
             _execute(
                 conn,
                 "INSERT INTO action_tasks "
                 "(task_id,user_id,title,due_at,status,created_at,completed_at) "
                 "VALUES (?,?,?,?, 'open',?,NULL)",
-                (task_id, user_id, title[:500], _iso(due_at), _iso(now)),
+                (task_id, user_id, title[:500], due_at_iso, _iso(now)),
+            )
+            _execute(
+                conn,
+                "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+                "VALUES (?,?,1,?,NULL)",
+                (task_id, user_id, due_at_iso),
             )
             created += 1
         conn.commit()
@@ -1688,6 +1702,12 @@ def complete_task(user_id: int, task_id: str) -> bool:
             "WHERE user_id=? AND task_id=? AND status='open'",
             (_iso(utc_now()), user_id, task_id),
         )
+        if cursor.rowcount == 1:
+            _execute(
+                conn,
+                "UPDATE task_reminders SET enabled=0 WHERE task_id=? AND user_id=?",
+                (task_id, user_id),
+            )
         conn.commit()
         return cursor.rowcount == 1
 
@@ -1714,6 +1734,13 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
             "WHERE user_id=? AND task_id=? AND status='open' AND due_at=?",
             (new_due_at, user_id, task_id, current["due_at"]),
         )
+        if updated.rowcount == 1:
+            _execute(
+                conn,
+                "UPDATE task_reminders SET enabled=1,next_at=?,last_sent_at=NULL "
+                "WHERE task_id=? AND user_id=?",
+                (new_due_at, task_id, user_id),
+            )
         conn.commit()
         return updated.rowcount == 1
 
@@ -1806,6 +1833,53 @@ def advance_reminder(user_id: int) -> None:
             "UPDATE user_reminders SET next_at=?,updated_at=? "
             "WHERE user_id=? AND enabled=1",
             (_iso(now + timedelta(hours=24)), _iso(now), user_id),
+        )
+        conn.commit()
+
+
+def get_due_task_reminders(limit: int = 100):
+    """List due open-task reminders only for users who enabled reminders."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT tr.task_id,tr.user_id,at.title,at.due_at "
+            "FROM task_reminders tr "
+            "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+            "JOIN user_reminders ur ON ur.user_id=tr.user_id "
+            "WHERE tr.enabled=1 AND ur.enabled=1 AND at.status='open' AND tr.next_at<=? "
+            "ORDER BY tr.next_at,tr.user_id LIMIT ?",
+            (now, limit),
+        ).fetchall()
+
+
+def is_task_reminder_due(user_id: int, task_id: str) -> bool:
+    """Re-check eligibility immediately before delivering one task reminder."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        row = _execute(
+            conn,
+            "SELECT tr.task_id FROM task_reminders tr "
+            "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+            "JOIN user_reminders ur ON ur.user_id=tr.user_id "
+            "WHERE tr.user_id=? AND tr.task_id=? AND tr.enabled=1 AND ur.enabled=1 "
+            "AND at.status='open' AND tr.next_at<=?",
+            (user_id, task_id, now),
+        ).fetchone()
+    return row is not None
+
+
+def advance_task_reminder(user_id: int, task_id: str) -> None:
+    """Schedule the next reminder 24 hours later while the task remains open."""
+    now = utc_now()
+    with get_db() as conn:
+        _execute(
+            conn,
+            "UPDATE task_reminders SET next_at=?,last_sent_at=? "
+            "WHERE user_id=? AND task_id=? AND enabled=1 "
+            "AND EXISTS (SELECT 1 FROM action_tasks at WHERE at.task_id=task_reminders.task_id "
+            "AND at.user_id=task_reminders.user_id AND at.status='open')",
+            (_iso(now + timedelta(hours=24)), _iso(now), user_id, task_id),
         )
         conn.commit()
 
