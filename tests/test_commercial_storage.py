@@ -2407,12 +2407,13 @@ def test_second_completed_diagnostic_replaces_open_plan_without_mixing_runs(comm
         archived = storage._execute(
             conn,
             "SELECT task_id,title,status FROM action_tasks WHERE user_id=? "
-            "AND status='archived' ORDER BY title",
+            "AND status IN ('archived','archived_done') ORDER BY title",
             (user_id,),
         ).fetchall()
     assert {task["title"] for task in archived} == set(first_titles)
     assert {task["task_id"] for task in archived} == {task["task_id"] for task in first_tasks}
-    assert {task["status"] for task in archived} == {"archived"}
+    assert {task["status"] for task in archived} == {"archived", "archived_done"}
+    assert sum(task["status"] == "archived_done" for task in archived) == 1
     assert not complete_task(user_id, completed_id)
     assert task_progress(user_id) == (0, len(second_titles))
 
