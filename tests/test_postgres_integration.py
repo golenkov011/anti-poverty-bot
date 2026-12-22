@@ -30,6 +30,11 @@ from commercial_storage import (
     record_confirmed_payment_for_review,
     list_confirmed_payment_reviews,
     list_telegram_subscription_chains,
+    get_telegram_subscription_chain,
+    prepare_chain_cancel_confirmation,
+    claim_chain_cancel_confirmation,
+    finish_chain_cancel_confirmation,
+    mark_telegram_subscription_chain_cancelled,
     reserve_ai_request,
     begin_ai_request,
     settle_ai_request_by_id,
@@ -149,7 +154,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_subscription_chains", "payment_intents", "payment_user_locks",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_subscription_chains", "subscription_cancel_confirmations", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
@@ -711,6 +716,40 @@ def test_postgres_renewal_fails_closed_for_ambiguous_payload(postgres_user_id):
         )
     assert not sync_subscription_auto_renew(payload, user_id, False)
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
+
+
+
+def test_postgres_chain_cancellation_requires_confirmation_and_preserves_expiry(
+    postgres_user_id,
+):
+    user_id = postgres_user_id
+    payload = f"chain-cancel:{abs(user_id)}"
+    charge = f"chain-cancel-original:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert get_telegram_subscription_chain(charge)["auto_renew"] == "enabled"
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert not claim_chain_cancel_confirmation(charge, 9002)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+    assert not claim_chain_cancel_confirmation(charge, 9001)
+    assert finish_chain_cancel_confirmation(charge, 9001)
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+    assert mark_telegram_subscription_chain_cancelled(charge, user_id)
+    assert finish_chain_cancel_confirmation(charge, 9001)
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["auto_renew"] == "disabled"
+    assert chain["expires_at"] == expiry.isoformat()
+
 
 
 def test_postgres_refund_state_is_durable_and_idempotent(postgres_user_id):
