@@ -885,6 +885,58 @@ def test_postgres_finalization_failure_keeps_final_question_active(monkeypatch):
     run(scenario())
 
 
+def test_final_result_delivery_retry_does_not_duplicate_finalization(monkeypatch):
+    finalizations = []
+    result = SimpleNamespace(
+        plan=["Проверь расходы"],
+        reserve_months=None,
+        debt_ratio=None,
+        balance_kopecks=0,
+        level="high",
+        summary="Проверь финансовую ситуацию.",
+    )
+    monkeypatch.setattr(bot_module, "diagnose", lambda answers: result)
+    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(
+        bot_module,
+        "finalize_diagnostic",
+        lambda *args, **kwargs: finalizations.append(args[0]) is None,
+    )
+
+    class FailFirstDelivery(FakeMessage):
+        def __init__(self, text, message_id):
+            super().__init__(text, message_id=message_id)
+            self.delivery_attempts = 0
+
+        async def answer(self, text, **kwargs):
+            self.delivery_attempts += 1
+            if self.delivery_attempts == 1:
+                raise RuntimeError("simulated Telegram send failure")
+            self.answers.append((text, kwargs))
+
+    async def scenario():
+        state = make_state()
+        answers = UserAnswers(user_id=101, income=50_000)
+        await state.set_state(DiagnosticForm.stability)
+        await state.update_data(user_answers=answers)
+        msg = FailFirstDelivery("Нестабильный", message_id=880)
+
+        with pytest.raises(RuntimeError, match="send failure"):
+            await p_stability(msg, state)
+
+        assert await state.get_state() == DiagnosticForm.stability.state
+        assert len(finalizations) == 1
+
+        await p_stability(msg, state)
+
+        assert len(finalizations) == 2
+        assert await state.get_state() is None
+        assert len(msg.answers) == 1
+        assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" in msg.answers[0][0]
+
+    run(scenario())
+
+
 def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch):
     completed = []
     monkeypatch.setattr(
