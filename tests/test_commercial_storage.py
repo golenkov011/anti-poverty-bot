@@ -2033,5 +2033,6 @@ def test_finalize_diagnostic_rejects_corrupt_persisted_progress_without_mutation
         finalize_diagnostic(answers, result, list(result.plan))
 
     assert storage.get_user(user_id) == previous
-    assert storage.get_progress(user_id)  # The invalid source row is retained for review.
+    with pytest.raises(storage.ProgressDataError):
+        storage.get_progress(user_id)  # The invalid source row is retained for review.
     assert get_financial_snapshots(user_id, limit=20) == []
