@@ -189,7 +189,7 @@ async def persist_progress(message: Message, answers: UserAnswers, next_step: st
     """Save progress before advancing the in-memory conversation state."""
     try:
         save_progress(answers, next_step)
-    except sqlite3.Error:
+    except (sqlite3.Error, StorageError):
         logging.exception(
             "Cannot save diagnostic progress"
         )
@@ -480,7 +480,7 @@ async def start_diag(message: Message, state: FSMContext):
         progress = get_progress(user_id)
         if progress is not None and progress.current_step not in STEP_CONFIG:
             raise ProgressDataError("Saved diagnostic step is unknown")
-    except sqlite3.Error:
+    except (sqlite3.Error, StorageError):
         logging.exception("Cannot read diagnostic progress")
         await message.answer(
             "Временная ошибка базы данных. Сохранённые ответы не удалены. "
