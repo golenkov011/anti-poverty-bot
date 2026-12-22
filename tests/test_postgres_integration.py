@@ -1185,6 +1185,31 @@ def test_postgres_subscription_update_is_bound_to_original_charge(postgres_user_
     assert get_subscription(postgres_user_id)["auto_renew"] == 1
 
 
+def test_postgres_subscription_webhook_sync_requires_matching_entitlement(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"postgres-webhook-atomic:{abs(user_id)}"
+    charge_id = f"postgres-webhook-atomic-charge:{abs(user_id)}"
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn, "DELETE FROM subscriptions WHERE user_id=?", (user_id,)
+        )
+        conn.commit()
+
+    assert sync_subscription_auto_renew(payload, user_id, False) is False
+    assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
+
+
 def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
     from datetime import timedelta
     from commercial_storage import utc_now
