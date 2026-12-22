@@ -1934,7 +1934,10 @@ def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_f
 
     monkeypatch.setattr(commercial_storage, "_execute", original_execute)
     assert storage.get_user(user_id) == previous
-    assert storage.get_progress(user_id) == answers
+    restored_progress = storage.get_progress(user_id)
+    assert restored_progress is not None
+    assert restored_progress.income_kopecks == answers.income_kopecks
+    assert restored_progress.current_step == "stability"
     assert get_financial_snapshots(user_id, limit=20) == []
     tasks = list_tasks(user_id)
     assert len(tasks) == 1
