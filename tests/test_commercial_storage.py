@@ -2875,3 +2875,34 @@ def test_renewal_rejects_conflicting_original_chain_without_extending_access(com
     assert current["last_payment_charge_id"] == "renewal-chain-original-charge"
     assert datetime.fromisoformat(current["expires_at"]) == expiry
     assert get_payment_by_charge_id("renewal-chain-conflicting-renewal") is None
+
+ 
+def test_stale_payment_event_reconciliation_refuses_payment_in_refund_pending(commercial_db):
+    user_id = 8830
+    payload = "stale-inbox-refund-pending"
+    charge = "stale-inbox-refund-pending-charge"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert mark_payment_refund_pending(charge)
+    assert not reconcile_payment_event_as_processed(charge)
+    assert get_telegram_payment_event_status(charge) == "received"
+    assert get_subscription(user_id)["status"] == "active"
