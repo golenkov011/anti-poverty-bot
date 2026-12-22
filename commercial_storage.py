@@ -453,7 +453,7 @@ def record_ai_cost(user_id: int, input_tokens: int, output_tokens: int, cost_kop
         conn.commit()
 
 
-def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int) -> bool:
+def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int, period: str | None = None) -> bool:
     """Atomically reserve request quota and estimated cost before calling the API."""
     if type(reserve_kopecks) is not int or reserve_kopecks <= 0:
         return False
@@ -467,7 +467,7 @@ def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int) -> b
         return False
     if global_limit <= 0 or user_limit <= 0:
         return False
-    period = utc_now().strftime("%Y-%m")
+    period = period or utc_now().strftime("%Y-%m")
     with get_db() as conn:
         # Serialize all reservations for this month. SQLite's write reservation
         # and PostgreSQL's transaction-scoped advisory lock prevent concurrent
@@ -505,10 +505,10 @@ def reserve_ai_request(user_id: int, user_limit: int, reserve_kopecks: int) -> b
 
 def settle_ai_request(
     user_id: int, reserve_kopecks: int, input_tokens: int,
-    output_tokens: int, actual_cost_kopecks: int
+    output_tokens: int, actual_cost_kopecks: int, period: str | None = None
 ) -> None:
     """Replace a pre-call reservation with provider-reported actual cost."""
-    period = utc_now().strftime("%Y-%m")
+    period = period or utc_now().strftime("%Y-%m")
     with get_db() as conn:
         _execute(conn,
             "UPDATE ai_usage SET input_tokens=input_tokens+?, "
