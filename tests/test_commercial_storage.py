@@ -2982,9 +2982,11 @@ def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, 
         conn.commit()
     init_commercial_db()
     assert get_reminder_interval_hours(1) == 24
+    settings = commercial_storage.get_reminder_settings(1)
+    assert settings == {"interval_hours": 24, "timezone_name": "UTC", "daily_time": "09:00"}
     with storage.get_db() as conn:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(user_reminders)")}
-    assert "interval_hours" in columns
+    assert {"interval_hours", "timezone_name", "daily_time"}.issubset(columns)
 
 def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commercial_db):
     user_id = 8817
