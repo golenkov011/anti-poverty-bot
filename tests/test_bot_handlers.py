@@ -987,6 +987,28 @@ def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
     run(scenario())
 
 
+
+def test_privacy_revoke_storage_failure_keeps_confirmation_and_does_not_claim_success(monkeypatch):
+    def fail_revoke(user_id):
+        raise StorageError("PostgreSQL operation failed")
+
+    monkeypatch.setattr(bot_module, "revoke_privacy_consent", fail_revoke)
+
+    async def scenario():
+        state = make_state()
+        await cmd_revoke_privacy(FakeMessage("/revoke_privacy"), state)
+        msg = FakeMessage("ОТКАЗ")
+        await confirm_privacy_revoke(msg, state)
+
+        assert await state.get_state() == PrivacyActions.revoke_confirmation.state
+        response = msg.answers[-1][0].lower()
+        assert "не удалось завершить отзыв согласия" in response
+        assert "состояние данных не подтверждено" in response
+        assert "согласие отозвано" not in response
+
+    run(scenario())
+
+
 def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
     deleted = []
     monkeypatch.setattr(bot_module, "get_subscription_for_cancellation", lambda user_id: None)
