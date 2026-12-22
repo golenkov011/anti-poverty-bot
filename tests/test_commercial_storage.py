@@ -3064,3 +3064,42 @@ def test_invalid_replacement_plan_does_not_archive_existing_tasks(commercial_db,
     assert after[0]["title"] == "Существующая задача"
     assert after[0]["status"] == "open"
     assert get_plan_history(user_id) == []
+
+
+def test_finalize_diagnostic_keeps_all_tasks_and_exact_90_day_checkpoints(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = 55301
+    answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        discretionary_expenses=10_000,
+        debt_payment=5_000,
+        savings=50_000,
+        income_stability="стабильный",
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    titles = [f"Приоритетное действие {index}" for index in range(1, 13)]
+    titles.extend([
+        "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+        "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+        "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+    ])
+
+    assert finalize_diagnostic(answers, diagnose(answers), titles, horizon_days=90) is True
+    tasks = get_plan_calendar(user_id)
+    assert len(tasks) == len(titles)
+    by_title = {task["title"]: task for task in tasks}
+    assert set(by_title) == set(titles)
+    for day in (30, 60, 90):
+        title = next(title for title in titles if f"Контрольная точка {day} дней:" in title)
+        assert datetime.fromisoformat(by_title[title]["due_at"]) == base + timedelta(days=day)
+
+
+def test_plan_checkpoint_cannot_exceed_selected_horizon():
+    with pytest.raises(ValueError, match="exceeds the selected plan horizon"):
+        commercial_storage._plan_task_due_days(
+            ["Контрольная точка 60 дней: повторная проверка"], 30
+        )
