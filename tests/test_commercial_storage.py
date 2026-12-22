@@ -23,6 +23,7 @@ from commercial_storage import (
     add_plan_tasks,
     get_plan_calendar,
     get_plan_history,
+    reschedule_task,
     complete_task,
     can_spend_ai_budget,
     consume_ai_quota,
@@ -2099,6 +2100,26 @@ def test_plan_calendar_and_history_preserve_completed_tasks_when_replanning(comm
     assert len(history) == 1
     assert history[0]["total"] == 2
     assert history[0]["completed"] == 1
+
+
+def test_plan_task_rescheduling_updates_only_open_task(commercial_db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import commercial_storage
+
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = 55202
+
+    assert add_plan_tasks(user_id, ["Проверить бюджет"], 30) == 1
+    task = get_plan_calendar(user_id)[0]
+    assert reschedule_task(user_id, task["task_id"], 7) is True
+    moved = get_plan_calendar(user_id)[0]
+    assert moved["due_at"] == (base + timedelta(days=7)).isoformat()
+
+    assert complete_task(user_id, task["task_id"]) is True
+    assert reschedule_task(user_id, task["task_id"], 3) is False
+    with pytest.raises(ValueError, match="between 1 and 30"):
+        reschedule_task(user_id, task["task_id"], 0)
 
 
 def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_db):
