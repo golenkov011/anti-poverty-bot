@@ -36,6 +36,7 @@ from commercial_storage import (
     get_payment_intent,
     get_payment_by_charge_id,
     has_unresolved_payment_activity,
+    record_orphan_star_payment_for_refund,
     get_subscription,
     get_subscription_for_cancellation,
     has_accepted_terms,
@@ -930,6 +931,50 @@ async def cancel_subscription(message: Message):
     )
 
 
+async def _find_telegram_invoice_payment_for_refund(
+    bot, user_id: int, charge_id: str, *, max_pages: int = 100
+):
+    """Find an exact incoming Stars invoice payment without inferring entitlement."""
+    offset = 0
+    seen = set()
+    for _ in range(max_pages):
+        history = await bot.get_star_transactions(offset=offset, limit=100)
+        transactions = list(getattr(history, "transactions", []) or [])
+        if not transactions:
+            return None
+        for transaction in transactions:
+            transaction_id = getattr(transaction, "id", None)
+            if not transaction_id or transaction_id in seen:
+                continue
+            seen.add(transaction_id)
+            if transaction_id != charge_id:
+                continue
+            source = getattr(transaction, "source", None)
+            source_user = getattr(source, "user", None)
+            payload = getattr(source, "invoice_payload", None)
+            amount = getattr(transaction, "amount", None)
+            if (
+                getattr(source, "type", None) == "user"
+                and getattr(source, "transaction_type", None) == "invoice_payment"
+                and getattr(source_user, "id", None) == user_id
+                and isinstance(payload, str)
+                and payload
+                and type(amount) is int
+                and amount > 0
+            ):
+                return {
+                    "charge_id": charge_id,
+                    "user_id": user_id,
+                    "payload": payload,
+                    "amount": amount,
+                }
+            return None
+        offset += len(transactions)
+        if len(transactions) < 100:
+            return None
+    raise RuntimeError("Telegram Stars payment history reached its safety page limit")
+
+
 async def _telegram_refund_confirmed(
     bot, user_id: int, charge_id: str, *, max_pages: int = 100
 ) -> bool:
@@ -978,6 +1023,30 @@ async def admin_refund(message: Message):
         logging.exception("Could not read payment before refund")
         await message.answer("База временно недоступна. Возврат не запускался; повтори позже.")
         return
+    if payment is None:
+        try:
+            orphan = await _find_telegram_invoice_payment_for_refund(
+                message.bot, user_id, charge_id
+            )
+            if orphan is None:
+                await message.answer(
+                    "Платёж не найден ни в локальном журнале, ни в проверенной истории Telegram Stars."
+                )
+                return
+            record_orphan_star_payment_for_refund(
+                charge_id, user_id, orphan["payload"], orphan["amount"]
+            )
+            payment = get_payment_by_charge_id(charge_id)
+        except Exception as exc:
+            logging.error(
+                "Could not recover orphan Stars payment for refund (exception_type=%s)",
+                type(exc).__name__,
+            )
+            await message.answer(
+                "Не удалось безопасно сверить платёж в Telegram и сохранить refund-only запись. "
+                "Возврат не запускался; обратись к оператору для ручной проверки."
+            )
+            return
     if payment is None or payment["user_id"] != user_id:
         await message.answer("Оплаченная транзакция с такими данными не найдена.")
         return
