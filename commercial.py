@@ -625,8 +625,10 @@ async def reminder_worker(bot):
                 try:
                     # Re-check immediately before sending: the due list may have been
                     # fetched before the user revoked consent or disabled reminders.
-                    if not has_privacy_consent(user_id) or not is_reminder_due(user_id):
-                        advance_reminder(user_id)
+                    if not has_privacy_consent(user_id):
+                        set_reminders(user_id, False)
+                        continue
+                    if not is_reminder_due(user_id):
                         continue
                     await bot.send_message(
                         user_id,
