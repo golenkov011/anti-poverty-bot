@@ -1349,7 +1349,11 @@ def get_subscription(user_id: int):
         ).fetchone()
     if row is None:
         return None
-    if row["status"] != "active" or datetime.fromisoformat(row["expires_at"]) <= utc_now():
+    expires_at = datetime.fromisoformat(row["expires_at"])
+    # Older SQLite records may contain naive ISO timestamps; interpret them as UTC.
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if row["status"] != "active" or expires_at <= utc_now():
         return None
     return row
 
