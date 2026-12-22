@@ -224,6 +224,39 @@ def test_postgres_schema_initialization_creates_all_required_tables(postgres_use
 
     assert expected_tables.issubset(actual_tables)
 
+    expected_indexes = {
+        "idx_subscription_chains_user_state",
+        "idx_subscription_chains_user_payload",
+        "idx_subscription_chains_last_charge",
+        "idx_telegram_payment_events_status_received",
+    }
+    with storage.get_db() as conn:
+        actual_indexes = {
+            row["indexname"]
+            for row in conn.execute(
+                "SELECT indexname FROM pg_indexes WHERE schemaname='public'"
+            ).fetchall()
+        }
+        money_columns = conn.execute(
+            "SELECT column_name,data_type,is_nullable "
+            "FROM information_schema.columns "
+            "WHERE table_schema='public' AND table_name='user_answers'"
+        ).fetchall()
+    money_schema = {
+        row["column_name"]: (row["data_type"], row["is_nullable"])
+        for row in money_columns
+    }
+
+    assert expected_indexes.issubset(actual_indexes)
+    for field in (
+        "income_kopecks",
+        "essential_expenses_kopecks",
+        "discretionary_expenses_kopecks",
+        "debt_payment_kopecks",
+        "savings_kopecks",
+    ):
+        assert money_schema[field] == ("bigint", "NO")
+
 
 def _create_legacy_postgres_profile_table(conn, income_value):
     conn.execute(
