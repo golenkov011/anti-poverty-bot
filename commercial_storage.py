@@ -2328,3 +2328,32 @@ def recover_confirmed_renewal_payment(charge_id: str, admin_id: int) -> bool:
             raise ValueError("Renewal recovery records changed before commit")
         conn.commit()
         return True
+
+
+def has_unresolved_payment_activity(user_id: int) -> bool:
+    """Fail closed while a Telegram-confirmed payment or refund is unresolved."""
+    if type(user_id) is not int:
+        raise ValueError("Invalid payment activity user ID")
+    with get_db() as conn:
+        review = _execute(
+            conn,
+            "SELECT charge_id FROM confirmed_payment_reviews "
+            "WHERE user_id=? AND status='needs_review' LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if review is not None:
+            return True
+        event = _execute(
+            conn,
+            "SELECT charge_id FROM telegram_payment_events "
+            "WHERE user_id=? AND status IN ('received','needs_review') LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if event is not None:
+            return True
+        refund = _execute(
+            conn,
+            "SELECT charge_id FROM payments WHERE user_id=? AND status='refund_pending' LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        return refund is not None
