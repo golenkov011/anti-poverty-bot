@@ -167,12 +167,12 @@ def format_diagnostic_report(result, actions=None) -> str:
         else "не рассчитывается (доход равен нулю)"
     )
     result_text = (
-        f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\\n\\n"
-        f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\\n"
-        f"Баланс: {format_kopecks(result.balance_kopecks)} руб/мес\\n"
-        f"Долговая нагрузка: {debt_display}\\n"
-        f"Резерв: {reserve_display}\\n\\n"
-        f"{result.summary}\\n"
+        f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
+        f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\n"
+        f"Баланс: {format_kopecks(result.balance_kopecks)} руб/мес\n"
+        f"Долговая нагрузка: {debt_display}\n"
+        f"Резерв: {reserve_display}\n\n"
+        f"{result.summary}\n"
     )
     if result.findings:
         severity_labels = {
@@ -181,26 +181,26 @@ def format_diagnostic_report(result, actions=None) -> str:
             "low": "низкий приоритет",
         }
         result_text += (
-            "\\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\\n"
+            "\nВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:\n"
             "Приоритет — срочность отдельной проблемы; уровень риска — "
-            "совокупная оценка финансовой ситуации.\\n"
+            "совокупная оценка финансовой ситуации.\n"
         )
         for finding in result.findings:
             severity = severity_labels.get(
                 finding.severity, "приоритет не определён"
             )
             result_text += (
-                f"• {finding.title} — {severity}.\\n"
-                f"  Основание: {finding.evidence}\\n"
+                f"• {finding.title} — {severity}.\n"
+                f"  Основание: {finding.evidence}\n"
             )
     else:
-        result_text += "\\nКРИТИЧНЫХ СИГНАЛОВ НЕ ВЫЯВЛЕНО.\\n"
+        result_text += "\nКРИТИЧНЫХ СИГНАЛОВ НЕ ВЫЯВЛЕНО.\n"
 
-    result_text += "\\nПЛАН ДЕЙСТВИЙ:\\n"
+    result_text += "\nПЛАН ДЕЙСТВИЙ:\n"
     for index, action in enumerate(
         result.plan if actions is None else actions, 1
     ):
-        result_text += f"{index}. {action}\\n"
+        result_text += f"{index}. {action}\n"
     return result_text
 
 
@@ -420,7 +420,8 @@ async def cmd_info(message: Message):
     await message.answer(
         "10 вопросов -> анализ данных -> план действий. "
         "Уведомление: /privacy; показать уведомление и кнопку согласия: "
-        "/accept_privacy; результат: /last_result; отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
+        "/accept_privacy; результат: /last_result; "
+        "отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
     )
 
 @router.message(Command("last_result"))
