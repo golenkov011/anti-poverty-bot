@@ -540,6 +540,22 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert not claim_payment_recovery_confirmation(charge, 9001, True)
 
 
+def test_confirmed_first_payment_recovery_preserves_verified_disabled_auto_renew(commercial_db):
+    user_id = 8814
+    charge = "recovery-disabled-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(
+        user_id,"recovery-disabled-payload",charge,expiry
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, False)
+    assert recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id)["auto_renew"] == 0
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["auto_renew"] == "disabled"
+    assert chain["state"] == "active"
+
+
 def test_confirmed_first_payment_recovery_rejects_active_other_subscription(commercial_db):
     user_id = 8812
     first_payload = "recovery-active-first"
