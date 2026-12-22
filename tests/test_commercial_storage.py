@@ -34,6 +34,7 @@ from commercial_storage import (
     record_confirmed_payment_for_review,
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
+    get_telegram_payment_event_status,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
@@ -1250,9 +1251,11 @@ def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial
 
     assert record_telegram_payment_event(**event) is True
     assert record_telegram_payment_event(**event) is False
+    assert get_telegram_payment_event_status("inbox-charge-1") == "received"
     assert mark_telegram_payment_event_review(
         "inbox-charge-1", "activation interrupted"
     ) is True
+    assert get_telegram_payment_event_status("inbox-charge-1") == "needs_review"
 
     rows = list_pending_telegram_payment_events()
     assert len(rows) == 1
