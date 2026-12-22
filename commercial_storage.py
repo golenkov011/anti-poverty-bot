@@ -28,6 +28,8 @@ def init_commercial_db() -> None:
             "payload TEXT PRIMARY KEY, user_id BIGINT NOT NULL, plan TEXT NOT NULL, "
             "currency TEXT NOT NULL, amount BIGINT NOT NULL, status TEXT NOT NULL, "
             "created_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS payment_user_locks ("
+            "user_id BIGINT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS payments ("
             "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id BIGINT NOT NULL, "
             "plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL, "
@@ -143,9 +145,40 @@ def init_commercial_db() -> None:
         conn.commit()
 
 
-def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) -> None:
-    now = _iso(utc_now())
+def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) -> bool:
+    """Atomically allow at most one live pending invoice per user."""
+    now_dt = utc_now()
+    now = _iso(now_dt)
+    cutoff = _iso(now_dt - timedelta(minutes=30))
     with get_db() as conn:
+        # The per-user lock row serializes competing invoice creation in both
+        # SQLite and PostgreSQL. PostgreSQL additionally locks it explicitly.
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
+
+        _execute(
+            conn,
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='pending' AND created_at<=?",
+            (user_id, cutoff),
+        )
+        pending = _execute(
+            conn,
+            "SELECT payload FROM payment_intents "
+            "WHERE user_id=? AND status='pending' LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if pending is not None:
+            conn.commit()
+            return False
         _execute(
             conn,
             "INSERT INTO payment_intents "
@@ -154,6 +187,20 @@ def create_payment_intent(user_id: int, plan: str, amount: int, payload: str) ->
             (payload, user_id, plan, "XTR", amount, now),
         )
         conn.commit()
+        return True
+
+
+def mark_payment_intent_failed(payload: str) -> bool:
+    """Close an invoice intent when Telegram invoice-link creation failed."""
+    with get_db() as conn:
+        updated = _execute(
+            conn,
+            "UPDATE payment_intents SET status='failed' "
+            "WHERE payload=? AND status='pending'",
+            (payload,),
+        )
+        conn.commit()
+        return updated.rowcount == 1
 
 
 def get_payment_intent(payload: str):
