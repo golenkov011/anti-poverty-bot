@@ -82,6 +82,7 @@ from commercial_storage import (
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
+    advance_reminder,
     get_reminder_interval_hours,
     set_reminder_interval_hours,
     get_due_task_reminders,
@@ -2942,6 +2943,20 @@ def test_reminder_interval_is_persistent_and_controls_daily_and_task_repeats(com
     assert datetime.fromisoformat(row["next_at"]) - datetime.fromisoformat(row["last_sent_at"]) == timedelta(hours=72)
     with pytest.raises(ValueError):
         set_reminder_interval_hours(user_id, 36)
+
+
+def test_daily_reminder_advance_uses_configured_interval(commercial_db):
+    user_id = 7812
+    set_reminder_interval_hours(user_id, 48)
+    set_reminders(user_id, True)
+    advance_reminder(user_id)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT next_at,interval_hours FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert row["interval_hours"] == 48
+    assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
 
 
 def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, monkeypatch):
