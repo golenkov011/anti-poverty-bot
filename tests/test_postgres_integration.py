@@ -1435,16 +1435,15 @@ def test_postgres_subscription_cancellation_requires_exact_atomic_chain_match(po
     assert get_subscription(user_id)["auto_renew"] == 1
     assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
 
+    # A chain without its matching entitlement cannot be cancelled alone.
     with storage.get_db() as conn:
         storage._execute(
-            conn,
-            "DELETE FROM telegram_subscription_chains WHERE initial_charge_id=?",
-            (charge_id,),
+            conn, "DELETE FROM subscriptions WHERE user_id=?", (user_id,)
         )
         conn.commit()
 
     assert mark_subscription_cancelled(user_id, charge_id) is False
-    assert get_subscription(user_id)["auto_renew"] == 1
+    assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
 
 
 def test_postgres_delayed_renewal_preserves_disabled_auto_renew(postgres_user_id):
