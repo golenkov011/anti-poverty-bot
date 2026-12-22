@@ -1685,7 +1685,7 @@ def test_parse_expense_line_rejects_bad_or_unsafe_values():
             raise AssertionError(f"Expected invalid expense line: {value!r}")
 
 
-def test_expense_flow_collects_and_reports_without_persisting(monkeypatch):
+def test_expense_flow_collects_reports_and_persists_completed_breakdown(monkeypatch):
     from aiogram.fsm.context import FSMContext
     from aiogram.fsm.storage.memory import MemoryStorage
     from aiogram.fsm.storage.base import StorageKey
