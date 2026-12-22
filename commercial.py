@@ -135,8 +135,8 @@ def parse_debt_line(value: str) -> DebtItem:
             "Формат: Название | остаток | минимальный платёж | ставка % или - | просрочка Да/Нет"
         )
     name, balance_text, minimum_text, rate_text, overdue_text = parts
-    if not 1 <= len(name) <= 60:
-        raise ValueError("Название долга должно содержать от 1 до 60 символов")
+    if not 1 <= len(name) <= 60 or any(ord(char) < 32 for char in name):
+        raise ValueError("Название долга должно содержать от 1 до 60 символов без управляющих символов")
     balance = _parse_ruble_amount(balance_text)
     minimum = _parse_ruble_amount(minimum_text)
     rate = None
@@ -2165,6 +2165,7 @@ async def finish_debt_plan(message: Message, state: FSMContext):
         "РАСЧЁТ ДОЛГОВ",
         f"Общий остаток долгов: {_format_debt_money(result.total_debt_kopecks)}",
         f"Сумма минимальных платежей: {_format_debt_money(result.total_minimum_payments_kopecks)} в месяц",
+        f"Стратегия приоритета: {data['strategy']}.",
         f"Остаток после обязательных расходов и минимальных платежей: {_format_debt_money(result.monthly_surplus_after_minimums_kopecks)}",
     ]
     if result.status == "cash_flow_deficit":
