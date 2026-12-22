@@ -28,6 +28,10 @@ from commercial_storage import (
     mark_payment_refunded,
     get_payment_by_charge_id,
     record_confirmed_payment_for_review,
+    record_telegram_payment_event,
+    mark_telegram_payment_event_review,
+    mark_telegram_payment_event_processed,
+    list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
     list_telegram_subscription_chains,
     get_telegram_subscription_chain,
@@ -155,7 +159,7 @@ def postgres_user_id(monkeypatch):
             )
             for table in (
                 "user_reminders", "ai_consents", "ai_usage", "ai_requests",
-                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_subscription_chains", "subscription_cancel_confirmations", "payment_intents", "payment_user_locks",
+                "terms_acceptances", "privacy_acceptances", "subscriptions", "payments", "confirmed_payment_reviews", "telegram_payment_events", "telegram_subscription_chains", "subscription_cancel_confirmations", "payment_intents", "payment_user_locks",
                 "financial_snapshots",
             ):
                 conn.execute(f"DELETE FROM {table} WHERE user_id = %s", (user_id,))
@@ -998,3 +1002,27 @@ def test_postgres_commercial_payment_and_progress_round_trip(postgres_user_id):
     snapshots = get_financial_snapshots(user_id)
     assert len(snapshots) == 1
     assert snapshots[0]["balance_kopecks"] == 1200000
+
+
+def test_postgres_telegram_payment_event_inbox_is_idempotent(postgres_user_id):
+    user_id = postgres_user_id
+    charge = f"inbox-charge:{abs(user_id)}"
+    event = {
+        "charge_id": charge,
+        "payload": f"inbox-payload:{abs(user_id)}",
+        "user_id": user_id,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": True,
+        "expires_at": utc_now() + timedelta(days=30),
+    }
+
+    assert record_telegram_payment_event(**event) is True
+    assert record_telegram_payment_event(**event) is False
+    assert mark_telegram_payment_event_review(charge, "integration review") is True
+    rows = list_pending_telegram_payment_events()
+    assert any(row["charge_id"] == charge and row["status"] == "needs_review" for row in rows)
+    assert mark_telegram_payment_event_processed(charge) is True
+    assert mark_telegram_payment_event_processed(charge) is True
+    assert not any(row["charge_id"] == charge for row in list_pending_telegram_payment_events())
