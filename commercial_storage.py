@@ -120,6 +120,15 @@ def init_commercial_db() -> None:
         for statement in statements:
             _execute(conn, statement)
 
+        # Backfill reminders for open tasks created before task-level scheduling
+        # was introduced. Existing user-level opt-in still gates every delivery.
+        _execute(
+            conn,
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+            "SELECT task_id,user_id,1,due_at,NULL FROM action_tasks "
+            "WHERE status='open' ON CONFLICT(task_id) DO NOTHING",
+        )
+
         # Additive migrations keep test/development databases created by an
         # earlier draft compatible without dropping or rebuilding user data.
         if _backend() == "postgres":
@@ -1747,9 +1756,10 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
         if updated.rowcount == 1:
             _execute(
                 conn,
-                "UPDATE task_reminders SET enabled=1,next_at=?,last_sent_at=NULL "
-                "WHERE task_id=? AND user_id=?",
-                (new_due_at, task_id, user_id),
+                "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+                "VALUES (?,?,1,?,NULL) ON CONFLICT(task_id) DO UPDATE SET "
+                "user_id=excluded.user_id,enabled=1,next_at=excluded.next_at,last_sent_at=NULL",
+                (task_id, user_id, new_due_at),
             )
         conn.commit()
         return updated.rowcount == 1
