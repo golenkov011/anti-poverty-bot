@@ -458,11 +458,11 @@ def activate_subscription(
                 raise ValueError("Renewal does not match a paid first invoice")
             current = _execute(
                 conn,
-                "SELECT telegram_charge_id FROM subscriptions "
+                "SELECT telegram_charge_id,expires_at,last_payment_charge_id FROM subscriptions "
                 "WHERE user_id=? AND status='active'",
                 (user_id,),
             ).fetchone()
-            if current is None:
+            if current is None or not current["last_payment_charge_id"]:
                 raise ValueError("Renewal has no matching active subscription")
             original = _execute(
                 conn,
@@ -472,9 +472,22 @@ def activate_subscription(
             ).fetchone()
             if original is None:
                 raise ValueError("Renewal does not match the original paid charge")
+            latest_payment = _execute(
+                conn,
+                "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (current["last_payment_charge_id"], payload, user_id),
+            ).fetchone()
+            if latest_payment is None:
+                raise ValueError("Renewal does not follow the latest paid charge")
+            current_expiry = datetime.fromisoformat(current["expires_at"])
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+            if expiry <= current_expiry:
+                raise ValueError("Renewal expiry does not extend the current subscription")
             chain_rows = _execute(
                 conn,
-                "SELECT initial_charge_id FROM telegram_subscription_chains "
+                "SELECT initial_charge_id,last_charge_id,state FROM telegram_subscription_chains "
                 "WHERE user_id=? AND invoice_payload=?",
                 (user_id, payload),
             ).fetchall()
@@ -485,6 +498,14 @@ def activate_subscription(
                 and chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
             ):
                 raise ValueError("Renewal payload maps to a different subscription chain")
+            if (
+                chain_rows
+                and (
+                    chain_rows[0]["last_charge_id"] != current["last_payment_charge_id"]
+                    or chain_rows[0]["state"] != "active"
+                )
+            ):
+                raise ValueError("Renewal subscription chain is not in a recoverable active state")
 
         _execute(
             conn,
