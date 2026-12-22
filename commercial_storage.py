@@ -7,10 +7,14 @@ from __future__ import annotations
 
 import uuid
 import os
+import json
+from dataclasses import asdict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone
 
-from storage import get_db, _execute, _backend, _save_user_record, StorageError
+from storage import (
+    get_db, _execute, _backend, _save_user_record, _validate_progress_payload, StorageError
+)
 
 
 def utc_now() -> datetime:
@@ -1384,13 +1388,34 @@ def finalize_diagnostic(
     with get_db() as conn:
         progress = _execute(
             conn,
-            "SELECT user_id,current_step FROM diagnostic_progress WHERE user_id=?",
+            "SELECT user_id,current_step,answers_json FROM diagnostic_progress WHERE user_id=?",
             (user_id,),
         ).fetchone()
         if progress is not None and progress["current_step"] != "stability":
             raise StorageError(
                 "Saved diagnostic progress is not at the final questionnaire step"
             )
+        if progress is not None:
+            try:
+                saved_answers = json.loads(progress["answers_json"])
+                if not isinstance(saved_answers, dict):
+                    raise ValueError("Progress payload must be a JSON object")
+                _validate_progress_payload(
+                    saved_answers, user_id, progress["current_step"]
+                )
+                saved_answers["current_step"] = progress["current_step"]
+                expected_answers = asdict(answers)
+                expected_answers["current_step"] = progress["current_step"]
+                if saved_answers != expected_answers:
+                    raise StorageError(
+                        "Submitted diagnostic answers do not match persisted progress"
+                    )
+            except StorageError:
+                raise
+            except (json.JSONDecodeError, TypeError, ValueError, KeyError, OverflowError) as exc:
+                raise StorageError(
+                    "Saved diagnostic progress cannot be verified safely"
+                ) from exc
         if progress is None:
             profile = _execute(
                 conn,
