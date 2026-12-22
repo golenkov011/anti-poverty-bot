@@ -1966,7 +1966,7 @@ def test_savings_plan_wizard_calculates_months_and_required_contribution(monkeyp
         assert "Осталось до цели: 80 000,00 ₽" in response
         assert "ориентировочный срок — 8 мес." in response
         assert "потребуется в среднем 6 666,67 ₽ в месяц" in response
-        assert "не является рекомендацией" not in response.lower()
+        assert "а не рекомендация откладывать сумму любой ценой" in response.lower()
 
     asyncio.run(scenario())
 
