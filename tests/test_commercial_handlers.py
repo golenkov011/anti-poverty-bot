@@ -1221,3 +1221,18 @@ def test_payment_renewal_recovery_requires_explicit_auto_renew(monkeypatch):
     asyncio.run(commercial.admin_confirm_payment_renewal_recovery(message))
     assert "enabled|disabled" in message.answers[0]
     assert claims == []
+
+
+def test_uncertain_refund_reconciliation_scans_second_telegram_history_page():
+    noise = [
+        SimpleNamespace(id=f"unrelated-{index}", receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=1)))
+        for index in range(100)
+    ]
+    target = SimpleNamespace(
+        id="refund-on-page-two",
+        receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=777)),
+    )
+    bot = FakeBot(transactions=noise + [target])
+    assert asyncio.run(
+        commercial._telegram_refund_confirmed(bot, 777, "refund-on-page-two")
+    )
