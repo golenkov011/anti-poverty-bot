@@ -34,6 +34,12 @@ def init_commercial_db() -> None:
             "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id BIGINT NOT NULL, "
             "plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL, "
             "status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS confirmed_payment_reviews ("
+            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, payload TEXT NOT NULL, "
+            "currency TEXT NOT NULL, amount BIGINT NOT NULL, is_recurring INTEGER NOT NULL, "
+            "is_first_recurring INTEGER, expires_at TEXT, reason TEXT NOT NULL, "
+            "status TEXT NOT NULL DEFAULT 'needs_review', created_at TEXT NOT NULL, "
+            "resolved_at TEXT)",
             "CREATE TABLE IF NOT EXISTS subscriptions ("
             "user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL, "
             "starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, "
@@ -455,6 +461,122 @@ def activate_subscription(
             )
         conn.commit()
         return True
+
+
+
+def record_confirmed_payment_for_review(
+    *,
+    charge_id: str,
+    payload: str,
+    user_id: int,
+    currency: str,
+    amount: int,
+    is_recurring: bool,
+    is_first_recurring: bool | None,
+    expires_at: datetime | None,
+    reason: str,
+) -> bool:
+    """Persist a Telegram-confirmed payment that cannot safely activate access.
+
+    The review ledger is authoritative for unmatched/ambiguous confirmations.
+    When the local intent matches exactly, also record the charge in payments so
+    the existing refund and financial audit tools can find it.
+    """
+    if not charge_id or not payload or type(user_id) is not int:
+        raise ValueError("Invalid confirmed payment identity")
+    if type(amount) is not int or amount <= 0 or not currency:
+        raise ValueError("Invalid confirmed payment amount")
+    if type(is_recurring) is not bool:
+        raise ValueError("Invalid recurring flag")
+    if is_first_recurring is not None and type(is_first_recurring) is not bool:
+        raise ValueError("Invalid first recurring flag")
+    now = utc_now()
+    expiry_text = _iso(expires_at) if expires_at is not None else None
+    with get_db() as conn:
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (user_id,)).fetchone()
+
+        existing = _execute(
+            conn, "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is not None:
+            conn.commit()
+            return False
+
+        intent = _execute(
+            conn,
+            "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+            (payload,),
+        ).fetchone()
+        intent_matches = (
+            intent is not None
+            and intent["user_id"] == user_id
+            and intent["currency"] == currency
+            and intent["amount"] == amount
+            and intent["plan"] in {"helper", "premium"}
+        )
+        if intent_matches:
+            _execute(
+                conn,
+                "INSERT INTO payments "
+                "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                "VALUES (?,?,?,?,?,?, 'paid',?) ON CONFLICT(charge_id) DO NOTHING",
+                (charge_id, payload, user_id, intent["plan"], currency, amount, _iso(now)),
+            )
+            if is_first_recurring and intent["status"] in {"pending", "expired", "checkout"}:
+                _execute(
+                    conn,
+                    "UPDATE payment_intents SET status='paid' "
+                    "WHERE payload=? AND status IN ('pending','expired','checkout')",
+                    (payload,),
+                )
+
+        _execute(
+            conn,
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?)",
+            (
+                charge_id, user_id, payload, currency, amount, 1 if is_recurring else 0,
+                None if is_first_recurring is None else (1 if is_first_recurring else 0),
+                expiry_text, reason[:500], _iso(now),
+            ),
+        )
+        conn.commit()
+        return True
+
+
+def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100):
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Review limit must be between 1 and 500")
+    with get_db() as conn:
+        if user_id is None:
+            return _execute(
+                conn,
+                "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+                "is_first_recurring,expires_at,reason,status,created_at "
+                "FROM confirmed_payment_reviews WHERE status='needs_review' "
+                "ORDER BY created_at LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return _execute(
+            conn,
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+            "is_first_recurring,expires_at,reason,status,created_at "
+            "FROM confirmed_payment_reviews WHERE user_id=? AND status='needs_review' "
+            "ORDER BY created_at LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
 
 
 def get_subscription(user_id: int):
