@@ -14,6 +14,9 @@ from commercial_storage import (
     accept_terms,
     accept_privacy_consent,
     has_privacy_consent,
+    save_expense_breakdown,
+    get_expense_breakdown,
+    delete_expense_breakdown,
     revoke_privacy_consent,
     activate_subscription,
     add_plan_tasks,
@@ -94,6 +97,7 @@ def test_commercial_schema_initialization_creates_all_required_tables(commercial
         "ai_usage",
         "confirmed_payment_reviews",
         "financial_snapshots",
+        "expense_breakdowns",
         "payment_intents",
         "payment_recovery_confirmations",
         "payment_user_locks",
@@ -152,6 +156,8 @@ def test_commercial_schema_initialization_creates_all_required_tables(commercial
 
 def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
     accept_privacy_consent(456)
+    save_expense_breakdown(456, [{"category": "Продукты", "amount_kopecks": 125000}])
+    assert get_expense_breakdown(456)["items"][0]["category"] == "Продукты"
     assert has_privacy_consent(456)
     assert not has_privacy_consent(456, "older-version")
 
@@ -214,7 +220,7 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "payment_intents",
+            "ai_consents", "ai_usage", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
             assert conn.execute(
@@ -228,6 +234,35 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
         ).fetchone()
         assert tuple(subscription) == ("active", 1)
 
+
+
+
+def test_expense_breakdown_is_replaced_expires_and_can_be_deleted(commercial_db, monkeypatch):
+    save_expense_breakdown(901, [
+        {"category": "Продукты", "amount_kopecks": 125000},
+        {"category": "Транспорт", "amount_kopecks": 50000},
+    ])
+    saved = get_expense_breakdown(901)
+    assert len(saved["items"]) == 2
+    assert saved["items"][0]["amount_kopecks"] == 125000
+
+    save_expense_breakdown(901, [{"category": "Жильё", "amount_kopecks": 900000}])
+    assert [x["category"] for x in get_expense_breakdown(901)["items"]] == ["Жильё"]
+
+    future = datetime.now(timezone.utc) + timedelta(days=31)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: future)
+    assert get_expense_breakdown(901) is None
+    assert delete_expense_breakdown(901) is False
+
+
+def test_expense_breakdown_rejects_duplicate_or_invalid_items(commercial_db):
+    with pytest.raises(ValueError):
+        save_expense_breakdown(902, [
+            {"category": "Еда", "amount_kopecks": 100},
+            {"category": "еда", "amount_kopecks": 200},
+        ])
+    with pytest.raises(ValueError):
+        save_expense_breakdown(902, [{"category": "Еда", "amount_kopecks": True}])
 
 
 def test_privacy_revoke_rolls_back_all_deletions_on_storage_failure(commercial_db, monkeypatch):
