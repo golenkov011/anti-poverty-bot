@@ -496,3 +496,11 @@ GDPR может применяться, в частности, если опер
 - Пока такой unmatched payment не возвращён, checkout пользователя блокируется. После успешного refund ledger становится refunded и guard снимается.
 - Если транзакция не найдена, история неполна/недоступна или сведения не совпадают, возврат не вызывается. Это позволяет вернуть Stars даже при потере durable inbox, не придумывая expiry или право доступа.
 - Добавлены SQLite, handler и PostgreSQL tests. Тесты не запускались.
+
+
+## 38. Сверка stale payment inbox после уже выданного доступа (22.12.2026)
+
+- Если транзакция entitlement успешно committed, но обновление durable inbox до processed завершилось ошибкой, администратор может вызвать /payment_event_reconcile CHARGE_ID.
+- Storage сверяет exact event, paid payment ledger, план, пользователя, XTR/сумму, текущую активную subscription и единственную chain. Для первичного платежа исходный/последний charge должны совпадать; для renewal — текущий последний charge и исходная chain должны совпадать. Expiry должен совпадать с уже выданным сроком.
+- Только после всех совпадений event переводится в processed, а review — в resolved. Команда не создаёт и не продлевает entitlement. Если точного уже существующего доступа нет, ничего не меняется.
+- Добавлены SQLite, handler и PostgreSQL integration tests. Тесты не запускались.
