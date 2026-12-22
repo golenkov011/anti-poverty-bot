@@ -71,6 +71,10 @@ from commercial_storage import (
     finalize_diagnostic,
     list_tasks,
     task_progress,
+    set_reminders,
+    get_due_reminders,
+    is_reminder_due,
+    advance_reminder,
     utc_now,
 )
 
@@ -1651,3 +1655,29 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     assert {task["status"] for task in archived} == {"archived"}
     assert not complete_task(user_id, completed_id)
     assert task_progress(user_id) == (0, len(second_titles))
+
+
+
+def test_postgres_reminder_enable_due_recheck_advance_and_disable(postgres_user_id):
+    user_id = postgres_user_id
+
+    set_reminders(user_id, True)
+    assert not is_reminder_due(user_id)
+    assert user_id not in get_due_reminders(limit=1000)
+
+    with storage.get_db() as conn:
+        storage._execute(
+            conn,
+            "UPDATE user_reminders SET next_at=? WHERE user_id=?",
+            ("2000-01-01T00:00:00+00:00", user_id),
+        )
+        conn.commit()
+
+    assert is_reminder_due(user_id)
+    assert user_id in get_due_reminders(limit=1000)
+    advance_reminder(user_id)
+    assert not is_reminder_due(user_id)
+
+    set_reminders(user_id, False)
+    assert user_id not in get_due_reminders(limit=1000)
+    assert not is_reminder_due(user_id)
