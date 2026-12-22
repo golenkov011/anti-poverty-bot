@@ -2644,21 +2644,56 @@ async def finish_debt_plan(message: Message, state: FSMContext):
     await message.answer("\n".join(lines))
 
 
+def _paginate_telegram_blocks(blocks: list[str], limit: int = 3900) -> list[str]:
+    """Split complete logical blocks into Telegram-safe messages without truncation."""
+    if type(limit) is not int or limit < 100:
+        raise ValueError("Telegram message limit must be at least 100 characters")
+    pages: list[str] = []
+    current = ""
+    for raw_block in blocks:
+        block = str(raw_block)
+        fragments = (
+            [block[index:index + limit] for index in range(0, len(block), limit)]
+            if len(block) > limit else [block]
+        )
+        for fragment in fragments:
+            candidate = fragment if not current else current + "\n\n" + fragment
+            if len(candidate) <= limit:
+                current = candidate
+            else:
+                if current:
+                    pages.append(current)
+                current = fragment
+    if current:
+        pages.append(current)
+    return pages
+
+
+async def _answer_telegram_blocks(message: Message, blocks: list[str]) -> None:
+    for page in _paginate_telegram_blocks(blocks):
+        await message.answer(page)
+
+
 @router.message(Command("plan"))
 async def show_plan(message: Message):
-    tasks = list_tasks(message.from_user.id)
+    try:
+        tasks = list_tasks(message.from_user.id)
+    except Exception as exc:
+        logging.error("Plan read failed (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось загрузить план. Данные не изменены; попробуй позже.")
+        return
     if not tasks:
         await message.answer("План пока не сформирован. Сначала пройди диагностику.")
         return
-    lines = ["ТВОЙ ПЛАН ДЕЙСТВИЙ:"]
+    blocks = ["ТВОЙ ПЛАН ДЕЙСТВИЙ:"]
     for index, task in enumerate(tasks, 1):
         marker = "✅" if task["status"] == "done" else "▫️"
-        lines.append(
+        blocks.append(
             f"{marker} {index}. {task['title']}\n"
-            f"   ID: {task['task_id']} · срок: {task['due_at'][:10]}"
+            f"ID: {task['task_id']} · срок: {task['due_at'][:10]}"
         )
-    lines.append("\nЧтобы отметить задачу: /done ID_ЗАДАЧИ")
-    await message.answer("\n".join(lines))
+    blocks.append("Чтобы отметить задачу: /done ID_ЗАДАЧИ")
+    await _answer_telegram_blocks(message, blocks)
 
 
 @router.message(Command("calendar"))
@@ -2699,7 +2734,7 @@ async def show_plan_calendar(message: Message):
             overdue += 1
 
     total = len(tasks)
-    lines = [
+    blocks = [
         "КАЛЕНДАРЬ ФИНАНСОВОГО СОПРОВОЖДЕНИЯ",
         f"Горизонт: до {max_day} дней · задач: {total} · выполнено: {completed} · просрочено: {overdue}",
         f"Прогресс: {round(completed * 100 / total)}%.",
@@ -2707,7 +2742,7 @@ async def show_plan_calendar(message: Message):
     for week in sorted(weeks):
         first_day = (week - 1) * 7 + 1
         last_day = min(week * 7, max_day)
-        lines.append(f"\nНЕДЕЛЯ {week} · дни {first_day}–{last_day}")
+        blocks.append(f"НЕДЕЛЯ {week} · дни {first_day}–{last_day}")
         for task, due, day in weeks[week]:
             if task["status"] == "done":
                 marker = "✅"
@@ -2715,12 +2750,15 @@ async def show_plan_calendar(message: Message):
                 marker = "⚠️"
             else:
                 marker = "▫️"
-            lines.append(
+            blocks.append(
                 f"{marker} День {day} · {due:%d.%m.%Y}: {task['title']}\n"
-                f"   ID: {task['task_id']}"
+                f"ID: {task['task_id']}"
             )
-    lines.append("\nОтметить выполнение: /done ID_ЗАДАЧИ · Перенести срок: /reschedule ID_ЗАДАЧИ 7 · История планов: /plan_history")
-    await message.answer("\n".join(lines)[:3900])
+    blocks.append(
+        "Отметить выполнение: /done ID_ЗАДАЧИ · Перенести срок: "
+        "/reschedule ID_ЗАДАЧИ 7 · История планов: /plan_history"
+    )
+    await _answer_telegram_blocks(message, blocks)
 
 
 @router.message(Command("plan_history"))
