@@ -21,6 +21,7 @@ from bot import (
     PrivacyActions,
     cmd_start,
     cmd_accept_privacy,
+    cmd_accept_privacy_command,
     cmd_revoke_privacy,
     confirm_privacy_revoke,
     p_budget,
@@ -169,6 +170,26 @@ def test_start_shows_separate_consent_button_and_button_records_consent(monkeypa
     run(scenario())
 
 
+def test_accept_privacy_command_shows_notice_but_does_not_record_consent(monkeypatch):
+    accepted = []
+    monkeypatch.setattr(
+        bot_module, "accept_privacy_consent", lambda user_id: accepted.append(user_id)
+    )
+
+    async def scenario():
+        msg = FakeMessage("/accept_privacy", user_id=505)
+        await cmd_accept_privacy_command(msg)
+
+        assert len(msg.answers) == 2
+        assert "УВЕДОМЛЕНИЕ О ДАННЫХ" in msg.answers[0][0]
+        assert "сама по себе согласием не является" in msg.answers[1][0]
+        keyboard = msg.answers[1][1]["reply_markup"]
+        assert keyboard.keyboard[0][0].text == "Даю согласие на обработку данных"
+        assert accepted == []
+
+    run(scenario())
+
+
 def test_accept_privacy_records_explicit_consent(monkeypatch):
     accepted = []
     monkeypatch.setattr(
@@ -176,7 +197,7 @@ def test_accept_privacy_records_explicit_consent(monkeypatch):
     )
 
     async def scenario():
-        msg = FakeMessage("/accept_privacy", user_id=202)
+        msg = FakeMessage("Даю согласие на обработку данных", user_id=202)
         await cmd_accept_privacy(msg)
         assert accepted == [202]
         assert "сохранено" in msg.answers[-1][0].lower()
