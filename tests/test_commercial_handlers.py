@@ -1971,6 +1971,39 @@ def test_savings_plan_wizard_calculates_months_and_required_contribution(monkeyp
     asyncio.run(scenario())
 
 
+def test_savings_plan_rejects_zero_target_without_advancing(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: {"plan": "helper"})
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.SavingsPlanForm.target)
+        message = FakeMessage("0", FakeBot())
+        await commercial.collect_savings_target(message, state)
+        assert await state.get_state() == commercial.SavingsPlanForm.target.state
+        assert "больше нуля" in message.answers[-1].lower()
+        assert await state.get_data() == {}
+
+    asyncio.run(scenario())
+
+
+def test_savings_plan_clears_draft_if_subscription_expires_mid_flow(monkeypatch):
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+
+    async def scenario():
+        state = make_debt_state()
+        await state.set_state(commercial.SavingsPlanForm.current)
+        await state.update_data(target_kopecks=100_000)
+        message = FakeMessage("5000", FakeBot())
+        await commercial.collect_savings_current(message, state)
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        assert "доступно в платных тарифах" in message.answers[-1].lower()
+
+    asyncio.run(scenario())
+
+
 def test_savings_plan_zero_contribution_does_not_invent_completion_date(monkeypatch):
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
     monkeypatch.setattr(commercial, "get_subscription", lambda user_id: {"plan": "premium"})
