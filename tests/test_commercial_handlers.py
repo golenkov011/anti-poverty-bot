@@ -231,7 +231,11 @@ def test_cancel_subscription_works_after_access_expired(monkeypatch):
         "auto_renew": 1,
     }
     monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: expired)
-    monkeypatch.setattr(commercial, "mark_subscription_cancelled", lambda *_: True)
+    synced = []
+    monkeypatch.setattr(
+        commercial, "mark_subscription_cancelled",
+        lambda user_id, charge: synced.append((user_id, charge)) or True,
+    )
     bot = FakeBot()
     message = FakeMessage("/cancel_subscription", bot, user_id=9001)
 
@@ -243,6 +247,7 @@ def test_cancel_subscription_works_after_access_expired(monkeypatch):
         "is_canceled": True,
     }]
     assert any("Автопродление отключено" in answer for answer in message.answers)
+    assert synced == [(9001, "original-charge")]
 
 
 def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
