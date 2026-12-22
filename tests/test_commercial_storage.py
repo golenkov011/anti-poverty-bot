@@ -537,7 +537,7 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     chain = get_telegram_subscription_chain(charge)
     assert chain["state"] == "active"
     assert chain["auto_renew"] == "enabled"
-    assert not claim_payment_recovery_confirmation(charge, 9001)
+    assert not claim_payment_recovery_confirmation(charge, 9001, True)
 
 
 def test_confirmed_first_payment_recovery_rejects_active_other_subscription(commercial_db):
