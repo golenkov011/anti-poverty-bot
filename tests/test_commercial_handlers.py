@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 
 import commercial
+import bot as bot_module
 import pytest
 
 from aiogram.fsm.context import FSMContext
@@ -2727,3 +2728,27 @@ def test_done_command_provides_checkpoint_specific_next_step(monkeypatch, title,
     assert "4/15" in message.answers[-1]
     if "90 дней" in title:
         assert "/plan_history" in message.answers[-1]
+
+
+def test_action_plan_checkpoints_match_subscription_horizon():
+    diagnostic_actions = ["Составить бюджет", "Проверить обязательные расходы"]
+
+    free_titles = bot_module.build_action_plan_titles(diagnostic_actions, None)
+    helper_titles = bot_module.build_action_plan_titles(
+        diagnostic_actions, {"plan": "helper"}
+    )
+    premium_titles = bot_module.build_action_plan_titles(
+        diagnostic_actions, {"plan": "premium"}
+    )
+
+    assert free_titles == diagnostic_actions
+    assert helper_titles[:2] == diagnostic_actions
+    assert len(helper_titles) == 3
+    assert "Контрольная точка 30 дней:" in helper_titles[-1]
+    assert premium_titles[:2] == diagnostic_actions
+    assert len(premium_titles) == 5
+    assert [title.split(":", 1)[0] for title in premium_titles[2:]] == [
+        "Контрольная точка 30 дней",
+        "Контрольная точка 60 дней",
+        "Контрольная точка 90 дней",
+    ]
