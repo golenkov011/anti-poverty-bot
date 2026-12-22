@@ -2109,7 +2109,21 @@ def _renewal_recovery_state(conn, candidate):
         or current["status"] != "active"
         or current["plan"] != candidate["intent_plan"]
         or not current["telegram_charge_id"]
+        or not current["last_payment_charge_id"]
     ):
+        return None
+
+    latest_payment = _execute(
+        conn,
+        "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+        "AND user_id=? AND status='paid'",
+        (
+            current["last_payment_charge_id"],
+            candidate["payload"],
+            candidate["user_id"],
+        ),
+    ).fetchone()
+    if latest_payment is None:
         return None
 
     original = _execute(
