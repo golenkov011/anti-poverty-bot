@@ -77,6 +77,8 @@ from commercial_storage import (
     list_tasks,
     task_progress,
     set_reminders,
+    get_reminder_interval_hours,
+    set_reminder_interval_hours,
     get_due_reminders,
     is_reminder_due,
     advance_reminder,
@@ -2101,3 +2103,21 @@ def test_postgres_stale_payment_event_reconciliation_refuses_payment_in_refund_p
     assert not reconcile_payment_event_as_processed(charge)
     assert get_telegram_payment_event_status(charge) == "received"
     assert get_subscription(user_id)["status"] == "active"
+
+
+
+def test_postgres_reminder_interval_is_persistent_and_controls_repeat(postgres_user_id):
+    user_id = postgres_user_id
+    assert get_reminder_interval_hours(user_id) == 24
+    assert set_reminder_interval_hours(user_id, 48)
+    assert get_reminder_interval_hours(user_id) == 48
+    set_reminders(user_id, True)
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT interval_hours,next_at FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert row["interval_hours"] == 48
+    assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
+    with pytest.raises(ValueError):
+        set_reminder_interval_hours(user_id, 36)
