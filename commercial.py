@@ -353,7 +353,7 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
                 and intent["user_id"] == query.from_user.id
                 and intent["currency"] == query.currency == "XTR"
                 and intent["amount"] == query.total_amount
-                and intent["status"] == "pending"
+                and intent["status"] in {"pending", "checkout"}
                 and intent["plan"] in PLANS
                 and datetime.now(timezone.utc) - created_at <= timedelta(minutes=30)
             )
