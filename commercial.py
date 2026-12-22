@@ -16,6 +16,7 @@ from aiogram.types import (
     Message,
     PreCheckoutQuery,
     BotSubscriptionUpdated,
+    CallbackQuery,
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -276,21 +277,47 @@ async def plans(message: Message):
     premium_price = _plan_price("premium")
     helper = f"{helper_price} ⭐ / 30 дней" if helper_price else "цена ещё не настроена"
     premium = f"{premium_price} ⭐ / 30 дней" if premium_price else "цена ещё не настроена"
-    subscription = get_subscription(message.from_user.id)
+    try:
+        subscription = get_subscription(message.from_user.id)
+    except Exception as exc:
+        logging.error("Could not read subscription for tariff screen (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось проверить текущий доступ. Попробуй открыть тарифы позже.")
+        return
     current = (
-        f"\nТекущий доступ: {subscription['plan']} до {subscription['expires_at']}."
+        f"\nТекущий доступ: {subscription['plan']} до {subscription['expires_at']} UTC."
         if subscription else "\nАктивной платной подписки нет."
     )
+    buttons = []
+    if helper_price:
+        buttons.append([InlineKeyboardButton(
+            text=f"Выбрать Помощник · {helper_price} ⭐ / 30 дней",
+            callback_data="buy:helper",
+        )])
+    if premium_price:
+        buttons.append([InlineKeyboardButton(
+            text=f"Выбрать Премиум · {premium_price} ⭐ / 30 дней",
+            callback_data="buy:premium",
+        )])
     await message.answer(
-        "ТАРИФЫ «АНТИБЕДНОСТЬ»\n\n"
-        "Бесплатно — первичная диагностика и базовый план.\n"
-        f"Помощник — {helper}: доступ на 30 дней, до 10 ИИ-вопросов и план сопровождения на 30 дней.\n"
-        f"Премиум — {premium}: доступ на 30 дней, до 30 ИИ-вопросов и план действий с горизонтом 90 дней.\n"
-        "Детальный анализ расходов, расчёт приоритетов погашения долгов и планирование накоплений доступны в обоих платных тарифах.\n"
+        "ТАРИФЫ «АНТИБЕДНОСТЬ»\\n\\n"
+        "Бесплатно — первичная диагностика и базовый план.\\n"
+        f"Помощник — {helper}: доступ на 30 дней, до 10 ИИ-вопросов и план сопровождения на 30 дней.\\n"
+        f"Премиум — {premium}: доступ на 30 дней, до 30 ИИ-вопросов и план действий с горизонтом 90 дней.\\n"
+        "Детальный анализ расходов, расчёт приоритетов погашения долгов и планирование накоплений доступны в обоих платных тарифах.\\n"
         + current
-        + "\n\nЦены в Stars должны быть отдельно утверждены. "
-        "Покупка доступна только после включения платежей владельцем."
+        + "\\n\\nОплата производится в Telegram Stars. Покупка доступна только после включения платежей владельцем; до этого кнопка сообщит, что продажи выключены.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None,
     )
+
+
+@router.callback_query(F.data.in_({"buy:helper", "buy:premium"}))
+async def buy_plan_callback(query: CallbackQuery):
+    if query.message is None:
+        await query.answer("Открой тарифы в личном чате с ботом.")
+        return
+    await query.answer()
+    plan = query.data.split(":", 1)[1]
+    await _buy(query.message, plan, user_id=query.from_user.id)
 
 
 async def _scan_unrecorded_paid_invoices(
@@ -440,7 +467,7 @@ async def _has_unrecorded_paid_invoice(bot, user_id: int) -> bool:
     return bool(candidates)
 
 
-async def _buy(message: Message, plan: str):
+async def _buy(message: Message, plan: str, user_id: int | None = None):
     if os.getenv("PAYMENTS_ENABLED", "").strip() != "1":
         await message.answer("Оплата пока выключена. Коммерческий запуск ещё не разрешён.")
         return
@@ -457,7 +484,7 @@ async def _buy(message: Message, plan: str):
     if not admin_id.isdigit():
         await message.answer("Продажи заблокированы: не настроен ответственный администратор для возвратов.")
         return
-    user_id = message.from_user.id
+    user_id = message.from_user.id if user_id is None else user_id
     try:
         active_subscription = get_subscription(user_id)
         auto_renewing_subscription = get_subscription_for_cancellation(user_id)
