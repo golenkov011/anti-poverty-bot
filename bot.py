@@ -453,7 +453,7 @@ async def confirm_privacy_revoke(message: Message, state: FSMContext):
 async def cmd_info(message: Message):
     await message.answer(
         "10 вопросов -> анализ данных -> персональный план действий. " 
-        "Платное сопровождение: календарь по неделям /calendar, выполнить задачу /done ID, перенести срок /reschedule ID ДНИ, история планов /plan_history, прогресс /progress, напоминания /reminders on или /reminders off, частота /reminders interval 24|48|72|168. "
+        "Платное сопровождение: календарь по неделям /calendar, выполнить задачу /done ID, перенести срок /reschedule ID ДНИ, история планов /plan_history, прогресс /progress, напоминания /reminders on или /reminders off, частота /reminders interval 24|48|72|168, время /reminders time HH:MM, часовой пояс /reminders timezone Europe/Moscow. "
         "Платный разбор категорий расходов: /expenses, завершить: /expenses_done, отменить: /expenses_cancel. "
         "Платный расчёт приоритетов долгов: /debt_plan, завершить ввод: /debt_done, отменить: /debt_plan_cancel. Платное планирование накоплений: /savings_plan, отменить: /savings_plan_cancel. "
         "Уведомление: /privacy; показать уведомление и кнопку согласия: "
