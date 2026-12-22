@@ -897,11 +897,11 @@ def test_final_result_delivery_retry_does_not_duplicate_finalization(monkeypatch
     )
     monkeypatch.setattr(bot_module, "diagnose", lambda answers: result)
     monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
-    monkeypatch.setattr(
-        bot_module,
-        "finalize_diagnostic",
-        lambda *args, **kwargs: finalizations.append(args[0]) is None,
-    )
+    def finalize_once(*args, **kwargs):
+        finalizations.append(args[0])
+        return len(finalizations) == 1
+
+    monkeypatch.setattr(bot_module, "finalize_diagnostic", finalize_once)
 
     class FailFirstDelivery(FakeMessage):
         def __init__(self, text, message_id):
