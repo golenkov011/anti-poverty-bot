@@ -56,6 +56,8 @@ from commercial_storage import (
     release_payment_recovery_confirmation,
     list_payment_recovery_confirmations,
     recover_confirmed_first_payment,
+    prepare_payment_renewal_recovery_confirmation,
+    recover_confirmed_renewal_payment,
     list_telegram_subscription_chains,
     get_telegram_subscription_chain,
     prepare_chain_cancel_confirmation,
@@ -1756,3 +1758,102 @@ async def reminder_worker(bot):
                 type(exc).__name__,
             )
         await asyncio.sleep(60)
+
+
+@router.message(Command("payment_renewal_recover"))
+async def admin_prepare_payment_renewal_recovery(message: Message):
+    """First step: prepare a review of one exact, confirmed recurring renewal."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not parts[1].strip():
+        await message.answer("Формат: /payment_renewal_recover TELEGRAM_CHARGE_ID")
+        return
+    charge_id = parts[1].strip()
+    try:
+        candidate = prepare_payment_renewal_recovery_confirmation(
+            charge_id, message.from_user.id
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not prepare Telegram renewal recovery (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось проверить продление. Доступ не изменён.")
+        return
+    if candidate is None:
+        await message.answer(
+            "Продление не прошло строгую сверку. Нужна ручная проверка; доступ не изменён."
+        )
+        return
+    expiry = candidate["expires_at"]
+    await message.answer(
+        "НАЙДЕНО ПОДТВЕРЖДЁННОЕ ПРОДЛЕНИЕ ДЛЯ РУЧНОЙ СВЕРКИ\n"
+        f"Charge ID: {charge_id}\n"
+        f"Пользователь: {candidate['user_id']}\n"
+        f"Тариф: {candidate['intent_plan']} · сумма: {candidate['amount']} XTR\n"
+        f"Новый срок из Telegram: {expiry}\n\n"
+        "Перед вторым шагом проверь исходный charge ID, владельца, сумму, срок "
+        "и фактическое автопродление непосредственно в Telegram. "
+        "Текущий доступ пока не изменён.\n"
+        f"/confirm_payment_renewal_recover {charge_id} enabled|disabled"
+    )
+
+
+@router.message(Command("confirm_payment_renewal_recover"))
+async def admin_confirm_payment_renewal_recovery(message: Message):
+    """Second step: apply one verified renewal without changing the original chain ID."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or parts[2].lower() not in {"enabled", "disabled"}:
+        await message.answer(
+            "Формат: /confirm_payment_renewal_recover TELEGRAM_CHARGE_ID enabled|disabled\n"
+            "Укажи фактическое состояние автопродления после проверки в Telegram."
+        )
+        return
+    charge_id = parts[1].strip()
+    admin_id = message.from_user.id
+    auto_renew = parts[2].lower() == "enabled"
+    try:
+        claimed = claim_payment_recovery_confirmation(charge_id, admin_id, auto_renew)
+    except Exception as exc:
+        logging.error(
+            "Could not claim Telegram renewal recovery (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось проверить подтверждение. Доступ не изменён.")
+        return
+    if not claimed:
+        await message.answer(
+            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
+        )
+        return
+    try:
+        recovered = recover_confirmed_renewal_payment(charge_id, admin_id)
+    except Exception as exc:
+        logging.error(
+            "Telegram renewal recovery failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        try:
+            release_payment_recovery_confirmation(charge_id, admin_id)
+        except Exception:
+            logging.exception("Could not release failed Telegram renewal recovery")
+        await message.answer(
+            "Продление не восстановлено: доступ не изменён. Проверь журнал платежей; "
+            "при противоречии данных требуется ручная сверка."
+        )
+        return
+    if not recovered:
+        await message.answer("Продление не восстановлено. Доступ не изменён.")
+        return
+    await message.answer(
+        "Продление подтверждено и применено. Срок доступа установлен ровно по "
+        "subscription_expiration_date из Telegram. Исходный charge ID подписки сохранён; "
+        "повторное списание или запрос к Telegram API не выполнялись."
+    )
