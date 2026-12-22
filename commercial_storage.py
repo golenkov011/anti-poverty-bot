@@ -1380,7 +1380,11 @@ def mark_telegram_subscription_chain_cancelled(
             "WHERE initial_charge_id=? AND user_id=? AND auto_renew='enabled'",
             (now, initial_charge_id, user_id),
         )
-        if subscription.rowcount != 1 and chain.rowcount != 1:
+        # Both ledgers must move together. If either exact row is missing,
+        # roll back the other UPDATE so a partial cancellation is never reported
+        # as successful and the two sources cannot drift apart.
+        if subscription.rowcount != 1 or chain.rowcount != 1:
+            conn.rollback()
             return False
         conn.commit()
         return True
