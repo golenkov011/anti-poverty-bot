@@ -1574,7 +1574,8 @@ def finalize_diagnostic(
         )
         _execute(
             conn,
-            "UPDATE action_tasks SET status='archived' "
+            "UPDATE action_tasks SET status=CASE WHEN status='done' "
+            "THEN 'archived_done' ELSE 'archived' END "
             "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
@@ -1646,7 +1647,8 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
         # Archive every task from the previous plan; keep its history in storage.
         _execute(
             conn,
-            "UPDATE action_tasks SET status='archived' "
+            "UPDATE action_tasks SET status=CASE WHEN status='done' "
+            "THEN 'archived_done' ELSE 'archived' END "
             "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
@@ -1700,6 +1702,35 @@ def task_progress(user_id: int) -> tuple[int, int]:
             (user_id,),
         ).fetchone()
     return int(row["done"] or 0), int(row["total"] or 0)
+
+
+def get_plan_calendar(user_id: int):
+    """Return the active plan's dated tasks; archived plans are intentionally excluded."""
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT task_id,title,due_at,status,completed_at,created_at "
+            "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
+            "ORDER BY due_at,created_at,task_id",
+            (user_id,),
+        ).fetchall()
+
+
+def get_plan_history(user_id: int, limit: int = 5):
+    """Summarize prior plan generations without discarding completed-task history."""
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("Plan history limit must be between 1 and 20")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT created_at,COUNT(*) AS total, "
+            "SUM(CASE WHEN status='archived_done' THEN 1 ELSE 0 END) AS completed, "
+            "MIN(due_at) AS first_due_at,MAX(due_at) AS last_due_at "
+            "FROM action_tasks WHERE user_id=? "
+            "AND status IN ('archived','archived_done') "
+            "GROUP BY created_at ORDER BY created_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
 
 
 def set_reminders(user_id: int, enabled: bool) -> None:
