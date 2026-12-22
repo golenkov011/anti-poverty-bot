@@ -333,7 +333,8 @@ async def confirm_privacy_revoke(message: Message, state: FSMContext):
         "прикладной базы. Платёжная история и запись подписки сохранены; "
         "подписка не отменена. История чата Telegram и журналы внешних "
         "платформ этой командой не удаляются. Для новой диагностики потребуется "
-        "снова прочитать /privacy и отправить /accept_privacy."
+        "снова прочитать /privacy (или открыть /accept_privacy) и отдельно нажать "
+        "кнопку «Даю согласие на обработку данных»."
     )
 
 
@@ -341,8 +342,8 @@ async def confirm_privacy_revoke(message: Message, state: FSMContext):
 async def cmd_info(message: Message):
     await message.answer(
         "10 вопросов -> анализ данных -> план действий. "
-        "Уведомление: /privacy; согласие: /accept_privacy; "
-        "отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
+        "Уведомление: /privacy; показать уведомление и кнопку согласия: "
+        "/accept_privacy; отзыв согласия: /revoke_privacy; удаление аккаунта: /delete_me."
     )
 
 @router.message(Command("delete_me"))
