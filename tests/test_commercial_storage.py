@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 import sqlite3
 
@@ -2280,3 +2280,23 @@ def test_second_completed_diagnostic_replaces_open_plan_without_mixing_runs(comm
     assert {task["status"] for task in archived} == {"archived"}
     assert not complete_task(user_id, completed_id)
     assert task_progress(user_id) == (0, len(second_titles))
+
+
+def test_get_subscription_treats_legacy_naive_expiry_as_utc(commercial_db, monkeypatch):
+    now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: now)
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,updated_at) "
+            "VALUES (654,'helper','active','2026-12-01','2026-12-23T12:00:00','legacy-future',1,'2026-12-01')"
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,updated_at) "
+            "VALUES (655,'helper','active','2026-12-01','2026-12-21T12:00:00','legacy-expired',1,'2026-12-01')"
+        )
+        conn.commit()
+
+    assert get_subscription(654) is not None
+    assert get_subscription(655) is None
