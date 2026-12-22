@@ -172,6 +172,28 @@ def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
     assert not hasattr(bot, "create_invoice_link")
 
 
+def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch):
+    changes = []
+    monkeypatch.setattr(
+        commercial,
+        "sync_subscription_auto_renew",
+        lambda payload, user_id, enabled: changes.append((payload, user_id, enabled)) or True,
+    )
+    for state, enabled in (("canceled", False), ("failed", False), ("active", True)):
+        event = SimpleNamespace(
+            state=state,
+            invoice_payload="invoice-123",
+            user=SimpleNamespace(id=9001),
+        )
+        asyncio.run(commercial.subscription_updated(event))
+
+    assert changes == [
+        ("invoice-123", 9001, False),
+        ("invoice-123", 9001, False),
+        ("invoice-123", 9001, True),
+    ]
+
+
 def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch):
     import asyncio
 
