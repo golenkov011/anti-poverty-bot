@@ -1448,3 +1448,41 @@ def test_payment_event_reconcile_command_is_admin_only_and_does_not_grant_access
     assert "новый доступ не выдавался" in admin.answers[-1].lower()
     assert bot.cancellations == []
     assert bot.refunds == []
+
+
+def test_orphan_stars_refund_lookup_scans_second_history_page():
+    noise = [
+        SimpleNamespace(
+            id=f"other-invoice-{index}",
+            amount=300,
+            source=SimpleNamespace(
+                type="user",
+                transaction_type="invoice_payment",
+                user=SimpleNamespace(id=1),
+                invoice_payload=f"other-payload-{index}",
+            ),
+        )
+        for index in range(100)
+    ]
+    target = SimpleNamespace(
+        id="orphan-on-page-two",
+        amount=777,
+        source=SimpleNamespace(
+            type="user",
+            transaction_type="invoice_payment",
+            user=SimpleNamespace(id=777),
+            invoice_payload="orphan-payload",
+        ),
+    )
+    bot = FakeBot(transactions=noise + [target])
+    result = asyncio.run(
+        commercial._find_telegram_invoice_payment_for_refund(
+            bot, 777, "orphan-on-page-two"
+        )
+    )
+    assert result == {
+        "charge_id": "orphan-on-page-two",
+        "user_id": 777,
+        "payload": "orphan-payload",
+        "amount": 777,
+    }
