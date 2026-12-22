@@ -1533,7 +1533,7 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
     assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
 
 
-def test_renewal_recovery_rejects_non_extending_expiry_and_ambiguous_chain(commercial_db):
+def test_renewal_recovery_rejects_non_extending_expiry(commercial_db):
     user_id = 8822
     payload = "recovery-renewal-reject-payload"
     first_charge = "recovery-renewal-reject-first"
