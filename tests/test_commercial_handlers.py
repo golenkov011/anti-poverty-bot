@@ -2150,3 +2150,27 @@ def test_cancel_subscription_does_not_repeat_telegram_call_when_local_sync_fails
     }]
     assert "Telegram подтвердил отключение" in message.answers[-1]
     assert "Не повторяй команду" in message.answers[-1]
+
+
+def test_refund_does_not_repeat_cancel_when_local_sync_fails(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="initial-charge",
+        last_charge="initial-charge",
+        original_charge="initial-charge",
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    monkeypatch.setattr(
+        commercial, "mark_subscription_cancelled",
+        lambda *_: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+    )
+    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda _: True)
+    bot = FakeBot(cancellation_result=True)
+    message = FakeMessage("/refund 777 initial-charge", bot, user_id=9001)
+
+    asyncio.run(commercial.admin_refund(message))
+
+    assert len(bot.cancellations) == 1
+    assert bot.refunds == []
+    assert "Telegram подтвердил отключение автопродления" in message.answers[-1]
+    assert "Не повторяй /refund" in message.answers[-1]
