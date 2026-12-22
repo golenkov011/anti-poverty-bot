@@ -40,6 +40,7 @@ from commercial_storage import (
     record_telegram_payment_event,
     mark_telegram_payment_event_review,
     get_telegram_payment_event_status,
+    get_telegram_payment_event,
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_confirmed_payment_reviews,
@@ -1411,6 +1412,28 @@ def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial
     # Redelivery of the same event cannot downgrade its processed state.
     assert record_telegram_payment_event(**event) is False
     assert list_pending_telegram_payment_events() == []
+
+
+def test_get_telegram_payment_event_returns_exact_durable_record(commercial_db):
+    event = {
+        "charge_id": "inbox-lookup-charge",
+        "payload": "inbox-lookup-payload",
+        "user_id": 8803,
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": True,
+        "is_first_recurring": False,
+        "expires_at": utc_now() + timedelta(days=30),
+    }
+    assert record_telegram_payment_event(**event)
+    row = get_telegram_payment_event(event["charge_id"])
+    assert row["charge_id"] == event["charge_id"]
+    assert row["user_id"] == event["user_id"]
+    assert row["payload"] == event["payload"]
+    assert row["is_recurring"] == 1
+    assert row["is_first_recurring"] == 0
+    assert row["status"] == "received"
+    assert get_telegram_payment_event("missing-charge") is None
 
 
 def test_telegram_payment_event_rejects_charge_id_collision(commercial_db):
