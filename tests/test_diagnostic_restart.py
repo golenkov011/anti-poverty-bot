@@ -1,6 +1,5 @@
 """Restart/recovery regression tests for the persistent diagnostic progress."""
 
-import json
 import sqlite3
 from types import SimpleNamespace
 
