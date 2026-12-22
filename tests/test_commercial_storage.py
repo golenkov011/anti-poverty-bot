@@ -2122,6 +2122,46 @@ def test_plan_task_rescheduling_updates_only_open_task(commercial_db, monkeypatc
         reschedule_task(user_id, task["task_id"], 0)
 
 
+def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db):
+    user_id = 55204
+    first = UserAnswers(
+        user_id=user_id,
+        income=70_000,
+        essential_expenses=28_000,
+        discretionary_expenses=9_000,
+        debt_payment=5_000,
+        savings=35_000,
+        income_stability="стабильный",
+        current_step="complete",
+    )
+    storage.save_progress(first, "stability")
+    first_titles = ["Первый план: бюджет", "Первый план: расходы"]
+    assert finalize_diagnostic(first, diagnose(first), first_titles) is True
+    first_tasks = list_tasks(user_id)
+    assert len(first_tasks) == 2
+    assert complete_task(user_id, first_tasks[0]["task_id"]) is True
+
+    second = UserAnswers(
+        user_id=user_id,
+        income=95_000,
+        essential_expenses=35_000,
+        discretionary_expenses=8_000,
+        debt_payment=12_000,
+        savings=60_000,
+        has_overdue=True,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+    storage.save_progress(second, "stability")
+    assert finalize_diagnostic(second, diagnose(second), ["Новый приоритет"]) is True
+
+    history = get_plan_history(user_id)
+    assert len(history) == 1
+    assert history[0]["total"] == 2
+    assert history[0]["completed"] == 1
+    assert [task["title"] for task in list_tasks(user_id)] == ["Новый приоритет"]
+
+
 def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_db):
     user_id = 55101
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
