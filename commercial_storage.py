@@ -506,16 +506,31 @@ def activate_subscription(
             ).fetchall()
             if len(chain_rows) > 1:
                 raise ValueError("Renewal payload maps to multiple subscription chains")
+            initial_chain = _execute(
+                conn,
+                "SELECT initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+                "last_charge_id,state FROM telegram_subscription_chains "
+                "WHERE initial_charge_id=?",
+                (current["telegram_charge_id"],),
+            ).fetchone()
+            if initial_chain is not None and (
+                initial_chain["user_id"] != user_id
+                or initial_chain["invoice_payload"] != payload
+                or initial_chain["plan"] != plan
+                or initial_chain["currency"] != currency
+                or initial_chain["amount"] != amount
+            ):
+                raise ValueError("Renewal conflicts with the original subscription chain")
             if (
                 chain_rows
                 and chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
             ):
                 raise ValueError("Renewal payload maps to a different subscription chain")
             if (
-                chain_rows
+                initial_chain is not None
                 and (
-                    chain_rows[0]["last_charge_id"] != current["last_payment_charge_id"]
-                    or chain_rows[0]["state"] != "active"
+                    initial_chain["last_charge_id"] != current["last_payment_charge_id"]
+                    or initial_chain["state"] != "active"
                 )
             ):
                 raise ValueError("Renewal subscription chain is not in a recoverable active state")
