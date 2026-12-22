@@ -282,7 +282,7 @@ async def plans(message: Message):
         "Бесплатно — первичная диагностика и базовый план.\n"
         f"Помощник — {helper}: доступ на 30 дней, до 10 ИИ-вопросов и план сопровождения на 30 дней.\n"
         f"Премиум — {premium}: доступ на 30 дней, до 30 ИИ-вопросов и план действий с горизонтом 90 дней.\n"
-        "Детальный анализ расходов и расчёт приоритетов погашения долгов доступны в обоих платных тарифах.\n"
+        "Детальный анализ расходов, расчёт приоритетов погашения долгов и планирование накоплений доступны в обоих платных тарифах.\n"
         + current
         + "\n\nЦены в Stars должны быть отдельно утверждены. "
         "Покупка доступна только после включения платежей владельцем."
@@ -2112,9 +2112,9 @@ async def finish_savings_plan(message: Message, state: FSMContext):
 
     lines = [
         "РАСЧЁТ НАКОПЛЕНИЙ",
-        f"Цель: {_format_debt_money(result.target_kopecks)}",
-        f"Уже накоплено: {_format_debt_money(result.current_kopecks)}",
-        f"Осталось до цели: {_format_debt_money(result.remaining_kopecks)}",
+        f"Цель: {_format_financial_money(result.target_kopecks)}",
+        f"Уже накоплено: {_format_financial_money(result.current_kopecks)}",
+        f"Осталось до цели: {_format_financial_money(result.remaining_kopecks)}",
     ]
     if result.months_to_goal == 0:
         lines.append("Цель уже достигнута по указанным данным.")
@@ -2122,13 +2122,13 @@ async def finish_savings_plan(message: Message, state: FSMContext):
         lines.append("Срок пока нельзя рассчитать: ежемесячный взнос равен 0 ₽.")
     else:
         lines.append(
-            f"При взносе {_format_debt_money(result.monthly_contribution_kopecks)} в месяц "
+            f"При взносе {_format_financial_money(result.monthly_contribution_kopecks)} в месяц "
             f"ориентировочный срок — {result.months_to_goal} мес. без учёта доходности и инфляции."
         )
     if result.required_monthly_kopecks is not None:
         lines.append(
             f"Чтобы достичь цели за {horizon} мес., математически потребуется в среднем "
-            f"{_format_debt_money(result.required_monthly_kopecks)} в месяц."
+            f"{_format_financial_money(result.required_monthly_kopecks)} в месяц."
         )
     lines.extend([
         "Это арифметический сценарий, а не рекомендация откладывать сумму любой ценой. "
@@ -2163,7 +2163,7 @@ async def _require_debt_plan_access(message: Message, state: FSMContext) -> bool
     return allowed
 
 
-def _format_debt_money(kopecks: int) -> str:
+def _format_financial_money(kopecks: int) -> str:
     amount = (Decimal(kopecks) / Decimal(100)).quantize(Decimal("0.01"))
     return f"{amount:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
 
@@ -2327,10 +2327,10 @@ async def finish_debt_plan(message: Message, state: FSMContext):
 
     lines = [
         "РАСЧЁТ ДОЛГОВ",
-        f"Общий остаток долгов: {_format_debt_money(result.total_debt_kopecks)}",
-        f"Сумма минимальных платежей: {_format_debt_money(result.total_minimum_payments_kopecks)} в месяц",
+        f"Общий остаток долгов: {_format_financial_money(result.total_debt_kopecks)}",
+        f"Сумма минимальных платежей: {_format_financial_money(result.total_minimum_payments_kopecks)} в месяц",
         f"Стратегия приоритета: {data['strategy']}.",
-        f"Остаток после обязательных расходов и минимальных платежей: {_format_debt_money(result.monthly_surplus_after_minimums_kopecks)}",
+        f"Остаток после обязательных расходов и минимальных платежей: {_format_financial_money(result.monthly_surplus_after_minimums_kopecks)}",
     ]
     if result.status == "cash_flow_deficit":
         lines.extend([
@@ -2341,13 +2341,13 @@ async def finish_debt_plan(message: Message, state: FSMContext):
         lines.append("Свободного остатка нет: дополнительный платёж сверх минимумов равен 0 ₽.")
     else:
         lines.append(
-            f"Запрошенный дополнительный платёж: {_format_debt_money(result.requested_extra_payment_kopecks or 0)}."
+            f"Запрошенный дополнительный платёж: {_format_financial_money(result.requested_extra_payment_kopecks or 0)}."
         )
         lines.append(
-            f"Безопасный предел дополнительного платежа по введённым данным: {_format_debt_money(result.safe_extra_payment_limit_kopecks)}."
+            f"Безопасный предел дополнительного платежа по введённым данным: {_format_financial_money(result.safe_extra_payment_limit_kopecks)}."
         )
         lines.append(
-            f"После такого дополнительного платежа останется: {_format_debt_money(result.monthly_surplus_after_minimums_kopecks - result.safe_extra_payment_limit_kopecks)}."
+            f"После такого дополнительного платежа останется: {_format_financial_money(result.monthly_surplus_after_minimums_kopecks - result.safe_extra_payment_limit_kopecks)}."
         )
     lines.append("Очередность приоритетов:")
     lines.extend(f"{index}. {name}" for index, name in enumerate(result.priority_order, 1))
