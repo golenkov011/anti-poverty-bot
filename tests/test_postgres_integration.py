@@ -1370,3 +1370,41 @@ def test_postgres_diagnostic_finalization_is_atomic_and_idempotent(postgres_user
     assert finalize_diagnostic(answers, result, titles, horizon_days=30) is False
     assert len(get_financial_snapshots(user_id, limit=20)) == 1
     assert list_tasks(user_id) == after_completion
+
+
+def test_postgres_finalization_rejects_stale_in_memory_answers(postgres_user_id):
+    import json
+
+    user_id = postgres_user_id
+    previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    answers = UserAnswers(
+        user_id=user_id,
+        income=80_000,
+        essential_expenses=25_000,
+        current_step="complete",
+    )
+    storage.save_progress(answers, "stability")
+    result = diagnose(answers)
+
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        payload = json.loads(row["answers_json"])
+        payload["income_kopecks"] += 100
+        storage._execute(
+            conn,
+            "UPDATE diagnostic_progress SET answers_json=? WHERE user_id=?",
+            (json.dumps(payload), user_id),
+        )
+        conn.commit()
+
+    with pytest.raises(storage.StorageError, match="do not match persisted progress"):
+        finalize_diagnostic(answers, result, list(result.plan))
+
+    assert storage.get_user(user_id) == previous
+    assert storage.get_progress(user_id).income_kopecks == answers.income_kopecks + 100
+    assert get_financial_snapshots(user_id, limit=20) == []
