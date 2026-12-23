@@ -382,3 +382,8 @@ Payment remains a separate bounded context with exact charge IDs and independent
 Добавлен `external_operation.py` (final blob SHA `1564d988c7bf50d82578eb39a987162db97f234c`) и `tests/test_external_operation.py` (14 test functions; blob SHA `17c9cdb3448324bdcb8b24435149860df4bae174`). Pure core defines immutable operation envelope/record, PRODUCT/PAYMENT/OPERATIONAL domain separation, state machine, lease token, monotonically increasing fencing version, expiry validation, and explicit reconciliation of UNKNOWN/NEEDS_REVIEW only with verified evidence. PRODUCT operations require user+generation; PAYMENT rejects product generation; stale leases cannot start/finalize; UNKNOWN cannot be auto-claimed. Additional invariant rejects partial lease fields and lease fields on non-leased states.
 
 No DB adapter, durable journal, lock, Telegram/AI integration or runtime handler has been changed. Source and tests were fetched back from GitHub and inspected; tests/Actions were not run. No DB/DDL/migration/provider/Telegram/production/deployment action.
+
+
+### G15 hardening addendum
+
+G15 core дополнен `expire_external_operation_lease`: истёкшая lease в CLAIMED/RUNNING переводит запись в UNKNOWN, а не в retryable_failure. UNKNOWN не может быть автоматически reclaimed; только verified reconciliation может подтвердить SUCCEEDED либо RETRYABLE_FAILURE. Отмена допускается лишь для PREPARED/confirmed RETRYABLE_FAILURE. Lease invariants запрещают частично заполненные token/expiry и lease-поля вне CLAIMED/RUNNING. Финальные readback SHAs: source `1802e26b59802a3f02729f3166a5a8fcf625c2e8`, tests `a9f95f5c5a89eb74a88e0fe55c1102e3fee179d4`, 17 test functions. Tests not run.
