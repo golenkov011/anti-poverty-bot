@@ -57,40 +57,44 @@ def test_missing_bot_token_fails_before_storage_initialization(monkeypatch):
     assert events == []
 
 
-@pytest.mark.asyncio
-async def test_reminder_worker_crash_stops_polling_and_surfaces_failure():
-    polling_started = asyncio.Event()
-    polling_cancelled = asyncio.Event()
+def test_reminder_worker_crash_stops_polling_and_surfaces_failure():
+    async def scenario():
+        polling_started = asyncio.Event()
+        polling_cancelled = asyncio.Event()
 
-    async def polling():
-        polling_started.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            polling_cancelled.set()
+        async def polling():
+            polling_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                polling_cancelled.set()
 
-    async def reminders():
-        await polling_started.wait()
-        raise RuntimeError("simulated reminder worker crash")
+        async def reminders():
+            await polling_started.wait()
+            raise RuntimeError("simulated reminder worker crash")
 
-    with pytest.raises(RuntimeError, match="simulated reminder worker crash"):
+        with pytest.raises(RuntimeError, match="simulated reminder worker crash"):
+            await main_module.run_workers(polling(), reminders())
+
+        assert polling_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_polling_normal_exit_cancels_reminder_worker():
+    async def scenario():
+        reminder_cancelled = asyncio.Event()
+
+        async def polling():
+            await asyncio.sleep(0)
+
+        async def reminders():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                reminder_cancelled.set()
+
         await main_module.run_workers(polling(), reminders())
+        assert reminder_cancelled.is_set()
 
-    assert polling_cancelled.is_set()
-
-
-@pytest.mark.asyncio
-async def test_polling_normal_exit_cancels_reminder_worker():
-    reminder_cancelled = asyncio.Event()
-
-    async def polling():
-        await asyncio.sleep(0)
-
-    async def reminders():
-        try:
-            await asyncio.Event().wait()
-        finally:
-            reminder_cancelled.set()
-
-    await main_module.run_workers(polling(), reminders())
-    assert reminder_cancelled.is_set()
+    asyncio.run(scenario())
