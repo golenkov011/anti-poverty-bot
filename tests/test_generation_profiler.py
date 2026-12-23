@@ -7,6 +7,8 @@ from tools.generation_profiler import (
     ProfilerSafetyError,
     open_sqlite_readonly,
     profile_sqlite,
+    profile_sqlite_aggregates,
+    profile_postgres_aggregates,
 )
 
 
