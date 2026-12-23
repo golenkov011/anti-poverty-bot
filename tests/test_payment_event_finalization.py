@@ -785,6 +785,13 @@ def test_exact_paid_payment_with_failed_intent_is_recoverable_and_activated(paym
     assert subscription["status"] == "active"
     assert subscription["telegram_charge_id"] == "charge-failed-intent"
     assert cs.get_telegram_payment_event_status("charge-failed-intent") == "processed"
+    with pytest.raises(ValueError, match="not confirmed"):
+        cs.recover_confirmed_first_payment("charge-failed-intent", 9001)
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) AS count FROM payments WHERE charge_id=?",
+            ("charge-failed-intent",),
+        ).fetchone()["count"] == 1
 
 
 def test_failed_intent_recovery_rejects_mismatched_paid_payment(payment_db):
@@ -802,6 +809,13 @@ def test_failed_intent_recovery_rejects_mismatched_paid_payment(payment_db):
 
 def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db, monkeypatch):
     _seed_failed_intent_with_exact_paid_review("charge-failed-rollback")
+    with storage.get_db() as conn:
+        conn.execute("DELETE FROM subscriptions WHERE user_id=?", (7020,))
+        conn.execute(
+            "DELETE FROM telegram_subscription_chains WHERE initial_charge_id=?",
+            ("charge-failed-rollback",),
+        )
+        conn.commit()
     prepared = cs.prepare_payment_recovery_confirmation("charge-failed-rollback", 9001)
     assert prepared is not None
     assert cs.claim_payment_recovery_confirmation(
@@ -837,7 +851,7 @@ def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db, m
             ("charge-failed-rollback",),
         ).fetchone()
     assert intent["status"] == "failed"
-    assert subscription["telegram_charge_id"] == "charge-failed-rollback"
+    assert subscription is None
     assert review["status"] == "needs_review"
     assert confirmation["status"] == "processing"
     assert cs.get_telegram_payment_event_status("charge-failed-rollback") == "needs_review"
@@ -943,3 +957,59 @@ def test_buy_successful_delivery_keeps_intent_pending(monkeypatch):
     asyncio.run(commercial._buy(message, "helper"))
     assert failed == []
     assert len(answers) == 1
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "value"),
+    [
+        ("payments", "user_id", 79999),
+        ("payments", "payload", "wrong-payload"),
+        ("payments", "plan", "premium"),
+        ("payments", "currency", "USD"),
+        ("payments", "amount", 301),
+        ("payments", "status", "refund_pending"),
+        ("telegram_payment_events", "is_first_recurring", 0),
+        ("telegram_payment_events", "expires_at", None),
+    ],
+)
+def test_failed_intent_recovery_rejects_mismatched_payment_or_event_identity(
+    payment_db, table, column, value
+):
+    charge_id = "charge-failed-identity"
+    _seed_failed_intent_with_exact_paid_review(charge_id)
+    with storage.get_db() as conn:
+        conn.execute(
+            f"UPDATE {table} SET {column}=? WHERE charge_id=?",
+            (value, charge_id),
+        )
+        conn.commit()
+    assert cs.prepare_payment_recovery_confirmation(charge_id, 9001) is None
+
+
+def test_failed_intent_recovery_rejects_another_active_subscription(payment_db):
+    charge_id = "charge-failed-other-subscription"
+    _seed_failed_intent_with_exact_paid_review(charge_id)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET telegram_charge_id=? WHERE user_id=?",
+            ("different-active-charge", 7020),
+        )
+        conn.commit()
+    assert cs.prepare_payment_recovery_confirmation(charge_id, 9001) is None
+
+
+def test_failed_intent_recovery_rejects_expired_telegram_period(payment_db):
+    charge_id = "charge-failed-expired"
+    _seed_failed_intent_with_exact_paid_review(charge_id)
+    expired = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_payment_events SET expires_at=? WHERE charge_id=?",
+            (expired, charge_id),
+        )
+        conn.execute(
+            "UPDATE confirmed_payment_reviews SET expires_at=? WHERE charge_id=?",
+            (expired, charge_id),
+        )
+        conn.commit()
+    assert cs.prepare_payment_recovery_confirmation(charge_id, 9001) is None
