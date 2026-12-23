@@ -124,10 +124,20 @@ class ExternalReferenceDigest:
 
     def __post_init__(self) -> None:
         _validate_digest(self.value, "external reference digest")
-        if not isinstance(self.algorithm_version, str) or not self.algorithm_version.strip():
-            raise ValueError("algorithm_version must be non-empty")
-        if not isinstance(self.key_version, str) or not self.key_version.strip():
-            raise ValueError("key_version must be non-empty")
+        if (
+            not isinstance(self.algorithm_version, str)
+            or not self.algorithm_version.strip()
+            or self.algorithm_version != self.algorithm_version.strip()
+            or len(self.algorithm_version) > 40
+        ):
+            raise ValueError("algorithm_version must be canonical and bounded")
+        if (
+            not isinstance(self.key_version, str)
+            or not self.key_version.strip()
+            or self.key_version != self.key_version.strip()
+            or len(self.key_version) > 80
+        ):
+            raise ValueError("key_version must be canonical and bounded")
 
 
 def build_external_reference_digest(
@@ -188,8 +198,13 @@ class ExternalOperationIdentity:
             (self.reference_algorithm_version, "reference_algorithm_version", 40),
             (self.reference_key_version, "reference_key_version", 80),
         ):
-            if not isinstance(value, str) or not value.strip() or len(value) > maximum:
-                raise ValueError(f"{field_name} must be non-empty and at most {maximum} chars")
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or value != value.strip()
+                or len(value) > maximum
+            ):
+                raise ValueError(f"{field_name} must be canonical and at most {maximum} chars")
         _validate_digest(self.external_reference_hash, "external_reference_hash")
 
 
@@ -400,8 +415,8 @@ class ExternalOperationEnvelope:
             (self.operation_type, "operation_type"),
             (self.provider, "provider"),
         ):
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{field} must be non-empty")
+            if not isinstance(value, str) or not value.strip() or value != value.strip():
+                raise ValueError(f"{field} must be canonical and non-empty")
         if len(self.operation_type) > 100 or len(self.provider) > 80:
             raise ValueError("operation_type/provider exceeds maximum length")
         if not isinstance(self.fingerprint, GenerationOperationFingerprint):
