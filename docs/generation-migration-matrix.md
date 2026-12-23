@@ -368,8 +368,15 @@ G10 подтверждает, что generation fencing ещё не включё
 
 ## G12 — full callsite/context propagation map
 
-Создана `docs/generation-g12-full-callsite-context-propagation-map.md` (commit `6a8e8447f7d82156313ebdeffd781dfa6b9f44fe`). Сверены актуальные исходники и их blob SHAs; прямые storage imports/calls сопоставлены с handlers, FSM registrations, reminder worker и startup. Зафиксировано 157 прямых call expressions: 20 в `bot.py`, 135 в `commercial.py`, 2 в `main.py`.
+Создана `docs/generation-g12-full-callsite-context-propagation-map.md` (commit `6a8e8447f7d82156313ebdeffd781dfa6b9f44fe`). Сверены актуальные исходники и их blob SHAs; прямые storage imports/calls сопоставлены с handlers, FSM registrations, reminder worker и startup. Зафиксировано 156 прямых call expressions: 19 в `bot.py`, 135 в `commercial.py`, 2 в `main.py`.
 
 Карта разделяет PRODUCT, CONSENT_EVIDENCE, PAYMENT и OPERATIONAL paths; задаёт immutable context capture для диагностики и каждого paid wizard, generation-bound task ownership, reminder envelopes/claims, AI request/provider/settlement/delivery fences, close saga и startup replay gate. Payment remains separate bounded context with unresolved cross-domain policy.
 
 Ограничение: статический source audit; не доказывает полный transitive call graph, class methods или динамический SQL. Никакой generation fence ещё не внедрён. Tests/Actions/runtime/DB/DDL/migrations не запускались; production, Infrlo, Neon, secrets и PR workflow не изменялись.
+
+
+## G13 — machine-readable caller coverage
+
+Добавлены `docs/generation-callsite-manifest.json` (140 caller/API rows, 156 direct function calls), `tools/generation_callsite_manifest.py` (AST-based pure validator) и `tests/test_generation_callsite_manifest.py` (6 synthetic tests). Manifest фиксирует прямые вызовы импортированных module-level storage functions в `bot.py`, `commercial.py`, `main.py`, включая caller, API, module и count; записаны source blob SHAs.
+
+Validator должен обнаруживать новые/удалённые caller/API pairs и изменённое число вызовов, не импортируя приложение и не открывая БД. Это статический baseline; динамические вызовы, middleware/callback transitive paths и фактические generation fences не покрыты. Тесты не запускались.
