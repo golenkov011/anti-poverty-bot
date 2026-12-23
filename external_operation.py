@@ -398,25 +398,3 @@ def validate_product_operation_context(
         or envelope.generation_id != context.generation_id
     ):
         raise GenerationContextMismatch("external operation belongs to another generation")
-    """Cancel prepared or confirmed-retryable work, never in-flight/unknown work."""
-    _aware(now, "now")
-    if ExternalOperationStatus.CANCELLED not in _ALLOWED[record.status]:
-        raise GenerationConflict("operation can no longer be safely cancelled")
-    return replace(
-        record,
-        status=ExternalOperationStatus.CANCELLED,
-        updated_at=now,
-    )
-
-
-def validate_product_operation_context(
-    envelope: ExternalOperationEnvelope, context: UserDataContext
-) -> None:
-    """Require the exact immutable generation for every PRODUCT operation."""
-    if envelope.domain is not ExternalOperationDomain.PRODUCT:
-        raise ValueError("generation context fence applies only to PRODUCT operations")
-    if (
-        envelope.user_id != context.user_id
-        or envelope.generation_id != context.generation_id
-    ):
-        raise GenerationContextMismatch("external operation belongs to another generation")
