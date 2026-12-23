@@ -1638,6 +1638,28 @@ def _seed_account_data():
             "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
             "VALUES ('snapshot-123',123,'2026-01-01',100000,50000,'medium')"
         )
+        conn.execute(
+            "INSERT INTO action_plan_revisions (plan_id,user_id,source,created_at,new_task_count) "
+            "VALUES ('plan-123',123,'diagnostic','2026-01-01',1)"
+        )
+        conn.execute(
+            "INSERT INTO plan_diagnostic_links "
+            "(plan_id,user_id,snapshot_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
+            "VALUES ('plan-123',123,'snapshot-123','2026-01-01',100000,50000,'medium')"
+        )
+        conn.execute(
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at) "
+            "VALUES ('task-123',123,1,'2027-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO expense_breakdowns (user_id,data_json,updated_at,expires_at) "
+            "VALUES (123,'{}','2026-01-01','2026-02-01')"
+        )
+        conn.execute(
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,auto_renew,created_at,status) "
+            "VALUES ('recovery-123',123,9001,1,'2026-01-01','pending')"
+        )
         conn.commit()
 
 
@@ -1650,8 +1672,9 @@ def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
     with storage.get_db() as conn:
         for table in (
             "user_answers", "diagnostic_progress", "task_schedule_events", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "privacy_acceptances", "payment_intents",
-            "financial_snapshots",
+            "task_reminders", "action_plan_revisions", "plan_diagnostic_links", "expense_breakdowns",
+            "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "privacy_acceptances",
+            "payment_intents", "payment_recovery_confirmations", "financial_snapshots",
         ):
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
@@ -1700,8 +1723,9 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
     with storage.get_db() as conn:
         for table in (
             "user_answers", "diagnostic_progress", "task_schedule_events", "action_tasks", "user_reminders",
+            "task_reminders", "action_plan_revisions", "plan_diagnostic_links", "expense_breakdowns",
             "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "payment_intents",
-            "financial_snapshots",
+            "payment_recovery_confirmations", "financial_snapshots",
         ):
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
