@@ -254,3 +254,11 @@ Migration runner:
 - `docs/privacy-data-inventory.md`
 - `docs/backup-restore-runbook.md`
 - `docs/operations-recovery-runbook.md`
+
+## Связанные документы по UserDataContext
+
+- Реализационная спецификация: docs/user-data-context-implementation-spec.md.
+- Статический CRUD/handler fence audit: docs/generation-callsite-fence-audit.md.
+- Карта внедрения по конкретным функциям и обработчикам: docs/generation-callsite-implementation-map.md.
+
+Карта callsites сверена по SHA исходников, указанным в самом документе. Это статическая подготовка; runtime-код и DDL не менялись, тесты не запускались.
