@@ -199,6 +199,11 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
             "VALUES ('privacy-snapshot',456,'2026-12-22',5000000,1000000,'medium')"
         )
         conn.execute(
+            "INSERT INTO plan_diagnostic_links "
+            "(plan_id,user_id,snapshot_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
+            "VALUES ('privacy-plan',456,'privacy-snapshot','2026-12-22',5000000,1000000,'medium')"
+        )
+        conn.execute(
             "INSERT INTO action_tasks "
             "(task_id,user_id,title,due_at,status,created_at) "
             "VALUES ('privacy-task',456,'Budget task','2026-12-23','open','2026-12-22')"
@@ -245,7 +250,7 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
     with storage.get_db() as conn:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
-            "financial_snapshots", "action_tasks", "user_reminders",
+            "financial_snapshots", "plan_diagnostic_links", "action_tasks", "user_reminders",
             "ai_consents", "ai_usage", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
