@@ -34,6 +34,10 @@ from external_operation_repository import (
     ExternalOperationUnitOfWork,
 )
 from generation_models import UserDataContext
+from transaction_uow import PaymentExternalOperationCapability
+
+
+OperationUnitOfWork = ExternalOperationUnitOfWork | PaymentExternalOperationCapability
 
 
 Clock = Callable[[], datetime]
@@ -91,7 +95,7 @@ class ExternalOperationCoordinator:
 
     @staticmethod
     def _lock_scope(
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         envelope: ExternalOperationEnvelope,
         context: UserDataContext | None,
         *,
@@ -145,6 +149,9 @@ class ExternalOperationCoordinator:
             if alias_key in seen:
                 raise ValueError("duplicate external operation identity alias")
             seen.add(alias_key)
+        canonical = envelope.canonical_identity
+        if canonical is not None and canonical not in aliases:
+            raise ValueError("identity aliases must include the envelope's current digest alias")
         return aliases
 
     def prepare_in(
