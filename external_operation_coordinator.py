@@ -147,7 +147,8 @@ class ExternalOperationCoordinator:
                 raise LookupError("external operation not found")
             self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
             predicted = claim_external_operation(
-                current, now=now, lease_token=lease_token, lease_expires_at=expires
+                current, now=now, lease_token=lease_token, lease_expires_at=expires,
+                owner_id=owner_id,
             )
             audit = self._audit(
                 operation_id=operation_id,
@@ -248,7 +249,15 @@ class ExternalOperationCoordinator:
             if current is None:
                 raise LookupError("external operation not found")
             self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
-            predicted = expire_external_operation_lease(current, now=now)
+            if current.lease_token is None:
+                raise ValueError("operation has no active lease token")
+            expected_status = current.status
+            expected_token = current.lease_token
+            expected_fencing_version = current.fencing_version
+            predicted = expire_external_operation_lease(
+                current, now=now, expected_lease_token=expected_token,
+                expected_fencing_version=expected_fencing_version,
+            )
             audit = self._audit(
                 operation_id=operation_id, domain=current.envelope.domain,
                 action_code="operation_lease_expired_unknown",
@@ -256,7 +265,10 @@ class ExternalOperationCoordinator:
                 actor_ref_hash=actor_ref_hash, created_at=now,
             )
             return uow.expire_operation_lease(
-                operation_id=operation_id, now=now, audit_event=audit
+                operation_id=operation_id, expected_status=expected_status,
+                expected_lease_token=expected_token,
+                expected_fencing_version=expected_fencing_version,
+                now=now, audit_event=audit,
             )
 
     def reconcile(
@@ -276,9 +288,12 @@ class ExternalOperationCoordinator:
             if current is None:
                 raise LookupError("external operation not found")
             self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+            expected_status = current.status
+            expected_fencing_version = current.fencing_version
             predicted = reconcile_external_operation(
                 current, target=target, now=now,
                 evidence_verified=evidence_verified,
+                expected_fencing_version=expected_fencing_version,
             )
             audit = self._audit(
                 operation_id=operation_id, domain=current.envelope.domain,
@@ -287,7 +302,8 @@ class ExternalOperationCoordinator:
                 evidence_ref_hash=evidence_ref_hash, created_at=now,
             )
             return uow.reconcile_unknown(
-                operation_id=operation_id, expected_status=current.status,
+                operation_id=operation_id, expected_status=expected_status,
+                expected_fencing_version=expected_fencing_version,
                 target=predicted.status, evidence_ref_hash=evidence_ref_hash,
                 now=now, audit_event=audit,
             )
