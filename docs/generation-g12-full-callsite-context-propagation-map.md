@@ -16,7 +16,7 @@
 | `main.py` | `64856fc238d3542f00304d78e63886ea6d90741c` | startup, routers и фоновые задачи |
 | `diagnostic.py` | `ef6a4bb445071929401a2eb362296aa13a3c258c` | чистые расчёты диагностики |
 
-В трёх вызывающих модулях найдено 157 прямых вызовов импортированных storage API: 20 в `bot.py`, 135 в `commercial.py`, 2 в `main.py`. Это число найденных call expressions, а не число уникальных функций, операций или всех транзитивных обращений. В storage-модулях ранее учтено 119 module-level функций (G10/G11). Эти два знаменателя нельзя складывать: один отражает объявления, другой — callsites.
+В трёх вызывающих модулях найдено 156 прямых вызовов импортированных storage API: 19 в `bot.py`, 135 в `commercial.py`, 2 в `main.py`. Это число найденных call expressions, а не число уникальных функций, операций или всех транзитивных обращений. В storage-модулях ранее учтено 119 module-level функций (G10/G11). Эти два знаменателя нельзя складывать: один отражает объявления, другой — callsites.
 
 ## 2. Caller-to-storage map
 
@@ -140,7 +140,7 @@ Default behavior for missing, stale, closed, or unverifiable ctx is fail closed.
 ## 6. Coverage limits and evidence status
 
 - Static source snapshot only; no imports/execution of application modules.
-- 157 direct storage API call expressions counted in `bot.py`, `commercial.py`, `main.py`; exact source SHAs above.
+- 156 direct storage API call expressions counted in `bot.py`, `commercial.py`, `main.py`; exact source SHAs above.
 - 119 module-level storage function declarations remain G10/G11 denominator; class methods, indirect wrappers, dynamic SQL, callback indirection and complete transitive call graph are not proven exhaustive here.
 - Function names and line ranges are a navigation aid; line numbers may shift after later commits.
 - No pytest, runtime, GitHub Actions, DB profile, DDL, migration, Telegram API, provider API or production operation was run.
