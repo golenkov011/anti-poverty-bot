@@ -69,6 +69,7 @@
 | Таблица | Первичный ключ | Поля (после PK) |
 |---|---|---|
 | `ai_usage` | составной: `user_id BIGINT, period TEXT` | `request_count BIGINT NOT NULL`; `input_tokens BIGINT NOT NULL DEFAULT 0`; `output_tokens BIGINT NOT NULL DEFAULT 0`; `cost_kopecks BIGINT NOT NULL DEFAULT 0` |
+|---|---|---|
 
 | Таблица | Первичный ключ | Поля (после PK) |
 |---|---|---|
@@ -153,10 +154,10 @@
 | PRODUCT | `user_answers`, `diagnostic_progress`, `expense_breakdowns`, `user_reminders`, `ai_usage` | PK = `user_id`; несколько поколений одновременно невозможны | Составной ключ либо новый surrogate key; generation fence во всех CRUD/upsert |
 | PRODUCT | `financial_snapshots`, `action_tasks`, `task_schedule_events`, `action_plan_revisions`, `plan_diagnostic_links`, `task_reminders`, `ai_requests` | PK сущности не кодирует generation; дочерние связи логические | Добавить generation ownership и generation-aware unique/index/join; проверить связь task/request/plan/snapshot |
 | CONSENT_EVIDENCE | `ai_consents`, `privacy_acceptances`, `terms_acceptances` | Текущие записи по user_id перезаписываются/удаляются, истории нет | Отделить generation-scoped projection от append-only evidence; никакого auto-inherit |
-| PAYMENT | 8 таблиц из §3.1 | Платёжный bounded context и законное хранение нельзя смешивать с удалением product generation | Не добавлять generation_id механически; отдельно определить payment-to-generation reference и retention policy |
-| OPERATIONAL | `payment_user_locks`, `subscription_cancel_confirmations`, `payment_recovery_confirmations`, `ai_request_reconciliation_confirmations` | Смешаны пользовательские лимиты и операторская сверка | Разделить usage budget projection от durable operator audit; утвердить lifecycle до миграции |
+| PAYMENT | 6 таблиц из §3.1 | Платёжный bounded context и законное хранение нельзя смешивать с удалением product generation | Не добавлять generation_id механически; отдельно определить payment-to-generation reference и retention policy |
+| OPERATIONAL | `payment_user_locks`, `subscription_cancel_confirmations`, `payment_recovery_confirmations`, `ai_request_reconciliation_confirmations` | Операторские подтверждения и техническая сериализация | Разделить usage budget projection от durable operator audit; утвердить lifecycle до миграции |
 
-**Счёт по source-level классификации после сверки:** PRODUCT 12 (10 commercial + 2 core), CONSENT_EVIDENCE 3, PAYMENT 6, OPERATIONAL 4 — всего 25. Таблица `ai_requests` относится к PRODUCT; `ai_usage` и `ai_request_reconciliation_confirmations` — OPERATIONAL. Этот счёт описывает текущую классификацию в данном документе и не является разрешением на backfill.
+**Счёт по source-level классификации после сверки:** PRODUCT 12 (10 commercial + 2 core), CONSENT_EVIDENCE 3, PAYMENT 6, OPERATIONAL 4 — всего 25. Таблицы `ai_usage` и `ai_requests` относятся к PRODUCT; `payment_user_locks`, `subscription_cancel_confirmations`, `payment_recovery_confirmations` и `ai_request_reconciliation_confirmations` — OPERATIONAL. Этот счёт описывает текущую классификацию в данном документе и не является разрешением на backfill.
 
 ## 7. Что нельзя выводить из исходников
 
