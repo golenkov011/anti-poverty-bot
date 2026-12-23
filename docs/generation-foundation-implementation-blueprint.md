@@ -375,3 +375,10 @@ Validator compares the exact caller/API/count inventory and catches new, stale o
 Проверены exact Telegram Stars invoice/pre-checkout/history/cancel/refund paths, account-delete cancellation, reminder sends, AI handler/provider boundary, incoming successful-payment and subscription-update events. Выявлено, что `ask_ai` creates a durable request ID but does not pass it to `answer_financial_question`; adapter call to `client.chat.completions.create` has no request correlation/idempotency key. Reminder send path has a race between final consent/due checks and Telegram HTTP; queue currently lacks durable generation-bound send envelope. Sensitive Telegram outputs (diagnostic/history, plans, expense/debt/savings, AI) need a final generation delivery fence.
 
 Payment remains a separate bounded context with exact charge IDs and independent locks. No generation lock may be held across network I/O. Incoming payment/subscription events must be durably deduplicated before transitions. Static audit only; no runtime, tests, Actions, DB, DDL, provider/Telegram API, production or deployment executed.
+
+
+## G15 status — pure external-operation lifecycle core
+
+Добавлен `external_operation.py` (final blob SHA `1564d988c7bf50d82578eb39a987162db97f234c`) и `tests/test_external_operation.py` (14 test functions; blob SHA `17c9cdb3448324bdcb8b24435149860df4bae174`). Pure core defines immutable operation envelope/record, PRODUCT/PAYMENT/OPERATIONAL domain separation, state machine, lease token, monotonically increasing fencing version, expiry validation, and explicit reconciliation of UNKNOWN/NEEDS_REVIEW only with verified evidence. PRODUCT operations require user+generation; PAYMENT rejects product generation; stale leases cannot start/finalize; UNKNOWN cannot be auto-claimed. Additional invariant rejects partial lease fields and lease fields on non-leased states.
+
+No DB adapter, durable journal, lock, Telegram/AI integration or runtime handler has been changed. Source and tests were fetched back from GitHub and inspected; tests/Actions were not run. No DB/DDL/migration/provider/Telegram/production/deployment action.
