@@ -392,3 +392,8 @@ Validator должен обнаруживать новые/удалённые ca
 ## G15 — pure external-operation lifecycle core
 
 Реализован pure модуль `external_operation.py` и добавлены 14 тестовых функций в `tests/test_external_operation.py`. Ядро моделирует immutable envelope/record, PRODUCT/PAYMENT/OPERATIONAL domains, claim/run/finish, lease token + fencing version, expiry, UNKNOWN и explicit evidence-based reconciliation. UNKNOWN не может автоматически получить новую lease. PAYMENT не привязывается к product generation; PRODUCT требует точный user+generation context. Проверены readback и структура; тесты не запускались.
+
+
+### G15 hardening addendum
+
+Добавлен перевод истёкшей CLAIMED/RUNNING lease в UNKNOWN без автоматического retry; verified reconciliation обязателен. Запрещена отмена in-flight/unknown операций; cancellation возможна только до запуска либо после подтверждённой retryable failure. Lease token/expiry должны быть согласованы со статусом. Финальный source SHA `1802e26b59802a3f02729f3166a5a8fcf625c2e8`, test SHA `a9f95f5c5a89eb74a88e0fe55c1102e3fee179d4`, 17 тестовых функций; не запускались.
