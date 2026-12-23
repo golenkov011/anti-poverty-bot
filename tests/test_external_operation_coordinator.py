@@ -99,7 +99,7 @@ def test_payment_prepare_requires_aliases_and_uses_only_payment_lock():
         envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,),
     )
     assert prepared.envelope.generation_id is None
-    assert repo.uow.lock_events == [("payment", 42), ("payment", 42)]
+    assert repo.uow.lock_events == [("payment", 42)]
 
 
 def test_prepare_in_uses_caller_owned_uow_without_opening_nested_scope():
