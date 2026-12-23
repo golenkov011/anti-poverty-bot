@@ -444,3 +444,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G26 — table ownership manifest validator
 
 Добавлен pure validator `tools/generation_table_ownership_validator.py` и 9 synthetic tests. Он проверяет полноту покрытия function→table refs, дубли/пропуски, количество source functions, допустимые новые foundation tables, предупреждает о пересекающихся function labels и запрещает включать MIXED_QUARANTINE/PAYMENT в product backfill. Validator и тесты не запускались; физическая схема и ownership не подтверждены. Документ: `docs/generation-g26-table-ownership-validator.md`.
+
+
+## G27 — cross-manifest migration scope validator
+
+Добавлен `tools/generation_migration_scope_validator.py` и 11 synthetic tests. Валидатор сверяет owner class table manifest с типом batch input, требует зарегистрированный OPERATIONAL generation parent и явную parent dependency для PRODUCT rows, не допускает mapping unapproved tables, запрещает product backfill PAYMENT/OPERATIONAL/CONSENT_EVIDENCE и требует quarantine для MIXED. Tests not run; G25 provisional, D-07/D-08 open. См. `docs/generation-g27-migration-scope-validator.md`.
