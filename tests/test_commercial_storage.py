@@ -3565,6 +3565,11 @@ def test_operational_queue_summary_counts_oldest_items_without_mutation(commerci
             "VALUES (?,?,?,?,?,?,?,?)",
             ("ops-refund", "ops-refund-payload", 123, "helper", "XTR", 100, "refund_pending", old_time),
         )
+        conn.execute(
+            "INSERT INTO payment_intents (payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("ops-expired-payload", 123, "helper", "XTR", 100, "expired", old_time),
+        )
         conn.commit()
 
     before = {
@@ -3577,12 +3582,15 @@ def test_operational_queue_summary_counts_oldest_items_without_mutation(commerci
         "payment_events", "payment_reviews", "refunds_pending",
         "payment_recovery", "subscription_cancellation", "ai_requests",
         "ai_reconciliation", "subscription_chains_review", "payment_intents",
+        "expired_payment_intents",
     }
     assert summary["payment_events"]["count"] == 1
     assert summary["payment_events"]["oldest_at"] == old_time
     assert summary["ai_requests"]["count"] == 1
     assert summary["refunds_pending"]["count"] == 1
     assert summary["payment_reviews"]["count"] == 0
+    assert summary["expired_payment_intents"]["count"] == 1
+    assert summary["expired_payment_intents"]["oldest_at"] == old_time
     assert before == {
         "event": "needs_review",
         "payment": "refund_pending",
