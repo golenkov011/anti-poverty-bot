@@ -104,7 +104,7 @@ An expired CLAIMED/RUNNING step with an external non-idempotent side effect beco
 Required fields:
 - audit_event_id UUID;
 - operation_id UUID;
-- optional step_id UUID;
+- optional step_id UUID; when present it must belong to the same operation_id (enforce composite `(operation_id, step_id)` reference, not a step_id-only FK);
 - actor_ref opaque/hash, never raw personal identity;
 - action_code allowlisted, max 80 chars;
 - prior_state and resulting_state;
@@ -124,8 +124,16 @@ Required fields:
 - template_key allowlisted, max 100 chars;
 - approved_variables_json containing only non-sensitive template variables;
 - state: pending / sending / delivered / delivery_unknown / needs_review;
-- created_at, claimed_at, delivered_at UTC nullable as appropriate;
-- lease_token UUID and fencing_version for concurrent delivery.
+- created_at, claimed_at, delivered_at, lease_until UTC nullable as appropriate;
+- lease_owner opaque worker reference, lease_token UUID, fencing_version and row_version for concurrent delivery;
+- attempt_count >= 0 and last_attempt_at UTC nullable.
+
+Delivery invariants:
+- PENDING has no active lease; SENDING has complete owner/token/expiry and fencing_version > 0;
+- DELIVERED requires delivered_at and clears lease; DELIVERY_UNKNOWN and NEEDS_REVIEW clear lease and require reconciliation evidence before a retry policy can be applied;
+- an expired SENDING lease becomes DELIVERY_UNKNOWN, not PENDING, because Telegram may have accepted the send before the process crashed;
+- stale delivery workers cannot write results without exact notification_id + lease_token + fencing_version + row_version CAS;
+- notification retry/reconciliation never replays lifecycle cleanup or ledger operations.
 
 Unique key: (operation_id, notification_kind).
 
