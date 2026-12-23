@@ -1945,6 +1945,33 @@ def test_postgres_plan_calendar_and_history_preserve_completed_tasks_when_replan
     assert history[0]["completed"] == 1
 
 
+def test_postgres_plan_history_keeps_generations_with_identical_created_at(
+    postgres_user_id, monkeypatch
+):
+    from datetime import datetime, timezone
+    import commercial_storage
+
+    same_moment = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: same_moment)
+    user_id = postgres_user_id
+
+    assert add_plan_tasks(user_id, ["Первый план — бюджет"], 30) == 1
+    first_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+    assert add_plan_tasks(user_id, ["Второй план — долги"], 30) == 1
+    second_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+
+    history = get_plan_history(user_id)
+    assert first_plan_id != second_plan_id
+    assert len(history) == 1
+    assert history[0]["plan_id"] == first_plan_id
+    assert history[0]["total"] == 1
+
+    assert add_plan_tasks(user_id, ["Третий план — резерв"], 30) == 1
+    history = get_plan_history(user_id)
+    assert len(history) == 2
+    assert {item["plan_id"] for item in history} == {first_plan_id, second_plan_id}
+
+
 def test_postgres_plan_task_rescheduling_updates_only_open_task(postgres_user_id, monkeypatch):
     from datetime import datetime, timedelta, timezone
     import commercial_storage
