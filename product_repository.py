@@ -1,0 +1,326 @@
+"""Backend-neutral, generation-bound product repository contracts.
+
+This module is intentionally unused by the current bot runtime. It contains no
+SQL, connection handling, environment access, network calls or migrations.
+Concrete adapters and caller integration require the separate owner/test gates.
+"""
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Protocol, Sequence, runtime_checkable
+from uuid import UUID
+
+from generation_models import UserDataContext
+from models import UserAnswers
+
+
+class ProductRepositoryError(Exception):
+    """Base error for context-bound product persistence."""
+
+
+class ProductContextMismatch(ProductRepositoryError):
+    """The immutable context does not own the requested product record."""
+
+
+class ProductWriteConflict(ProductRepositoryError):
+    """An optimistic write or expected-state transition lost a race."""
+
+
+class ProductRecordNotFound(ProductRepositoryError):
+    """The requested record does not exist inside the supplied context."""
+
+
+class ProductPersistenceUnavailable(ProductRepositoryError):
+    """The backend cannot safely complete the requested operation."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProductOwnerKey:
+    """Stable owner key for product data; never construct from user_id alone."""
+
+    user_id: int
+    generation_id: UUID
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(self.generation_id, UUID):
+            raise TypeError("generation_id must be a UUID")
+
+    @classmethod
+    def from_context(cls, context: UserDataContext) -> ProductOwnerKey:
+        if not isinstance(context, UserDataContext):
+            raise TypeError("context must be a UserDataContext")
+        return cls(
+            user_id=context.user_id,
+            generation_id=context.generation_id,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticProgress:
+    """Persisted unfinished diagnostic metadata for one generation."""
+
+    answers: UserAnswers
+    current_step: str
+    last_message_id: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.answers, UserAnswers):
+            raise TypeError("answers must be UserAnswers")
+        if not isinstance(self.current_step, str) or not self.current_step.strip():
+            raise ValueError("current_step must be a non-empty string")
+        if self.last_message_id is not None and (
+            type(self.last_message_id) is not int or self.last_message_id <= 0
+        ):
+            raise ValueError("last_message_id must be a positive integer")
+
+
+@dataclass(frozen=True, slots=True)
+class FinancialSnapshot:
+    snapshot_id: str
+    recorded_at: datetime
+    income_kopecks: int
+    balance_kopecks: int
+    debt_ratio: Decimal | None
+    reserve_months: Decimal | None
+    risk_level: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.snapshot_id, str) or not self.snapshot_id.strip():
+            raise ValueError("snapshot_id must be non-empty")
+        _require_aware(self.recorded_at, "recorded_at")
+        if type(self.income_kopecks) is not int or self.income_kopecks < 0:
+            raise ValueError("income_kopecks must be a non-negative integer")
+        if type(self.balance_kopecks) is not int:
+            raise TypeError("balance_kopecks must be an integer")
+        for field, value in (
+            ("debt_ratio", self.debt_ratio),
+            ("reserve_months", self.reserve_months),
+        ):
+            if value is not None and (
+                not isinstance(value, Decimal) or not value.is_finite()
+            ):
+                raise ValueError(f"{field} must be a finite Decimal or None")
+        if not isinstance(self.risk_level, str) or not self.risk_level.strip():
+            raise ValueError("risk_level must be non-empty")
+
+
+@dataclass(frozen=True, slots=True)
+class PlanRevision:
+    plan_id: str
+    previous_plan_id: str | None
+    source: str
+    created_at: datetime
+    previous_open_count: int
+    previous_done_count: int
+    new_task_count: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.plan_id, str) or not self.plan_id.strip():
+            raise ValueError("plan_id must be non-empty")
+        if self.previous_plan_id is not None and not self.previous_plan_id.strip():
+            raise ValueError("previous_plan_id must be non-empty or None")
+        if not isinstance(self.source, str) or not self.source.strip():
+            raise ValueError("source must be non-empty")
+        _require_aware(self.created_at, "created_at")
+        for field, value in (
+            ("previous_open_count", self.previous_open_count),
+            ("previous_done_count", self.previous_done_count),
+            ("new_task_count", self.new_task_count),
+        ):
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{field} must be a non-negative integer")
+
+
+@dataclass(frozen=True, slots=True)
+class PlanDiagnosticLink:
+    plan_id: str
+    snapshot_id: str
+    recorded_at: datetime
+    income_kopecks: int
+    balance_kopecks: int
+    debt_ratio: Decimal | None
+    reserve_months: Decimal | None
+    risk_level: str
+
+    def __post_init__(self) -> None:
+        for field, value in (
+            ("plan_id", self.plan_id),
+            ("snapshot_id", self.snapshot_id),
+            ("risk_level", self.risk_level),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        _require_aware(self.recorded_at, "recorded_at")
+        if type(self.income_kopecks) is not int or self.income_kopecks < 0:
+            raise ValueError("income_kopecks must be a non-negative integer")
+        if type(self.balance_kopecks) is not int:
+            raise TypeError("balance_kopecks must be an integer")
+
+
+@dataclass(frozen=True, slots=True)
+class ActionTask:
+    task_id: str
+    title: str
+    due_at: datetime
+    status: str
+    created_at: datetime
+    completed_at: datetime | None = None
+    plan_id: str = ""
+    supersedes_task_id: str | None = None
+    schedule_locked: bool = False
+
+    def __post_init__(self) -> None:
+        for field, value in (
+            ("task_id", self.task_id),
+            ("title", self.title),
+            ("status", self.status),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        _require_aware(self.due_at, "due_at")
+        _require_aware(self.created_at, "created_at")
+        if self.completed_at is not None:
+            _require_aware(self.completed_at, "completed_at")
+        if self.plan_id and not self.plan_id.strip():
+            raise ValueError("plan_id must be non-empty or empty")
+        if self.supersedes_task_id is not None and not self.supersedes_task_id.strip():
+            raise ValueError("supersedes_task_id must be non-empty or None")
+        if type(self.schedule_locked) is not bool:
+            raise TypeError("schedule_locked must be bool")
+
+
+@dataclass(frozen=True, slots=True)
+class TaskScheduleEvent:
+    event_id: str
+    task_id: str
+    old_due_at: datetime
+    new_due_at: datetime
+    source: str
+    created_at: datetime
+
+    def __post_init__(self) -> None:
+        for field, value in (
+            ("event_id", self.event_id),
+            ("task_id", self.task_id),
+            ("source", self.source),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        _require_aware(self.old_due_at, "old_due_at")
+        _require_aware(self.new_due_at, "new_due_at")
+        _require_aware(self.created_at, "created_at")
+
+
+def _require_aware(value: datetime, field: str) -> None:
+    if not isinstance(value, datetime):
+        raise TypeError(f"{field} must be a datetime")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be timezone-aware")
+
+
+@runtime_checkable
+class ProductUnitOfWork(Protocol):
+    """One product transaction bound to one immutable UserDataContext.
+
+    Adapters must validate the context/fence before every operation. A write
+    UoW commits only on clean exit and rolls back on any exception. No method
+    may commit independently or open a second connection.
+    """
+
+    @property
+    def owner(self) -> ProductOwnerKey:
+        """Exact user/generation owner key for this transaction."""
+        ...
+
+    def get_user(self) -> UserAnswers | None:
+        """Read the profile belonging to this exact generation."""
+        ...
+
+    def save_user(self, answers: UserAnswers) -> None:
+        """Insert/update profile under the approved composite owner key."""
+        ...
+
+    def get_progress(self) -> DiagnosticProgress | None:
+        """Read unfinished diagnostic state for this generation only."""
+        ...
+
+    def save_progress(self, progress: DiagnosticProgress) -> None:
+        """Insert/update progress for this generation only."""
+        ...
+
+    def delete_progress(self) -> int:
+        """Delete this generation's progress and return exact affected row count."""
+        ...
+
+    def insert_snapshot(self, snapshot: FinancialSnapshot) -> None:
+        """Insert a snapshot with exact owner identity."""
+        ...
+
+    def list_snapshots(self, *, limit: int = 12) -> tuple[FinancialSnapshot, ...]:
+        """List snapshots for this generation, newest first."""
+        ...
+
+    def create_plan_revision(self, revision: PlanRevision) -> None:
+        """Create a plan revision under this generation."""
+        ...
+
+    def create_plan_diagnostic_link(self, link: PlanDiagnosticLink) -> None:
+        """Link a plan and snapshot owned by this same generation."""
+        ...
+
+    def insert_tasks(self, tasks: Sequence[ActionTask]) -> None:
+        """Insert a task batch under this generation."""
+        ...
+
+    def list_tasks(
+        self, *, statuses: tuple[str, ...] = ()
+    ) -> tuple[ActionTask, ...]:
+        """List tasks belonging only to this generation."""
+        ...
+
+    def complete_task(
+        self,
+        task_id: str,
+        *,
+        expected_status: str,
+        completed_at: datetime,
+    ) -> bool:
+        """CAS one task; return False when expected state no longer matches."""
+        ...
+
+    def reschedule_task(
+        self,
+        task_id: str,
+        *,
+        expected_due_at: datetime,
+        new_due_at: datetime,
+        source: str,
+        event_id: str,
+    ) -> bool:
+        """Atomically update task, reminder schedule and schedule event."""
+        ...
+
+    def list_task_schedule_events(
+        self, task_id: str
+    ) -> tuple[TaskScheduleEvent, ...]:
+        """List schedule events for this task and generation only."""
+        ...
+
+
+@runtime_checkable
+class ProductRepository(Protocol):
+    """Factory for context-bound product transactions; no implicit migrations."""
+
+    def unit_of_work(
+        self,
+        context: UserDataContext,
+        *,
+        write: bool = False,
+    ) -> AbstractContextManager[ProductUnitOfWork]:
+        """Open one transaction for the exact captured user generation."""
+        ...
