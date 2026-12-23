@@ -58,16 +58,17 @@
 | Таблица | Первичный ключ | Поля (после PK) |
 |---|---|---|
 | `payment_intents` | `payload TEXT` | `user_id BIGINT NOT NULL`; `plan TEXT NOT NULL`; `currency TEXT NOT NULL`; `amount BIGINT NOT NULL`; `status TEXT NOT NULL`; `created_at TEXT NOT NULL`; `checkout_claimed_at TEXT`; `checkout_query_id TEXT` |
-| `payment_user_locks` | `user_id BIGINT` | нет |
 | `payments` | `charge_id TEXT` | `payload TEXT NOT NULL`; `user_id BIGINT NOT NULL`; `plan TEXT NOT NULL`; `currency TEXT NOT NULL`; `amount BIGINT NOT NULL`; `status TEXT NOT NULL DEFAULT 'paid'`; `created_at TEXT NOT NULL` |
 | `telegram_subscription_chains` | `initial_charge_id TEXT` | `user_id BIGINT NOT NULL`; `invoice_payload TEXT NOT NULL`; `plan TEXT NOT NULL`; `currency TEXT NOT NULL`; `amount BIGINT NOT NULL`; `last_charge_id TEXT NOT NULL`; `starts_at TEXT NOT NULL`; `expires_at TEXT`; `auto_renew TEXT NOT NULL DEFAULT 'unknown'`; `state TEXT NOT NULL DEFAULT 'unknown'`; `review_reason TEXT`; `created_at TEXT NOT NULL`; `updated_at TEXT NOT NULL` |
-| `subscription_cancel_confirmations` | `initial_charge_id TEXT` | `user_id BIGINT NOT NULL`; `admin_id BIGINT NOT NULL`; `created_at TEXT NOT NULL`; `status TEXT NOT NULL DEFAULT 'pending'` |
 | `confirmed_payment_reviews` | `charge_id TEXT` | `user_id BIGINT NOT NULL`; `payload TEXT NOT NULL`; `currency TEXT NOT NULL`; `amount BIGINT NOT NULL`; `is_recurring INTEGER NOT NULL`; `is_first_recurring INTEGER`; `expires_at TEXT`; `reason TEXT NOT NULL`; `status TEXT NOT NULL DEFAULT 'needs_review'`; `created_at TEXT NOT NULL`; `resolved_at TEXT` |
 | `telegram_payment_events` | `charge_id TEXT` | `user_id BIGINT NOT NULL`; `payload TEXT NOT NULL`; `currency TEXT NOT NULL`; `amount BIGINT NOT NULL`; `is_recurring INTEGER NOT NULL`; `is_first_recurring INTEGER`; `expires_at TEXT`; `status TEXT NOT NULL DEFAULT 'received'`; `failure_reason TEXT`; `received_at TEXT NOT NULL`; `processed_at TEXT` |
-| `payment_recovery_confirmations` | `charge_id TEXT` | `user_id BIGINT NOT NULL`; `admin_id BIGINT NOT NULL`; `auto_renew INTEGER`; `created_at TEXT NOT NULL`; `status TEXT NOT NULL DEFAULT 'pending'` |
 | `subscriptions` | `user_id BIGINT` | `plan TEXT NOT NULL`; `status TEXT NOT NULL`; `starts_at TEXT NOT NULL`; `expires_at TEXT NOT NULL`; `telegram_charge_id TEXT NOT NULL`; `auto_renew INTEGER NOT NULL DEFAULT 1`; `last_payment_charge_id TEXT NOT NULL DEFAULT ''`; `updated_at TEXT NOT NULL` |
 
 ### 3.2 PRODUCT — пользовательские данные и история
+
+| Таблица | Первичный ключ | Поля (после PK) |
+|---|---|---|
+| `ai_usage` | составной: `user_id BIGINT, period TEXT` | `request_count BIGINT NOT NULL`; `input_tokens BIGINT NOT NULL DEFAULT 0`; `output_tokens BIGINT NOT NULL DEFAULT 0`; `cost_kopecks BIGINT NOT NULL DEFAULT 0` |
 
 | Таблица | Первичный ключ | Поля (после PK) |
 |---|---|---|
@@ -149,13 +150,13 @@
 
 | Класс | Таблицы | Ключевая проблема | Предварительное направление |
 |---|---|---|---|
-| PRODUCT | `user_answers`, `diagnostic_progress`, `expense_breakdowns`, `user_reminders` | PK = `user_id`; несколько поколений одновременно невозможны | Составной ключ либо новый surrogate key; generation fence во всех CRUD/upsert |
+| PRODUCT | `user_answers`, `diagnostic_progress`, `expense_breakdowns`, `user_reminders`, `ai_usage` | PK = `user_id`; несколько поколений одновременно невозможны | Составной ключ либо новый surrogate key; generation fence во всех CRUD/upsert |
 | PRODUCT | `financial_snapshots`, `action_tasks`, `task_schedule_events`, `action_plan_revisions`, `plan_diagnostic_links`, `task_reminders`, `ai_requests` | PK сущности не кодирует generation; дочерние связи логические | Добавить generation ownership и generation-aware unique/index/join; проверить связь task/request/plan/snapshot |
 | CONSENT_EVIDENCE | `ai_consents`, `privacy_acceptances`, `terms_acceptances` | Текущие записи по user_id перезаписываются/удаляются, истории нет | Отделить generation-scoped projection от append-only evidence; никакого auto-inherit |
 | PAYMENT | 8 таблиц из §3.1 | Платёжный bounded context и законное хранение нельзя смешивать с удалением product generation | Не добавлять generation_id механически; отдельно определить payment-to-generation reference и retention policy |
-| OPERATIONAL | `ai_usage`, `ai_request_reconciliation_confirmations` | Смешаны пользовательские лимиты и операторская сверка | Разделить usage budget projection от durable operator audit; утвердить lifecycle до миграции |
+| OPERATIONAL | `payment_user_locks`, `subscription_cancel_confirmations`, `payment_recovery_confirmations`, `ai_request_reconciliation_confirmations` | Смешаны пользовательские лимиты и операторская сверка | Разделить usage budget projection от durable operator audit; утвердить lifecycle до миграции |
 
-**Счёт по source-level классификации после сверки:** PRODUCT 11 (9 commercial + 2 core), CONSENT_EVIDENCE 3, PAYMENT 9, OPERATIONAL 2 — всего 25. Таблица `ai_requests` относится к PRODUCT; `ai_usage` и `ai_request_reconciliation_confirmations` — OPERATIONAL. Этот счёт описывает текущую классификацию в данном документе и не является разрешением на backfill.
+**Счёт по source-level классификации после сверки:** PRODUCT 12 (10 commercial + 2 core), CONSENT_EVIDENCE 3, PAYMENT 6, OPERATIONAL 4 — всего 25. Таблица `ai_requests` относится к PRODUCT; `ai_usage` и `ai_request_reconciliation_confirmations` — OPERATIONAL. Этот счёт описывает текущую классификацию в данном документе и не является разрешением на backfill.
 
 ## 7. Что нельзя выводить из исходников
 
