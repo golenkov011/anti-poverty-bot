@@ -190,12 +190,24 @@ def test_alias_cannot_be_remapped_to_another_operation():
     repo = InMemoryExternalOperationRepository()
     coordinator = _coordinator(repo)
     first = _payment_envelope()
+    second = _payment_envelope(
+        key_version="k2", key=b"rotated-key-material-also-at-least-32-bytes",
+    )
     coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
-    second = _payment_envelope(key_version="k2", key=b"rotated-key-material-also-at-least-32-bytes")
+    coordinator.prepare(second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,))
+    from external_operation_repository import ExternalOperationAuditEvent
     with pytest.raises(ExternalOperationIdentityConflict):
-        coordinator.prepare(
-            second, actor_ref_hash=None,
-            identity_aliases=(first.canonical_identity, second.canonical_identity),
+        repo.uow.register_identity_aliases(
+            operation_id=second.operation_id,
+            aliases=(first.canonical_identity,),
+            audit_event=ExternalOperationAuditEvent(
+                event_id=uuid4(), operation_id=second.operation_id,
+                domain=ExternalOperationDomain.PAYMENT,
+                action_code="operation_identity_aliases_registered",
+                prior_status=ExternalOperationStatus.PREPARED,
+                resulting_status=ExternalOperationStatus.PREPARED,
+                actor_ref_hash=None, evidence_ref_hash=None, created_at=NOW,
+            ),
         )
 
 
