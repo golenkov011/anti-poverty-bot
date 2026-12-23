@@ -409,3 +409,8 @@ G15 core дополнен `expire_external_operation_lease`: истёкшая le
 ## G19 status — diagnosis, plans and paid financial flow map
 
 Статически проверены storage.py, bot.py, diagnostic.py, commercial.py и commercial_storage.py. Создан `docs/generation-g19-product-data-integration-map.md`. Карта охватывает profile/progress, diagnostic finalization/snapshots, plans/tasks/calendar/history/adaptive rebalance, reminders, expense report (30-day retention), debt/savings FSM drafts, read paths and Telegram delivery fences. Подтверждена user_id-only ownership и отсутствие immutable context в FSM/storage API. Зафиксирован порядок composite-key migration, legacy mapping/quarantine, context propagation and final delivery fence. Runtime/Actions/DB не запускались.
+
+
+## G20 — dependency-ordered implementation register
+
+Created `docs/generation-g20-dependency-ordered-implementation-register.md`, consolidating G0–G19 into Phases A–F: pure contracts; SQLite/PostgreSQL adapters; durable journal/recovery; generation-aware product data; AI/reminder boundaries; legal/operational/release proof. Safe pre-DB work and blocked actions are separated. D-01–D-10 remain explicit owner decisions; no default choices assumed. PR #8 remains open Draft. Runtime tests/Actions/DB/API/production unchanged.
