@@ -81,15 +81,27 @@ Resolution:
 | B2 | Lifecycle repository lacks durable step/audit/outbox methods | GenerationUnitOfWork has only generation + minimal operation methods | Add typed UoW methods for exact step claims, fencing/CAS, append-only audit, notification lease/ack and bounded recovery |
 | B3 | Aggregate lifecycle operation state machine unresolved | GenerationOperationStatus has PREPARED/CLOSING/LEDGER_PENDING/APPLIED/COMPLETED/NEEDS_REVIEW; G5 does not normatively map every procedure action to these states | Approve explicit transition matrix and operation/step relationship before CHECK/adapter |
 | B4 | Lifecycle procedure compatibility unresolved | G5 requires versioned procedure graph; no executable allowlist/compatibility registry exists | Define immutable versioned procedure definitions, dependencies, skip reasons and recovery compatibility |
-| B5 | External lease owner persistence not explicit | claim_operation accepts owner_id and returns ExternalOperationLease(owner_id,...); ExternalOperationRecord stores token/expiry but not owner_id | Decide whether owner_id is persisted. If yes, add lease_owner to record/schema and clear it atomically; if no, document it as caller-only diagnostic metadata and prove no recovery behavior depends on it |
-| B6 | External lease expiry API is weaker than full fencing contract | expire_operation_lease accepts operation_id/now/audit, without expected lease token/fencing version; ExternalOperationRecord has no row_version | Strengthen expiry CAS with exact expected status/token/fencing (and row_version if added); audit and transition must roll back together on stale worker |
+| B5 | External lease owner persistence not explicit | claim_operation accepts owner_id and returns ExternalOperationLease(owner_id,...); ExternalOperationRecord previously stored token/expiry but not owner_id | Resolved in G35: persist lease_owner (opaque worker reference, max 128 chars) in the active lease record and physical schema; clear it atomically when leaving CLAIMED/RUNNING. It is diagnostic/recovery metadata, not an authorization credential. |
+| B6 | External lease expiry API is weaker than full fencing contract | Earlier expiry API lacked expected lease token/fencing version | Resolved in G35: expiry now carries expected status, lease token and fencing_version through pure model, coordinator and UoW; stale lease is rejected. Physical mutation must lock exact row or atomic-CAS all predicates with rowcount=1; audit shares transaction. |
 | B7 | External unknown reconciliation CAS needs exact lease generation | reconcile_unknown accepts expected_status but no expected fencing_version | Include expected fencing_version and exact operation/domain; reject stale concurrent reconciliation and append audit atomically |
-| B8 | External operation row lock is implicit | coordinator reads get_operation before calling transition/expiry/reconcile; protocol does not expose a named lock_operation | Specify that each mutating UoW method obtains/validates exact operation row lock or uses one atomic UPDATE CAS with exact predicates and rowcount=1 |
+| B8 | External operation row lock is implicit | Coordinator performs an initial read; repository must defend against a concurrent writer | Resolved at contract level in G35: every mutating UoW method must lock the exact operation row or execute one atomic exact-predicate UPDATE CAS and require rowcount=1. Any mismatch aborts the UoW, rolling back the audit append. Adapter implementation still must prove this behavior. |
 | B9 | SQLite/PostgreSQL adapters do not exist | G2/G3 are designs only; no generation SQLite/Postgres adapter module | Implement only after B1-B8 and owner/legal decisions; no implicit DDL |
 | B10 | Audit and outbox retention/access are unresolved | G31/G32 specify append-only intent, but not approved roles, retention, deletion exceptions or recipient hash policy | Owner/legal decision and backup/restore treatment before DDL |
 | B11 | G25 remains provisional | 37 logical tables; several REVIEW/BLOCKED/MIXED_QUARANTINE rows and owner decisions remain | Explicit owner approval; no schema migration from provisional classifications |
 
-## 4. Important boundary confirmations
+## 4. G35 source-contract resolution
+
+The following source contracts were updated and read back on the integration branch:
+- ExternalOperationRecord persists lease_owner while CLAIMED/RUNNING and clears it with token/expiry on terminal or uncertain transition.
+- Pure lease expiry requires exact expected lease token and fencing_version.
+- UNKNOWN/NEEDS_REVIEW reconciliation requires exact expected fencing_version.
+- Coordinator passes expected status/token/fencing values to repository UoW methods.
+- Repository contract requires exact row lock or atomic CAS with rowcount=1; audit append and operation mutation are one transaction.
+- Synthetic regression cases were added for stale expiry and stale reconciliation; tests have not been executed.
+
+These are source/protocol contracts only. SQLite/PostgreSQL adapters must implement and later prove the locking/CAS and rollback guarantees.
+
+## 5. Important boundary confirmations
 
 - generation_operations is the lifecycle operation journal. It always belongs to a generation and is not the payment source of truth.
 - external_operations supports PRODUCT, PAYMENT and OPERATIONAL domains. PAYMENT has user_id but no generation_id and uses the independent payment mutex.
@@ -99,7 +111,7 @@ Resolution:
 - No journal may store raw prompts, financial answers, Telegram charge IDs, invoice payloads, access tokens, DSNs or connection strings.
 - UNKNOWN/DELIVERY_UNKNOWN is never automatically treated as a confirmed failure.
 
-## 5. Corrected document state
+## 6. Corrected document state
 
 The following current branch files were updated and read back:
 - docs/generation-postgres-adapter-design.md — stale table name removed; early schema marked historical.
@@ -108,7 +120,7 @@ The following current branch files were updated and read back:
 
 G25 was inspected as JSON: 37 logical table entries. Its table names already cover the lifecycle and external journal tables. G25 remains provisional; this audit does not approve it.
 
-## 6. G34 implementation order
+## 7. G34 implementation order
 
 Do not start database adapters yet. Next source-only steps:
 
@@ -119,7 +131,7 @@ Do not start database adapters yet. Next source-only steps:
 5. Add synthetic unit/contract tests for these pure contracts and fake repositories. Do not execute tests until the existing permission/date gate is met.
 6. Only then derive executable SQLite/PostgreSQL DDL and adapter parity suites, after owner/legal blockers are resolved.
 
-## 7. Verification and safety
+## 8. Verification and safety
 
 - Static GitHub read/write/readback only.
 - No Python runtime tests or pytest executed.
