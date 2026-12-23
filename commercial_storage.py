@@ -2143,7 +2143,7 @@ def carry_forward_archived_task(user_id: int, task_id: str, days_from_today: int
             "(task_id,user_id,title,due_at,status,created_at,completed_at,"
             "schedule_locked,plan_id,supersedes_task_id) "
             "VALUES (?,?,?,?,'open',?,NULL,1,?,?) "
-            "ON CONFLICT(supersedes_task_id) DO NOTHING",
+            "ON CONFLICT DO NOTHING",
             (
                 new_task_id, user_id, archived["title"], due_at, now_iso,
                 active["plan_id"], task_id,
