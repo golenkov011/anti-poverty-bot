@@ -199,22 +199,25 @@ def format_diagnostic_comparison(snapshots) -> str:
         delta = new_decimal - old_decimal
         if delta == 0:
             note = "без изменений"
+            direction = "изменений нет"
         elif (delta > 0) == higher_is_better:
             note = "положительная динамика"
+            direction = "рост" if delta > 0 else "снижение"
         else:
             note = "неблагоприятная динамика"
+            direction = "рост" if delta > 0 else "снижение"
         if field == "debt_ratio":
             lines.append(
                 f"{label}: {format_percent(old_decimal)} → {format_percent(new_decimal)} "
                 f"({(abs(delta) * Decimal('100')).quantize(Decimal('0.1'))} п.п. "
-                f"{'рост' if delta > 0 else 'снижение'}; {note})."
+                f"{direction}; {note})."
             )
         else:
             old_months = format_months(old_decimal)
             new_months = format_months(new_decimal)
             lines.append(
                 f"{label}: {old_months} → {new_months} мес. "
-                f"({abs(delta):.1f} мес. {'рост' if delta > 0 else 'снижение'}; {note})."
+                f"({abs(delta):.1f} мес. {direction}; {note})."
             )
 
     risk_order = {
