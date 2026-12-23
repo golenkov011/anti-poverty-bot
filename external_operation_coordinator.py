@@ -146,6 +146,8 @@ class ExternalOperationCoordinator:
             if current is None:
                 raise LookupError("external operation not found")
             self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+            expected_status = current.status
+            expected_fencing_version = current.fencing_version
             predicted = claim_external_operation(
                 current, now=now, lease_token=lease_token, lease_expires_at=expires,
                 owner_id=owner_id,
@@ -161,6 +163,8 @@ class ExternalOperationCoordinator:
             )
             return uow.claim_operation(
                 operation_id=operation_id,
+                expected_status=expected_status,
+                expected_fencing_version=expected_fencing_version,
                 now=now,
                 owner_id=owner_id,
                 lease_token=lease_token,
