@@ -414,3 +414,8 @@ G15 core дополнен `expire_external_operation_lease`: истёкшая le
 ## G20 — dependency-ordered implementation register
 
 Created `docs/generation-g20-dependency-ordered-implementation-register.md`, consolidating G0–G19 into Phases A–F: pure contracts; SQLite/PostgreSQL adapters; durable journal/recovery; generation-aware product data; AI/reminder boundaries; legal/operational/release proof. Safe pre-DB work and blocked actions are separated. D-01–D-10 remain explicit owner decisions; no default choices assumed. PR #8 remains open Draft. Runtime tests/Actions/DB/API/production unchanged.
+
+
+## G21 — unified external-operation contract harness
+
+Добавлен `external_operation_contract_fakes.py`: in-memory UoW с rollback snapshot, audit consistency, state transitions, lease/fencing, bounded scans and notification uniqueness. Добавлено 6 synthetic tests в `tests/test_external_operation_contract_harness.py`. Покрыты prepare/claim/run/finish audit chain, rollback при несовпадающем audit, stale fencing, исключение UNKNOWN из due queue, разделение PAYMENT lock и bounded deterministic scan. Fake не доказывает SQLite/PostgreSQL concurrency. Тесты не запускались. Спецификация: `docs/generation-g21-unified-contract-harness.md`.
