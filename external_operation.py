@@ -180,8 +180,12 @@ class ExternalOperationRecord:
             ExternalOperationStatus.CLAIMED,
             ExternalOperationStatus.RUNNING,
         }
-        if leased != (self.lease_token is not None and self.lease_expires_at is not None):
-            raise ValueError("claimed/running records require a complete lease; other states must clear it")
+        has_lease_token = self.lease_token is not None
+        has_lease_expiry = self.lease_expires_at is not None
+        if leased and not (has_lease_token and has_lease_expiry):
+            raise ValueError("claimed/running records require a complete lease")
+        if not leased and (has_lease_token or has_lease_expiry):
+            raise ValueError("non-leased operation states must clear lease fields")
         if self.status is ExternalOperationStatus.SUCCEEDED and self.completed_at is None:
             raise ValueError("succeeded operation requires completed_at")
         if self.status is not ExternalOperationStatus.SUCCEEDED and self.completed_at is not None:
