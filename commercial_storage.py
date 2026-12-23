@@ -3377,7 +3377,7 @@ def mark_payment_refunded(charge_id: str) -> bool:
     """Finalize only a previously reserved refund."""
     with get_db() as conn:
         payment = _execute(
-            conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
+            conn, "SELECT user_id,status,payload FROM payments WHERE charge_id=?", (charge_id,)
         ).fetchone()
         if payment is None:
             return False
@@ -3394,7 +3394,7 @@ def mark_payment_refunded(charge_id: str) -> bool:
             lock_query += " FOR UPDATE"
         _execute(conn, lock_query, (payment["user_id"],)).fetchone()
         payment = _execute(
-            conn, "SELECT user_id,status FROM payments WHERE charge_id=?", (charge_id,)
+            conn, "SELECT user_id,status,payload FROM payments WHERE charge_id=?", (charge_id,)
         ).fetchone()
         if payment is None:
             return False
@@ -3478,11 +3478,11 @@ def mark_payment_refunded(charge_id: str) -> bool:
             "UPDATE telegram_subscription_chains SET state='review_required',"
             "review_reason=CASE WHEN review_reason IS NULL OR review_reason='' "
             "THEN ? ELSE review_reason || '; ' || ? END,updated_at=? "
-            "WHERE user_id=? AND (initial_charge_id=? OR last_charge_id=?)",
+            "WHERE user_id=? AND invoice_payload=?",
             (
                 f"Refund confirmed for Telegram charge {charge_id}",
                 f"Refund confirmed for Telegram charge {charge_id}",
-                _iso(utc_now()), payment["user_id"], charge_id, charge_id,
+                _iso(utc_now()), payment["user_id"], payment["payload"],
             ),
         )
         conn.commit()
