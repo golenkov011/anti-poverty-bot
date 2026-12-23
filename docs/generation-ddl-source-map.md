@@ -69,10 +69,6 @@
 | Таблица | Первичный ключ | Поля (после PK) |
 |---|---|---|
 | `ai_usage` | составной: `user_id BIGINT, period TEXT` | `request_count BIGINT NOT NULL`; `input_tokens BIGINT NOT NULL DEFAULT 0`; `output_tokens BIGINT NOT NULL DEFAULT 0`; `cost_kopecks BIGINT NOT NULL DEFAULT 0` |
-|---|---|---|
-
-| Таблица | Первичный ключ | Поля (после PK) |
-|---|---|---|
 | `financial_snapshots` | `snapshot_id TEXT` | `user_id BIGINT NOT NULL`; `recorded_at TEXT NOT NULL`; `income_kopecks BIGINT NOT NULL`; `balance_kopecks BIGINT NOT NULL`; `debt_ratio TEXT`; `reserve_months TEXT`; `risk_level TEXT NOT NULL` |
 | `action_tasks` | `task_id TEXT` | `user_id BIGINT NOT NULL`; `title TEXT NOT NULL`; `due_at TEXT NOT NULL`; `status TEXT NOT NULL`; `created_at TEXT NOT NULL`; `completed_at TEXT`; `schedule_locked INTEGER NOT NULL DEFAULT 0`; `plan_id TEXT NOT NULL DEFAULT ''`; `supersedes_task_id TEXT` |
 | `task_schedule_events` | `event_id TEXT` | `task_id TEXT NOT NULL`; `user_id BIGINT NOT NULL`; `old_due_at TEXT NOT NULL`; `new_due_at TEXT NOT NULL`; `source TEXT NOT NULL`; `created_at TEXT NOT NULL` |
@@ -97,7 +93,9 @@
 
 | Таблица | Первичный ключ | Поля (после PK) |
 |---|---|---|
-| `ai_usage` | составной: `user_id BIGINT, period TEXT` | `request_count BIGINT NOT NULL`; `input_tokens BIGINT NOT NULL DEFAULT 0`; `output_tokens BIGINT NOT NULL DEFAULT 0`; `cost_kopecks BIGINT NOT NULL DEFAULT 0` |
+| `payment_user_locks` | `user_id BIGINT` | нет |
+| `subscription_cancel_confirmations` | `initial_charge_id TEXT` | `user_id BIGINT NOT NULL`; `admin_id BIGINT NOT NULL`; `created_at TEXT NOT NULL`; `status TEXT NOT NULL DEFAULT 'pending'` |
+| `payment_recovery_confirmations` | `charge_id TEXT` | `user_id BIGINT NOT NULL`; `admin_id BIGINT NOT NULL`; `auto_renew INTEGER`; `created_at TEXT NOT NULL`; `status TEXT NOT NULL DEFAULT 'pending'` |
 | `ai_request_reconciliation_confirmations` | `request_id TEXT` | `admin_id BIGINT NOT NULL`; `created_at TEXT NOT NULL`; `status TEXT NOT NULL DEFAULT 'pending'`; `outcome TEXT`; `input_tokens BIGINT`; `output_tokens BIGINT`; `actual_cost_kopecks BIGINT` |
 
 ## 4. Индексы и additive migrations в commercial_storage.py
