@@ -42,4 +42,4 @@ UNKNOWN cannot be automatically claimed again. Reconciliation is a required expl
 
 ## 5. Verification status
 
-Files were written and read-back verification is pending in the next repository check. Tests were authored but not executed due the existing test/Actions permission gate. No runtime, DB, DDL, migration, Telegram/AI API, production or deployment was run.
+Files were written and then fetched back from the target branch. Final source blob SHA: `1564d988c7bf50d82578eb39a987162db97f234c`; test blob SHA: `17c9cdb3448324bdcb8b24435149860df4bae174`. The test file contains 14 test functions. Tests were authored but not executed due the existing test/Actions permission gate. No runtime, DB, DDL, migration, Telegram/AI API, production or deployment was run.
