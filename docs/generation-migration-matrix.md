@@ -437,3 +437,8 @@ Added pure conservative classifier and 9 synthetic tests. Product rows require e
 ## G23 — deterministic migration batch planner
 
 Added pure planner and 11 synthetic tests for manifest coverage, parent-first order, dependency cycles, count reconciliation, orphan quarantine and separate bounded contexts. No DB profiling/backfill; D-07/D-08 remain open. Details: `docs/generation-g23-legacy-migration-batch-planner.md`.
+
+
+## G24 — table ownership coverage gaps
+
+Static G11/G19 comparison added as Markdown and JSON. It identifies 26 manifest tables, function-label overlap for task/reminder tables, mixed AI/subscription ownership labels, missing Generation Foundation tables and runtime paths outside the function manifest. Requires a separate authoritative table-level ownership manifest before DDL/backfill. No DB access or schema changes.
