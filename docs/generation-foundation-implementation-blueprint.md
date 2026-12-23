@@ -394,3 +394,8 @@ G15 core дополнен `expire_external_operation_lease`: истёкшая le
 Добавлен `external_operation_repository.py` (backend-neutral Repository/UoW Protocols, immutable Lease/Audit/Notification DTOs, bounded scan validation) и `tests/test_external_operation_repository.py` (9 pure DTO/validation test functions). Спецификация: `docs/generation-g16-external-operation-persistence-contract.md`.
 
 Контракт требует атомарности: operation insert + creation audit; claim + audit; каждый status CAS + audit; expired lease → UNKNOWN + audit; reconciliation + audit; business completion + outbox. State-changing methods require audit event argument. PRODUCT lock order: lifecycle mutex → generation → operation → product rows → audit/outbox. PAYMENT remains on separate payment lock and cannot carry generation_id. No network I/O inside UoW. Low-entropy identifiers must use versioned HMAC/random opaque references, not unsalted SHA-256. SQLite/PostgreSQL adapters remain unimplemented; runtime/tests/Actions/DB not run.
+
+
+## G17 status — external-operation coordinator
+
+Создан `external_operation_coordinator.py`: injected Repository, aware clock, ID factory and lease duration; prepare/claim/mark-running/finish/expire/reconcile. PRODUCT требует immutable UserDataContext и lifecycle lock; default generation state ACTIVE, CLOSING разрешается только явным `allow_closing=True` для close saga. PAYMENT получает отдельный payment lock и отвергает generation context. Scoped OPERATIONAL требует совпадающий context; global OPERATIONAL не получает product lock. Все переходы передают audit event в тот же UoW. Добавлено 9 synthetic tests. См. `docs/generation-g17-external-operation-coordinator.md`. Runtime/DB/Actions not run; adapters and app integrations absent.
