@@ -333,3 +333,10 @@ Blueprint — документ подготовки. Он не меняет runt
 Создана статическая карта `docs/generation-g6-product-integration-map.md` (23.12.2026). Она связывает актуальные callsites и generation fence требования по пакетам G6A–G6G: диагностика/профиль; планы/задачи; reminders/workers; расходы/долги/накопления; AI; consent/revoke/delete и payment boundary; startup/recovery/backup.
 
 Карта сверена с source SHA, перечисленными в документе. Это не live schema proof и не реализация. Runtime-код, DDL, миграции и БД не изменялись; тесты и Actions не запускались. Перед реализацией требуется повторно сверить все затронутые исходники и расширить function-to-table coverage при появлении новых callsites.
+
+
+## G7 status — test coverage matrix
+
+Создана `docs/generation-g7-test-coverage-matrix.md`. Статически сверены пять тестовых файлов: 184 объявленные test functions (8 generation models, 6 repository contracts, 21 profiler, 27 core storage, 122 commercial storage). Это число объявлений, не число успешно выполненных тестов.
+
+Матрица фиксирует существующее покрытие и gaps: нет реальных generation adapters, product fence integration tests, полного race suite, live schema parity и restore/deletion-ledger replay proof. Ни один тест не запускался; runtime/Actions/DB остаются запрещены до отдельного разрешения.
