@@ -166,13 +166,15 @@ class ExternalOperationUnitOfWork(Protocol):
         self,
         *,
         operation_id: UUID,
+        expected_status: ExternalOperationStatus,
+        expected_fencing_version: int,
         now: datetime,
         owner_id: str,
         lease_token: UUID,
         lease_expires_at: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
-        """Atomic claim; persist owner/token/expiry/fence and return the exact persisted lease."""
+        """Lock exact row or CAS expected status+fence; require rowcount=1, persist lease and audit atomically."""
         ...
 
     def transition_operation(
@@ -186,7 +188,7 @@ class ExternalOperationUnitOfWork(Protocol):
         now: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Lock exact row or atomic CAS; require rowcount=1; append audit in same transaction."""
+        """Lock exact row or CAS status+token+fence; require rowcount=1; append audit in same transaction."""
 
         ...
 
