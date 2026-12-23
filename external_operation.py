@@ -104,6 +104,9 @@ class ExternalOperationEvidenceError(ExternalOperationError):
     """Reconciliation evidence was not issued by the trusted verifier boundary."""
 
 
+_REFERENCE_ALGORITHM_VERSION = "hmac-sha256-v1"
+
+
 def _validate_digest(value: str, field_name: str) -> None:
     if (
         not isinstance(value, str)
@@ -124,13 +127,8 @@ class ExternalReferenceDigest:
 
     def __post_init__(self) -> None:
         _validate_digest(self.value, "external reference digest")
-        if (
-            not isinstance(self.algorithm_version, str)
-            or not self.algorithm_version.strip()
-            or self.algorithm_version != self.algorithm_version.strip()
-            or len(self.algorithm_version) > 40
-        ):
-            raise ValueError("algorithm_version must be canonical and bounded")
+        if self.algorithm_version != _REFERENCE_ALGORITHM_VERSION:
+            raise ValueError("unsupported external reference digest algorithm version")
         if (
             not isinstance(self.key_version, str)
             or not self.key_version.strip()
@@ -160,7 +158,7 @@ def build_external_reference_digest(
     if not isinstance(provider_reference, str) or not provider_reference or len(provider_reference) > 512:
         raise ValueError("provider_reference must be non-empty and bounded")
     canonical = {
-        "algorithm_version": "hmac-sha256-v1",
+        "algorithm_version": _REFERENCE_ALGORITHM_VERSION,
         "provider": provider,
         "reference_kind": reference_kind,
         "provider_reference": provider_reference,
@@ -171,7 +169,7 @@ def build_external_reference_digest(
     digest = hmac.new(key, encoded, hashlib.sha256).hexdigest()
     return ExternalReferenceDigest(
         value=digest,
-        algorithm_version="hmac-sha256-v1",
+        algorithm_version=_REFERENCE_ALGORITHM_VERSION,
         key_version=key_version,
     )
 
@@ -205,6 +203,8 @@ class ExternalOperationIdentity:
                 or len(value) > maximum
             ):
                 raise ValueError(f"{field_name} must be canonical and at most {maximum} chars")
+        if self.reference_algorithm_version != _REFERENCE_ALGORITHM_VERSION:
+            raise ValueError("unsupported external reference digest algorithm version")
         _validate_digest(self.external_reference_hash, "external_reference_hash")
 
 
@@ -478,6 +478,8 @@ class ExternalOperationEnvelope:
             ):
                 if not isinstance(value, str) or not value.strip() or len(value) > maximum:
                     raise ValueError(f"{field_name} is required with an external reference digest")
+            if self.reference_algorithm_version != _REFERENCE_ALGORITHM_VERSION:
+                raise ValueError("unsupported external reference digest algorithm version")
         elif self.reference_algorithm_version is not None or self.reference_key_version is not None:
             raise ValueError("reference digest version metadata requires external_reference_hash")
         if self.domain is ExternalOperationDomain.PAYMENT and self.external_reference_hash is None:
