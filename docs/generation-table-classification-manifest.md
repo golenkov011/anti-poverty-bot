@@ -164,3 +164,8 @@ Backfill запрещён, пока не выполнено всё перечи�
 - Backfill / DDL / data migration: не выполнялись.
 - Runtime tests и GitHub Actions: не запускались.
 - Production, Infrlo, Neon production, секреты и настройки сервисов: не изменялись.
+
+
+### 12. Профайлер: дополнительное усиление 23.12.2026
+
+Ветка содержит canonical aggregate report с версией, backend, классификацией таблиц и digest; timestamp-значения драйвера нормализуются перед сериализацией. Усилена валидация manifest identifiers (включая NUL byte), пустых owner-колонок и дублирующихся candidate/timestamp полей. Для PostgreSQL добавлен synthetic fake-catalog contract schema-only, покрывающий таблицу/view, типы колонок, PK/FK constraints, индексы, trigger и read-only guard. Всего в тестовом файле 14 тестовых функций; они не запускались. Реальная PostgreSQL совместимость и live schema не подтверждены.
