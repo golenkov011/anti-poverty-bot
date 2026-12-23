@@ -165,3 +165,9 @@ Files changed: `commercial_storage.py` and `tests/test_payment_event_finalizatio
 
 No test, compile, Actions, database service, schema, Telegram API, production, deployment, merge, or PR workflow operation was performed. The new source guard is implemented but remains unverified until the separately authorized test stage.
 
+### Test matrix refinement — latest renewal identity variants (2026-12-23)
+
+The latest-renewal regression test is now parameterized across six independently corrupted fields: `user_id`, `payload`, `plan`, `currency`, `amount`, and `status`. Each variant must leave the earlier inbox event in `received`. The test uses a fixed SQL statement map rather than interpolating a field name into SQL.
+
+The file currently contains 20 test functions. With the four invalid Telegram metadata variants and six latest-payment identity variants expanded, the authored matrix contains 28 individual test outcomes. These are not executed or passing outcomes.
+
