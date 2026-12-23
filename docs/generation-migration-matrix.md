@@ -387,3 +387,8 @@ Validator должен обнаруживать новые/удалённые ca
 Добавлены `docs/generation-g14-external-side-effect-audit.md` и `docs/generation-external-side-effect-manifest.json` (16 reviewed high-risk boundaries). Зафиксированы Telegram Stars invoice/pre-checkout, exact-charge cancellation/refund, payment event ingress, refund notification, reminder sends, AI provider request и чувствительные Telegram delivery paths.
 
 Критические пробелы: AI request_id не передаётся из handler в provider adapter; provider call не имеет idempotency/correlation key; reminder worker проверяет consent/due до HTTP, но отсутствует durable generation-bound send claim и post-send result; data-bearing Telegram responses нуждаются в последнем generation fence. Payment lifecycle остаётся отдельным bounded context. Runtime/tests/Actions/DB/API не запускались.
+
+
+## G15 — pure external-operation lifecycle core
+
+Реализован pure модуль `external_operation.py` и добавлены 14 тестовых функций в `tests/test_external_operation.py`. Ядро моделирует immutable envelope/record, PRODUCT/PAYMENT/OPERATIONAL domains, claim/run/finish, lease token + fencing version, expiry, UNKNOWN и explicit evidence-based reconciliation. UNKNOWN не может автоматически получить новую lease. PAYMENT не привязывается к product generation; PRODUCT требует точный user+generation context. Проверены readback и структура; тесты не запускались.
