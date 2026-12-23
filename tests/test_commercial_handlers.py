@@ -2983,4 +2983,4 @@ def test_task_history_command_shows_owned_schedule_changes(monkeypatch):
     asyncio.run(commercial.show_task_schedule_history(message))
 
     assert any("История сроков: Проверить бюджет" in answer for answer in message.answers)
-    assert any("23.12 — 25.12" in answer for answer in message.answers)
+    assert any("23.12.2026 — перенос по просьбе пользователя: 23.12.2026 → 25.12.2026" in answer for answer in message.answers)
