@@ -1164,6 +1164,54 @@ def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
     }]
 
 
+def test_precheckout_normalizes_legacy_utc_and_rejects_stale_or_future_dates(monkeypatch):
+    from datetime import timedelta
+
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+
+    now = datetime.now(timezone.utc)
+    intents = {
+        "legacy-naive": {
+            "user_id": 9001, "currency": "XTR", "amount": 300,
+            "status": "pending", "plan": "helper",
+            "created_at": (now - timedelta(minutes=5)).replace(tzinfo=None).isoformat(),
+        },
+        "too-old": {
+            "user_id": 9001, "currency": "XTR", "amount": 300,
+            "status": "pending", "plan": "helper",
+            "created_at": (now - timedelta(minutes=31)).isoformat(),
+        },
+        "future": {
+            "user_id": 9001, "currency": "XTR", "amount": 300,
+            "status": "pending", "plan": "helper",
+            "created_at": (now + timedelta(minutes=2)).isoformat(),
+        },
+    }
+    monkeypatch.setattr(commercial, "get_payment_intent", lambda payload: intents[payload])
+    claims = []
+    monkeypatch.setattr(
+        commercial,
+        "claim_payment_intent_for_checkout",
+        lambda *args: claims.append(args) or True,
+    )
+
+    queries = [
+        FakePreCheckoutQuery(payload="legacy-naive"),
+        FakePreCheckoutQuery(payload="too-old"),
+        FakePreCheckoutQuery(payload="future"),
+    ]
+    for query in queries:
+        asyncio.run(commercial.validate_pre_checkout(query))
+
+    assert len(claims) == 1
+    assert claims[0][0] == "legacy-naive"
+    assert [query.answers[0]["ok"] for query in queries] == [True, False, False]
+
+
 def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch):
     changes = []
     monkeypatch.setattr(
