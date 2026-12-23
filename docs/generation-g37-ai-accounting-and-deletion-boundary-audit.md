@@ -21,7 +21,8 @@ These are static code observations only; no database rows or runtime execution w
 ## 2. Caller and handler mapping
 
 Exact integration-branch readback found:
-- `commercial.py`: imports and calls `begin_ai_request` and `settle_ai_request_by_id` in the paid AI question flow (around lines 3556-3587); provider exception deliberately leaves the reservation pending for manual reconciliation.
+- `commercial.py`: `/ask` checks primary consent, paid subscription and separate AI consent before constructing the request (around lines 3450-3550), then calls `begin_ai_request(user_id, limit, reserve, period)` without a generation_id/context (around lines 3556-3587); provider exception deliberately leaves the reservation pending for manual reconciliation.
+- After provider success, the handler settles the request and sends the answer; static inspection found no second consent/generation fence between provider return and answer delivery. This is a separate stale-result/privacy race requirement, not proof of an observed incident.
 - `commercial.py`: admin confirmation flow calls `claim_ai_request_reconciliation` and `reconcile_ai_request` (around lines 1685-1690); pending queue is separately exposed.
 - `bot.py`: `/revoke_privacy` confirmation calls `revoke_privacy_consent` (around lines 562-563).
 - `bot.py`: account deletion calls Telegram subscription cancellation/sync and then `delete_account_data` (around lines 735 onward).
@@ -91,14 +92,16 @@ This is a conceptual split. Exact tables, transactions, locks and foreign keys r
 ## 6. Required lifecycle for revoke/delete with AI in flight
 
 Before user/generation data is erased:
-1. fence the exact generation against new AI requests;
-2. enumerate outstanding request reservations for that generation using a bounded scan;
-3. distinguish not-started, provider-call-in-flight, known success, known failure and unknown outcome;
-4. safely cancel only requests proven not sent;
-5. reconcile known provider outcomes and preserve global accounting;
-6. leave unknown provider outcomes in a minimized, protected reconciliation state with no prompt/answer data;
-7. only after the required evidence is durable may user quota/product linkage be erased or cryptographically detached under an approved retention policy;
-8. replay deletion tombstones after backup restore before any worker resumes.
+1. capture one immutable UserDataContext and fence the exact generation against new AI requests;
+2. require primary consent, separate AI consent and entitlement at reservation time; carry the exact context and operation/request IDs through the provider call;
+3. after provider return, re-check the same captured generation/consent fence before settlement and again before sending any answer; if revoked/closed, suppress delivery and follow the approved billing/reconciliation path;
+4. enumerate outstanding request reservations for that generation using a bounded scan;
+5. distinguish not-started, provider-call-in-flight, known success, known failure and unknown outcome;
+6. safely cancel only requests proven not sent;
+7. reconcile known provider outcomes and preserve global accounting;
+8. leave unknown provider outcomes in a minimized, protected reconciliation state with no prompt/answer data;
+9. only after the required evidence is durable may user quota/product linkage be erased or cryptographically detached under an approved retention policy;
+10. replay deletion tombstones after backup restore before any worker resumes.
 
 Do not hold a database transaction open across a provider call. Pre-call, post-call and delivery fences are separate short transactions.
 
