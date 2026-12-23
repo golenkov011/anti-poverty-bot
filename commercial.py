@@ -2941,7 +2941,7 @@ async def show_archived_plan_tasks(message: Message):
             due_label = f"{due:%d.%m.%Y}"
         except (TypeError, ValueError, OverflowError):
             due_label = "дата не распознана"
-            logging.warning("Archived task has invalid due_at (task_id=%s)", task["task_id"])
+            logging.warning("Archived task has invalid due_at")
         blocks.append(
             f"{index}. {task['title']}\\n"
             f"Старый срок: {due_label} · ID: {task['task_id']}\\n"
