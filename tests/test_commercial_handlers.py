@@ -2556,6 +2556,11 @@ def test_plan_history_command_displays_previous_plan_completion(monkeypatch):
                 "completed": 3,
                 "first_due_at": "2026-12-02T10:00:00+00:00",
                 "last_due_at": "2026-12-31T10:00:00+00:00",
+                "next_revision_source": "diagnostic_refresh",
+                "revised_at": "2026-12-23T10:00:00+00:00",
+                "previous_open_count": 2,
+                "previous_done_count": 3,
+                "new_task_count": 4,
             }
         ],
     )
@@ -2568,6 +2573,68 @@ def test_plan_history_command_displays_previous_plan_completion(monkeypatch):
     assert "01.12.2026" in output
     assert "3/5" in output
     assert "повторная диагностика создаёт новый план" in output.lower()
+
+
+def test_plan_archive_command_lists_unfinished_tasks_and_transfer_instruction(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(
+        commercial, "get_archived_open_tasks",
+        lambda user_id, limit: [{
+            "task_id": "a" * 32,
+            "title": "Сверить расходы",
+            "due_at": "2026-12-20T10:00:00+00:00",
+        }],
+    )
+    message = FakeMessage("/plan_archive", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.show_archived_plan_tasks(message))
+
+    output = "\\\\n".join(message.answers)
+    assert "АРХИВ НЕЗАВЕРШЁННЫХ ЗАДАЧ" in output
+    assert "Сверить расходы" in output
+    assert "/carry_task " + "a" * 32 + " 7" in output
+
+
+def test_carry_archived_task_command_requires_user_selected_days(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    carried = []
+    monkeypatch.setattr(
+        commercial, "carry_forward_archived_task",
+        lambda user_id, task_id, days: carried.append((user_id, task_id, days)) or "b" * 32,
+    )
+    fixed_now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial, "utc_now", lambda: fixed_now)
+    message = FakeMessage("/carry_task " + "a" * 32 + " 7", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.carry_archived_task(message))
+
+    assert carried == [(9001, "a" * 32, 7)]
+    assert "Задача добавлена в текущий план" in message.answers[-1]
+    assert "30.12.2026" in message.answers[-1]
+
+
+def test_carry_archived_task_command_rejects_invalid_days_without_mutation(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    carried = []
+    monkeypatch.setattr(
+        commercial, "carry_forward_archived_task",
+        lambda *args: carried.append(args) or "b" * 32,
+    )
+    message = FakeMessage("/carry_task " + "a" * 32 + " 31", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.carry_archived_task(message))
+
+    assert carried == []
+    assert any("от 1 до 30 дней" in answer for answer in message.answers)
 
 
 def test_calendar_command_fails_closed_when_subscription_is_inactive(monkeypatch):
