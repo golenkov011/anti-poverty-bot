@@ -3135,7 +3135,7 @@ async def show_progress(message: Message):
             )
             for task in repeated:
                 lines.append(
-                    f"• {task['title']} — переносов: {task['change_count']}."
+                    f"• {task['title']} — переносов: {task['change_count']}."\n                    f"ID: {task['task_id']}."
                 )
             lines.append(
                 "Я не менял эти задачи автоматически. История: /task_history ID."
