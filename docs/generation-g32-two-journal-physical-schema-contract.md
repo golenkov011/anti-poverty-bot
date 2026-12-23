@@ -195,6 +195,7 @@ Constraints:
 
 Required columns from ExternalOperationEnvelope/Record:
 - operation_id UUID primary key;
+- UNIQUE(operation_id,domain) to support exact audit-domain ownership;
 - domain PRODUCT/PAYMENT/OPERATIONAL;
 - operation_type non-empty, max 100;
 - provider non-empty, max 80;
@@ -242,7 +243,7 @@ Columns:
 - created_at UTC.
 
 Constraints:
-- FK operation_id → external_operations;
+- composite FK (operation_id,domain) → external_operations(operation_id,domain);
 - append-only access policy;
 - index (operation_id,created_at,event_id);
 - audit append atomic with operation insert/claim/CAS/expiry/reconciliation.
@@ -262,7 +263,7 @@ Columns:
 - FK operation_id → external_operations;
 - delivered_at and delivery_unknown are mutually exclusive.
 
-This external notification contract is intentionally smaller than lifecycle outbox. If lease-based delivery is required here, extend DTO and schema together before adapter coding; do not silently add physical-only columns.
+This external notification contract is intentionally only a durable notification-intent ledger: the current DTO has created_at/delivered_at/delivery_unknown and the UoW exposes enqueue only, not claim/send/ack methods. It is not yet a complete delivery outbox/worker contract. If delivery execution is assigned to this table, extend DTO, UoW, coordinator, state machine and schema together before adapter coding; do not silently add physical-only columns.
 
 ## 5. Cross-journal integrity and lock rules
 
