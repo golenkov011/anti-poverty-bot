@@ -666,7 +666,7 @@ async def cmd_financial_history(message: Message):
         "Это сохранённые ответы диагностики, а не банковская выписка. "
         "Сравнение двух последних записей показывается после повторной диагностики."
     )
-    await message.answer("\\n\\n".join(lines))
+    await message.answer("\n\n".join(lines))
 
 
 @router.message(Command("delete_me"))
