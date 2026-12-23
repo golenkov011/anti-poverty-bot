@@ -121,6 +121,7 @@ def test_commercial_schema_initialization_creates_all_required_tables(commercial
         "ai_usage",
         "confirmed_payment_reviews",
         "financial_snapshots",
+        "plan_diagnostic_links",
         "expense_breakdowns",
         "payment_intents",
         "payment_recovery_confirmations",
