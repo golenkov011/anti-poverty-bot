@@ -87,7 +87,7 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS action_tasks ("
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, "
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
-            "completed_at TEXT)",
+            "completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
@@ -179,6 +179,13 @@ def init_commercial_db() -> None:
                     "WHERE table_schema='public' AND table_name='user_reminders'",
                 ).fetchall()
             }
+            action_task_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='action_tasks'",
+                ).fetchall()
+            }
         else:
             subscription_columns = {
                 row["name"] for row in conn.execute(
@@ -210,6 +217,16 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(user_reminders)"
                 ).fetchall()
             }
+            action_task_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(action_tasks)"
+                ).fetchall()
+            }
+        if "schedule_locked" not in action_task_columns:
+            _execute(
+                conn,
+                "ALTER TABLE action_tasks ADD COLUMN schedule_locked INTEGER NOT NULL DEFAULT 0",
+            )
         if "interval_hours" not in user_reminder_columns:
             _execute(
                 conn,
