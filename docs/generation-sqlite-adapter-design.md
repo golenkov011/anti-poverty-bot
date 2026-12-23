@@ -49,7 +49,7 @@ SQLiteGenerationRepository(
 )
 ```
 
-Connection factory передаётся явно владельцем тестового/изолированного окружения. Не использовать env fallback, относительный production path, автоматическое создание файла или скрытое создание таблиц.
+Connection factory передаётся явно владельцем тестового/изолированного окружения. Её контракт обязан гарантировать открытие только существующей базы (например, SQLite URI `mode=rw` с корректным URI handling); обычный `sqlite3.connect(path)` по умолчанию неприемлем, поскольку создаёт отсутствующий файл. Не использовать env fallback, относительный production path, автоматическое создание файла или скрытое создание таблиц. Сам `schema_ready()` не выполняет DDL и не меняет schema.
 
 Для runtime-интеграции позже можно добавить отдельный factory, но только после утверждения явной конфигурации test/prod и startup gates.
 
@@ -146,12 +146,14 @@ Returns a row only when exactly one `state='active'` record exists. If duplicate
 In a write UoW:
 - verify record state OPENING and operation identity/fingerprint;
 - verify exact user/generation linkage;
-- insert operation and generation atomically;
+- insert generation row first, then its operation row in the same transaction (the operation table has an FK to generation);
+- commit neither row independently; any failure rolls back both;
 - translate unique conflict to GenerationAlreadyExists only when the conflicting unresolved row belongs to same user; other integrity errors remain explicit;
 - check rowcounts.
 
 ### `compare_and_set_state(...)`
 - call `validate_generation_transition` before SQL;
+- require the supplied `operation_id` to resolve to an operation with matching user_id, generation_id and allowed operation/status; reject missing or mismatched intent;
 - UPDATE with exact user, generation, expected state and row_version;
 - increment row_version in SQL;
 - set timestamps only for the matching transition;
@@ -229,3 +231,21 @@ At document creation:
 - PR #8 remains Draft/open/unmerged (verify again before any PR status claim).
 
 Next safe activity before implementation: static review of G0/G1 contracts and complete callsite/SQL audit. G2 source implementation must remain isolated and must not be wired into bot startup until owner/legal/provider blockers, backend parity, and test gates are resolved.
+
+
+## 11. Static contract review — 23.12.2026
+
+A source-only review of `generation_models.py`, `generation_repository.py`, their tests and `requirements.txt` confirmed:
+- project dependency range includes Python 3.11-compatible aiogram/psycopg; the deployment runtime was previously identified as Python 3.11;
+- `StrEnum` is therefore compatible with the declared/runtime Python baseline;
+- G0/G1 are backend-neutral and do not import SQLite/PostgreSQL drivers;
+- current tests describe model/protocol behavior but do not validate a concrete database adapter.
+
+Three contract clarifications were required before implementation:
+1. SQLite connection factory must be no-create (`mode=rw` or equivalent); `sqlite3.connect(path)` alone violates the no-new-file guarantee.
+2. Opening generation must be inserted before operation intent because operation intent has a foreign key to generation; both inserts remain in one transaction.
+3. CAS state transition must validate the exact operation intent (operation_id + user_id + generation_id + operation/status), not merely accept an operation_id argument unused by persistence semantics.
+
+Additional invariant: read-only `get_active_generation` must not imply writer serialization. Every operation that can create/activate/close a generation must use a write UoW and acquire SQLite `BEGIN IMMEDIATE` before reading the relevant state.
+
+No runtime tests, Actions, database connections, DDL, migrations or environment changes were performed.
