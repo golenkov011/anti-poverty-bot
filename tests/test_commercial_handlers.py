@@ -2603,6 +2603,27 @@ def test_plan_archive_command_lists_unfinished_tasks_and_transfer_instruction(mo
     assert "/carry_task " + "a" * 32 + " 7" in output
 
 
+def test_plan_archive_command_handles_corrupt_legacy_due_date(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(
+        commercial, "get_archived_open_tasks",
+        lambda user_id, limit: [{
+            "task_id": "c" * 32,
+            "title": "Сверить расходы",
+            "due_at": "not-a-date",
+        }],
+    )
+    message = FakeMessage("/plan_archive", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.show_archived_plan_tasks(message))
+
+    assert "дата не распознана" in message.answers[-1]
+    assert "/carry_task " + "c" * 32 + " 7" in message.answers[-1]
+
+
 def test_carry_archived_task_command_requires_user_selected_days(monkeypatch):
     async def allow_paid(*args, **kwargs):
         return True
