@@ -296,6 +296,7 @@ def profile_postgres(
 def _logical_type(backend: str, declared_type: str | None) -> str:
     """Map backend-specific declarations to conservative cross-backend families."""
     value = (declared_type or "").strip().casefold()
+    value = re.sub(r"\\s*\\([^)]*\\)", "", value).strip()
     if backend == "sqlite":
         if "int" in value:
             return "INTEGER"
@@ -417,6 +418,7 @@ def compare_schema_profiles(
     postgres_report: Mapping[str, Any],
     *,
     table_names: list[str] | None = None,
+    logical_type_overrides: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Compare schema-only SQLite/PostgreSQL reports without reading table rows.
 
@@ -457,8 +459,11 @@ def compare_schema_profiles(
             add(name, "COLUMN_MISSING_SQLITE", "ERROR", f"Column {col} is absent in SQLite")
         for col in sorted(set(left_cols) & set(right_cols)):
             a, b = left_cols[col], right_cols[col]
-            at = _logical_type("sqlite", a.get("declared_type"))
-            bt = _logical_type("postgres", b.get("declared_type"))
+            override = (logical_type_overrides or {}).get(name, {}).get(col)
+            if override is not None and (not isinstance(override, str) or not override.strip()):
+                raise ProfilerSafetyError("Logical type overrides must be non-empty strings")
+            at = override.upper() if override else _logical_type("sqlite", a.get("declared_type"))
+            bt = override.upper() if override else _logical_type("postgres", b.get("declared_type"))
             if at != bt:
                 add(name, "COLUMN_TYPE_MISMATCH", "ERROR", f"Column {col}: SQLite {at}, PostgreSQL {bt}")
             a_not_null = bool(a.get("not_null") or a.get("primary_key_order"))
