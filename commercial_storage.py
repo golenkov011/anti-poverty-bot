@@ -3174,6 +3174,15 @@ def revoke_privacy_consent(user_id: int) -> None:
     this application's database and cannot be removed by this function.
     """
     with get_db() as conn:
+        # This table is keyed by request_id rather than user_id. Remove its
+        # operator-side reconciliation metadata before deleting the user-owned
+        # AI request rows that identify the owner.
+        _execute(
+            conn,
+            "DELETE FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id IN (SELECT request_id FROM ai_requests WHERE user_id=?)",
+            (user_id,),
+        )
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "plan_diagnostic_links", "task_reminders", "task_schedule_events", "action_tasks", "action_plan_revisions", "user_reminders",
@@ -3187,6 +3196,12 @@ def revoke_privacy_consent(user_id: int) -> None:
 def delete_account_data(user_id: int) -> None:
     """Delete user profile and product data in one transaction; retain payment ledger."""
     with get_db() as conn:
+        _execute(
+            conn,
+            "DELETE FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id IN (SELECT request_id FROM ai_requests WHERE user_id=?)",
+            (user_id,),
+        )
         for table in (
             "task_reminders", "task_schedule_events", "action_tasks", "plan_diagnostic_links", "action_plan_revisions", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
             "terms_acceptances", "privacy_acceptances", "expense_breakdowns", "payment_intents",
