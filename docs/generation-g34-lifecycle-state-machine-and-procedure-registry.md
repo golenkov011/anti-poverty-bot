@@ -25,7 +25,6 @@ The coordinator contract vocabulary is retained and normalized as the canonical 
 | ledger_pending | Deletion event append/receipt is unresolved | Verify exact event/receipt; append only with same deterministic event ID |
 | cleanup_pending | Ledger receipt confirmed; generation-scoped cleanup/postconditions remain | Run bounded cleanup and verification |
 | needs_review | Ambiguous or unsafe outcome; automated advancement stopped | No automatic side effect; operator/evidence gate |
-| failed_retryable | A specific step is proven not to have completed and retry is safe | Retry only after retry_after and exact step eligibility |
 | completed | All mandatory steps/postconditions passed; generation CLOSED | Terminal |
 | failed_terminal | Procedure cannot safely continue under this operation; requires a new owner/user decision | Terminal |
 
@@ -44,7 +43,7 @@ No automatic status migration is allowed until a real data inventory and owner-a
 | COMPLETED | Map only when generation is CLOSED and all required postconditions/receipts are verified |
 | NEEDS_REVIEW | Map to needs_review; preserve reason/evidence references |
 
-The new proposal adds external_pending, cleanup_pending, failed_retryable and failed_terminal. They cannot be represented losslessly by the current enum.
+The new proposal adds external_pending, cleanup_pending and failed_terminal. The coordinator's failed_retryable aggregate state is intentionally not retained: safe retry belongs to the exact step state retryable_failure plus retry_after, while the operation remains in its current phase.
 
 ## 4. Aggregate transition matrix
 
@@ -66,22 +65,15 @@ Every transition is a compare-and-set over operation_id + expected state + expec
 | cleanup_pending | needs_review | inventory mismatch, orphan rows, active lease remains, or postcondition fails |
 | needs_review | closing/external_pending/ledger_pending/cleanup_pending | only with verified evidence, explicit authorized decision, compatible procedure version and audit event |
 | needs_review | failed_terminal | explicit owner decision that this operation cannot safely continue; close fence remains until a separate safe resolution policy is applied |
-| failed_retryable | resume_state | retry_after reached and exact failed step is proven safe to retry; attempt/lease policy permits it |
 | any nonterminal | needs_review | integrity/policy gate, expired non-idempotent lease, unknown external outcome |
 | completed | — | terminal; no outgoing transition |
 | failed_terminal | — | terminal; no outgoing transition |
 
 For privacy_revoke.v1 and account_delete.v1, the transition closing -> cleanup_pending is forbidden: a verified deletion-ledger receipt is mandatory before cleanup. This restriction prevents a generic no-ledger shortcut from weakening the privacy guarantee.
 
-## 5. failed_retryable resume semantics
+## 5. Retry semantics at step level
 
-The current coordinator contract says failed_retryable returns to the "original working state", but does not persist that target. G34 makes this an explicit blocker.
-
-Before implementation choose one of two equivalent representations:
-A. add resume_state to generation_operations, constrained to closing/external_pending/ledger_pending/cleanup_pending and required iff state=failed_retryable; or
-B. do not use failed_retryable as an aggregate state: keep the operation in its current phase and represent the safe retry exclusively on the exact step (retryable_failure, retry_after).
-
-Recommendation: option B is simpler and avoids duplicating phase state. Operation state remains the current phase; step state carries retry eligibility. Do not add failed_retryable to the Python aggregate enum unless option A is explicitly selected.
+The current coordinator contract includes failed_retryable as an aggregate state but does not persist its resume target. G34 selects the simpler and safer option: remove failed_retryable from the aggregate vocabulary and keep the operation in its current phase. A safe retry is represented only on the exact step (retryable_failure + retry_after), with evidence that the side effect did not occur or is safely idempotent. This avoids duplicating phase state. Update the coordinator contract before implementation; do not add failed_retryable to the Python aggregate enum.
 
 ## 6. Versioned procedure registry proposal
 
@@ -154,7 +146,7 @@ No database adapters or application handlers should import a draft registry unti
 ## 10. Owner review items
 
 1. Confirm coordinator vocabulary as canonical, including no-ledger transitions forbidden for privacy_revoke/account_delete v1.
-2. Select failed_retryable option B (recommended) or A.
+2. Confirm removal of failed_retryable as an aggregate state; safe retries remain step-level only.
 3. Confirm privacy_revoke.v1 and account_delete.v1 step graphs and exact skip semantics.
 4. Confirm whether notification outbox worker is considered part of the lifecycle implementation or a separate operational worker with its own recovery SLO.
 5. Approve migration treatment for ambiguous legacy APPLIED records (default: quarantine/review, never guess).
