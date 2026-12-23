@@ -647,3 +647,28 @@ def test_admin_reconciliation_rolls_back_review_when_event_update_fails(
         ).fetchone()
     assert review["status"] == "needs_review"
     assert review["resolved_at"] is None
+
+
+def test_concurrent_admin_reconciliation_has_one_transition(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
+    _insert_pending_payment_review("charge-exact-1", 7001, "payload-exact-1")
+    start = Barrier(2)
+
+    def reconcile():
+        start.wait(timeout=5)
+        return cs.reconcile_payment_event_as_processed("charge-exact-1")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(reconcile) for _ in range(2)]
+        results = [future.result(timeout=15) for future in futures]
+
+    assert sorted(results) == [False, True]
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()
+    assert review["status"] == "resolved"
+    assert review["resolved_at"] is not None
