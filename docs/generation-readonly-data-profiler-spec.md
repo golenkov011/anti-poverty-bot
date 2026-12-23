@@ -211,3 +211,14 @@ Report status: COMPLETE, INCOMPLETE, NON_AUTHORITATIVE или FAILED. COMPLETE �
 Добавлены три синтетических SQLite-теста: aggregate redaction/metrics, duplicate candidate keys и fail-closed при неизвестной колонке. Дополнительно добавлены два PostgreSQL aggregate contract-теста на fake connection: проверка набора безопасных aggregate-запросов и отказа при read-write transaction. Вместе с пятью schema-only тестами в файле сейчас десять сценариев; они не запускались из-за действующего ограничения на runtime tests до 01.01.2027.
 
 PostgreSQL aggregate-путь реализован симметрично и покрыт двумя unit contract-тестами с fake connection; это проверяет ветвление и состав SQL на уровне контракта, но не исполняет запросы PostgreSQL. Реальный PostgreSQL fixture и драйвер не проверены. До такой проверки SQL-совместимость нельзя считать подтверждённой.
+
+
+## 16. Усиление canonical aggregate report (23.12.2026)
+
+- Aggregate-only отчёт теперь имеет report_version, backend, mode, таблицы и canonical SHA-256 digest; для PostgreSQL дополнительно указывается schema.
+- Для каждой таблицы включается manifest classification, в том числе при SCHEMA_MISMATCH; отсутствие/ошибка схемы не маскируется как успешная метрика.
+- Значения timestamp из PostgreSQL driver нормализуются через ISO 8601 isoformat() до построения digest. Неизвестный тип timestamp блокирует построение отчёта, а не сериализуется произвольным str().
+- SQL identifier guard теперь действительно отклоняет NUL-байт; ранее проверялось буквальное сочетание символов \\x00, а не нулевой байт.
+- Manifest aggregate spec отклоняет пустую owner-колонку и повторяющиеся timestamp/candidate-key колонки.
+- Добавлены два дополнительных тестовых сценария (всего 12): NUL-байт в identifier; дублирующиеся поля и пустой owner. В PostgreSQL fake-connection contract проверяются версия/тип отчёта и наличие digest.
+- Все тесты остаются НЕ запущенными в рамках запрета до 01.01.2027. Fake PostgreSQL contract не является проверкой SQL на реальном PostgreSQL.
