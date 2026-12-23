@@ -2796,6 +2796,21 @@ async def show_plan_history(message: Message):
             f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\n"
             f"   Выполнено до пересмотра: {completed}/{total}."
         )
+        if plan["diagnostic_income_kopecks"] is not None:
+            income = Decimal(plan["diagnostic_income_kopecks"]) / Decimal(100)
+            balance = Decimal(plan["diagnostic_balance_kopecks"]) / Decimal(100)
+            recorded = plan["diagnostic_recorded_at"]
+            lines.append(
+                f"   Исходная диагностика ({recorded}): доход {income:,.2f} ₽/мес., "
+                f"баланс {balance:,.2f} ₽/мес."
+            )
+            if plan["diagnostic_debt_ratio"] is not None:
+                ratio = Decimal(plan["diagnostic_debt_ratio"]) * Decimal(100)
+                lines.append(f"   Долговая нагрузка: {ratio:.1f}%.")
+            if plan["diagnostic_reserve_months"] is not None:
+                reserve = Decimal(plan["diagnostic_reserve_months"])
+                lines.append(f"   Финансовый резерв: {reserve:.1f} мес.")
+            lines.append(f"   Уровень риска: {plan['diagnostic_risk_level']}.")
         revision_source = plan["next_revision_source"]
         if revision_source:
             reason = (
