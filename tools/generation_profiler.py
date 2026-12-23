@@ -362,7 +362,7 @@ def profile_sqlite_aggregates(
         spec = _aggregate_spec(entry)
         requested = ([spec["owner_column"]] if spec["owner_column"] else []) + spec["timestamp_columns"] + spec["candidate_key_columns"]
         if not set(requested).issubset(available):
-            results[table] = {"status": "SCHEMA_MISMATCH"}
+            results[table] = {"status": "SCHEMA_MISMATCH", "classification": _classification(table, manifest)}
             continue
         row_count = conn.execute(f"SELECT COUNT(*) FROM {table_q}").fetchone()[0]
         metrics: dict[str, Any] = {"row_count": int(row_count)}
