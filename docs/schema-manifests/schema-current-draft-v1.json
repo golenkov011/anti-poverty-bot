@@ -15,7 +15,7 @@
   "semantics": {
     "schema_version": "physical schema draft version; unrelated to storage.SCHEMA_VERSION (diagnostic JSON payload version)",
     "sqlite_postgres": "backend-specific differences must be validated by read-only catalog extraction before this draft can become an exact physical manifest",
-    "constraints": "only PK and named indexes are represented; no FK/CHECK constraints were found in current CREATE TABLE DDL snippets; this is not a proof of absence across live DBs",
+    "constraints": "Column metadata distinguishes declared NOT NULL from backend-effective NOT NULL. PostgreSQL PRIMARY KEY enforces NOT NULL. SQLite only exact INTEGER PRIMARY KEY is rowid-backed; other PK declarations may not enforce NOT NULL unless explicitly declared. Primary keys and named indexes are represented; no FK/CHECK constraints were found in current CREATE TABLE DDL snippets; this is not proof of absence across live DBs.",
     "migration_artifacts": [
       "user_answers_v2 is a temporary SQLite money-migration staging table, not a persistent table"
     ],
@@ -30,7 +30,8 @@
       "SQLite declared BIGINT uses INTEGER affinity but is not identical to PostgreSQL BIGINT metadata",
       "init_commercial_db combines create, alter, backfill and commit",
       "no live database metadata inspected",
-      "Partial unique index predicates are included in the draft; live catalog normalization is still required."
+      "Partial unique index predicates are included in the draft; live catalog normalization is still required.",
+      "Several commercial SQLite declarations use TEXT PRIMARY KEY or BIGINT PRIMARY KEY without explicit NOT NULL; PostgreSQL enforces NOT NULL for PKs but SQLite rowid-table behavior may permit NULL. Require explicit NOT NULL migration and parity review."
     ]
   },
   "tables": [
@@ -46,18 +47,30 @@
         {
           "name": "user_id",
           "declared_type": "INTEGER",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "answers_json",
           "declared_type": "TEXT",
-          "not_null": true
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "current_step",
           "declared_type": "TEXT",
-          "not_null": true
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "backend_differences": {
@@ -81,85 +94,133 @@
         {
           "name": "user_id",
           "declared_type": "INTEGER",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "income_kopecks",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "essential_expenses_kopecks",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "discretionary_expenses_kopecks",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "debt_payment_kopecks",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "savings_kopecks",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "has_overdue",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "tracks_expenses",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "has_budget",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "impulse_spending",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "income_stability",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'stable'"
+          "default_sql": "'stable'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "current_step",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'start'"
+          "default_sql": "'start'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "backend_differences": {
@@ -181,56 +242,92 @@
         {
           "name": "payload",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "plan",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "currency",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "amount",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "checkout_claimed_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "checkout_query_id",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
@@ -246,8 +343,12 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -263,51 +364,83 @@
         {
           "name": "charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "payload",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "plan",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "currency",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "amount",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'paid'"
+          "default_sql": "'paid'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -323,88 +456,144 @@
         {
           "name": "initial_charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "invoice_payload",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "plan",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "currency",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "amount",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "last_charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "starts_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "expires_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "auto_renew",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'unknown'"
+          "default_sql": "'unknown'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "state",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'unknown'"
+          "default_sql": "'unknown'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "review_reason",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "updated_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -420,33 +609,53 @@
         {
           "name": "initial_charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "admin_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'pending'"
+          "default_sql": "'pending'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -462,75 +671,123 @@
         {
           "name": "charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "payload",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "currency",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "amount",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "is_recurring",
           "declared_type": "INTEGER",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "is_first_recurring",
           "declared_type": "INTEGER",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "expires_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "reason",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'needs_review'"
+          "default_sql": "'needs_review'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "resolved_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
@@ -546,75 +803,123 @@
         {
           "name": "charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "payload",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "currency",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "amount",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "is_recurring",
           "declared_type": "INTEGER",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "is_first_recurring",
           "declared_type": "INTEGER",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "expires_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'received'"
+          "default_sql": "'received'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "failure_reason",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "received_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "processed_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
@@ -630,39 +935,63 @@
         {
           "name": "charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "admin_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "auto_renew",
           "declared_type": "INTEGER",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'pending'"
+          "default_sql": "'pending'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -678,58 +1007,94 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "plan",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "starts_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "expires_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "telegram_charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "auto_renew",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "1"
+          "default_sql": "1",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "last_payment_charge_id",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "''"
+          "default_sql": "''",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "updated_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -745,50 +1110,82 @@
         {
           "name": "snapshot_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "recorded_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "income_kopecks",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "balance_kopecks",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "debt_ratio",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "reserve_months",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "risk_level",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -804,64 +1201,104 @@
         {
           "name": "task_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "title",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "due_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "completed_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "schedule_locked",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "plan_id",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "''"
+          "default_sql": "''",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "supersedes_task_id",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
@@ -877,44 +1314,72 @@
         {
           "name": "event_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "task_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "old_due_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "new_due_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "source",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -930,53 +1395,85 @@
         {
           "name": "plan_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "previous_plan_id",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "source",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "previous_open_count",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "previous_done_count",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "new_task_count",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -992,56 +1489,92 @@
         {
           "name": "plan_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "snapshot_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "recorded_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "income_kopecks",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "balance_kopecks",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "debt_ratio",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "reserve_months",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "risk_level",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1057,47 +1590,75 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "enabled",
           "declared_type": "INTEGER",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "next_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "updated_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "interval_hours",
           "declared_type": "INTEGER",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "24"
+          "default_sql": "24",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "timezone_name",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'UTC'"
+          "default_sql": "'UTC'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "daily_time",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'09:00'"
+          "default_sql": "'09:00'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1113,32 +1674,52 @@
         {
           "name": "task_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "enabled",
           "declared_type": "INTEGER",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "next_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "last_sent_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
@@ -1154,14 +1735,22 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "consented_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1177,20 +1766,32 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "accepted_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "version",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1206,20 +1807,32 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "accepted_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "version",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1235,41 +1848,65 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "period",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "request_count",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "input_tokens",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "output_tokens",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "cost_kopecks",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1286,26 +1923,42 @@
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "data_json",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "updated_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "expires_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         }
       ],
       "primary_key": [
@@ -1321,51 +1974,83 @@
         {
           "name": "request_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "admin_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "'pending'"
+          "default_sql": "'pending'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "outcome",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "input_tokens",
           "declared_type": "BIGINT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "output_tokens",
           "declared_type": "BIGINT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "actual_cost_kopecks",
           "declared_type": "BIGINT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
@@ -1381,64 +2066,104 @@
         {
           "name": "request_id",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": true
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
         },
         {
           "name": "user_id",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "period",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "reserve_kopecks",
           "declared_type": "BIGINT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "status",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "created_at",
           "declared_type": "TEXT",
-          "not_null": true,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "settled_at",
           "declared_type": "TEXT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         },
         {
           "name": "input_tokens",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "output_tokens",
           "declared_type": "BIGINT",
-          "not_null": true,
           "primary_key": false,
-          "default_sql": "0"
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
         },
         {
           "name": "actual_cost_kopecks",
           "declared_type": "BIGINT",
-          "not_null": false,
-          "primary_key": false
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
         }
       ],
       "primary_key": [
