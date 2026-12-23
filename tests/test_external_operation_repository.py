@@ -3,25 +3,50 @@ from uuid import uuid4
 
 import pytest
 
-from external_operation import ExternalOperationDomain, ExternalOperationStatus
-from external_operation_repository import (
-    ExternalOperationAuditEvent,
-    ExternalOperationLease,
-    ExternalOperationNotification,
-    validate_scan_limit,
+from generation_models import GenerationOperationFingerprint
+from external_operation import (
+    ExternalOperationDomain, ExternalOperationEnvelope,
+    ExternalOperationIdentityConflict, ExternalOperationStatus,
+    build_external_reference_digest,
 )
+from external_operation_repository import (
+    ExternalOperationAuditEvent, ExternalOperationLease,
+    ExternalOperationNotification, validate_scan_limit,
+)
+from external_operation_contract_fakes import InMemoryExternalOperationRepository
+from external_operation_coordinator import ExternalOperationCoordinator
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+KEY = b"repository-test-key-material-at-least-32-bytes"
+
+
+def _payment_envelope(*, key_version="k1", key=KEY, fingerprint="a" * 64, workflow_id=None):
+    digest = build_external_reference_digest(
+        key=key, key_version=key_version, provider="test_provider",
+        reference_kind="test_charge", provider_reference="synthetic-charge-42",
+    )
+    return ExternalOperationEnvelope(
+        operation_id=uuid4(), domain=ExternalOperationDomain.PAYMENT,
+        operation_type="subscription_charge", provider="test_provider",
+        fingerprint=GenerationOperationFingerprint(fingerprint), created_at=NOW,
+        user_id=42, generation_id=None, external_reference_hash=digest.value,
+        reference_algorithm_version=digest.algorithm_version,
+        reference_key_version=digest.key_version, workflow_id=workflow_id,
+    )
+
+
+def _coordinator(repo):
+    return ExternalOperationCoordinator(
+        repo, clock=lambda: NOW,
+        lease_policy=lambda domain, operation_type: __import__("datetime").timedelta(seconds=30),
+    )
 
 
 def test_scan_limit_is_bounded():
     assert validate_scan_limit(100) == 100
-    with pytest.raises(ValueError):
-        validate_scan_limit(0)
-    with pytest.raises(ValueError):
-        validate_scan_limit(501)
-    with pytest.raises(ValueError):
-        validate_scan_limit(True)
+    for invalid in (0, 501, True):
+        with pytest.raises(ValueError):
+            validate_scan_limit(invalid)
 
 
 def test_lease_requires_exact_identity_and_positive_fence():
@@ -52,18 +77,15 @@ def test_audit_event_requires_redacted_hash_references():
         action_code="operation_reconciled",
         prior_status=ExternalOperationStatus.UNKNOWN,
         resulting_status=ExternalOperationStatus.SUCCEEDED,
-        actor_ref_hash="a" * 64, evidence_ref_hash="b" * 64,
-        created_at=NOW,
+        actor_ref_hash="a" * 64, evidence_ref_hash="b" * 64, created_at=NOW,
     )
     assert event.action_code == "operation_reconciled"
     with pytest.raises(ValueError, match="SHA-256"):
         ExternalOperationAuditEvent(
             event_id=uuid4(), operation_id=uuid4(),
-            domain=ExternalOperationDomain.PRODUCT,
-            action_code="review", prior_status=None,
-            resulting_status=ExternalOperationStatus.NEEDS_REVIEW,
-            actor_ref_hash="raw-user-id", evidence_ref_hash=None,
-            created_at=NOW,
+            domain=ExternalOperationDomain.PRODUCT, action_code="review",
+            prior_status=None, resulting_status=ExternalOperationStatus.NEEDS_REVIEW,
+            actor_ref_hash="raw-user-id", evidence_ref_hash=None, created_at=NOW,
         )
 
 
@@ -71,26 +93,23 @@ def test_audit_event_status_types_are_checked():
     with pytest.raises(TypeError, match="resulting_status"):
         ExternalOperationAuditEvent(
             event_id=uuid4(), operation_id=uuid4(),
-            domain=ExternalOperationDomain.PRODUCT,
-            action_code="review", prior_status=None,
-            resulting_status="succeeded", actor_ref_hash=None,
-            evidence_ref_hash=None, created_at=NOW,
+            domain=ExternalOperationDomain.PRODUCT, action_code="review",
+            prior_status=None, resulting_status="succeeded",
+            actor_ref_hash=None, evidence_ref_hash=None, created_at=NOW,
         )
 
 
 def test_notification_uses_hash_and_template_not_raw_recipient():
     notification = ExternalOperationNotification(
         notification_id=uuid4(), operation_id=uuid4(),
-        notification_kind="close_complete",
-        recipient_ref_hash="c" * 64, template_key="privacy_close_done",
-        created_at=NOW,
+        notification_kind="close_complete", recipient_ref_hash="c" * 64,
+        template_key="privacy_close_done", created_at=NOW,
     )
     assert notification.template_key == "privacy_close_done"
     with pytest.raises(ValueError, match="SHA-256"):
         ExternalOperationNotification(
             notification_id=uuid4(), operation_id=uuid4(),
-            notification_kind="close_complete",
-            recipient_ref_hash="telegram-user-id",
+            notification_kind="close_complete", recipient_ref_hash="raw-recipient",
             template_key="privacy_close_done", created_at=NOW,
         )
 
@@ -99,9 +118,9 @@ def test_notification_cannot_be_both_delivered_and_unknown():
     with pytest.raises(ValueError, match="unknown delivery"):
         ExternalOperationNotification(
             notification_id=uuid4(), operation_id=uuid4(),
-            notification_kind="close_complete",
-            recipient_ref_hash="d" * 64, template_key="privacy_close_done",
-            created_at=NOW, delivered_at=NOW, delivery_unknown=True,
+            notification_kind="close_complete", recipient_ref_hash="d" * 64,
+            template_key="privacy_close_done", created_at=NOW,
+            delivered_at=NOW, delivery_unknown=True,
         )
 
 
@@ -117,7 +136,77 @@ def test_notification_kind_and_template_are_bounded():
     with pytest.raises(ValueError, match="notification_kind"):
         ExternalOperationNotification(
             notification_id=uuid4(), operation_id=uuid4(),
-            notification_kind="x" * 81,
-            recipient_ref_hash="e" * 64, template_key="template",
-            created_at=NOW,
+            notification_kind="x" * 81, recipient_ref_hash="e" * 64,
+            template_key="template", created_at=NOW,
+        )
+
+
+def test_prepare_or_get_is_idempotent_for_same_identity_and_fingerprint():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    first = _payment_envelope()
+    created = coordinator.prepare(
+        first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,),
+    )
+    second = _payment_envelope()
+    existing = coordinator.prepare(
+        second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,),
+    )
+    assert created.envelope.operation_id == existing.envelope.operation_id
+    assert len(repo.uow.operations) == 1
+    assert len(repo.uow.audit_events) == 1
+
+
+def test_same_identity_with_different_fingerprint_conflicts():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    first = _payment_envelope()
+    coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
+    different = _payment_envelope(fingerprint="b" * 64)
+    with pytest.raises(ExternalOperationIdentityConflict):
+        coordinator.prepare(
+            different, actor_ref_hash=None,
+            identity_aliases=(different.canonical_identity,),
+        )
+
+
+def test_dual_read_aliases_resolve_to_one_logical_operation():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    old = _payment_envelope(key_version="k1", key=KEY)
+    new = _payment_envelope(key_version="k2", key=b"rotated-key-material-also-at-least-32-bytes")
+    # Same logical provider reference but different HMAC key versions.
+    created = coordinator.prepare(
+        new, actor_ref_hash=None,
+        identity_aliases=(old.canonical_identity, new.canonical_identity),
+    )
+    lookup_old = repo.uow.get_operation_by_identity(old.canonical_identity)
+    lookup_new = repo.uow.get_operation_by_identity(new.canonical_identity)
+    assert lookup_old.envelope.operation_id == created.envelope.operation_id
+    assert lookup_new.envelope.operation_id == created.envelope.operation_id
+
+
+def test_alias_cannot_be_remapped_to_another_operation():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    first = _payment_envelope()
+    coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
+    second = _payment_envelope(key_version="k2", key=b"rotated-key-material-also-at-least-32-bytes")
+    with pytest.raises(ExternalOperationIdentityConflict):
+        coordinator.prepare(
+            second, actor_ref_hash=None,
+            identity_aliases=(first.canonical_identity, second.canonical_identity),
+        )
+
+
+def test_workflow_correlation_is_not_rewritten():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    workflow = uuid4()
+    first = _payment_envelope(workflow_id=workflow)
+    coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
+    second = _payment_envelope(workflow_id=uuid4())
+    with pytest.raises(ExternalOperationIdentityConflict):
+        coordinator.prepare(
+            second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,),
         )
