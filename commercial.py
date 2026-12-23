@@ -4,6 +4,8 @@ import logging
 import os
 import re
 import uuid
+
+from app.safe_logging import log_exception_safely
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 
@@ -654,7 +656,7 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
                 "Could not close failed payment intent (exception_type=%s)",
                 type(exc).__name__,
             )
-        logging.exception("Could not create Telegram Stars subscription link")
+        log_exception_safely("Could not create Telegram Stars subscription link")
         await message.answer("Не удалось создать счёт. Попробуй позже.")
 
 
@@ -703,7 +705,7 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
                     query.id,
                 )
     except Exception:
-        logging.exception("Could not validate Telegram pre-checkout query")
+        log_exception_safely("Could not validate Telegram pre-checkout query")
     await query.answer(
         ok=bool(valid),
         error_message=None if valid else "Счёт недействителен или уже использован.",
@@ -783,7 +785,7 @@ async def successful_payment(message: Message):
     try:
         intent = get_payment_intent(payment.invoice_payload)
     except Exception:
-        logging.exception("Could not read payment intent after Telegram confirmed payment")
+        log_exception_safely("Could not read payment intent after Telegram confirmed payment")
         await message.answer(
             "Telegram подтвердил платёж, событие сохранено, но база временно недоступна. "
             "Доступ пока не активирован. Не оплачивай повторно; обратись в /paysupport."
@@ -817,14 +819,14 @@ async def successful_payment(message: Message):
             )
             review_saved = True
         except Exception:
-            logging.exception("Could not persist unmatched Telegram payment for manual review")
+            log_exception_safely("Could not persist unmatched Telegram payment for manual review")
         try:
             mark_telegram_payment_event_review(
                 charge_id,
                 "Invoice intent or subscription metadata did not match",
             )
         except Exception:
-            logging.exception("Could not mark Telegram payment event for review")
+            log_exception_safely("Could not mark Telegram payment event for review")
         notice = (
             "Платёж сохранён для проверки"
             if review_saved
@@ -849,7 +851,7 @@ async def successful_payment(message: Message):
             is_first_recurring=first_recurring,
         )
     except Exception as exc:
-        logging.exception("Payment verified by Telegram but subscription activation failed")
+        log_exception_safely("Payment verified by Telegram but subscription activation failed")
         try:
             record_confirmed_payment_for_review(
                 charge_id=charge_id,
@@ -863,14 +865,14 @@ async def successful_payment(message: Message):
                 reason=f"Activation failed: {type(exc).__name__}",
             )
         except Exception:
-            logging.exception("Could not persist confirmed payment for manual review")
+            log_exception_safely("Could not persist confirmed payment for manual review")
         try:
             mark_telegram_payment_event_review(
                 charge_id,
                 f"Activation failed: {type(exc).__name__}",
             )
         except Exception:
-            logging.exception("Could not mark failed Telegram payment event for review")
+            log_exception_safely("Could not mark failed Telegram payment event for review")
         await message.answer(
             "Telegram подтвердил платёж, но доступ пока не активирован. "
             "Событие сохранено для сверки, если база доступна. Не оплачивай повторно; "
@@ -906,7 +908,7 @@ async def successful_payment(message: Message):
                     "Charge already exists locally but entitlement is not confirmed by inbox status",
                 )
             except Exception:
-                logging.exception("Could not keep duplicate unprocessed payment in review")
+                log_exception_safely("Could not keep duplicate unprocessed payment in review")
 
     if activated:
         if intent["plan"] == "premium":
@@ -921,7 +923,7 @@ async def successful_payment(message: Message):
                     ]
                     add_plan_tasks(message.from_user.id, titles, horizon_days=90)
             except Exception:
-                logging.exception("Could not expand the action plan after premium purchase")
+                log_exception_safely("Could not expand the action plan after premium purchase")
         await message.answer(
             f"Оплата подтверждена Telegram. Тариф «{intent['plan']}» активен до "
             f"{expires_at:%d.%m.%Y %H:%M} UTC. Добро пожаловать!"
@@ -1145,7 +1147,7 @@ async def cancel_subscription(message: Message):
         if not cancelled:
             raise RuntimeError("Telegram did not confirm subscription cancellation")
     except Exception:
-        logging.exception("Could not cancel Telegram Stars auto-renewal")
+        log_exception_safely("Could not cancel Telegram Stars auto-renewal")
         await message.answer(
             "Не удалось подтвердить отключение автопродления через Telegram. "
             "Проверь статус подписки или обратись в /paysupport."
@@ -1262,7 +1264,7 @@ async def admin_refund(message: Message):
     try:
         payment = get_payment_by_charge_id(charge_id)
     except Exception:
-        logging.exception("Could not read payment before refund")
+        log_exception_safely("Could not read payment before refund")
         await message.answer("База временно недоступна. Возврат не запускался; повтори позже.")
         return
     if payment is None:
@@ -1331,7 +1333,7 @@ async def admin_refund(message: Message):
                 if not cancelled:
                     raise RuntimeError("Telegram did not confirm subscription cancellation")
             except Exception:
-                logging.exception("Could not confirm Telegram auto-renewal cancellation before refund")
+                log_exception_safely("Could not confirm Telegram auto-renewal cancellation before refund")
                 await message.answer(
                     "Не удалось подтвердить отключение автопродления через Telegram. "
                     "Возврат не выполнен; сначала проверь состояние подписки."
@@ -1359,7 +1361,7 @@ async def admin_refund(message: Message):
                 )
                 return
         except Exception:
-            logging.exception("Could not reserve refund in local ledger")
+            log_exception_safely("Could not reserve refund in local ledger")
             await message.answer(
                 "База временно недоступна. Возврат в Telegram не запускался; повтори позже."
             )
@@ -1373,7 +1375,7 @@ async def admin_refund(message: Message):
                 message.bot, user_id, charge_id
             )
         except Exception:
-            logging.exception("Could not reconcile pending refund before retry")
+            log_exception_safely("Could not reconcile pending refund before retry")
             await message.answer(
                 "Не удалось полностью проверить историю Telegram Stars. "
                 "Повторный запрос возврата не отправлялся; запись остаётся в состоянии "
@@ -1385,7 +1387,7 @@ async def admin_refund(message: Message):
                 if not mark_payment_refunded(charge_id):
                     raise RuntimeError("Could not finalize reconciled refund")
             except Exception:
-                logging.exception("Telegram refund is confirmed but local finalization failed")
+                log_exception_safely("Telegram refund is confirmed but local finalization failed")
                 await message.answer(
                     "Telegram подтвердил возврат, но журнал не обновился. "
                     "Повтори сверку позже; второй запрос возврата не отправлялся."
@@ -1407,13 +1409,13 @@ async def admin_refund(message: Message):
         if not refunded:
             raise RuntimeError("Telegram did not confirm the Stars refund")
     except Exception:
-        logging.exception("Telegram Stars refund response was unsuccessful or uncertain")
+        log_exception_safely("Telegram Stars refund response was unsuccessful or uncertain")
         try:
             confirmed = await _telegram_refund_confirmed(
                 message.bot, user_id, charge_id
             )
         except Exception:
-            logging.exception("Could not reconcile uncertain refund against Telegram history")
+            log_exception_safely("Could not reconcile uncertain refund against Telegram history")
             confirmed = False
         if not confirmed:
             await message.answer(
@@ -1427,7 +1429,7 @@ async def admin_refund(message: Message):
         if not mark_payment_refunded(charge_id):
             raise RuntimeError("Could not finalize reserved refund in local ledger")
     except Exception:
-        logging.exception("Telegram refund succeeded but local ledger finalization failed")
+        log_exception_safely("Telegram refund succeeded but local ledger finalization failed")
         await message.answer(
             "Telegram подтвердил возврат, но журнал не обновился. "
             "Операция сохранена для сверки; повтори /refund с теми же данными. "
@@ -1441,7 +1443,7 @@ async def admin_refund(message: Message):
             "доступ по нему прекращён; более поздняя активная подписка сохранена.",
         )
     except Exception:
-        logging.exception("Could not notify user about refund")
+        log_exception_safely("Could not notify user about refund")
     await message.answer(
         "Возврат Stars подтверждён Telegram и записан в журнал. "
         "Текущая подписка затронута только если возвращён её последний оплаченный платёж."
@@ -1893,7 +1895,7 @@ async def admin_confirm_payment_recovery(message: Message):
         try:
             release_payment_recovery_confirmation(charge_id, admin_id)
         except Exception:
-            logging.exception("Could not release failed payment recovery confirmation")
+            log_exception_safely("Could not release failed payment recovery confirmation")
         await message.answer(
             "Восстановление не завершено: доступ не подтверждён. "
             "Если причина временная, процедуру можно начать заново; "
@@ -2280,7 +2282,7 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
             [{"category": item.category, "amount_kopecks": item.amount_kopecks} for item in items],
         )
     except Exception as exc:
-        logging.exception("Expense analysis could not be calculated or saved")
+        log_exception_safely("Expense analysis could not be calculated or saved")
         await state.clear()
         await message.answer("Не удалось рассчитать разбивку. Начни заново командой /expenses.")
         return
@@ -3662,7 +3664,7 @@ async def admin_confirm_payment_renewal_recovery(message: Message):
         try:
             release_payment_recovery_confirmation(charge_id, admin_id)
         except Exception:
-            logging.exception("Could not release failed Telegram renewal recovery")
+            log_exception_safely("Could not release failed Telegram renewal recovery")
         await message.answer(
             "Продление не восстановлено: доступ не изменён. Проверь журнал платежей; "
             "при противоречии данных требуется ручная сверка."
