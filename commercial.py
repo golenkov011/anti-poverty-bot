@@ -3450,7 +3450,19 @@ async def ai_revoke(message: Message):
 
 @router.message(Command("ask"))
 async def ask_ai(message: Message):
-    if not has_privacy_consent(message.from_user.id):
+    try:
+        privacy_consent = has_privacy_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "AI privacy consent check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить согласие из-за ошибки хранилища. "
+            "ИИ-запрос не отправлен; попробуй позже."
+        )
+        return
+    if not privacy_consent:
         await message.answer(
             "Для обработки финансовых данных сначала прочитай /privacy или отправь "
             "/accept_privacy, затем нажми кнопку согласия. Без согласия запрос "
@@ -3476,7 +3488,19 @@ async def ask_ai(message: Message):
     if subscription is None:
         await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
         return
-    if not has_ai_consent(message.from_user.id):
+    try:
+        ai_consent = has_ai_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "AI provider consent check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить отдельное согласие на внешний ИИ. "
+            "Запрос не отправлен; попробуй позже."
+        )
+        return
+    if not ai_consent:
         await message.answer("Перед обращением к внешнему ИИ нужно согласие: /ai_consent.")
         return
     try:
