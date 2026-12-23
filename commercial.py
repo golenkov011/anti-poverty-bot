@@ -101,6 +101,7 @@ from commercial_storage import (
     set_reminder_daily_time,
     task_progress,
     get_plan_adherence,
+    get_task_schedule_history,
 )
 from diagnostic import diagnose
 from storage import get_user
@@ -2897,6 +2898,54 @@ async def carry_archived_task(message: Message):
         f"Новый ID: {new_task_id} · срок: {due_at:%d.%m.%Y}.\\n"
         "Проверить: /plan или /calendar."
     )
+
+
+@router.message(Command("task_history"))
+async def show_task_schedule_history(message: Message):
+    if not await _require_paid_followup(message, "История изменения сроков задач"):
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2:
+        await message.answer(
+            "Формат: /task_history ID_ЗАДАЧИ. ID можно взять из /plan или /calendar."
+        )
+        return
+    task_id = parts[1].strip()
+    try:
+        history = get_task_schedule_history(message.from_user.id, task_id)
+    except ValueError:
+        await message.answer("Некорректный ID задачи. Скопируй его из /plan или /calendar.")
+        return
+    except Exception as exc:
+        logging.error(
+            "Task schedule history failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer("Не удалось загрузить историю сроков. Попробуй позже.")
+        return
+    if history is None:
+        await message.answer("Задача с таким ID не найдена.")
+        return
+
+    task = history["task"]
+    events = history["events"]
+    lines = [
+        f"История сроков: {task['title']}",
+        f"Текущий статус: {task['status']}; текущий срок: {task['due_at'][:10]}.",
+    ]
+    if not events:
+        lines.append("Переносов срока ещё не было.")
+    else:
+        lines.append(f"Всего изменений срока: {len(events)}.")
+        for event in events:
+            source = {
+                "manual": "перенос по просьбе пользователя",
+                "adaptive": "автоматическая адаптация календаря",
+            }.get(event["source"], "изменение срока")
+            lines.append(
+                f"• {event['created_at'][:10]} — {source}: "
+                f"{event['old_due_at'][:10]} → {event['new_due_at'][:10]}."
+            )
+    await _answer_telegram_blocks(message, ["\n".join(lines)])
 
 
 @router.message(Command("done"))
