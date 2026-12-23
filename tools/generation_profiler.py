@@ -266,3 +266,153 @@ def profile_postgres(
     }
     report["digest"] = _canonical_digest(report)
     return report
+
+
+def _quote_sqlite_identifier(value: str) -> str:
+    if not isinstance(value, str) or not value or "\\x00" in value:
+        raise ProfilerSafetyError("Invalid SQLite identifier in profiler manifest")
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _quote_postgres_identifier(value: str) -> str:
+    if not isinstance(value, str) or not value or "\\x00" in value:
+        raise ProfilerSafetyError("Invalid PostgreSQL identifier in profiler manifest")
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _aggregate_spec(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the explicitly allowlisted aggregate fields for one table."""
+    spec = entry.get("aggregates", {})
+    if not isinstance(spec, Mapping):
+        raise ProfilerSafetyError("Aggregate manifest entry must be an object")
+    owner = spec.get("owner_column")
+    timestamps = spec.get("timestamp_columns", [])
+    keys = spec.get("candidate_key_columns", [])
+    for value in ([owner] if owner else []) + list(timestamps) + list(keys):
+        if not isinstance(value, str) or not value:
+            raise ProfilerSafetyError("Aggregate columns must be non-empty strings")
+    return {
+        "owner_column": owner,
+        "timestamp_columns": list(timestamps),
+        "candidate_key_columns": list(keys),
+    }
+
+
+def _sqlite_table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    quoted = _quote_sqlite_identifier(table)
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({quoted})").fetchall()}
+
+
+def _postgres_table_columns(conn: Any, schema: str, table: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT a.attname FROM pg_attribute a "
+        "JOIN pg_class c ON c.oid=a.attrelid "
+        "JOIN pg_namespace n ON n.oid=c.relnamespace "
+        "WHERE n.nspname=%s AND c.relname=%s "
+        "AND a.attnum>0 AND NOT a.attisdropped",
+        (schema, table),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def profile_sqlite_aggregates(
+    conn: sqlite3.Connection,
+    *,
+    manifest: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return opt-in aggregate quality metrics; never returns row values or identifiers."""
+    if conn.execute("PRAGMA query_only").fetchone()[0] != 1:
+        raise ProfilerSafetyError("SQLite connection must have PRAGMA query_only=ON")
+    results: dict[str, Any] = {}
+    for table, entry in manifest.items():
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("aggregates"), Mapping):
+            continue
+        table_q = _quote_sqlite_identifier(table)
+        available = _sqlite_table_columns(conn, table)
+        spec = _aggregate_spec(entry)
+        requested = ([spec["owner_column"]] if spec["owner_column"] else []) + spec["timestamp_columns"] + spec["candidate_key_columns"]
+        if not set(requested).issubset(available):
+            results[table] = {"status": "SCHEMA_MISMATCH"}
+            continue
+        row_count = conn.execute(f"SELECT COUNT(*) FROM {table_q}").fetchone()[0]
+        metrics: dict[str, Any] = {"row_count": int(row_count)}
+        owner = spec["owner_column"]
+        if owner:
+            owner_q = _quote_sqlite_identifier(owner)
+            metrics["owner_null_rows"] = int(conn.execute(
+                f"SELECT COUNT(*) FROM {table_q} WHERE {owner_q} IS NULL"
+            ).fetchone()[0])
+            metrics["distinct_owners"] = int(conn.execute(
+                f"SELECT COUNT(DISTINCT {owner_q}) FROM {table_q}"
+            ).fetchone()[0])
+        if spec["candidate_key_columns"]:
+            keys_q = ", ".join(_quote_sqlite_identifier(col) for col in spec["candidate_key_columns"])
+            metrics["duplicate_candidate_key_groups"] = int(conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT 1 FROM {table_q} GROUP BY {keys_q} HAVING COUNT(*) > 1)"
+            ).fetchone()[0])
+        timestamp_metrics = {}
+        for column in spec["timestamp_columns"]:
+            col_q = _quote_sqlite_identifier(column)
+            lo, hi = conn.execute(
+                f"SELECT MIN({col_q}), MAX({col_q}) FROM {table_q}"
+            ).fetchone()
+            # Timestamp ranges are emitted only for manifest-allowlisted columns.
+            timestamp_metrics[column] = {"min": lo, "max": hi}
+        if timestamp_metrics:
+            metrics["timestamp_ranges"] = timestamp_metrics
+        metrics["status"] = "OK"
+        results[table] = metrics
+    return {"mode": "aggregate-only", "tables": results}
+
+
+def profile_postgres_aggregates(
+    conn: Any,
+    *,
+    manifest: Mapping[str, Any],
+    schema: str = "public",
+) -> dict[str, Any]:
+    """Return opt-in PostgreSQL aggregate quality metrics in a read-only transaction."""
+    read_only = conn.execute("SHOW transaction_read_only").fetchone()[0]
+    if str(read_only).lower() not in {"on", "true", "1"}:
+        raise ProfilerSafetyError("PostgreSQL transaction must be READ ONLY")
+    results: dict[str, Any] = {}
+    schema_q = _quote_postgres_identifier(schema)
+    for table, entry in manifest.items():
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("aggregates"), Mapping):
+            continue
+        table_q = _quote_postgres_identifier(table)
+        available = _postgres_table_columns(conn, schema, table)
+        spec = _aggregate_spec(entry)
+        requested = ([spec["owner_column"]] if spec["owner_column"] else []) + spec["timestamp_columns"] + spec["candidate_key_columns"]
+        if not set(requested).issubset(available):
+            results[table] = {"status": "SCHEMA_MISMATCH"}
+            continue
+        qualified = f"{schema_q}.{table_q}"
+        row_count = conn.execute(f"SELECT COUNT(*) FROM {qualified}").fetchone()[0]
+        metrics: dict[str, Any] = {"row_count": int(row_count)}
+        owner = spec["owner_column"]
+        if owner:
+            owner_q = _quote_postgres_identifier(owner)
+            metrics["owner_null_rows"] = int(conn.execute(
+                f"SELECT COUNT(*) FROM {qualified} WHERE {owner_q} IS NULL"
+            ).fetchone()[0])
+            metrics["distinct_owners"] = int(conn.execute(
+                f"SELECT COUNT(DISTINCT {owner_q}) FROM {qualified}"
+            ).fetchone()[0])
+        if spec["candidate_key_columns"]:
+            keys_q = ", ".join(_quote_postgres_identifier(col) for col in spec["candidate_key_columns"])
+            metrics["duplicate_candidate_key_groups"] = int(conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT 1 FROM {qualified} GROUP BY {keys_q} HAVING COUNT(*) > 1) AS duplicate_groups"
+            ).fetchone()[0])
+        timestamp_metrics = {}
+        for column in spec["timestamp_columns"]:
+            col_q = _quote_postgres_identifier(column)
+            lo, hi = conn.execute(
+                f"SELECT MIN({col_q}), MAX({col_q}) FROM {qualified}"
+            ).fetchone()
+            timestamp_metrics[column] = {"min": lo, "max": hi}
+        if timestamp_metrics:
+            metrics["timestamp_ranges"] = timestamp_metrics
+        metrics["status"] = "OK"
+        results[table] = metrics
+    return {"mode": "aggregate-only", "tables": results}
