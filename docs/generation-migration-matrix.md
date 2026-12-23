@@ -447,3 +447,8 @@ Static G11/G19 comparison added as Markdown and JSON. It identifies 26 manifest 
 ## G25 — provisional table ownership manifest
 
 Added a 34-entry logical table-level proposal covering 26 current tables and 8 new Generation Foundation tables. Each has one proposed owner class, status, key strategy and migration action. AI tables remain MIXED_QUARANTINE; payment and consent boundaries stay separate. Not owner-approved and not executable. No DB/schema/tests.
+
+
+## G26 — ownership manifest validator
+
+Added pure validator and 9 synthetic tests for function/table coverage, duplicate/missing entries, source reference counts, new foundation tables, overlap warnings and payment/mixed migration guards. Not executed; no physical schema proof. Details: `docs/generation-g26-table-ownership-validator.md`.
