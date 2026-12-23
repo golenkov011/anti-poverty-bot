@@ -300,6 +300,10 @@ def test_postgres_aggregate_profiler_uses_read_only_aggregate_queries():
         "min": "2026-01-01",
         "max": "2026-01-04",
     }
+    assert report["report_version"] == "1"
+    assert report["backend"] == "postgres"
+    assert report["mode"] == "aggregate-only"
+    assert isinstance(report["digest"], str) and len(report["digest"]) == 64
     sql_text = " ".join(query for query, _ in conn.statements)
     assert "SELECT *" not in sql_text
     assert "payload" not in sql_text
