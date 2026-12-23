@@ -2,7 +2,7 @@
 
 Дата: 23.12.2026  
 Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`  
-Статус: поэтапная подготовка реализации. G0/G1 domain/contracts source files созданы; G2 пока описан как design-only. DDL, миграции и окружения не изменялись. Тесты и GitHub Actions не запускались.
+Статус: поэтапная подготовка реализации. G0/G1 domain/contracts source files созданы; G2 SQLite и G3 PostgreSQL описаны как design-only. Адаптеры, DDL, миграции и окружения не подключались/не изменялись. Тесты и GitHub Actions не запускались.
 
 Связанные документы:
 - `docs/generation-foundation-spec.md`
@@ -14,6 +14,7 @@
 - `docs/generation-callsite-fence-audit.md`
 - `docs/generation-sql-query-fence-audit.md`
 - `docs/generation-sqlite-adapter-design.md`
+- `docs/generation-postgres-adapter-design.md`
 
 ## 1. Назначение
 
@@ -288,3 +289,8 @@ Concurrency tests используют barriers/events, а не sleep. Пров�
 - PR и merge workflow не изменялись.
 
 Пакеты G0 и G1 подготовлены: `generation_models.py`, `generation_repository.py`, `tests/test_generation_models.py`, `tests/test_generation_repository.py`. Тесты не запускались. Следующий пакет — G2: SQLite adapter, но до разрешённого окна пока допустимы только статическая подготовка и тестовый дизайн; реальные SQLite/PostgreSQL adapters, миграции и integration tests остаются за отдельными gates. Перед G8/G9 обязательны решения из раздела 12.
+
+
+## G3 status — PostgreSQL adapter design
+
+PostgreSQL-specific contract is documented in `docs/generation-postgres-adapter-design.md`. It uses a persistent per-user mutex row because a generation row cannot be locked before the first generation exists. All mutations follow the same lock order: user mutex → generation row → operation intent. The adapter is not implemented or connected; Neon remains untouched.
