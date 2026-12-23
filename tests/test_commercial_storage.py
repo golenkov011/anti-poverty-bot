@@ -3587,3 +3587,78 @@ def test_operational_queue_summary_counts_oldest_items_without_mutation(commerci
         "event": "needs_review",
         "payment": "refund_pending",
     }
+
+
+def test_privacy_revoke_retains_payment_audit_records_and_subscription(commercial_db):
+    user_id = 78123
+    charge_id = "privacy-retained-charge"
+    payload = "privacy-retained-payload"
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) "
+            "VALUES (?, '2026-12-23','test-v1')",
+            (user_id,),
+        )
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,'helper','XTR',300,'paid','2026-12-23')",
+            (charge_id,payload,user_id),
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (?,'helper','active','2026-12-23','2027-01-22',?,1,?,'2026-12-23')",
+            (user_id,charge_id,charge_id),
+        )
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,'helper','XTR',300,?,'2026-12-23','2027-01-22','enabled','active','2026-12-23','2026-12-23')",
+            (charge_id,user_id,payload,charge_id),
+        )
+        conn.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,status,received_at) "
+            "VALUES (?,?,?,'XTR',300,0,0,'processed','2026-12-23')",
+            (charge_id,user_id,payload),
+        )
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,reason,status,created_at) "
+            "VALUES (?,?,?,'XTR',300,0,0,'verified','resolved','2026-12-23')",
+            (charge_id,user_id,payload),
+        )
+        conn.execute(
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (?,?,9001,'2026-12-23','completed')",
+            (charge_id,user_id),
+        )
+        conn.execute(
+            "INSERT INTO payment_user_locks (user_id) VALUES (?)",
+            (user_id,),
+        )
+        conn.commit()
+
+    revoke_privacy_consent(user_id)
+
+    with storage.get_db() as conn:
+        for table in (
+            "payments",
+            "subscriptions",
+            "telegram_subscription_chains",
+            "telegram_payment_events",
+            "confirmed_payment_reviews",
+            "subscription_cancel_confirmations",
+            "payment_user_locks",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=?",
+                (user_id,),
+            ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT version FROM privacy_acceptances WHERE user_id=?",
+            (user_id,),
+        ).fetchone() is None
+
