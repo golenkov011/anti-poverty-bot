@@ -1930,6 +1930,15 @@ async def admin_confirm_payment_recovery(message: Message):
     auto_renew = parts[2].lower() == "enabled"
     admin_id = message.from_user.id
     try:
+        payment_record = get_payment_by_charge_id(charge_id)
+        if payment_record is None:
+            event = get_telegram_payment_event(charge_id)
+            if not await _telegram_history_confirms_orphan_first_payment(message.bot, event):
+                await message.answer(
+                    "Повторная проверка Telegram Stars не подтвердила точный неоплаченный локально "
+                    "платёж. Подтверждение не принято; доступ и записи не изменены."
+                )
+                return
         claimed = claim_payment_recovery_confirmation(charge_id, admin_id, auto_renew)
     except Exception as exc:
         logging.error(
