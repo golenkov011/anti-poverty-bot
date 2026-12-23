@@ -2754,6 +2754,35 @@ def fail_ai_request_by_id(request_id: str) -> bool:
     return _finish_ai_request(request_id, status="failed")
 
 
+
+def get_operational_queue_summary():
+    """Return read-only counts and oldest timestamps for operational review queues."""
+    queue_specs = (
+        ("payment_events", "telegram_payment_events", "status IN ('received','needs_review')", "received_at"),
+        ("payment_reviews", "confirmed_payment_reviews", "status='needs_review'", "created_at"),
+        ("refunds_pending", "payments", "status='refund_pending'", "created_at"),
+        ("payment_recovery", "payment_recovery_confirmations", "status IN ('pending','processing')", "created_at"),
+        ("subscription_cancellation", "subscription_cancel_confirmations", "status IN ('pending','processing')", "created_at"),
+        ("ai_requests", "ai_requests", "status='reserved'", "created_at"),
+        ("ai_reconciliation", "ai_request_reconciliation_confirmations", "status IN ('pending','processing')", "created_at"),
+        ("subscription_chains_review", "telegram_subscription_chains", "state='review_required'", "updated_at"),
+        ("payment_intents", "payment_intents", "status IN ('pending','checkout')", "created_at"),
+    )
+    summary = []
+    with get_db() as conn:
+        for queue_name, table_name, condition, timestamp_column in queue_specs:
+            row = _execute(
+                conn,
+                f"SELECT COUNT(*) AS item_count, MIN({timestamp_column}) AS oldest_at "
+                f"FROM {table_name} WHERE {condition}",
+            ).fetchone()
+            summary.append({
+                "queue": queue_name,
+                "count": int(row["item_count"] or 0),
+                "oldest_at": row["oldest_at"],
+            })
+    return summary
+
 def list_pending_ai_requests(limit: int = 100):
     """Return reserved requests for operator reconciliation; never auto-release them."""
     if type(limit) is not int or not 1 <= limit <= 1000:
