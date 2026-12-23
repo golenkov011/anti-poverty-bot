@@ -201,3 +201,29 @@ def test_refund_terminal_path_resolves_event_without_granting_entitlement(paymen
     assert subscription["status"] == "cancelled"
     assert subscription["auto_renew"] == 0
 
+
+def test_refunding_older_charge_preserves_newer_active_entitlement(payment_db):
+    _seed_confirmed_renewal(
+        user_id=7008,
+        first_charge_id="charge-old-refund",
+        renewal_charge_id="charge-current-entitlement",
+        payload="payload-old-refund",
+    )
+
+    assert cs.mark_payment_refund_pending("charge-old-refund") is True
+    assert cs.mark_payment_refunded("charge-old-refund") is True
+
+    with storage.get_db() as conn:
+        subscription = conn.execute(
+            "SELECT status,auto_renew,last_payment_charge_id FROM subscriptions WHERE user_id=?",
+            (7008,),
+        ).fetchone()
+        current_payment = conn.execute(
+            "SELECT status FROM payments WHERE charge_id=?",
+            ("charge-current-entitlement",),
+        ).fetchone()
+    assert subscription["status"] == "active"
+    assert subscription["auto_renew"] == 1
+    assert subscription["last_payment_charge_id"] == "charge-current-entitlement"
+    assert current_payment["status"] == "paid"
+
