@@ -315,6 +315,7 @@ class ProductUnitOfWork(Protocol):
         *,
         expected_due_at: datetime,
         new_due_at: datetime,
+        recorded_at: datetime,
         source: str,
         event_id: str,
     ) -> bool:
