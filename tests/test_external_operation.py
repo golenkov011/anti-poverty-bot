@@ -85,6 +85,7 @@ def test_claim_increments_attempt_and_fencing_version():
     assert claimed.status is ExternalOperationStatus.CLAIMED
     assert claimed.attempt_count == 1
     assert claimed.fencing_version == 1
+    assert claimed.lease_owner == "test-worker"
     assert claimed.lease_token == token
 
 
@@ -182,6 +183,7 @@ def test_stale_lease_cannot_finalize_after_reclaim():
         fencing_version=second.fencing_version,
     )
     assert succeeded.completed_at == NOW + timedelta(seconds=3)
+    assert succeeded.lease_owner is None
     assert succeeded.lease_token is None
 
 
@@ -283,6 +285,7 @@ def test_expired_running_lease_becomes_unknown_not_retryable():
         expected_fencing_version=running.fencing_version,
     )
     assert expired.status is ExternalOperationStatus.UNKNOWN
+    assert expired.lease_owner is None
     assert expired.lease_token is None
     with pytest.raises(ExternalOperationUnknown):
         claim(expired, now=NOW + timedelta(minutes=2, seconds=1))
