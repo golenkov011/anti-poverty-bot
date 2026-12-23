@@ -232,6 +232,82 @@ class TaskScheduleEvent:
         _require_aware(self.created_at, "created_at")
 
 
+@dataclass(frozen=True, slots=True)
+class DiagnosticFinalizationCommand:
+    """Atomic finalization input with a stable, generation-bound operation ID."""
+
+    operation_id: UUID
+    fingerprint: str
+    expected_progress: DiagnosticProgress
+    answers: UserAnswers
+    snapshot: FinancialSnapshot
+    revision: PlanRevision
+    link: PlanDiagnosticLink
+    tasks: tuple[ActionTask, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        if (
+            not isinstance(self.fingerprint, str)
+            or len(self.fingerprint) != 64
+            or any(ch not in "0123456789abcdef" for ch in self.fingerprint)
+        ):
+            raise ValueError("fingerprint must be a lowercase SHA-256 hex digest")
+        if not isinstance(self.expected_progress, DiagnosticProgress):
+            raise TypeError("expected_progress must be DiagnosticProgress")
+        if not isinstance(self.answers, UserAnswers):
+            raise TypeError("answers must be UserAnswers")
+        if not isinstance(self.snapshot, FinancialSnapshot):
+            raise TypeError("snapshot must be FinancialSnapshot")
+        if not isinstance(self.revision, PlanRevision):
+            raise TypeError("revision must be PlanRevision")
+        if not isinstance(self.link, PlanDiagnosticLink):
+            raise TypeError("link must be PlanDiagnosticLink")
+        if not isinstance(self.tasks, tuple) or any(
+            not isinstance(task, ActionTask) for task in self.tasks
+        ):
+            raise TypeError("tasks must be a tuple of ActionTask")
+        owner_id = self.answers.user_id
+        if (
+            self.expected_progress.answers.user_id != owner_id
+            or self.revision.plan_id != self.link.plan_id
+            or self.snapshot.snapshot_id != self.link.snapshot_id
+            or any(task.plan_id != self.revision.plan_id for task in self.tasks)
+        ):
+            raise ValueError("finalization DTO ownership/link identities do not match")
+        if self.answers.current_step != "complete":
+            raise ValueError("final answers must be marked complete")
+        if self.expected_progress.current_step != "stability":
+            raise ValueError("expected progress must be at the stability step")
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticFinalizationResult:
+    operation_id: UUID
+    snapshot_id: str
+    plan_id: str
+    task_ids: tuple[str, ...]
+    already_committed: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        for field, value in (
+            ("snapshot_id", self.snapshot_id),
+            ("plan_id", self.plan_id),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        if not isinstance(self.task_ids, tuple) or any(
+            not isinstance(task_id, str) or not task_id.strip()
+            for task_id in self.task_ids
+        ):
+            raise TypeError("task_ids must be a tuple of non-empty strings")
+        if type(self.already_committed) is not bool:
+            raise TypeError("already_committed must be bool")
+
+
 def _require_aware(value: datetime, field: str) -> None:
     if not isinstance(value, datetime):
         raise TypeError(f"{field} must be a datetime")
@@ -291,6 +367,17 @@ class ProductUnitOfWork(Protocol):
 
     def insert_tasks(self, tasks: Sequence[ActionTask]) -> None:
         """Insert a task batch under this generation."""
+        ...
+
+    def finalize_diagnostic(
+        self,
+        command: DiagnosticFinalizationCommand,
+    ) -> DiagnosticFinalizationResult:
+        """Atomically persist profile, snapshot, plan, tasks, reminders and progress.
+
+        Repeated operation_id + identical fingerprint returns the prior result.
+        Reusing the operation_id with a different fingerprint must conflict.
+        """
         ...
 
     def list_tasks(
