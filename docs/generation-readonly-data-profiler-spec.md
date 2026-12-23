@@ -1,0 +1,196 @@
+# Generation Foundation — спецификация Read-only Data Profiler
+
+Дата: 23.12.2026  
+Ветка: integration/final-diagnostic-polling-postgres-2026-12-21  
+Статус: проектная спецификация; исполняемый profiler не создан и не запускался.
+
+## 1. Назначение
+
+Read-only Data Profiler — отдельный диагностический инструмент для сбора метаданных схемы и агрегированной статистики перед миграцией legacy-данных на generation_id. Его задача — ответить, какие таблицы существуют, какие связи и ограничения объявлены, сколько строк и пользователей затронуто, где есть NULL/orphan/duplicate/timestamp anomalies и сколько строк не имеют достаточного evidence для generation mapping.
+
+Profiler не назначает generation_id, не меняет данные, не создаёт quarantine, не удаляет строки, не исправляет consent, не запускает миграции и не обращается к Telegram/AI/внешнему deletion ledger.
+
+Он не должен подключаться к production, Infrlo или Neon production без отдельного разрешения. Перенос старой Infrlo SQLite базы не выполняется.
+
+## 2. Основные гарантии
+
+1. Только read-only соединение и read-only транзакция/режим, где backend это поддерживает.
+2. Никаких INSERT/UPDATE/DELETE/DDL, temporary write tables, PRAGMA изменяющих настройки или advisory lock, влияющих на приложение.
+3. Никаких сетевых вызовов, Telegram API, AI provider, ledger append или отправки уведомлений.
+4. Не читать значения финансовых ответов, AI prompts, тексты сообщений, имена, usernames, телефоны или секреты для формирования отчёта.
+5. Собирать только схему, counts, null counts, FK anomalies, timestamp quality и безопасные агрегаты.
+6. Каждая таблица классифицируется через явный allowlist; неизвестная таблица — UNKNOWN и блокирует migration Go.
+7. Один и тот же неизменённый snapshot и версия правил должны давать одинаковый canonical report digest.
+8. Ошибка доступа, неизвестная схема, неполная выборка или timeout должны быть явно отражены как incomplete; нельзя выдавать неполный отчёт за успешный.
+9. Не сохранять database URL, password, DSN, токены и полный connection string в логах или отчёте.
+10. Profiler не должен изменять поведение работающего приложения и не является доказательством runtime корректности.
+
+## 3. Режимы работы
+
+- schema-only: метаданные таблиц, колонок, индексов, PK/FK, triggers/views и версии backend; без подсчёта пользовательских строк.
+- aggregate-profile: schema-only плюс агрегаты по утверждённому allowlist таблиц.
+- dry-run-mapping-preview: только оценка доступности evidence и количества неоднозначных записей; без назначения generation_id и без вывода идентификаторов строк.
+
+По умолчанию запускать schema-only. Aggregate-profile и mapping-preview требуют отдельного утверждения конкретного тестового источника и подтверждения read-only credentials.
+
+## 4. Входные параметры и конфигурация
+
+Обязательные параметры:
+- backend: sqlite или postgres;
+- source label: нейтральное имя источника, не содержащее секретов;
+- schema allowlist;
+- classification manifest version;
+- profiler version/build commit;
+- режим запуска;
+- timeout/query budget;
+- output directory, доступный только уполномоченному оператору.
+
+Для SQLite путь к файлу задаётся явно и проверяется до открытия; открыть через URI mode=ro и включить query_only только если это не требует изменения файла/состояния. Не создавать файл, если путь отсутствует. Проверить, что файл не является production path. Учитывать WAL: безопасное чтение должно работать с согласованным snapshot; не копировать живой файл вручную.
+
+Для PostgreSQL использовать отдельную роль с минимальными SELECT/metadata permissions и read-only transaction. Не передавать DSN через CLI arguments или environment dump. Запросить идентификатор endpoint/branch без credentials и подтвердить, что это выделенный тестовый контур. Запросы должны иметь statement_timeout и ограниченный бюджет.
+
+Параметры, указывающие на production/Infrlo/Neon production, должны приводить к отказу до открытия соединения, пока нет отдельного explicit approval token/процедуры.
+
+## 5. Manifest таблиц
+
+Manifest должен быть версионируемым и содержать для каждой таблицы:
+- точное имя schema.table;
+- классификацию PRODUCT, CONSENT_EVIDENCE, PAYMENT, OPERATIONAL или UNKNOWN;
+- primary key и candidate foreign keys;
+- user ownership column, если применимо;
+- timestamp columns и формат/timezone contract;
+- поля, которые запрещено выбирать/экспортировать;
+- агрегаты, разрешённые для подсчёта;
+- evidence source и mapping policy reference;
+- owner/reviewer и версию утверждения.
+
+Не делать автоматическую классификацию только по имени таблицы. Сверить manifest с generation-callsite-inventory.md, generation-migration-matrix.md и актуальными исходниками. Любая неописанная таблица выводится как UNKNOWN; не включать её данные в пользовательский profiling.
+
+Payment, subscription, refund, event inbox и operational journal остаются отдельными bounded contexts. Profiler может показать только наличие таблиц/схемы; подробный платёжный аудит должен иметь отдельный scope и разрешение.
+
+## 6. Состав schema inventory
+
+Для SQLite собрать sqlite_master metadata, PRAGMA table_info, foreign_key_list, index_list/index_info и user_version. Для PostgreSQL — information_schema/pg_catalog сведения о таблицах, колонках, constraints, indexes, views, triggers и server_version. Все запросы только read-only.
+
+Зафиксировать:
+- tables/views и тип объекта;
+- column names, declared types, nullable/default metadata;
+- PK/FK/unique/check constraints;
+- indexes и partial index predicates;
+- triggers и views, способные влиять на write/read semantics;
+- schema version и backend version;
+- таблицы без ожидаемого PK и неразрешённые FK.
+
+Не извлекать defaults, если они содержат секреты или персональные значения; при сомнении маскировать.
+
+## 7. Aggregate profiling
+
+Для каждой утверждённой PRODUCT таблицы рассчитывать только безопасные агрегаты:
+- total row count;
+- count distinct user owners;
+- NULL/invalid owner count;
+- duplicate primary/business key count;
+- orphan count по объявленным и отдельно утверждённым логическим связям;
+- count rows with missing/invalid generation marker, если колонка уже существует;
+- timestamp NULL count, parse-failure count, timezone-ambiguous count и min/max timestamp bucketed to day/month;
+- число строк с достаточным/недостаточным/конфликтным evidence, если evidence rule может быть выражено безопасным агрегатом;
+- количество cross-user relationship anomalies.
+
+Запрещено экспортировать сами user IDs, финансовые суммы, тексты, AI prompts, Telegram IDs или значения ответов. Для диагностики отдельных конфликтов использовать локальный защищённый detail mode только после отдельного согласования; default report остаётся агрегированным.
+
+Для больших таблиц задавать query timeout и лимит стоимости. При sampling отчёт обязан указывать sampling method, sample size и confidence limitations; sampling не может подтверждать нулевое количество аномалий и не даёт Go для миграции.
+
+## 8. Evidence profiling
+
+Profiler может оценить доступность evidence, но не принимать решение о назначении generation. Для каждого класса указывать counts:
+- explicit generation reference present/valid/missing/conflicting;
+- durable consent/opening/close evidence available/missing/ambiguous;
+- immutable event linkage available/missing/ambiguous;
+- timestamp evidence usable/ambiguous/invalid;
+- current consent projection only;
+- unknown evidence.
+
+Current consent projection сама по себе не является историческим доказательством поколения. Timestamp не является достаточным evidence без однозначной timezone и подтверждённых границ lifecycle. Платёжная подписка не является consent evidence.
+
+Вывод profiler — только статистика кандидатов и рисков. Решение MAPPED/QUARANTINED принимается отдельным dry-run mapping engine по утверждённому backfill protocol.
+
+## 9. Snapshot consistency и влияние на систему
+
+SQLite: открыть файл в read-only режиме; согласовать запуск с владельцем тестового snapshot. Если используется WAL, не удалять и не копировать sidecar files вручную. Не вызывать checkpoint/vacuum. Для стабильного результата работать с неизменяемой копией, полученной штатным backup API, либо с согласованным snapshot.
+
+PostgreSQL: использовать read-only transaction с согласованным snapshot; не брать длительные locks, блокирующие writers. Установить statement_timeout и idle_in_transaction_session_timeout, где разрешено. Не запускать тяжёлые full-table scans на общей рабочей базе без отдельного окна и разрешения.
+
+В отчёте указывать, snapshot immutable или live/read-consistent, время начала/окончания и ограничения конкурентных изменений. Если невозможно доказать согласованность snapshot, результат маркируется NON_AUTHORITATIVE.
+
+## 10. Формат отчёта
+
+Отчёт состоит из:
+1. metadata: report_id, source label, backend/version, schema version, snapshot identifier, profiler version/commit, manifest version, start/end timestamps, mode;
+2. schema inventory: таблицы, колонки, ограничения и индексы;
+3. table classification: PRODUCT/CONSENT_EVIDENCE/PAYMENT/OPERATIONAL/UNKNOWN;
+4. aggregate metrics: только разрешённые counts и buckets;
+5. evidence coverage summary;
+6. warnings/errors: incomplete queries, timeouts, unsupported metadata, permission gaps;
+7. Go/No-Go observations, без автоматического Go approval;
+8. canonical digest и подпись/контрольная сумма отчёта.
+
+Не включать credentials, DSN, реальные пользовательские identifiers, row payloads, AI content, financial values или полные payment references.
+
+Report status: COMPLETE, INCOMPLETE, NON_AUTHORITATIVE или FAILED. COMPLETE означает только что profiler завершил предусмотренные запросы; это не означает, что база готова к миграции.
+
+## 11. Ошибки и остановка
+
+Немедленно остановить профиль при:
+- обнаружении production endpoint/path или неразрешённого source;
+- отсутствии read-only режима/permissions;
+- попытке write/DDL;
+- schema drift относительно manifest;
+- неизвестной таблице или неожиданной колонке с персональными данными;
+- превышении query budget/timeout;
+- некорректном snapshot consistency;
+- попытке вывести запрещённые значения;
+- несоответствии контрольной суммы/версии manifest.
+
+Ошибку записать без чувствительных значений. Не повторять запросы бесконечно. Отчёт FAILED/INCOMPLETE не может использоваться для запуска backfill.
+
+## 12. Приёмочные сценарии будущего инструмента
+
+1. SQLite read-only open не создаёт отсутствующий файл.
+2. Попытка открыть явно запрещённый production path отклоняется до соединения.
+3. PostgreSQL read-only transaction отклоняет write/DDL.
+4. Profiler не выводит DSN/password/token в логах при ошибке подключения.
+5. Неизвестная таблица маркируется UNKNOWN и не профилируется по содержимому.
+6. Новая колонка после manifest approval mismatch переводит отчёт в INCOMPLETE.
+7. Null owner counts вычисляются без экспорта самих owners.
+8. Duplicate key counts не раскрывают ключи.
+9. Timestamp without timezone классифицируется как ambiguous, а не нормализуется догадкой.
+10. Current consent projection не повышает evidence до durable lifecycle proof.
+11. Payment/subscription tables исключены из product mapping profile.
+12. Query timeout возвращает INCOMPLETE, а не нулевые counts.
+13. Sampling report никогда не даёт migration Go.
+14. Одинаковый snapshot и версии manifest/rules дают одинаковый canonical digest.
+15. Изменение snapshot/manifest меняет digest.
+16. Повторный запуск не создаёт/не меняет таблиц и файлов источника.
+17. Profiler не вызывает Telegram, AI, ledger или application handlers.
+18. SQLite и PostgreSQL fixtures с эквивалентной схемой дают сопоставимые агрегаты.
+19. Большая таблица не запускает неограниченный запрос.
+20. Ошибка чтения одного обязательного PRODUCT объекта блокирует COMPLETE.
+
+## 13. План реализации
+
+1. Утвердить точный manifest и schema allowlist по актуальному repository-wide audit.
+2. Создать отдельный инструмент/модуль без импорта application startup и без side effects.
+3. Реализовать schema-only для SQLite и PostgreSQL на synthetic fixtures.
+4. Добавить тесты read-only enforcement, запретных путей, redaction и timeout.
+5. Реализовать aggregate-profile на synthetic data.
+6. Добавить evidence coverage counters без вывода персональных данных.
+7. Добавить canonical JSON report и digest.
+8. Провести static review зависимостей: ни один импорт не должен вызывать init_db, миграцию или worker startup.
+9. После 1 января и отдельного разрешения выполнить runtime tests на synthetic fixtures; реальные тестовые БД профилировать только после отдельного разрешения на конкретный источник.
+10. Backfill dry-run engine проектировать отдельно и не объединять его с profiler в один инструмент с write-доступом.
+
+## 14. Текущий статус и ограничения
+
+Это спецификация, а не готовый исполняемый инструмент. Profiler не создан и не запускался. Никакие БД не открывались для profiling; row counts и фактическая схема подключённых баз не подтверждены этим документом. Runtime tests и GitHub Actions не запускались. Production, Infrlo, Neon production, secrets и старые Infrlo SQLite данные не затрагивались.
+
+Следующий этап: утвердить manifest таблиц на основании повторного полного inventory исходников, затем создать schema-only profiler на synthetic fixtures. Любой доступ к реальной базе потребует отдельного разрешения владельца.
