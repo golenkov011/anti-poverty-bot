@@ -93,20 +93,25 @@ Resolution:
 | B14 | AI consent revoke and in-flight request lifecycle are not serialized | G38: `/ai_revoke` deletes the AI-consent projection only; it does not fence an already-reserved/provider-in-flight request. `/ask` has no final same-generation/consent check before Telegram answer delivery; consent storage is a mutable user row, not append-only grant/revoke evidence. | Remains OPEN pending D-02/D-03/D-05/D-10 decisions, G34 lifecycle approval and tests for revoke/delete races, provider return, suppressed delivery, and evidence retention. Do not add a partial handler-only lock that is not shared with deletion, workers and storage writers. |
 | B15 | AI reconciliation SQLite/PostgreSQL parity is not demonstrated | G38 source/test inventory: SQLite tests cover admin prepare/claim/reconcile; PostgreSQL integration tests cover ledger settle/fail but do not import/call the three reconciliation functions. PostgreSQL deletion tests currently assert reserved request/review rows are erased. | Remains OPEN until isolated PostgreSQL tests cover exact admin identity, expiry, claim/reconcile CAS, failed/success settlement, reserve mismatch rollback and revoke/delete race; revise deletion expectations only under approved policy. Do not claim parity from common SQL source alone. |
 | B16 | AI schema drift and migration coverage are incomplete | G39: only `ai_usage.input_tokens/output_tokens/cost_kopecks` receive additive migrations. No repair/versioned migration for malformed `ai_requests`, reconciliation or consent tables; no comprehensive DB PK/FK/CHECK/status/amount constraints or physical parity assertions. | Remains OPEN pending versioned expand-only schema contract, supported legacy schema inventory, schema fingerprints, migration/recovery strategy and isolated SQLite/PostgreSQL constraint + repeated-init + interrupted-migration tests. No DDL or backfill while AI ownership remains MIXED_QUARANTINE. |
+| B17 | PostgreSQL AI reservation is not serialized with consent revoke/account deletion | G40: `begin_ai_request` uses period advisory lock; revoke/delete use neither that lock nor a shared per-user AI lifecycle mutex. Consent check is outside reservation transaction. SQLite BEGIN IMMEDIATE serializes writers, but PostgreSQL can interleave these independent transactions. | Remains OPEN pending approved shared per-user lifecycle fence used by reservation, AI revoke, privacy revoke, deletion and generation close; bounded in-flight provider reconciliation; deterministic independent-connection PostgreSQL race tests and SQLite parity. No handler-only lock or isolated SQL patch. |
 
-## 4. G39 AI schema/migration/parity refinement
+## 4. G40 AI transaction ordering and revoke/delete race refinement
+
+G40 `docs/generation-g40-ai-transaction-and-revoke-race-audit.md` identifies that SQLite writer serialization masks a PostgreSQL lock-domain gap: AI reservation uses a period advisory lock while consent revoke/privacy revoke/account deletion use no shared per-user AI lifecycle fence. Consent is checked before, not atomically with, reservation. B17 remains open; no source changes or concurrency tests were made.
+
+## 5. G39 AI schema/migration/parity refinement
 
 G39 `docs/generation-g39-ai-schema-migration-parity-audit.md` records the four current AI tables, shared DDL, the limited additive `ai_usage` migration, missing repair/versioning/constraint coverage and PostgreSQL reconciliation-test gap. Existing tables with incompatible shapes are not repaired by `CREATE TABLE IF NOT EXISTS`. B16 remains open; no DDL or migration was run.
 
-## 5. G38 AI call graph and legacy API refinement
+## 6. G38 AI call graph and legacy API refinement
 
 G38 `docs/generation-g38-ai-callgraph-and-legacy-api-audit.md` records the current `/ask` and operator reconciliation call paths, provider adapter boundary, two incompatible storage API generations, consent commands, existing tests and untested lifecycle races. It confirms the current live handler imports the request-ledger API, while aggregate-only APIs remain in storage/tests. PostgreSQL tests still exercise both API generations, explicitly expect deletion of reserved request/review rows, and do not demonstrate manual reconciliation parity. B13-B15 remain open; no source behavior changed.
 
-## 6. G36 retention/access and ownership refinement
+## 7. G36 retention/access and ownership refinement
 
 G36 `docs/generation-g36-retention-access-and-ownership-decision-register.md` was added and read back. It records least-privilege role proposals, per-class retention decisions without invented TTLs, deletion/backup boundaries, and exact dispositions/evidence for G25 review/blocked/new rows. G25 counts were parsed from the branch: 37 total (20 confirmed labels, 3 review, 3 blocked, 11 new). B10 and B11 remain open because G36 is a proposal and G28 still marks D-01..D-10 open. No DDL or owner approval is inferred.
 
-## 7. G35 source-contract resolution
+## 8. G35 source-contract resolution
 
 The following source contracts were updated and read back on the integration branch:
 - ExternalOperationRecord persists lease_owner while CLAIMED/RUNNING and clears it with token/expiry on terminal or uncertain transition.
@@ -118,7 +123,7 @@ The following source contracts were updated and read back on the integration bra
 
 These are source/protocol contracts only. SQLite/PostgreSQL adapters must implement and later prove the locking/CAS and rollback guarantees.
 
-## 8. Important boundary confirmations
+## 9. Important boundary confirmations
 
 - generation_operations is the lifecycle operation journal. It always belongs to a generation and is not the payment source of truth.
 - external_operations supports PRODUCT, PAYMENT and OPERATIONAL domains. PAYMENT has user_id but no generation_id and uses the independent payment mutex.
