@@ -1312,9 +1312,13 @@ def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, 
         assert "status" in payment_columns
         task_columns = {row[1] for row in conn.execute("PRAGMA table_info(action_tasks)")}
         assert "schedule_locked" in task_columns
+        assert "plan_id" in task_columns
         assert conn.execute(
             "SELECT schedule_locked FROM action_tasks WHERE task_id='legacy-task'"
         ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT plan_id FROM action_tasks WHERE task_id='legacy-task'"
+        ).fetchone()[0] == "legacy-1-2026-01-01"
         assert conn.execute(
             "SELECT plan FROM subscriptions WHERE user_id=1"
         ).fetchone()[0] == "helper"
@@ -2232,6 +2236,32 @@ def test_plan_calendar_and_history_preserve_completed_tasks_when_replanning(comm
     assert len(history) == 1
     assert history[0]["total"] == 2
     assert history[0]["completed"] == 1
+
+
+def test_plan_history_keeps_distinct_generations_with_identical_created_at(commercial_db, monkeypatch):
+    from datetime import datetime, timezone
+    import commercial_storage
+
+    same_moment = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: same_moment)
+    user_id = 55211
+
+    assert add_plan_tasks(user_id, ["Первый план — бюджет"], 30) == 1
+    first_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+    assert add_plan_tasks(user_id, ["Второй план — долги"], 30) == 1
+    second_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+
+    history = get_plan_history(user_id)
+    assert first_plan_id != second_plan_id
+    assert len(history) == 1
+    assert history[0]["plan_id"] == first_plan_id
+    assert history[0]["total"] == 1
+    assert history[0]["completed"] == 0
+
+    assert add_plan_tasks(user_id, ["Третий план — резерв"], 30) == 1
+    history = get_plan_history(user_id)
+    assert len(history) == 2
+    assert {item["plan_id"] for item in history} == {first_plan_id, second_plan_id}
 
 
 def test_plan_task_rescheduling_updates_only_open_task(commercial_db, monkeypatch):
