@@ -3172,3 +3172,35 @@ def test_plan_history_displays_original_financial_snapshot(monkeypatch):
     assert "Долговая нагрузка: 25.0%." in output
     assert "Финансовый резерв: 2.0 мес." in output
     assert "Уровень риска: medium." in output
+
+
+
+def test_plan_history_command_supports_legacy_rows_without_diagnostic_links(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(
+        commercial,
+        "get_plan_history",
+        lambda user_id, limit: [{
+            "plan_id": "legacy-plan",
+            "created_at": "2026-11-15T09:30:00+00:00",
+            "total": 4,
+            "completed": 2,
+            "next_revision_source": None,
+            "revised_at": None,
+            "previous_open_count": 0,
+            "previous_done_count": 0,
+            "new_task_count": 0,
+        }],
+    )
+    message = FakeMessage("/plan_history", FakeBot())
+
+    asyncio.run(commercial.show_plan_history(message))
+
+    output = "\\n".join(message.answers)
+    assert "15.11.2026" in output
+    assert "2/4" in output
+    assert "Исходная диагностика" not in output
+    assert "Уровень риска" not in output
