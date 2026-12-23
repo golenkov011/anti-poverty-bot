@@ -86,10 +86,14 @@ Resolution:
 | B7 | External unknown reconciliation CAS needs exact lease generation | Earlier reconciliation API accepted expected_status but no expected_fencing_version | Resolved in G35: reconciliation now requires expected_status and expected_fencing_version through pure model, coordinator and UoW; stale concurrent reconciliation is rejected and audit is atomic. |
 | B8 | External operation row lock is implicit | Coordinator performs an initial read; repository must defend against a concurrent writer | Resolved at contract level in G35: every mutating UoW method must lock the exact operation row or execute one atomic exact-predicate UPDATE CAS and require rowcount=1. Any mismatch aborts the UoW, rolling back the audit append. Adapter implementation still must prove this behavior. |
 | B9 | SQLite/PostgreSQL adapters do not exist | G2/G3 are designs only; no generation SQLite/Postgres adapter module | Implement only after lifecycle blockers B1-B4 and owner/legal decisions; adapters must implement exact status/token/fencing CAS for claims, transitions, expiry and reconciliation, with rowcount=1 and audit rollback; no implicit DDL |
-| B10 | Audit and outbox retention/access are unresolved | G31/G32 specify append-only intent, but not approved roles, retention, deletion exceptions or recipient hash policy | Owner/legal decision and backup/restore treatment before DDL |
-| B11 | G25 remains provisional | 37 logical tables; several REVIEW/BLOCKED/MIXED_QUARANTINE rows and owner decisions remain | Explicit owner approval; no schema migration from provisional classifications |
+| B10 | Audit and outbox retention/access are unresolved | G31/G32 specify append-only intent; G36 decomposes access, retention, key and backup questions into R-01..R-06/R-10 but deliberately does not choose TTLs or legal exceptions | Remains OPEN pending owner/legal approval of G36 matrix, D-02/D-03/D-09/D-10 and role/retention evidence before DDL |
+| B11 | G25 remains provisional | G36 exact-branch readback confirms 37 rows: 20 confirmed proposal labels, 3 review, 3 blocked, 11 new; G36 assigns evidence/disposition requirements but is not approval | Remains OPEN pending owner-approved versioned manifest, dispositions for all review/blocked rows, D-01..D-10 as applicable and physical schema/callsite proof; no DDL/backfill from provisional classifications |
 
-## 4. G35 source-contract resolution
+## 4. G36 retention/access and ownership refinement
+
+G36 `docs/generation-g36-retention-access-and-ownership-decision-register.md` was added and read back. It records least-privilege role proposals, per-class retention decisions without invented TTLs, deletion/backup boundaries, and exact dispositions/evidence for G25 review/blocked/new rows. G25 counts were parsed from the branch: 37 total (20 confirmed labels, 3 review, 3 blocked, 11 new). B10 and B11 remain open because G36 is a proposal and G28 still marks D-01..D-10 open. No DDL or owner approval is inferred.
+
+## 5. G35 source-contract resolution
 
 The following source contracts were updated and read back on the integration branch:
 - ExternalOperationRecord persists lease_owner while CLAIMED/RUNNING and clears it with token/expiry on terminal or uncertain transition.
@@ -101,7 +105,7 @@ The following source contracts were updated and read back on the integration bra
 
 These are source/protocol contracts only. SQLite/PostgreSQL adapters must implement and later prove the locking/CAS and rollback guarantees.
 
-## 5. Important boundary confirmations
+## 6. Important boundary confirmations
 
 - generation_operations is the lifecycle operation journal. It always belongs to a generation and is not the payment source of truth.
 - external_operations supports PRODUCT, PAYMENT and OPERATIONAL domains. PAYMENT has user_id but no generation_id and uses the independent payment mutex.
@@ -111,7 +115,7 @@ These are source/protocol contracts only. SQLite/PostgreSQL adapters must implem
 - No journal may store raw prompts, financial answers, Telegram charge IDs, invoice payloads, access tokens, DSNs or connection strings.
 - UNKNOWN/DELIVERY_UNKNOWN is never automatically treated as a confirmed failure.
 
-## 6. Corrected document state
+## 7. Corrected document state
 
 The following current branch files were updated and read back:
 - docs/generation-postgres-adapter-design.md — stale table name removed; early schema marked historical.
@@ -120,7 +124,7 @@ The following current branch files were updated and read back:
 
 G25 was inspected as JSON: 37 logical table entries. Its table names already cover the lifecycle and external journal tables. G25 remains provisional; this audit does not approve it.
 
-## 7. G35 implementation order
+## 8. G35 implementation order
 
 Do not start database adapters yet. External-operation source contracts B5-B8 have been strengthened, with synthetic coverage authored but not executed. Remaining lifecycle work is dependency-ordered:
 
@@ -130,7 +134,7 @@ Do not start database adapters yet. External-operation source contracts B5-B8 ha
 4. Add synthetic unit/contract tests for lifecycle contracts and adapter fakes. Do not execute tests until the existing permission/date gate is met.
 5. Only after B1-B4 and owner/legal decisions, derive executable SQLite/PostgreSQL DDL and adapter parity suites.
 
-## 8. Verification and safety
+## 9. Verification and safety
 
 - Static GitHub read/write/readback only.
 - No Python runtime tests or pytest executed.
