@@ -1478,6 +1478,7 @@ async def admin_ops_status(message: Message):
         "ai_reconciliation": "Подтверждения сверки AI",
         "subscription_chains_review": "Подписочные цепочки на проверке",
         "payment_intents": "Незавершённые checkout intents",
+        "expired_payment_intents": "Истёкшие checkout intents (контроль хранения)",
     }
     lines = [
         "ОПЕРАЦИОННЫЙ СТАТУС — ТОЛЬКО ЧТЕНИЕ",
