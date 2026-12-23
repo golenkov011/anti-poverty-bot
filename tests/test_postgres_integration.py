@@ -1470,6 +1470,58 @@ def test_postgres_confirmed_first_payment_recovery_is_atomic(postgres_user_id):
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
+def test_postgres_orphaned_first_payment_recovery_creates_missing_ledger(postgres_user_id):
+    user_id = postgres_user_id
+    payload = f"orphan-recovery:{abs(user_id)}"
+    charge = f"orphan-recovery-charge:{abs(user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert mark_telegram_payment_event_review(charge, "interrupted before payment ledger write")
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at,reason,status,created_at) "
+            "VALUES (%s,%s,%s,'XTR',300,1,1,%s,'orphan event recovery','needs_review',%s)",
+            (charge,user_id,payload,expiry.isoformat(),utc_now().isoformat()),
+        )
+        conn.commit()
+
+    assert get_payment_by_charge_id(charge) is None
+    candidate = prepare_payment_recovery_confirmation(charge, 9001)
+    assert candidate is not None
+    assert candidate["recovery_mode"] == "missing_payment_record"
+    assert claim_payment_recovery_confirmation(charge, 9001, False)
+    assert recover_confirmed_first_payment(charge, 9001) is True
+
+    payment = get_payment_by_charge_id(charge)
+    assert payment["status"] == "paid"
+    with storage.get_db() as conn:
+        intent = conn.execute(
+            "SELECT status FROM payment_intents WHERE payload=%s",
+            (payload,),
+        ).fetchone()
+        assert intent["status"] == "paid"
+    subscription = get_subscription(user_id)
+    assert subscription["telegram_charge_id"] == charge
+    assert subscription["auto_renew"] == 0
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert list_confirmed_payment_reviews(user_id) == []
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["state"] == "active"
+    assert chain["auto_renew"] == "disabled"
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+
+
 def test_postgres_confirmed_renewal_recovery_is_atomic(postgres_user_id):
     user_id = postgres_user_id
     payload = f"manual-renewal-recovery:{abs(user_id)}"
