@@ -2984,3 +2984,55 @@ def test_task_history_command_shows_owned_schedule_changes(monkeypatch):
 
     assert any("История сроков: Проверить бюджет" in answer for answer in message.answers)
     assert any("23.12.2026 — перенос по просьбе пользователя: 23.12.2026 → 25.12.2026" in answer for answer in message.answers)
+
+
+
+def test_financial_snapshot_comparison_reports_all_comparable_metrics():
+    latest = {
+        "income_kopecks": 12_000_000,
+        "balance_kopecks": 3_000_000,
+        "debt_ratio": "0.20",
+        "reserve_months": "2.5",
+        "risk_level": "low",
+    }
+    previous = {
+        "income_kopecks": 10_000_000,
+        "balance_kopecks": 2_000_000,
+        "debt_ratio": "0.30",
+        "reserve_months": "1.0",
+        "risk_level": "medium",
+    }
+
+    lines = commercial._format_financial_snapshot_comparison(latest, previous)
+
+    assert "Доход: увеличился на 20,000.00 ₽/мес." in lines
+    assert "Месячный баланс: увеличился на 10,000.00 ₽/мес." in lines
+    assert "Долговая нагрузка снизилась на 10.0 п.п." in lines
+    assert "Финансовый резерв увеличился на 1.5 мес." in lines
+    assert "Уровень риска по диагностике изменился: medium → low." in lines
+    assert any("не устанавливает причины" in line for line in lines)
+
+
+def test_financial_snapshot_comparison_does_not_invent_missing_metrics():
+    latest = {
+        "income_kopecks": 10_000_000,
+        "balance_kopecks": 500_000,
+        "debt_ratio": None,
+        "reserve_months": None,
+        "risk_level": "medium",
+    }
+    previous = {
+        "income_kopecks": 10_000_000,
+        "balance_kopecks": 0,
+        "debt_ratio": None,
+        "reserve_months": None,
+        "risk_level": "medium",
+    }
+
+    lines = commercial._format_financial_snapshot_comparison(latest, previous)
+
+    assert "Доход: без изменений." in lines
+    assert "Месячный баланс: увеличился на 5,000.00 ₽/мес." in lines
+    assert not any("Долговая нагрузка" in line for line in lines)
+    assert not any("Финансовый резерв" in line for line in lines)
+    assert not any("Уровень риска" in line for line in lines)
