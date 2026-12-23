@@ -121,6 +121,17 @@ def profile_sqlite(
                     "unique": bool(row["unique"]),
                     "origin": row["origin"],
                     "partial": bool(row["partial"]),
+                    "columns": [
+                        {
+                            "sequence": int(index_column["seqno"]),
+                            "column_id": int(index_column["cid"]),
+                            "name": index_column["name"],
+                        }
+                        for index_column in conn.execute(
+                            f'PRAGMA index_xinfo("{row["name"].replace(chr(34), chr(34)*2)}")'
+                        ).fetchall()
+                        if bool(index_column["key"])
+                    ],
                 }
                 for row in indexes
             ],
@@ -207,7 +218,8 @@ def profile_postgres(
         ).fetchall()
         indexes = conn.execute(
             "SELECT index_class.relname, i.indisunique, i.indisprimary, "
-            "(i.indpred IS NOT NULL) "
+            "(i.indpred IS NOT NULL), pg_get_indexdef(i.indexrelid), "
+            "pg_get_expr(i.indpred, i.indrelid) "
             "FROM pg_index i JOIN pg_class table_class ON table_class.oid=i.indrelid "
             "JOIN pg_namespace n ON n.oid=table_class.relnamespace "
             "JOIN pg_class index_class ON index_class.oid=i.indexrelid "
@@ -239,7 +251,14 @@ def profile_postgres(
             ],
             "constraints": [{"name": row[0], "type": row[1], "definition": row[2]} for row in constraints],
             "indexes": [
-                {"name": row[0], "unique": bool(row[1]), "primary": bool(row[2]), "partial": bool(row[3])}
+                {
+                    "name": row[0],
+                    "unique": bool(row[1]),
+                    "primary": bool(row[2]),
+                    "partial": bool(row[3]),
+                    "definition": row[4],
+                    "predicate": row[5],
+                }
                 for row in indexes
             ],
             "triggers": [row[0] for row in triggers],
