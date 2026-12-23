@@ -1924,6 +1924,10 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     history = get_plan_history(user_id)
     assert len(history) == 1
     assert history[0]["plan_id"] == first_plan_id
+    assert history[0]["next_revision_source"] == "diagnostic_refresh"
+    assert history[0]["previous_open_count"] == 2
+    assert history[0]["previous_done_count"] == 0
+    assert history[0]["new_task_count"] == 2
     assert not complete_task(user_id, completed_id)
     assert task_progress(user_id) == (0, len(second_titles))
 
@@ -1955,6 +1959,32 @@ def test_postgres_plan_calendar_and_history_preserve_completed_tasks_when_replan
     assert len(history) == 1
     assert history[0]["total"] == 2
     assert history[0]["completed"] == 1
+
+
+def test_postgres_plan_revision_records_previous_and_new_task_counts(
+    postgres_user_id, monkeypatch
+):
+    from datetime import datetime, timezone
+    import commercial_storage
+
+    base = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = postgres_user_id
+
+    assert add_plan_tasks(user_id, ["Первая задача", "Вторая задача"], 30) == 2
+    first = get_plan_calendar(user_id)
+    assert complete_task(user_id, first[0]["task_id"]) is True
+
+    assert add_plan_tasks(user_id, ["Новый приоритет"], 30) == 1
+    history = get_plan_history(user_id)
+    assert len(history) == 1
+    revision = history[0]
+    assert revision["next_revision_source"] == "manual_rebuild"
+    assert revision["previous_open_count"] == 1
+    assert revision["previous_done_count"] == 1
+    assert revision["new_task_count"] == 1
+    assert revision["total"] == 2
+    assert revision["completed"] == 1
 
 
 def test_postgres_plan_history_keeps_generations_with_identical_created_at(
