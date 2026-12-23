@@ -552,3 +552,12 @@ def test_schema_comparator_warns_on_partial_or_expression_indexes():
     result = compare_schema_profiles(sqlite_report, postgres_report)
     assert result["status"] == "REVIEW"
     assert any(item["code"] == "INDEX_REVIEW_REQUIRED" for item in result["findings"])
+
+
+
+def test_schema_comparator_detects_foreign_key_action_mismatch():
+    sqlite_report, postgres_report = _logical_schema_pair()
+    postgres_report["tables"]["users"]["constraints"][1]["definition"] += " ON DELETE CASCADE"
+    result = compare_schema_profiles(sqlite_report, postgres_report)
+    assert result["status"] == "MISMATCH"
+    assert any(item["code"] == "FOREIGN_KEY_MISMATCH" for item in result["findings"])
