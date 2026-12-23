@@ -10,6 +10,7 @@ from tools.generation_profiler import (
     profile_sqlite_aggregates,
     profile_postgres,
     profile_postgres_aggregates,
+    compare_schema_profiles,
 )
 
 
@@ -428,3 +429,82 @@ def test_postgres_schema_profiler_rejects_non_read_only_transaction():
     conn = _FakePostgresSchemaConnection(read_only=False)
     with pytest.raises(ProfilerSafetyError):
         profile_postgres(conn, source_label="synthetic", manifest={})
+
+
+
+def _logical_schema_pair(*, postgres_email_type="text", postgres_email_not_null=True, include_pg_email_unique=True):
+    sqlite_table = {
+        "columns": [
+            {"name": "id", "declared_type": "INTEGER", "not_null": False, "primary_key_order": 1, "default_present": False},
+            {"name": "tenant_id", "declared_type": "INT", "not_null": True, "primary_key_order": 0, "default_present": False},
+            {"name": "email", "declared_type": "TEXT", "not_null": True, "primary_key_order": 0, "default_present": False},
+            {"name": "parent_a", "declared_type": "INTEGER", "not_null": True, "primary_key_order": 0, "default_present": False},
+            {"name": "parent_b", "declared_type": "INTEGER", "not_null": True, "primary_key_order": 0, "default_present": False},
+        ],
+        "primary_key": ["id"],
+        "indexes": [
+            {"unique": True, "partial": False, "columns": [{"name": "id"}]},
+            {"unique": True, "partial": False, "columns": [{"name": "tenant_id"}, {"name": "email"}]},
+        ],
+        "foreign_keys": [
+            {"id": 0, "sequence": 0, "from": "parent_a", "to_table": "parents", "to": "a_id"},
+            {"id": 0, "sequence": 1, "from": "parent_b", "to_table": "parents", "to": "b_id"},
+        ],
+    }
+    pg_indexes = [
+        {"unique": True, "partial": False, "primary": True, "definition": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"},
+    ]
+    if include_pg_email_unique:
+        pg_indexes.append({
+            "unique": True, "partial": False, "primary": False,
+            "definition": "CREATE UNIQUE INDEX users_tenant_email_key ON public.users USING btree (tenant_id, email)",
+        })
+    postgres_table = {
+        "columns": [
+            {"name": "id", "declared_type": "bigint", "not_null": True, "default_present": False},
+            {"name": "tenant_id", "declared_type": "bigint", "not_null": True, "default_present": False},
+            {"name": "email", "declared_type": postgres_email_type, "not_null": postgres_email_not_null, "default_present": False},
+            {"name": "parent_a", "declared_type": "bigint", "not_null": True, "default_present": False},
+            {"name": "parent_b", "declared_type": "bigint", "not_null": True, "default_present": False},
+        ],
+        "primary_key": ["id"],
+        "constraints": [
+            {"type": "p", "definition": "PRIMARY KEY (id)"},
+            {"type": "f", "definition": "FOREIGN KEY (parent_a, parent_b) REFERENCES public.parents(a_id, b_id)"},
+        ],
+        "indexes": pg_indexes,
+    }
+    return (
+        {"backend": "sqlite", "mode": "schema-only", "status": "COMPLETE", "tables": {"users": sqlite_table}},
+        {"backend": "postgres", "mode": "schema-only", "status": "COMPLETE", "tables": {"users": postgres_table}},
+    )
+
+
+def test_schema_comparator_accepts_equivalent_integer_bigint_and_composite_keys():
+    sqlite_report, postgres_report = _logical_schema_pair()
+    result = compare_schema_profiles(sqlite_report, postgres_report)
+    assert result["status"] == "MATCH"
+    assert result["findings"] == []
+    assert len(result["digest"]) == 64
+
+
+def test_schema_comparator_reports_type_nullability_and_unique_key_mismatches():
+    sqlite_report, postgres_report = _logical_schema_pair(
+        postgres_email_type="jsonb",
+        postgres_email_not_null=False,
+        include_pg_email_unique=False,
+    )
+    result = compare_schema_profiles(sqlite_report, postgres_report)
+    codes = {item["code"] for item in result["findings"]}
+    assert result["status"] == "MISMATCH"
+    assert "COLUMN_TYPE_MISMATCH" in codes
+    assert "NULLABILITY_MISMATCH" in codes
+    assert "UNIQUE_KEY_MISMATCH" in codes
+
+
+def test_schema_comparator_marks_incomplete_profiles_for_review():
+    sqlite_report, postgres_report = _logical_schema_pair()
+    sqlite_report["status"] = "INCOMPLETE"
+    result = compare_schema_profiles(sqlite_report, postgres_report)
+    assert result["status"] == "REVIEW"
+    assert result["findings"][0]["code"] == "PROFILE_INCOMPLETE"
