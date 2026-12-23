@@ -5,6 +5,7 @@ import pytest
 from legacy_generation_migration import (
     LegacyDisposition,
     LegacyGenerationMapping,
+    LegacyMigrationDecision,
     LegacyRowIdentity,
     LegacyTableClass,
     classify_legacy_row,
@@ -110,4 +111,12 @@ def test_hash_fields_reject_raw_identifiers():
             table_name="user_answers", table_class=LegacyTableClass.PRODUCT,
             row_key_hash="raw-user-id", row_fingerprint="b" * 64,
             source_snapshot_id="synthetic-snapshot",
+        )
+
+
+def test_quarantine_decision_cannot_carry_partial_generation_assignment():
+    with pytest.raises(ValueError, match="only mapped"):
+        LegacyMigrationDecision(
+            row=_row(), disposition=LegacyDisposition.QUARANTINE,
+            reason_code="ambiguous", generation_no=1,
         )
