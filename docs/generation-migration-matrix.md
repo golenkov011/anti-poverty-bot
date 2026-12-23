@@ -318,3 +318,11 @@ Blueprint — документ подготовки. Он не меняет runt
 - Зафиксирован порядок блокировок: user mutex → generation → operation → product rows; payment lock не удерживается одновременно с generation locks.
 - Важные fail-closed правила: ledger/Telegram unknown не приводит к слепому повтору; cleanup не выполняется до подтверждения обязательных шагов; success пользователю только после COMPLETED и postconditions.
 - Это design-only. `generation_coordinator.py` не создан, runtime handlers/workers не изменялись, тесты и Actions не запускались.
+
+
+## G5 — Durable operation journal and recovery
+
+- Создан `docs/generation-operation-journal-recovery-design.md`: operation/step journal, immutable fingerprints, state transitions, lease/fencing, dependency graph, crash-window recovery, cleanup checkpoints, notification outbox, startup/replay gates, operator audit and aggregate metrics.
+- Уточнено: истёкший lease не делает внешний non-idempotent шаг retryable; он переводится в unknown/reconciliation. Старый worker не может завершить локальный шаг с устаревшим fencing token.
+- Cleanup batch и checkpoint должны фиксироваться атомарно; уведомление пользователю отделено от бизнес-завершения и не запускает повторно cleanup.
+- Это design-only. Нет operation journal schema, recovery worker, outbox, DDL, runtime wiring; тесты и Actions не запускались.
