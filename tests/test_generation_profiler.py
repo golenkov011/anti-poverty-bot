@@ -328,7 +328,7 @@ def test_sqlite_aggregate_profiler_rejects_null_byte_identifier(tmp_path):
         with pytest.raises(ProfilerSafetyError):
             profile_sqlite_aggregates(
                 conn,
-                manifest={"bad\\x00table": {"aggregates": {"candidate_key_columns": ["id"]}}},
+                manifest={"bad\x00table": {"aggregates": {"candidate_key_columns": ["id"]}}},
             )
     finally:
         conn.close()
