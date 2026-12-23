@@ -165,3 +165,7 @@ Do not start database adapters yet. External-operation source contracts B5-B8 ha
 - No Neon, Infrlo, production environment, secrets, bot polling or deployment touched.
 - No PR merge, retarget, close or draft-status change.
 - PR #8 workflow remains unchanged.
+
+## 5. G42 global AI provider accounting ledger design
+
+G42 `docs/generation-g42-ai-accounting-ledger-design.md` уточняет независимый global provider accounting ledger, предусмотренный G37/G41. Он разделяет generation-scoped user quota, global provider accounting, external side-effect journal и generation lifecycle journal; задаёт immutable accounting events, отдельную mutable bucket projection, provider usage idempotency, reservation/settlement/release/unknown equations, FX/pricing evidence, lock order, deletion minimization, reconciliation и SQLite/PostgreSQL acceptance criteria. Глобальные записи не содержат user_id/generation_id или prompt/answer; retention, opaque correlation, currency и legal basis оставлены owner/legal decisions. G42 — design-only; код/DDL/тесты/БД не менялись. Нового самостоятельного blocker не добавлено: G42 конкретизирует B12 и решения D-02/D-05/D-08/D-09/D-10, не создавая неподтверждённый новый дефект.
