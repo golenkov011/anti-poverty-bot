@@ -141,9 +141,12 @@ class ExternalOperationUnitOfWork(Protocol):
         ...
 
     def insert_operation(
-        self, record: ExternalOperationRecord
+        self,
+        record: ExternalOperationRecord,
+        *,
+        audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Insert once; same immutable identity is idempotent, mismatch conflicts."""
+        """Insert once and append creation audit atomically."""
         ...
 
     def claim_operation(
