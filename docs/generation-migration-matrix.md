@@ -352,3 +352,10 @@ Blueprint — документ подготовки. Он не меняет runt
 ## G9 — implementation readiness
 
 Создан `docs/generation-g9-implementation-readiness.md`: сводный статус G0–G8; разделение независимых задач и owner-blocked decisions; tracks A–E; общие acceptance criteria; release NO-GO conditions; ограничения подготовительной работы до разрешённого runtime окна. G9 является статическим аудитом и не разрешает DB/DDL/migration/production actions.
+
+
+## G10 — function-to-table/context-fence inventory
+
+Создан `docs/generation-g10-function-table-fence-inventory.md` (blob SHA `ba76ff6bdbee1670054c6e04a3df2ffb24826d5d`). На source snapshot перечислены все 119 функций двух storage-модулей (17 `storage.py`, 102 `commercial_storage.py`), их прямые SQL references и context class. Дополнена карта handler/FSM/worker/startup.
+
+G10 подтверждает, что generation fencing ещё не включён в действующие storage callsites. Особые gaps: user_id-only product ownership, generation-less reminder queue, FSM drafts без immutable context, AI quota/global spend boundary, mutable consent projection, отсутствие coordinator/deletion ledger/startup replay. Полный repo call graph и динамический SQL ещё не закрыты; G10 — статический inventory, не migration proof. Никаких DB/DDL/tests/Actions не выполнялось.
