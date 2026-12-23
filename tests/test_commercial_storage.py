@@ -1315,6 +1315,10 @@ def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, 
         task_columns = {row[1] for row in conn.execute("PRAGMA table_info(action_tasks)")}
         assert "schedule_locked" in task_columns
         assert "plan_id" in task_columns
+        assert "supersedes_task_id" in task_columns
+        assert conn.execute(
+            "SELECT supersedes_task_id FROM action_tasks WHERE task_id='legacy-task'"
+        ).fetchone()[0] is None
         assert conn.execute(
             "SELECT schedule_locked FROM action_tasks WHERE task_id='legacy-task'"
         ).fetchone()[0] == 0
