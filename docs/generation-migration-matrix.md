@@ -309,3 +309,12 @@ Blueprint — документ подготовки. Он не меняет runt
 - Существующая зависимость `psycopg[binary]>=3.2,<4` уже объявлена; новая зависимость не добавлялась.
 - Это design-only. `generation_postgres.py` не создан; к Neon не подключались; DDL не применялся; тесты и Actions не запускались.
 - Реальный row-lock/unique-index/isolation behavior должен быть подтверждён тестами на отдельной тестовой PostgreSQL базе, а не fake connection.
+
+
+## G4 — Generation Coordinator design
+
+- Создан `docs/generation-coordinator-design.md`: explicit-consent creation, immutable context capture, exact context fence, durable ACTIVE→CLOSING intent, external-step reconciliation, generation-scoped cleanup, final postconditions and controlled re-consent.
+- Coordinator использует dependency injection для repository, consent evidence, deletion ledger, cleanup и exact subscription cancellation; не содержит SQL/HTTP/payment policy.
+- Зафиксирован порядок блокировок: user mutex → generation → operation → product rows; payment lock не удерживается одновременно с generation locks.
+- Важные fail-closed правила: ledger/Telegram unknown не приводит к слепому повтору; cleanup не выполняется до подтверждения обязательных шагов; success пользователю только после COMPLETED и postconditions.
+- Это design-only. `generation_coordinator.py` не создан, runtime handlers/workers не изменялись, тесты и Actions не запускались.
