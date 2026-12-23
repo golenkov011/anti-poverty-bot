@@ -57,6 +57,7 @@ Required columns:
 Required constraints/indexes:
 - UNIQUE(user_id, generation_id) for composite ownership references;
 - UNIQUE(user_id, generation_no);
+- UNIQUE(user_id, generation_id, generation_no), so an operation can enforce generation_no against its exact parent with a composite FK;
 - CHECK generation_no > 0 and row_version > 0;
 - CHECK state belongs to opening, active, closing, closed, replay_required;
 - partial unique index on user_id for unresolved states opening/active/closing/replay_required;
@@ -95,7 +96,7 @@ Required columns:
 - reviewed_by_ref nullable opaque/hash reference.
 
 Constraints:
-- composite FK (user_id,generation_id) → user_data_generations(user_id,generation_id), RESTRICT;
+- composite FK (user_id,generation_id,generation_no) → user_data_generations(user_id,generation_id,generation_no), RESTRICT;
 - CHECK row_version > 0, attempt_count >= 0;
 - completed_at set iff state is COMPLETED;
 - reviewed_at and reviewed_by_ref paired;
@@ -126,6 +127,7 @@ Required columns:
 
 Constraints:
 - FK operation_id → generation_operations;
+- UNIQUE(operation_id,step_id) to support an audit FK that proves step ownership;
 - UNIQUE(operation_id,step_name);
 - UNIQUE(idempotency_key);
 - lease_owner, lease_token and lease_until are either all present for claimed/running or all absent otherwise;
@@ -153,7 +155,7 @@ Required columns:
 
 Constraints:
 - FK operation_id → generation_operations;
-- optional FK step_id → generation_operation_steps;
+- optional composite FK (operation_id,step_id) → generation_operation_steps(operation_id,step_id), so an audit event cannot reference a step from another operation;
 - append-only repository contract; ordinary worker role cannot UPDATE/DELETE audit rows;
 - index (operation_id,created_at,audit_event_id).
 - audit contains references/codes only, never evidence body, charge ID, prompt, financial data or secret.
@@ -169,15 +171,21 @@ Required columns:
 - approved_variables JSON;
 - state pending/sending/delivered/delivery_unknown/needs_review;
 - created_at UTC;
-- claimed_at, delivered_at nullable UTC;
+- claimed_at, delivered_at, lease_until nullable UTC;
+- lease_owner nullable opaque worker reference;
 - lease_token nullable UUID;
-- fencing_version non-negative.
+- fencing_version non-negative;
+- row_version positive;
+- attempt_count non-negative;
+- last_attempt_at nullable UTC.
 
 Constraints:
 - FK operation_id → generation_operations;
 - UNIQUE(operation_id,notification_kind);
-- sending requires lease token and positive fencing version; non-sending states clear lease fields;
+- sending requires lease owner, lease token, lease_until and positive fencing_version; non-sending states clear lease fields;
 - delivered requires delivered_at; other states do not set delivered_at;
+- expired sending lease transitions to delivery_unknown, never directly to pending, because Telegram may have accepted the send before a crash;
+- every delivery transition uses exact notification_id + lease_token + fencing_version + expected row_version CAS;
 - approved_variables schema is template-specific and rejects unknown/sensitive keys.
 - delivery is separate from business completion; no retry of the lifecycle operation is triggered by outbox retry.
 
