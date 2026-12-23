@@ -1,0 +1,119 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import storage
+import commercial_storage as cs
+
+
+@pytest.fixture
+def payment_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "payment-events.sqlite3"))
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    storage.init_db()
+    cs.init_commercial_db()
+
+
+def _seed_confirmed_first_payment(
+    user_id=7001,
+    charge_id="charge-exact-1",
+    payload="payload-exact-1",
+    *,
+    event_user_id=None,
+    event_payload=None,
+):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.create_payment_intent(user_id, "helper", 300, payload)
+    assert cs.record_telegram_payment_event(
+        charge_id=charge_id,
+        payload=event_payload or payload,
+        user_id=user_id if event_user_id is None else event_user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert cs.activate_subscription(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+        is_first_recurring=True,
+    )
+    return expiry
+
+
+def test_event_processed_only_after_exact_payment_and_entitlement_commit(payment_db):
+    _seed_confirmed_first_payment()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is True
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
+
+
+def test_processing_is_idempotent_for_already_processed_event(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is True
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is True
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
+
+
+def test_event_without_matching_paid_payment_stays_received(payment_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.create_payment_intent(7002, "helper", 300, "payload-no-payment")
+    assert cs.record_telegram_payment_event(
+        charge_id="charge-no-payment",
+        payload="payload-no-payment",
+        user_id=7002,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    assert cs.mark_telegram_payment_event_processed("charge-no-payment") is False
+    assert cs.get_telegram_payment_event_status("charge-no-payment") == "received"
+
+
+def test_event_is_not_processed_when_payment_intent_evidence_differs(payment_db):
+    _seed_confirmed_first_payment()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET amount=301 WHERE payload=?",
+            ("payload-exact-1",),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
+
+def test_event_is_not_processed_when_subscription_chain_no_longer_matches(payment_db):
+    _seed_confirmed_first_payment()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET last_payment_charge_id=? WHERE user_id=?",
+            ("different-charge", 7001),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
+
+def test_event_is_not_processed_when_telegram_event_identity_conflicts(payment_db):
+    _seed_confirmed_first_payment(
+        user_id=7003,
+        charge_id="charge-conflicting-event",
+        payload="payload-real-payment",
+        event_user_id=7999,
+        event_payload="payload-other-user",
+    )
+
+    assert cs.mark_telegram_payment_event_processed("charge-conflicting-event") is False
+    assert cs.get_telegram_payment_event_status("charge-conflicting-event") == "received"
