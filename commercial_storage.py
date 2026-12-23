@@ -1908,7 +1908,7 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
                 _execute(
                     conn,
                     "UPDATE task_reminders SET next_at=?,last_sent_at=NULL "
-                    "WHERE task_id=? AND user_id=? AND enabled=1",
+                    "WHERE task_id=? AND user_id=?",
                     (new_due_at, row["task_id"], user_id),
                 )
                 changed += 1
