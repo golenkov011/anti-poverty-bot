@@ -156,10 +156,11 @@ def test_reconciliation_requires_complete_verifier_evidence():
 
 def test_reconciliation_rejects_stale_fencing_version():
     repo = InMemoryExternalOperationRepository()
-    now = [NOW]
-    coordinator = _coordinator(repo, clock=lambda: now[0])
+    coordinator = _coordinator(repo)
     envelope = _envelope(ExternalOperationDomain.PAYMENT)
-    coordinator.prepare(envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,))
+    coordinator.prepare(
+        envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,),
+    )
     _, lease = coordinator.claim(envelope.operation_id, owner_id="worker", actor_ref_hash=None)
     coordinator.mark_running(
         envelope.operation_id, lease_token=lease.lease_token,
@@ -170,8 +171,9 @@ def test_reconciliation_rejects_stale_fencing_version():
         lease_token=lease.lease_token, fencing_version=lease.fencing_version,
         actor_ref_hash=None,
     )
-    current = repo.uow.operations[envelope.operation_id]
     from dataclasses import replace
+    from external_operation_repository import ExternalOperationAuditEvent
+    current = repo.uow.operations[envelope.operation_id]
     repo.uow.operations[envelope.operation_id] = replace(
         current, fencing_version=current.fencing_version + 1,
     )
@@ -182,8 +184,24 @@ def test_reconciliation_rejects_stale_fencing_version():
         evidence_ref_hash="a" * 64, query_scope_hash="b" * 64,
         pages_fetched=1, observed_at=NOW + timedelta(seconds=4), query_complete=True,
     )
+    event = ExternalOperationAuditEvent(
+        event_id=uuid4(), operation_id=envelope.operation_id,
+        domain=ExternalOperationDomain.PAYMENT, action_code="operation_reconciled",
+        prior_status=ExternalOperationStatus.UNKNOWN,
+        resulting_status=ExternalOperationStatus.SUCCEEDED,
+        actor_ref_hash=None, evidence_ref_hash=evidence.evidence_ref_hash,
+        created_at=NOW + timedelta(seconds=4),
+    )
     with pytest.raises(ExternalOperationLeaseError):
-        coordinator.reconcile(envelope.operation_id, evidence=evidence, actor_ref_hash=None)
+        with repo.unit_of_work(write=True) as uow:
+            uow.reconcile_unknown(
+                operation_id=envelope.operation_id,
+                expected_status=ExternalOperationStatus.UNKNOWN,
+                expected_fencing_version=lease.fencing_version,
+                target=ExternalOperationStatus.SUCCEEDED,
+                evidence=evidence, now=NOW + timedelta(seconds=4),
+                audit_event=event,
+            )
 
 
 def test_payment_and_product_locks_are_never_combined():
