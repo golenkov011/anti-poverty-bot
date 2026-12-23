@@ -73,7 +73,9 @@ def test_open_sqlite_readonly_and_profile_reports_schema_not_rows(tmp_path):
         assert report["views"] == [{"name": "task_view"}]
         assert report["triggers"] == [{"name": "task_insert_audit", "table": "action_tasks"}]
         assert report["tables"]["user_answers"]["classification"] == "PRODUCT"
-        assert report["tables"]["action_tasks"]["indexes"][0]["name"] == "idx_action_tasks_user"
+        task_index = report["tables"]["action_tasks"]["indexes"][0]
+        assert task_index["name"] == "idx_action_tasks_user"
+        assert task_index["columns"][0]["name"] == "user_id"
         assert "must never appear" not in serialized
         assert "123456789" not in serialized
         assert "9000000" not in serialized
@@ -381,8 +383,8 @@ class _FakePostgresSchemaConnection:
             ])
         if "SELECT index_class.relname" in query:
             return _FakeResult([
-                ("user_answers_pkey", True, True, False),
-                ("idx_user_answers_income", False, False, False),
+                ("user_answers_pkey", True, True, False, "CREATE UNIQUE INDEX user_answers_pkey ON public.user_answers USING btree (user_id)", None),
+                ("idx_user_answers_income", False, False, False, "CREATE INDEX idx_user_answers_income ON public.user_answers USING btree (income_kopecks)", None),
             ])
         if "SELECT tgname FROM pg_trigger" in query:
             return _FakeResult([("user_answers_audit",)])
@@ -413,6 +415,7 @@ def test_postgres_schema_profiler_reports_catalog_metadata_without_row_values():
     assert table["constraints"][0]["type"] == "p"
     assert table["constraints"][1]["type"] == "f"
     assert table["indexes"][0]["primary"] is True
+    assert "user_id" in table["indexes"][0]["definition"]
     assert table["triggers"] == ["user_answers_audit"]
     assert "private payload" not in serialized
     assert "123456789" not in serialized
