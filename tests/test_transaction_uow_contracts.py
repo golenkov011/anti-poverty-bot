@@ -2,7 +2,7 @@ import pytest
 
 from transaction_uow import (
     PaymentExternalOperationCapability, PaymentComposedUnitOfWork,
-    ReadinessComposedUnitOfWork, TransactionPurpose,
+    ReadinessComposedUnitOfWork, ReadinessQueryCapability, TransactionPurpose,
     validate_payment_transaction_purpose, validate_transaction_request,
 )
 
@@ -29,14 +29,10 @@ def test_payment_uow_rejects_readiness_purpose():
 
 def test_readiness_capability_is_structurally_read_only():
     methods = {
-        name for name in dir(PaymentExternalOperationCapability)
+        name for name in dir(ReadinessQueryCapability)
         if not name.startswith("_")
     }
-    assert "insert_operation_if_absent" in methods
-    assert "transition_operation" in methods
-    assert "lock_product_context" not in methods
-    assert "insert_operation" not in methods
-    assert "append_audit_event" not in methods
+    assert methods == {"get_external_operation_readiness"}
 
 
 def test_payment_external_operation_surface_has_no_product_or_general_queue_api():
