@@ -77,7 +77,7 @@ The focused test file `tests/test_payment_event_finalization.py` was extended on
 
 The original six focused tests remain present. This changes the evidence state from “test not authored” to “test authored, execution pending” for the cases above only. It does not establish that the tests pass, that PostgreSQL behavior matches SQLite, or that concurrency/rollback behavior is correct.
 
-Still unimplemented as test cases from the original G136 gap list: missing latest payment row; non-XTR currency; non-recurring/unknown recurring flag; missing or later expiry; inactive/duplicate/mismatched chain variants; subscription/chain expiry mismatch; plan mismatch; concurrent finalization; storage failure before commit; SQLite/PostgreSQL parity.
+At original G136 creation, the following cases had not yet been authored: missing latest payment row; non-XTR currency; non-recurring/unknown recurring flag; missing or later expiry; inactive/duplicate/mismatched chain variants; subscription/chain expiry mismatch; plan mismatch; concurrent finalization; storage failure before commit; SQLite/PostgreSQL parity. The follow-up below records the subset subsequently added.
 
 No test execution, compile, GitHub Actions, database access, schema change, Telegram API call, production operation, deployment, merge, or PR workflow change was performed.
 
