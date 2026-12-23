@@ -59,6 +59,7 @@ from commercial_storage import (
     settle_ai_request_by_id,
     fail_ai_request_by_id,
     list_pending_ai_requests,
+    get_operational_queue_summary,
     add_plan_tasks,
     get_plan_calendar,
     get_plan_history,
@@ -2437,3 +2438,19 @@ def test_postgres_adaptive_calendar_preserves_milestones_and_manual_deadlines(po
         task["due_at"] for task in get_plan_calendar(user_id)
         if task["task_id"] == manual["task_id"]
     ) == manual_due
+
+
+def test_postgres_operational_queue_summary_reads_all_queue_tables(postgres_user_id):
+    summary = get_operational_queue_summary()
+    assert {row["queue"] for row in summary} == {
+        "payment_events",
+        "payment_reviews",
+        "refunds_pending",
+        "payment_recovery",
+        "subscription_cancellation",
+        "ai_requests",
+        "ai_reconciliation",
+        "subscription_chains_review",
+        "payment_intents",
+    }
+    assert all(type(row["count"]) is int and row["count"] >= 0 for row in summary)
