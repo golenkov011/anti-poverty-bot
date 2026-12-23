@@ -269,13 +269,13 @@ def profile_postgres(
 
 
 def _quote_sqlite_identifier(value: str) -> str:
-    if not isinstance(value, str) or not value or "\\x00" in value:
+    if not isinstance(value, str) or not value or "\x00" in value:
         raise ProfilerSafetyError("Invalid SQLite identifier in profiler manifest")
     return '"' + value.replace('"', '""') + '"'
 
 
 def _quote_postgres_identifier(value: str) -> str:
-    if not isinstance(value, str) or not value or "\\x00" in value:
+    if not isinstance(value, str) or not value or "\x00" in value:
         raise ProfilerSafetyError("Invalid PostgreSQL identifier in profiler manifest")
     return '"' + value.replace('"', '""') + '"'
 
@@ -290,16 +290,42 @@ def _aggregate_spec(entry: Mapping[str, Any]) -> dict[str, Any]:
     keys = spec.get("candidate_key_columns", [])
     if not isinstance(timestamps, (list, tuple)) or not isinstance(keys, (list, tuple)):
         raise ProfilerSafetyError("Timestamp and candidate-key columns must be lists")
-    if owner is not None and not isinstance(owner, str):
-        raise ProfilerSafetyError("Owner column must be a string")
-    for value in ([owner] if owner else []) + list(timestamps) + list(keys):
+    if owner is not None and (not isinstance(owner, str) or not owner):
+        raise ProfilerSafetyError("Owner column must be a non-empty string")
+    values = ([owner] if owner is not None else []) + list(timestamps) + list(keys)
+    for value in values:
         if not isinstance(value, str) or not value:
             raise ProfilerSafetyError("Aggregate columns must be non-empty strings")
+    if len(set(timestamps)) != len(timestamps) or len(set(keys)) != len(keys):
+        raise ProfilerSafetyError("Aggregate column lists must not contain duplicates")
     return {
         "owner_column": owner,
         "timestamp_columns": list(timestamps),
         "candidate_key_columns": list(keys),
     }
+
+
+def _timestamp_report_value(value: Any) -> Any:
+    """Convert driver date/time values to deterministic JSON-safe representations."""
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    isoformat = getattr(value, "isoformat", None)
+    if callable(isoformat):
+        return isoformat()
+    raise ProfilerSafetyError("Unsupported timestamp value type in aggregate report")
+
+
+def _aggregate_report(*, backend: str, tables: Mapping[str, Any], schema: str | None = None) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "report_version": REPORT_VERSION,
+        "backend": backend,
+        "mode": "aggregate-only",
+        "tables": dict(tables),
+    }
+    if schema is not None:
+        report["schema"] = schema
+    report["digest"] = _canonical_digest(report)
+    return report
 
 
 def _sqlite_table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -361,12 +387,13 @@ def profile_sqlite_aggregates(
                 f"SELECT MIN({col_q}), MAX({col_q}) FROM {table_q}"
             ).fetchone()
             # Timestamp ranges are emitted only for manifest-allowlisted columns.
-            timestamp_metrics[column] = {"min": lo, "max": hi}
+            timestamp_metrics[column] = {"min": _timestamp_report_value(lo), "max": _timestamp_report_value(hi)}
         if timestamp_metrics:
             metrics["timestamp_ranges"] = timestamp_metrics
         metrics["status"] = "OK"
+        metrics["classification"] = _classification(table, manifest)
         results[table] = metrics
-    return {"mode": "aggregate-only", "tables": results}
+    return _aggregate_report(backend="sqlite", tables=results)
 
 
 def profile_postgres_aggregates(
@@ -418,5 +445,6 @@ def profile_postgres_aggregates(
         if timestamp_metrics:
             metrics["timestamp_ranges"] = timestamp_metrics
         metrics["status"] = "OK"
+        metrics["classification"] = _classification(table, manifest)
         results[table] = metrics
-    return {"mode": "aggregate-only", "tables": results}
+    return _aggregate_report(backend="postgres", schema=schema, tables=results)
