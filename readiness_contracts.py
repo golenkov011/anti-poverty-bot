@@ -131,23 +131,38 @@ class ExternalOperationSchemaReadiness:
         if not isinstance(self.status, SchemaReadinessStatus):
             raise TypeError("status must be a SchemaReadinessStatus")
         _require_aware(self.checked_at, "checked_at")
-        if not isinstance(self.expected_schema_version, str) or not self.expected_schema_version.strip():
-            raise ValueError("expected_schema_version must be non-empty")
+        if (
+            not isinstance(self.expected_schema_version, str)
+            or not self.expected_schema_version.strip()
+            or len(self.expected_schema_version) > 64
+        ):
+            raise ValueError("expected_schema_version must be non-empty and bounded")
         if self.observed_schema_version is not None and (
             not isinstance(self.observed_schema_version, str)
             or not self.observed_schema_version.strip()
+            or len(self.observed_schema_version) > 64
         ):
-            raise ValueError("observed_schema_version must be None or non-empty")
+            raise ValueError("observed_schema_version must be None or bounded")
         if not isinstance(self.missing_components, tuple) or len(self.missing_components) > 128:
             raise ValueError("missing_components must be a bounded immutable tuple")
-        if any(not isinstance(item, str) or not item.strip() for item in self.missing_components):
-            raise ValueError("missing_components must contain non-empty strings")
+        if any(
+            not isinstance(item, str) or not item.strip() or len(item) > 100
+            for item in self.missing_components
+        ):
+            raise ValueError("missing_components must contain bounded non-empty strings")
         if len(set(self.missing_components)) != len(self.missing_components):
             raise ValueError("missing_components must not contain duplicates")
-        if self.reason_code is not None and (
-            not isinstance(self.reason_code, str) or not self.reason_code.strip()
+        if self.status is SchemaReadinessStatus.READY and (
+            self.observed_schema_version != self.expected_schema_version
+            or self.missing_components
         ):
-            raise ValueError("reason_code must be None or non-empty")
+            raise ValueError("READY requires matching schema versions and no missing components")
+        if self.reason_code is not None and (
+            not isinstance(self.reason_code, str)
+            or not self.reason_code.strip()
+            or len(self.reason_code) > 80
+        ):
+            raise ValueError("reason_code must be None or a bounded non-empty string")
 
 
 @runtime_checkable
