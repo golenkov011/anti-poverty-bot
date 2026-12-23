@@ -100,6 +100,8 @@ Busy retry допускается только на уровне целого и
 | closed_at | TEXT | UTC ISO-8601 или NULL |
 
 Constraints:
+- PRIMARY KEY (`generation_id`);
+- UNIQUE(`user_id`, `generation_id`) to support composite ownership FK;
 - UNIQUE(`user_id`, `generation_no`);
 - CHECK generation_no >= 1 and row_version >= 1;
 - CHECK state belongs to the five supported values;
@@ -123,7 +125,7 @@ The partial unique index prevents more than one unresolved generation per user o
 | updated_at | TEXT NOT NULL | UTC ISO-8601 |
 | completed_at | TEXT | UTC ISO-8601 or NULL |
 
-- FK `generation_id` → `user_data_generations.generation_id` with RESTRICT semantics.
+- Composite FK (`user_id`, `generation_id`) → `user_data_generations(user_id, generation_id)` with RESTRICT semantics. The matching composite UNIQUE key is required on the parent. This prevents a valid generation UUID from being paired with another user's ID even if application validation regresses.
 - index `(status, created_at)` for bounded recovery scans.
 - no raw financial answers, chat text, AI prompts, charge IDs, invoice payloads, access tokens, secrets, or connection strings.
 - event/ledger identifiers are not added until independent ledger provider contract and key custody are approved.
@@ -249,3 +251,8 @@ Three contract clarifications were required before implementation:
 Additional invariant: read-only `get_active_generation` must not imply writer serialization. Every operation that can create/activate/close a generation must use a write UoW and acquire SQLite `BEGIN IMMEDIATE` before reading the relevant state.
 
 No runtime tests, Actions, database connections, DDL, migrations or environment changes were performed.
+
+
+### Additional referential-integrity clarification
+
+The operation-intent table must not rely on a foreign key to generation_id alone. Its composite foreign key includes both user_id and generation_id, backed by a matching UNIQUE key on the parent generation table. This makes ownership consistency a database invariant as well as an application check. SQLite and PostgreSQL DDL must both implement and contract-test the same rule.
