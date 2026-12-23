@@ -17,6 +17,7 @@
 - `docs/generation-postgres-adapter-design.md`
 - `docs/generation-coordinator-design.md`
 - `docs/generation-operation-journal-recovery-design.md`
+- `docs/generation-g6-product-integration-map.md`
 
 ## 1. Назначение
 
@@ -306,3 +307,10 @@ The coordinator contract is documented in `docs/generation-coordinator-design.md
 ## G5 status — Durable operation journal and recovery
 
 The G5 contract is documented in `docs/generation-operation-journal-recovery-design.md`. It refines immutable operation/step identity, step state transitions, lease/fencing, dependency graph, bounded cleanup checkpoints, notification outbox, crash-window recovery, startup gates, operator audit and metrics. It is design-only: no journal tables, worker, outbox, DDL or runtime wiring exists.
+
+
+## G6 status — product integration mapping
+
+Создана `docs/generation-g6-product-integration-map.md` (23.12.2026). Статически описаны G6A–G6G: диагностический/profile path, планы и задачи, reminder queue и внешняя отправка, paid financial wizards, AI provider/settlement/delivery, consent lifecycle/payment boundary, startup/recovery/backup replay. Добавлены package dependencies, acceptance invariants и решения, блокирующие destructive activation.
+
+Статус: design/mapping only. Никакие runtime Python-файлы, DDL, migrations, БД или окружения не менялись. Tests/Actions не запускались. Generation fence не включён; production activation не разрешена.
