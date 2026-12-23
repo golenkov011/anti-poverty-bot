@@ -541,3 +541,14 @@ def test_schema_comparator_rejects_empty_logical_type_override():
             postgres_report,
             logical_type_overrides={"users": {"email": ""}},
         )
+
+
+
+def test_schema_comparator_warns_on_partial_or_expression_indexes():
+    sqlite_report, postgres_report = _logical_schema_pair()
+    sqlite_report["tables"]["users"]["indexes"].append({
+        "unique": True, "partial": True, "columns": [{"name": "email"}],
+    })
+    result = compare_schema_profiles(sqlite_report, postgres_report)
+    assert result["status"] == "REVIEW"
+    assert any(item["code"] == "INDEX_REVIEW_REQUIRED" for item in result["findings"])
