@@ -98,3 +98,18 @@ The remaining gaps are primarily PostgreSQL parity/locking, concurrent finalizat
 
 No source production module was changed in this follow-up. No tests, compile, GitHub Actions, database access, schema changes, Telegram API calls, production operations, deployment, merge, or PR workflow changes were performed.
 
+## G136 follow-up — duplicate-chain and rollback cases prepared (2026-12-23)
+
+Two further isolated SQLite test scenarios have been authored in `tests/test_payment_event_finalization.py`:
+
+- A duplicate subscription-chain row for the same user and invoice payload must prevent inbox finalization.
+- An injected database write failure immediately before the final `processed` status update must leave the durable inbox event in `received` after the connection closes and rolls back.
+
+These are authored assertions only. The rollback behavior is inferred from the storage transaction lifecycle and must be confirmed by execution; no test has been run. The duplicate-chain case uses a second row with a distinct primary key but identical user/payload identity to exercise the finalizer's exact-one-chain guard.
+
+The focused suite now has 19 test functions/scenarios by authored source count, with four parameterized metadata variants (23 individual parameter outcomes if each parameter combination is counted separately). This is not a pass count.
+
+Remaining major evidence gaps: concurrent finalization under two independent connections; PostgreSQL row-lock and transaction parity; failures during commit/connection loss; inactive-chain and subscription/chain expiry mismatch permutations; and a clean isolated test run. No production source modules were modified.
+
+No tests, compile, Actions, database service access, schema changes, Telegram API calls, production operations, deployment, merge, or PR workflow changes were performed.
+
