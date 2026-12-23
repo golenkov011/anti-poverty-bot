@@ -25,6 +25,7 @@ from commercial_storage import (
     get_plan_calendar,
     get_plan_history,
     reschedule_task,
+    rebalance_overdue_tasks,
     complete_task,
     can_spend_ai_budget,
     consume_ai_quota,
@@ -3103,3 +3104,42 @@ def test_plan_checkpoint_cannot_exceed_selected_horizon():
         commercial_storage._plan_task_due_days(
             ["Контрольная точка 60 дней: повторная проверка"], 30
         )
+
+
+def test_adaptive_calendar_moves_overdue_actions_but_preserves_milestones_and_manual_dates(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    clock = [base]
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: clock[0])
+    user_id = 55231
+    titles = [
+        "Составить бюджет",
+        "Проверить расходы",
+        "Сверить обязательные платежи",
+        "Контрольная точка 30 дней: пересмотри бюджет",
+        "Подготовить резерв",
+    ]
+    assert add_plan_tasks(user_id, titles, 30) == len(titles)
+    original = {task["title"]: task for task in get_plan_calendar(user_id)}
+    clock[0] = base + timedelta(days=25)
+
+    changed = rebalance_overdue_tasks(user_id)
+    assert changed >= 2
+    updated = {task["title"]: task for task in get_plan_calendar(user_id)}
+    assert datetime.fromisoformat(updated["Составить бюджет"]["due_at"]) >= clock[0]
+    assert datetime.fromisoformat(updated["Проверить расходы"]["due_at"]) > datetime.fromisoformat(updated["Составить бюджет"]["due_at"])
+    assert updated["Контрольная точка 30 дней: пересмотри бюджет"]["due_at"] == original["Контрольная точка 30 дней: пересмотри бюджет"]["due_at"]
+
+    manual_user = 55232
+    assert add_plan_tasks(manual_user, ["Задача с ручным сроком"], 30) == 1
+    manual = get_plan_calendar(manual_user)[0]
+    assert reschedule_task(manual_user, manual["task_id"], 7) is True
+    manual_due = get_plan_calendar(manual_user)[0]["due_at"]
+    clock[0] += timedelta(days=10)
+    assert rebalance_overdue_tasks(manual_user) == 0
+    assert get_plan_calendar(manual_user)[0]["due_at"] == manual_due
+    with storage.get_db() as conn:
+        lock = conn.execute(
+            "SELECT schedule_locked FROM action_tasks WHERE task_id=?",
+            (manual["task_id"],),
+        ).fetchone()
+    assert lock["schedule_locked"] == 1
