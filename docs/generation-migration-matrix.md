@@ -271,3 +271,15 @@ Migration runner:
 - `docs/generation-foundation-implementation-blueprint.md` — сводный пошаговый план реализации G0–G9: модули, типы и интерфейсы, state machine, концептуальная схема, SQLite/PostgreSQL transaction protocol, close saga, reminder/AI race handling, файловая карта, backfill, contract tests и блокирующие owner/legal/provider decisions.
 
 Blueprint — документ подготовки. Он не меняет runtime-код/DDL и не разрешает destructive activation. Следующий безопасный пакет — G0 (чистые модели и проверки переходов); DB adapters, миграции и lifecycle activation остаются за отдельными gates.
+
+
+## Generation Foundation — G0/G1 implementation status
+
+- `generation_models.py`: чистые доменные типы, immutable `UserDataContext`, state machine validation, typed errors и deterministic operation fingerprint.
+- `tests/test_generation_models.py`: unit contract cases добавлены, **не запускались**.
+- `generation_repository.py`: backend-neutral `GenerationRepository` / `GenerationUnitOfWork` Protocols, immutable `GenerationRecord` и `GenerationOperationRecord`, exact-context validator, bounded unresolved-operation scan.
+- `tests/test_generation_repository.py`: shape/validation contract cases добавлены, **не запускались**.
+- Реальных SQLite/PostgreSQL adapters, DDL, миграций и подключений к БД пока нет.
+- Fake/structural protocol checks не являются доказательством транзакционной атомарности или конкурентной безопасности реальных backend.
+- Следующий пакет G2 — SQLite adapter; запуск runtime tests и подключение к реальной тестовой БД остаются в разрешённом окне и не затрагивают production.
+- Подробный интерфейс и ограничения: `generation-foundation-implementation-blueprint.md`.
