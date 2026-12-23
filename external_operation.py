@@ -543,13 +543,16 @@ def finish_external_operation(
 def reconcile_external_operation(
     record: ExternalOperationRecord,
     *,
-    target: ExternalOperationStatus,
+    evidence: VerifiedExternalOperationEvidence,
     now: datetime,
-    evidence_verified: bool,
     expected_fencing_version: int,
 ) -> ExternalOperationRecord:
-    """Resolve UNKNOWN/NEEDS_REVIEW only with explicit verified external evidence."""
+    """Resolve UNKNOWN only from verifier-issued, complete, exact-identity evidence."""
     _aware(now, "now")
+    if not isinstance(evidence, VerifiedExternalOperationEvidence):
+        raise ExternalOperationEvidenceError("typed verifier-issued evidence is required")
+    if evidence._issuer is not _EVIDENCE_ISSUER or not evidence.query_complete:
+        raise ExternalOperationEvidenceError("reconciliation evidence is not trusted and complete")
     if type(expected_fencing_version) is not int or expected_fencing_version < 0:
         raise ValueError("expected_fencing_version must be a non-negative integer")
     if record.fencing_version != expected_fencing_version:
@@ -559,13 +562,19 @@ def reconcile_external_operation(
         ExternalOperationStatus.NEEDS_REVIEW,
     }:
         raise GenerationConflict("only unknown/review operations can be reconciled")
-    if not evidence_verified:
-        raise ExternalOperationUnknown("external outcome evidence is not verified")
-    if target not in {
-        ExternalOperationStatus.SUCCEEDED,
-        ExternalOperationStatus.RETRYABLE_FAILURE,
-    }:
-        raise ValueError("reconciliation target must be succeeded or retryable_failure")
+    identity = record.envelope.canonical_identity
+    if (
+        identity is None
+        or evidence.operation_id != record.envelope.operation_id
+        or evidence.provider != record.envelope.provider
+        or evidence.external_reference_hash != identity.external_reference_hash
+    ):
+        raise ExternalOperationEvidenceError("reconciliation evidence does not match exact operation identity")
+    target = (
+        ExternalOperationStatus.SUCCEEDED
+        if evidence.outcome is ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED
+        else ExternalOperationStatus.RETRYABLE_FAILURE
+    )
     if target not in _ALLOWED[record.status]:
         raise GenerationConflict("reconciliation transition is not allowed")
     return replace(
@@ -576,23 +585,56 @@ def reconcile_external_operation(
     )
 
 
-def expire_external_operation_lease(
-    record: ExternalOperationRecord, *, now: datetime,
-    expected_lease_token: UUID, expected_fencing_version: int,
+def release_expired_claimed_external_operation(
+    record: ExternalOperationRecord,
+    *,
+    now: datetime,
+    proof: ClaimNotStartedProof,
 ) -> ExternalOperationRecord:
-    """Turn an expired in-flight lease into UNKNOWN; expiry never proves no effect."""
+    """Release CLAIMED only with repository proof that provider invocation never began."""
+    _aware(now, "now")
+    if not isinstance(proof, ClaimNotStartedProof) or proof._issuer is not _CLAIM_PROOF_ISSUER:
+        raise ExternalOperationLeaseError("trusted claim-not-started proof is required")
+    if record.status is not ExternalOperationStatus.CLAIMED:
+        raise GenerationConflict("only CLAIMED operations can be safely released")
+    if (
+        proof.operation_id != record.envelope.operation_id
+        or proof.lease_token != record.lease_token
+        or proof.fencing_version != record.fencing_version
+    ):
+        raise ExternalOperationLeaseError("claim-not-started proof is stale or mismatched")
+    if record.lease_expires_at is None or record.lease_expires_at > now:
+        raise ExternalOperationLeaseError("CLAIMED lease has not expired")
+    return replace(
+        record,
+        status=ExternalOperationStatus.RETRYABLE_FAILURE,
+        fencing_version=record.fencing_version + 1,
+        lease_owner=None,
+        lease_token=None,
+        lease_expires_at=None,
+        updated_at=now,
+    )
+
+
+def expire_running_external_operation(
+    record: ExternalOperationRecord,
+    *,
+    now: datetime,
+    expected_lease_token: UUID,
+    expected_fencing_version: int,
+) -> ExternalOperationRecord:
+    """Expired RUNNING is UNKNOWN; lease expiry never proves provider effect absent."""
     _aware(now, "now")
     if not isinstance(expected_lease_token, UUID):
         raise TypeError("expected_lease_token must be a UUID")
     if type(expected_fencing_version) is not int or expected_fencing_version < 0:
         raise ValueError("expected_fencing_version must be a non-negative integer")
-    if record.status not in {
-        ExternalOperationStatus.CLAIMED,
-        ExternalOperationStatus.RUNNING,
-    }:
-        raise GenerationConflict("only claimed/running operations have an expirable lease")
-    if (record.lease_token != expected_lease_token
-        or record.fencing_version != expected_fencing_version):
+    if record.status is not ExternalOperationStatus.RUNNING:
+        raise GenerationConflict("only RUNNING operations expire to UNKNOWN")
+    if (
+        record.lease_token != expected_lease_token
+        or record.fencing_version != expected_fencing_version
+    ):
         raise ExternalOperationLeaseError("external operation lease token or fencing version is stale")
     if record.lease_expires_at is None or record.lease_expires_at > now:
         raise ExternalOperationLeaseError("external operation lease has not expired")
@@ -603,6 +645,26 @@ def expire_external_operation_lease(
         lease_token=None,
         lease_expires_at=None,
         updated_at=now,
+    )
+
+
+def expire_external_operation_lease(
+    record: ExternalOperationRecord,
+    *,
+    now: datetime,
+    expected_lease_token: UUID,
+    expected_fencing_version: int,
+) -> ExternalOperationRecord:
+    """Compatibility helper restricted to RUNNING; CLAIMED needs durable proof."""
+    if record.status is ExternalOperationStatus.CLAIMED:
+        raise ExternalOperationLeaseError(
+            "expired CLAIMED cannot become UNKNOWN or retryable without repository proof"
+        )
+    return expire_running_external_operation(
+        record,
+        now=now,
+        expected_lease_token=expected_lease_token,
+        expected_fencing_version=expected_fencing_version,
     )
 
 
