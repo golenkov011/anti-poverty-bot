@@ -55,7 +55,7 @@ The payment finalization patch remains **implemented, statically reviewed, and r
 - failure-injection and concurrency checks pass;
 - no production secrets, production database, or live Telegram payment flow are used.
 
-No new tests were added in this documentation step. Test execution remains subject to explicit user authorization and the existing date/Actions restrictions.
+At original G136 creation, no new tests were added. The follow-up above records the later test-authoring commit; test execution remains subject to explicit user authorization and the existing date/Actions restrictions.
 
 ## Permission boundary
 
