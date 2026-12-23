@@ -290,3 +290,18 @@ These are proposed acceptance cases; no tests were created or run in this genera
 - Production/payment readiness: NOT ESTABLISHED.
 
 No source, test, schema, database, Telegram, production, deployment, merge or PR workflow changes were made.
+
+
+## 10. Bot API-specific constraints added by G162
+
+The verifier for this project currently targets Telegram Bot API, not MTProto.
+
+- getStarTransactions uses integer offset and limit 1–100. The Bot API documentation does not provide total count, next_offset or snapshot consistency. A fixed page cap or absence from one scan cannot establish complete history.
+- StarTransaction.id for a refund coincides with the original transaction identifier. An ID match alone is not proof of refund.
+- Bot API StarTransaction has no documented refund boolean. Its amount field has no documented refund-specific sign convention. Do not classify refunds by amount sign.
+- StarTransaction.receiver can identify a user as the recipient of an outgoing refund, but receiver alone is not sufficient evidence.
+- RefundedPayment carries telegram_payment_charge_id, currency XTR and total_amount described as the total refunded price. The Bot API does not explicitly define a negative-value convention for this field.
+- editUserStarSubscription documents a Telegram payment identifier for the subscription but does not state in its Bot API description that it must be the first recurring charge.
+- MTProto's refund flag, next_offset and explicit first-payment charge_id rule must not be transferred to the Bot API verifier.
+
+Consequently, history absence is not CONFIRMED_NOT_APPLIED unless a separate provider-specific completeness and retry-safety proof exists. When unavailable, return INCOMPLETE/UNCLASSIFIABLE and preserve UNKNOWN/NEEDS_REVIEW.
