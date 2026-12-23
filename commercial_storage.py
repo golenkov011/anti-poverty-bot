@@ -1376,19 +1376,181 @@ def mark_telegram_payment_event_review(charge_id: str, reason: str) -> bool:
         return updated.rowcount == 1
 
 
+def _has_exact_committed_payment_entitlement(
+    conn,
+    charge_id: str,
+    event,
+) -> bool:
+    """Verify one inbox event against its paid intent, payment, subscription and chain.
+
+    The caller must hold the per-user payment lock and pass the event re-read
+    after acquiring it. This function performs no writes.
+    """
+    if (
+        event is None
+        or event["status"] not in {"received", "needs_review"}
+        or event["currency"] != "XTR"
+        or event["is_recurring"] != 1
+        or event["is_first_recurring"] not in (0, 1)
+        or event["expires_at"] is None
+    ):
+        return False
+
+    payment = _execute(
+        conn,
+        "SELECT user_id,payload,plan,currency,amount,status,created_at "
+        "FROM payments WHERE charge_id=?",
+        (charge_id,),
+    ).fetchone()
+    if (
+        payment is None
+        or payment["user_id"] != event["user_id"]
+        or payment["payload"] != event["payload"]
+        or payment["currency"] != event["currency"]
+        or payment["amount"] != event["amount"]
+        or payment["status"] != "paid"
+    ):
+        return False
+
+    intent = _execute(
+        conn,
+        "SELECT user_id,plan,currency,amount,status "
+        "FROM payment_intents WHERE payload=?",
+        (event["payload"],),
+    ).fetchone()
+    if (
+        intent is None
+        or intent["user_id"] != event["user_id"]
+        or intent["plan"] != payment["plan"]
+        or intent["currency"] != event["currency"]
+        or intent["amount"] != event["amount"]
+        or intent["status"] != "paid"
+    ):
+        return False
+
+    subscription = _execute(
+        conn,
+        "SELECT user_id,plan,status,telegram_charge_id,last_payment_charge_id,expires_at "
+        "FROM subscriptions WHERE user_id=?",
+        (event["user_id"],),
+    ).fetchone()
+    if (
+        subscription is None
+        or subscription["status"] != "active"
+        or subscription["plan"] != payment["plan"]
+        or not subscription["last_payment_charge_id"]
+    ):
+        return False
+
+    chains = _execute(
+        conn,
+        "SELECT initial_charge_id,last_charge_id,plan,currency,amount,expires_at,state "
+        "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
+        (event["user_id"], event["payload"]),
+    ).fetchall()
+    if len(chains) != 1:
+        return False
+    chain = chains[0]
+    if (
+        chain["state"] != "active"
+        or chain["initial_charge_id"] != subscription["telegram_charge_id"]
+        or chain["last_charge_id"] != subscription["last_payment_charge_id"]
+        or chain["plan"] != payment["plan"]
+        or chain["currency"] != payment["currency"]
+        or chain["amount"] != payment["amount"]
+        or chain["expires_at"] is None
+        or chain["expires_at"] != subscription["expires_at"]
+    ):
+        return False
+
+    event_expiry = datetime.fromisoformat(event["expires_at"])
+    chain_expiry = datetime.fromisoformat(chain["expires_at"])
+    if event_expiry.tzinfo is None:
+        event_expiry = event_expiry.replace(tzinfo=timezone.utc)
+    if chain_expiry.tzinfo is None:
+        chain_expiry = chain_expiry.replace(tzinfo=timezone.utc)
+    if event_expiry > chain_expiry:
+        return False
+
+    if event["is_first_recurring"] == 1:
+        if chain["initial_charge_id"] != charge_id:
+            return False
+    elif chain["initial_charge_id"] == charge_id:
+        return False
+
+    if chain["last_charge_id"] == charge_id:
+        if chain["expires_at"] != event["expires_at"]:
+            return False
+    else:
+        # A later renewal may have advanced the same verified chain before
+        # this earlier inbox event is finalized.
+        latest_payment = _execute(
+            conn,
+            "SELECT created_at FROM payments WHERE charge_id=? AND payload=? "
+            "AND user_id=? AND status='paid'",
+            (chain["last_charge_id"], event["payload"], event["user_id"]),
+        ).fetchone()
+        if (
+            latest_payment is None
+            or latest_payment["created_at"] < payment["created_at"]
+            or chain_expiry <= event_expiry
+        ):
+            return False
+
+    return True
+
+
 def mark_telegram_payment_event_processed(charge_id: str) -> bool:
-    """Mark an event processed after payment/entitlement state is durably committed."""
+    """Finalize an inbox event only when its exact paid entitlement is durable."""
     if not charge_id:
         raise ValueError("Charge ID is required")
-    now = _iso(utc_now())
     with get_db() as conn:
+        event = _execute(
+            conn,
+            "SELECT user_id,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None:
+            return False
+        if event["status"] == "processed":
+            conn.commit()
+            return True
+        if event["status"] not in {"received", "needs_review"}:
+            return False
+
+        # Serialize finalization with activation, renewal, refund and manual
+        # reconciliation. Re-read all evidence after taking the same user lock.
+        _execute(
+            conn,
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (event["user_id"],),
+        )
+        lock_query = "SELECT user_id FROM payment_user_locks WHERE user_id=?"
+        if _backend() == "postgres":
+            lock_query += " FOR UPDATE"
+        _execute(conn, lock_query, (event["user_id"],)).fetchone()
+
+        event = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None or event["status"] == "processed":
+            conn.commit()
+            return event is not None
+        if not _has_exact_committed_payment_entitlement(conn, charge_id, event):
+            return False
+
+        now = _iso(utc_now())
         updated = _execute(
             conn,
             "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
             "WHERE charge_id=? AND status IN ('received','needs_review')",
             (now, charge_id),
         )
-        if updated.rowcount == 0:
+        if updated.rowcount != 1:
             existing = _execute(
                 conn,
                 "SELECT status FROM telegram_payment_events WHERE charge_id=?",
