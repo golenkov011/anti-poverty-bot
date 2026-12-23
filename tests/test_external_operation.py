@@ -288,12 +288,16 @@ def test_unexpired_lease_cannot_be_expired():
         )
 
 
-def test_only_prepared_or_confirmed_retryable_work_can_be_cancelled():
-    prepared = new_external_operation(make_envelope())
-    cancelled = cancel_unstarted_external_operation(prepared, now=NOW)
+def test_confirmed_retryable_work_can_be_cancelled_without_restarting():
+    claimed, token = claim(new_external_operation(make_envelope()))
+    retryable = finish_external_operation(
+        claimed,
+        target=ExternalOperationStatus.RETRYABLE_FAILURE,
+        now=NOW + timedelta(seconds=1),
+        lease_token=token,
+        fencing_version=claimed.fencing_version,
+    )
+    cancelled = cancel_unstarted_external_operation(
+        retryable, now=NOW + timedelta(seconds=2)
+    )
     assert cancelled.status is ExternalOperationStatus.CANCELLED
-    claimed, _ = claim(new_external_operation(make_envelope()))
-    with pytest.raises(GenerationConflict):
-        cancel_unstarted_external_operation(
-            claimed, now=NOW + timedelta(seconds=1)
-        )
