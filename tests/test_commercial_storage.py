@@ -3307,3 +3307,36 @@ def test_adaptive_calendar_does_not_collide_with_manual_locked_date(commercial_d
     assert updated[overdue_id]["due_at"] == overdue_at
     assert updated[locked_id]["due_at"] == locked_at
     assert datetime.fromisoformat(updated[overdue_id]["due_at"]).date() != datetime.fromisoformat(updated[locked_id]["due_at"]).date()
+
+
+
+def test_adaptive_calendar_does_not_stack_multiple_overdue_tasks_before_locked_date(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = 55234
+    assert add_plan_tasks(
+        user_id,
+        ["Просроченная задача 1", "Просроченная задача 2", "Закреплённая задача"],
+        30,
+    ) == 3
+    tasks = {task["title"]: task for task in get_plan_calendar(user_id)}
+    first_id = tasks["Просроченная задача 1"]["task_id"]
+    second_id = tasks["Просроченная задача 2"]["task_id"]
+    locked_id = tasks["Закреплённая задача"]["task_id"]
+    first_old = (base - timedelta(days=3)).isoformat()
+    second_old = (base - timedelta(days=2)).isoformat()
+    locked_at = (base + timedelta(days=2)).isoformat()
+    with storage.get_db() as conn:
+        conn.execute("UPDATE action_tasks SET due_at=? WHERE task_id=?", (first_old, first_id))
+        conn.execute("UPDATE action_tasks SET due_at=? WHERE task_id=?", (second_old, second_id))
+        conn.execute(
+            "UPDATE action_tasks SET due_at=?,schedule_locked=1 WHERE task_id=?",
+            (locked_at, locked_id),
+        )
+        conn.commit()
+
+    assert rebalance_overdue_tasks(user_id) == 1
+    updated = {task["task_id"]: task for task in get_plan_calendar(user_id)}
+    assert updated[locked_id]["due_at"] == locked_at
+    assert updated[first_id]["due_at"] == (base + timedelta(days=1)).isoformat()
+    assert updated[second_id]["due_at"] == second_old
