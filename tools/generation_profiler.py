@@ -430,6 +430,8 @@ def compare_schema_profiles(
         raise ProfilerSafetyError("First report must be a SQLite schema-only profile")
     if postgres_report.get("backend") != "postgres" or postgres_report.get("mode") != "schema-only":
         raise ProfilerSafetyError("Second report must be a PostgreSQL schema-only profile")
+    if logical_type_overrides is not None and not isinstance(logical_type_overrides, Mapping):
+        raise ProfilerSafetyError("Logical type overrides must be a table-to-column mapping")
     sqlite_tables = sqlite_report.get("tables", {})
     postgres_tables = postgres_report.get("tables", {})
     selected = sorted(set(table_names) if table_names is not None else set(sqlite_tables) | set(postgres_tables))
@@ -459,7 +461,10 @@ def compare_schema_profiles(
             add(name, "COLUMN_MISSING_SQLITE", "ERROR", f"Column {col} is absent in SQLite")
         for col in sorted(set(left_cols) & set(right_cols)):
             a, b = left_cols[col], right_cols[col]
-            override = (logical_type_overrides or {}).get(name, {}).get(col)
+            table_overrides = (logical_type_overrides or {}).get(name, {})
+            if not isinstance(table_overrides, Mapping):
+                raise ProfilerSafetyError("Per-table logical type overrides must be a column mapping")
+            override = table_overrides.get(col)
             if override is not None and (not isinstance(override, str) or not override.strip()):
                 raise ProfilerSafetyError("Logical type overrides must be non-empty strings")
             at = override.upper() if override else _logical_type("sqlite", a.get("declared_type"))
@@ -507,8 +512,8 @@ def compare_schema_profiles(
         )
         if complex_indexes:
             add(name, "INDEX_REVIEW_REQUIRED", "WARNING", "Partial or expression index semantics require manual review")
-        if not right_fk_complete:
-            add(name, "FOREIGN_KEY_REVIEW_REQUIRED", "WARNING", "A PostgreSQL FK definition could not be normalized safely")
+        if not left_fk_complete or not right_fk_complete:
+            add(name, "FOREIGN_KEY_REVIEW_REQUIRED", "WARNING", "A foreign-key definition could not be normalized safely")
         elif left_fk != right_fk:
             add(name, "FOREIGN_KEY_MISMATCH", "ERROR", "SQLite and PostgreSQL foreign-key relationships differ")
     status = "MISMATCH" if any(item["severity"] == "ERROR" for item in findings) else ("REVIEW" if findings else "MATCH")
