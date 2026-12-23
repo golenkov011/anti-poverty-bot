@@ -288,6 +288,10 @@ def _aggregate_spec(entry: Mapping[str, Any]) -> dict[str, Any]:
     owner = spec.get("owner_column")
     timestamps = spec.get("timestamp_columns", [])
     keys = spec.get("candidate_key_columns", [])
+    if not isinstance(timestamps, (list, tuple)) or not isinstance(keys, (list, tuple)):
+        raise ProfilerSafetyError("Timestamp and candidate-key columns must be lists")
+    if owner is not None and not isinstance(owner, str):
+        raise ProfilerSafetyError("Owner column must be a string")
     for value in ([owner] if owner else []) + list(timestamps) + list(keys):
         if not isinstance(value, str) or not value:
             raise ProfilerSafetyError("Aggregate columns must be non-empty strings")
