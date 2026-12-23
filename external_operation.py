@@ -154,6 +154,7 @@ class ExternalOperationRecord:
     fencing_version: int
     created_at: datetime
     updated_at: datetime
+    lease_owner: str | None = None
     lease_token: UUID | None = None
     lease_expires_at: datetime | None = None
     completed_at: datetime | None = None
