@@ -399,3 +399,8 @@ G15 core дополнен `expire_external_operation_lease`: истёкшая le
 ## G17 status — external-operation coordinator
 
 Создан `external_operation_coordinator.py`: injected Repository, aware clock, ID factory and lease duration; prepare/claim/mark-running/finish/expire/reconcile. PRODUCT требует immutable UserDataContext и lifecycle lock; default generation state ACTIVE, CLOSING разрешается только явным `allow_closing=True` для close saga. PAYMENT получает отдельный payment lock и отвергает generation context. Scoped OPERATIONAL требует совпадающий context; global OPERATIONAL не получает product lock. Все переходы передают audit event в тот же UoW. Добавлено 9 synthetic tests. См. `docs/generation-g17-external-operation-coordinator.md`. Runtime/DB/Actions not run; adapters and app integrations absent.
+
+
+## G18 status — AI and reminder integration map
+
+Статически повторно изучены `commercial.py`, `commercial_storage.py`, `ai_assistant.py`, `main.py` и G14 side-effect audit. Создан `docs/generation-g18-ai-reminder-integration-map.md`. Подтверждено: AI reservation request_id локален и не передаётся provider adapter; timeout сохраняет резерв для reconciliation; до provider/ответа нужны generation fences. Reminder queues возвращают user_id/task_id без generation identity; pre-send checks не атомарны с revoke/close; D-06 определяет политику уже авторизованного in-flight Telegram send. Документ описывает target contracts/tests, код не менялся, runtime/Actions/DB/API не запускались.
