@@ -385,3 +385,32 @@ def test_concurrent_finalization_is_idempotent_across_connections(payment_db):
     assert results == [True, True]
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
 
+def test_inactive_subscription_chain_prevents_finalization(payment_db):
+    _seed_confirmed_first_payment()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_subscription_chains SET state='review_required' "
+            "WHERE initial_charge_id=?",
+            ("charge-exact-1",),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
+
+def test_subscription_chain_expiry_mismatch_prevents_finalization(payment_db):
+    _seed_confirmed_first_payment()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET expires_at=? WHERE user_id=?",
+            (
+                (datetime.now(timezone.utc) + timedelta(days=60)).isoformat(),
+                7001,
+            ),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
