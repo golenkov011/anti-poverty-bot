@@ -178,7 +178,7 @@ def format_diagnostic_comparison(snapshots) -> str:
     lines.append(
         f"Месячный баланс: {format_kopecks(previous_balance)} → "
         f"{format_kopecks(current_balance)} ₽ "
-        f"({balance_delta / 100:+,.2f} ₽). {balance_note}."
+        f"({'+' if balance_delta > 0 else ''}{format_kopecks(balance_delta)} ₽). {balance_note}."
     )
 
     for field, label, higher_is_better in (
@@ -245,7 +245,7 @@ def format_diagnostic_comparison(snapshots) -> str:
     income_delta = new_income - old_income
     lines.append(
         f"Доход: {format_kopecks(old_income)} → {format_kopecks(new_income)} ₽ "
-        f"({income_delta / 100:+,.2f} ₽). Изменение дохода само по себе не означает "
+        f"({'+' if income_delta > 0 else ''}{format_kopecks(income_delta)} ₽). Изменение дохода само по себе не означает "
         "улучшение или ухудшение финансового положения."
     )
     lines.append(
