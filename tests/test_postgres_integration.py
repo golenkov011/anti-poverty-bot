@@ -63,6 +63,7 @@ from commercial_storage import (
     get_plan_calendar,
     get_plan_history,
     reschedule_task,
+    rebalance_overdue_tasks,
     complete_task,
     create_payment_intent,
     claim_payment_intent_for_checkout,
@@ -2219,3 +2220,36 @@ def test_postgres_finalize_keeps_all_tasks_and_exact_90_day_checkpoints(postgres
     for day in (30, 60, 90):
         title = next(title for title in titles if f"Контрольная точка {day} дней:" in title)
         assert datetime.fromisoformat(by_title[title]["due_at"]) == base + timedelta(days=day)
+
+
+def test_postgres_adaptive_calendar_preserves_milestones_and_manual_deadlines(postgres_user_id, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import commercial_storage
+
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    clock = [base]
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: clock[0])
+    user_id = postgres_user_id
+    titles = [
+        "Составить бюджет",
+        "Проверить расходы",
+        "Сверить обязательные платежи",
+        "Контрольная точка 30 дней: пересмотри бюджет",
+        "Подготовить резерв",
+    ]
+    assert add_plan_tasks(user_id, titles, 30) == len(titles)
+    original = {task["title"]: task for task in get_plan_calendar(user_id)}
+    clock[0] = base + timedelta(days=25)
+
+    assert rebalance_overdue_tasks(user_id) >= 2
+    updated = {task["title"]: task for task in get_plan_calendar(user_id)}
+    assert datetime.fromisoformat(updated["Составить бюджет"]["due_at"]) >= clock[0]
+    assert datetime.fromisoformat(updated["Проверить расходы"]["due_at"]) > datetime.fromisoformat(updated["Составить бюджет"]["due_at"])
+    assert updated["Контрольная точка 30 дней: пересмотри бюджет"]["due_at"] == original["Контрольная точка 30 дней: пересмотри бюджет"]["due_at"]
+
+    manual = get_plan_calendar(user_id)[0]
+    assert reschedule_task(user_id, manual["task_id"], 7) is True
+    manual_due = get_plan_calendar(user_id)[0]["due_at"]
+    clock[0] += timedelta(days=10)
+    assert rebalance_overdue_tasks(user_id) == 0
+    assert get_plan_calendar(user_id)[0]["due_at"] == manual_due
