@@ -2951,3 +2951,36 @@ def test_financial_history_formats_saved_snapshots(monkeypatch):
     assert "Долговая нагрузка: 25%" in response
     assert "резерв: 1.5 мес." in response
     assert "не банковская выписка" in response
+
+
+
+def test_task_history_command_shows_owned_schedule_changes(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(
+        commercial,
+        "get_task_schedule_history",
+        lambda user_id, task_id: {
+            "task": {
+                "title": "Проверить бюджет",
+                "status": "open",
+                "due_at": "2026-12-30T12:00:00+00:00",
+            },
+            "events": [
+                {
+                    "old_due_at": "2026-12-23T12:00:00+00:00",
+                    "new_due_at": "2026-12-25T12:00:00+00:00",
+                    "source": "manual",
+                    "created_at": "2026-12-23T12:00:00+00:00",
+                }
+            ],
+        },
+    )
+    message = FakeMessage("/task_history " + "a" * 32, FakeBot())
+
+    asyncio.run(commercial.show_task_schedule_history(message))
+
+    assert any("История сроков: Проверить бюджет" in answer for answer in message.answers)
+    assert any("23.12 — 25.12" in answer for answer in message.answers)
