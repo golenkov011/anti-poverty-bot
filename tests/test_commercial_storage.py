@@ -97,6 +97,7 @@ from commercial_storage import (
     task_progress,
     get_plan_adherence,
     get_task_schedule_history,
+    get_repeatedly_rescheduled_tasks,
     utc_now,
 )
 
@@ -3437,3 +3438,31 @@ def test_task_schedule_history_is_scoped_to_owner_and_valid_id(commercial_db):
     assert get_task_schedule_history(user_id + 1, task["task_id"]) is None
     with pytest.raises(ValueError, match="Invalid task identifier"):
         get_task_schedule_history(user_id, "../not-an-id")
+
+
+
+def test_repeatedly_rescheduled_tasks_detects_only_active_manual_repeats(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = 78205
+    assert add_plan_tasks(user_id, ["Часто переносимая", "Обычная"], 30) == 2
+    tasks = {task["title"]: task for task in get_plan_calendar(user_id)}
+    repeated = tasks["Часто переносимая"]
+    ordinary = tasks["Обычная"]
+
+    assert reschedule_task(user_id, repeated["task_id"], 5)
+    assert reschedule_task(user_id, repeated["task_id"], 10)
+    assert reschedule_task(user_id, ordinary["task_id"], 7)
+    assert complete_task(user_id, ordinary["task_id"])
+
+    found = get_repeatedly_rescheduled_tasks(user_id)
+    assert len(found) == 1
+    assert found[0]["task_id"] == repeated["task_id"]
+    assert found[0]["change_count"] == 2
+
+
+def test_repeated_reschedule_query_rejects_unsafe_limits(commercial_db):
+    with pytest.raises(ValueError, match="threshold"):
+        get_repeatedly_rescheduled_tasks(78206, min_count=1)
+    with pytest.raises(ValueError, match="result limit"):
+        get_repeatedly_rescheduled_tasks(78206, limit=0)
