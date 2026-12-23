@@ -113,3 +113,11 @@ Remaining major evidence gaps: concurrent finalization under two independent con
 
 No tests, compile, Actions, database service access, schema changes, Telegram API calls, production operations, deployment, merge, or PR workflow changes were performed.
 
+## G136 follow-up — concurrent finalization case prepared (2026-12-23)
+
+A further SQLite test now starts two independent finalizer calls concurrently using a thread barrier. Both calls must return success, while the single durable inbox event ends in `processed`. Each call opens its own storage connection through the normal `get_db()` path; the test is intended to exercise the per-user payment lock and idempotent terminal state rather than share one connection.
+
+The focused suite now has 17 test functions, including one parameterized function with four metadata cases (20 individual test outcomes when expanded). This is only an authored-source count. The concurrency test has not been executed and does not establish PostgreSQL behavior.
+
+PostgreSQL locking and parity still require a separately authorized isolated test run against the designated Neon test branch. No tests, compile, Actions, database service access, schema changes, Telegram API calls, production operations, deployment, merge, or PR workflow changes were performed.
+
