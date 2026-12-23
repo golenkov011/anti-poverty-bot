@@ -364,3 +364,14 @@ G12 уточняет scenario capture points и immutable ctx propagation, exact
 Созданы `docs/generation-callsite-manifest.json` (140 caller/API rows; 156 direct calls), `tools/generation_callsite_manifest.py` (pure Python AST validator) и `tests/test_generation_callsite_manifest.py` (6 synthetic contract tests). Manifest covers direct calls to imported module-level functions from `storage.py` and `commercial_storage.py` in `bot.py`, `commercial.py`, `main.py`; it records source blob SHAs, caller function, API, and call count.
 
 Validator compares the exact caller/API/count inventory and catches new, stale or changed direct callsites. It parses source without importing application modules or connecting to DB. Baseline is structural only; it does not prove transitive calls, dynamic SQL, class-method coverage outside the selected caller files, or generation fences. Tests were not run. Next step: expand coverage to callback/middleware/worker side effects and then begin pure coordinator/core implementation under existing safety gates.
+
+
+## G14 status — external side-effect and event-boundary audit
+
+Созданы:
+- `docs/generation-g14-external-side-effect-audit.md`;
+- `docs/generation-external-side-effect-manifest.json` (16 reviewed high-risk side-effect/event boundaries).
+
+Проверены exact Telegram Stars invoice/pre-checkout/history/cancel/refund paths, account-delete cancellation, reminder sends, AI handler/provider boundary, incoming successful-payment and subscription-update events. Выявлено, что `ask_ai` creates a durable request ID but does not pass it to `answer_financial_question`; adapter call to `client.chat.completions.create` has no request correlation/idempotency key. Reminder send path has a race between final consent/due checks and Telegram HTTP; queue currently lacks durable generation-bound send envelope. Sensitive Telegram outputs (diagnostic/history, plans, expense/debt/savings, AI) need a final generation delivery fence.
+
+Payment remains a separate bounded context with exact charge IDs and independent locks. No generation lock may be held across network I/O. Incoming payment/subscription events must be durably deduplicated before transitions. Static audit only; no runtime, tests, Actions, DB, DDL, provider/Telegram API, production or deployment executed.
