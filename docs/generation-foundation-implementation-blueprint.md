@@ -1,0 +1,288 @@
+# Generation Foundation — implementation blueprint
+
+Дата: 23.12.2026  
+Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`  
+Статус: подготовка реализации; документ-only. Runtime-код, DDL, миграции и окружения не изменялись. Тесты и GitHub Actions не запускались.
+
+Связанные документы:
+- `docs/generation-foundation-spec.md`
+- `docs/generation-repository-contract.md`
+- `docs/generation-close-saga.md`
+- `docs/generation-transaction-concurrency-audit.md`
+- `docs/generation-callsite-implementation-map.md`
+- `docs/generation-migration-matrix.md`
+- `docs/generation-callsite-fence-audit.md`
+- `docs/generation-sql-query-fence-audit.md`
+
+## 1. Назначение
+
+Документ сводит уже подготовленные контракты в исполнимый порядок разработки Generation Foundation. Он не вводит новую политику хранения и не разрешает включать закрытие/удаление поколений в production.
+
+Foundation должен гарантировать, что продуктовые операции привязаны к одному неизменяемому поколению данных пользователя. После перехода поколения в `closing` новые операции с ним запрещены; старый FSM, callback, AI-ответ или reminder не может незаметно продолжить работу в новом поколении.
+
+**Не входит в Foundation:** Telegram Stars ledger, возвраты и отмены платежей, юридическое решение о сроках хранения, выбор независимого deletion-ledger провайдера и ключевого хранилища. Эти границы остаются отдельными.
+
+## 2. Архитектурная форма
+
+Предлагаемые модули:
+
+| Модуль | Ответственность | Запрещённая ответственность |
+|---|---|---|
+| `generation_models.py` | Enum, immutable context, records, typed errors | SQL, сетевые вызовы |
+| `generation_repository.py` | State machine, точные запросы поколений, backend adapters, транзакционные fences | Вызовы Telegram/AI/ledger |
+| `generation_coordinator.py` | Создание/активация/закрытие, идемпотентность, orchestration локальных этапов | Скрытая смена context, платёжная логика |
+| `deletion_ledger.py` | Provider-independent Protocol и типизированные receipts | Выбор провайдера/секретов без решения владельца |
+| `generation_migrations.py` (позже) | Явные versioned expand/backfill/contract migrations | Автоматическое изменение схемы на каждом старте |
+
+Первые три модуля можно реализовать как изолированное ядро после согласования интерфейса. Реальный внешний ledger adapter и миграционный запуск остаются заблокированы до закрытия соответствующих решений.
+
+## 3. Типы и публичный контракт
+
+Контракт моделей:
+
+```python
+@dataclass(frozen=True, slots=True)
+class UserDataContext:
+    user_id: int
+    generation_id: UUID
+    generation_no: int
+    consent_version: str
+    captured_at: datetime
+
+class GenerationState(StrEnum):
+    OPENING = "opening"
+    ACTIVE = "active"
+    CLOSING = "closing"
+    CLOSED = "closed"
+    REPLAY_REQUIRED = "replay_required"
+```
+
+Контекст создаётся один раз на границе одного update/command/callback/job. `captured_at` — диагностическое поле, а не разрешение на операцию. Низкоуровневые методы не должны искать «текущее поколение» заново по одному `user_id`.
+
+Минимальный интерфейс repository:
+
+```python
+class GenerationRepository(Protocol):
+    def get_active_context(self, user_id: int) -> UserDataContext | None: ...
+    def get_generation(self, user_id: int, generation_id: UUID): ...
+    def require_active(self, ctx: UserDataContext, *, for_update: bool = False): ...
+    def create_opening_generation(
+        self, user_id: int, consent_version: str, operation_id: UUID
+    ): ...
+    def activate_generation(
+        self, user_id: int, generation_id: UUID, operation_id: UUID
+    ): ...
+    def prepare_close(
+        self, ctx: UserDataContext, reason: str, operation_id: UUID
+    ): ...
+    def mark_replay_required(
+        self, user_id: int, generation_id: UUID, operation_id: UUID
+    ) -> None: ...
+    def finalize_close(self, intent, ledger_receipt_id: str): ...
+    def list_unresolved_operations(self, *, limit: int = 100): ...
+```
+
+Идемпотентные переходы принимают `operation_id` и canonical request fingerprint. Повтор с тем же ID и тем же fingerprint возвращает прежний результат; тот же ID с другим payload возвращает typed conflict.
+
+Типизированные ошибки: `GenerationNotFound`, `GenerationNotActive`, `GenerationContextMismatch`, `GenerationConflict`, `GenerationAlreadyExists`, `GenerationOperationConflict`, `GenerationStorageUnavailable`, `GenerationSchemaNotReady`, `GenerationLedgerUnavailable`, `GenerationIntegrityError`. Инфраструктурная ошибка не маскируется под отсутствие поколения.
+
+## 4. Состояния и переходы
+
+| Переход | Разрешён только если |
+|---|---|
+| отсутствует → `opening` | получено явное согласие, есть уникальный operation ID и согласованная consent evidence |
+| `opening` → `active` | выполнены schema/evidence проверки и подтверждён обязательный ledger receipt по утверждённой политике |
+| `active` → `closing` | точный context совпадает; close intent durable; операция сериализована с product writers |
+| `closing` → `closed` | локальная generation-scoped очистка/изоляция проверена и ledger receipt подтверждён |
+| `closing` → `replay_required` | внешний результат неизвестен, ledger/БД недоступны или требуется reconciliation |
+
+`closed` терминален. Повторное согласие создаёт новый UUID и следующий номер поколения. Запрещены автоматическое открытие по `/start`, перенос старого FSM, AI consent, финансовых данных, планов или напоминаний.
+
+## 5. Целевая локальная схема
+
+Концептуальные таблицы, не готовый SQL для применения:
+
+### `user_data_generations`
+
+- `generation_id` — UUID/TEXT primary key;
+- `user_id` — внутренний subject;
+- `generation_no` — монотонный номер;
+- `state` — строгое значение из state machine;
+- `consent_version`;
+- `created_at`, `activated_at`, `closed_at`, `updated_at`;
+- `close_reason`, `ledger_event_id`;
+- при необходимости `row_version` для compare-and-set.
+
+Ограничения: unique (`user_id`, `generation_no`); не более одного незакрытого поколения на пользователя. Реализация ограничения должна быть проверена отдельно для SQLite и PostgreSQL. Нельзя считать partial unique index одинаково переносимым без реального parity test.
+
+### `generation_operation_intents`
+
+- `intent_id`, `generation_id`, `user_id`, `operation`, `status`;
+- `ledger_event_id` unique;
+- `request_fingerprint`;
+- `created_at`, `updated_at`, `completed_at`;
+- безопасный `failure_code`.
+
+Не хранить финансовые ответы, prompt, текст переписки, charge ID, invoice payload, токены или connection strings.
+
+### Generation binding существующих таблиц
+
+Продуктовые таблицы из DDL source map получают `generation_id`; ключи и связи пересматриваются согласно migration matrix. Особые случаи:
+- `user_answers`, `diagnostic_progress`: текущий PK только по `user_id`, потребуется generation-aware ключ;
+- `user_reminders`, consent projections, `expense_breakdowns`: текущая уникальность по пользователю должна стать поколенческой;
+- `ai_usage`: текущий composite key (`user_id`, `period`) меняется на (`generation_id`, `period`) для персональной квоты; общий service-spend ledger не должен сбрасываться при новом поколении;
+- tasks, revisions, links, schedule events и reminders должны ссылочно принадлежать одному поколению;
+- payment tables не получают generation ID механически; checkout origin и retention требуют отдельной policy decision.
+
+## 6. Транзакционный протокол
+
+### 6.1 Product read/write
+
+Операция получает уже созданный immutable context. Внутри одной транзакции:
+1. Захватывает generation lock точной пары `user_id + generation_id`.
+2. Повторно читает строку после получения блокировки.
+3. Проверяет `generation_no`, `consent_version`, `state == active`.
+4. Выполняет SQL только с точным `user_id AND generation_id`.
+5. Проверяет rowcount/ожидаемую версию.
+6. Commit; при любой ошибке rollback.
+
+Запрещено делать `require_active` в одной транзакции, а запись — в другой без повторной проверки и блокировки. Все чувствительные чтения также должны быть scoped.
+
+### 6.2 PostgreSQL adapter
+
+- В write unit-of-work: `SELECT ... FOR UPDATE` по точному generation key.
+- Состояние читается после получения row lock.
+- Lock order: generation → product rows в стабильном порядке → intent/operation row → commit.
+- Deadlock/serialization retry разрешён только для полностью идемпотентной транзакции с повторным выполнением всего unit-of-work.
+- Сетевой I/O никогда не выполняется под row lock.
+
+### 6.3 SQLite adapter
+
+- Write unit-of-work начинает `BEGIN IMMEDIATE` до чтения generation state.
+- Все product writers и close coordinator используют тот же протокол.
+- Вложенные методы принимают уже открытый connection/unit-of-work; не открывают отдельные соединения и не делают скрытый commit.
+- Busy timeout/retry ограничен и документирован; ошибка блокировки не превращается в разрешение.
+- Network I/O не выполняется внутри транзакции.
+
+Общие методы должны скрывать backend-различия, но контрактные тесты обязаны проверять фактическое поведение на обоих движках.
+
+## 7. Close coordinator и внешние side effects
+
+Закрытие — saga, не распределённая ACID-транзакция.
+
+1. Получить exact active context.
+2. Под generation lock создать/проверить idempotent close intent и перевести поколение в `closing`.
+3. Новые product writes, reminder claims и AI dispatch для этого поколения отклоняются.
+4. Разобрать уже начатые операции по типу: дождаться безопасного завершения либо зафиксировать unknown/reconciliation outcome. Не держать DB lock во время HTTP.
+5. Записать close event во внешний независимый ledger по стабильному event ID и проверить durable receipt.
+6. Выполнить локальную очистку/изоляцию строго по `generation_id`, проверить остатки и связи.
+7. Зафиксировать `closed` и completed intent атомарно локально.
+8. При неопределённости оставить доступ заблокированным в `closing`/`replay_required`; не заявлять пользователю успех и не создавать новый event ID при повторе.
+
+Для account deletion Telegram cancellation — отдельный точный payment workflow. Replay никогда не вызывает Telegram cancellation API повторно.
+
+### Reminder race
+
+Due envelope обязан включать `generation_id` и точный reminder/task identity. Нужен durable send claim/lease. Close запрещает новые claims и согласует уже выданные leases. Простая повторная SELECT-проверка перед `send_message` не устраняет race между проверкой и HTTP вызовом. Семантика уже начатой отправки должна быть зафиксирована до включения функции.
+
+### AI race
+
+AI request, reservation, settlement и delivery привязаны к исходному context. До provider call проверяются active generation, privacy consent, отдельное AI consent, subscription и budget. После ответа и до settlement/delivery проверяется тот же generation. Поздний ответ закрытого поколения не отправляется и не засчитывается в квоту нового поколения; стоимость/неизвестный исход остаются отдельной reconciliation записью по утверждённой retention policy.
+
+## 8. Порядок реализации по пакетам
+
+| Пакет | Состав | Критерий готовности |
+|---|---|---|
+| G0 — models | enums, immutable context, typed errors, state transition validation, fingerprint helper | чистые unit tests; без SQL и побочных эффектов |
+| G1 — repository protocol | interfaces, transaction/UoW contract, backend capability boundary | contract tests на fake adapters не подменяют реальные backend tests |
+| G2 — SQLite adapter | generation reads, BEGIN IMMEDIATE, CAS transitions, idempotency | реальные SQLite contract/concurrency tests проходят на временной копии |
+| G3 — PostgreSQL adapter | row locks, rowcount/CAS, unique constraints | реальные PostgreSQL contract/concurrency tests проходят на отдельной тестовой БД |
+| G4 — coordinator | opening/activate/close intent orchestration, recovery states | crash-point/fault-injection tests; без production activation |
+| G5 — core context propagation | diagnostic profile/progress/finalize paths | полный callsite coverage и отсутствие user-only product SQL |
+| G6 — product/worker propagation | plans/tasks/reminders/expenses/AI/FSM envelopes | stale FSM, send lease, AI post-provider fence tests |
+| G7 — migration rehearsal | schema expand, legacy mapping, batch backfill, validation, dual-read | SQLite/Postgres parity, counts/orphans/uniqueness checks |
+| G8 — ledger adapter/replay | provider adapter, receipt verification, restore replay | provider, region, key custody и recovery утверждены; replay idempotent |
+| G9 — activation | destructive workflows and production enablement | отдельное письменное approval владельца после всех mandatory gates |
+
+Пакеты можно разрабатывать параллельно только там, где интерфейсы уже зафиксированы; интеграция идёт через G0/G1 contracts. Нельзя начинать G9 автоматически после прохождения тестов.
+
+## 9. Файловая карта изменений
+
+| Файл | Планируемое изменение |
+|---|---|
+| новый `generation_models.py` | типы и ошибки |
+| новый `generation_repository.py` | SQLite/Postgres adapters, unit-of-work, CAS/state queries |
+| новый `generation_coordinator.py` | идемпотентные lifecycle transitions |
+| новый `deletion_ledger.py` | Protocol/receipt types; provider позже |
+| `storage.py` | принимать context во всех profile/progress/diagnostic product methods; точные predicates |
+| `commercial_storage.py` | generation-scope plans/tasks/reminders/expenses/AI/consent; payment boundary оставить отдельно |
+| `bot.py` | создать context на update boundary; привязать FSM и lifecycle handlers |
+| `commercial.py` | передавать context в paid flows; AI/checkout границы явно отделить |
+| `main.py` | startup schema/replay gate до polling и workers; worker envelopes |
+| `tests/test_generation_*.py` | model, repository, concurrency, migration, replay contracts |
+| `tests/test_postgres_integration.py` | реальные PostgreSQL contract и race tests |
+| docs | inventory, migration matrix, runbooks и readiness gates синхронизировать |
+
+Это карта изменений, не утверждение, что перечисленные файлы уже изменены.
+
+## 10. Legacy backfill и безопасная миграция
+
+1. Сначала повторно сверить source DDL, все динамические SQL/JOIN/subqueries и реальные read-only профили SQLite/PostgreSQL.
+2. Утвердить по каждой таблице ownership, key transition, retention и delete semantics.
+3. Выполнить только expand migration: nullable generation columns + generation tables + временные индексы. Старые PK/данные не удалять.
+4. Создать legacy generation только для однозначно сопоставимых строк; не считать старое согласие действующим без проверки актуальной версии.
+5. Backfill пакетами с checkpoint и повторяемостью; parent rows раньше children.
+6. Orphan/ambiguous rows помещать в quarantine/review, не угадывать.
+7. Проверить counts, nulls, orphans, cross-user links, duplicate natural keys и контрольные агрегаты.
+8. Провести dual-read на тестовом контуре; расхождение блокирует продвижение.
+9. Только после доказательства полноты отдельно ужесточать NOT NULL/PK/unique constraints.
+10. Удалять legacy path отдельным изменением после backup/restore rehearsal.
+
+Никакая миграция не запускается автоматически при импорте модулей или старте production worker.
+
+## 11. Контрактные и конкурентные тесты
+
+Минимальные группы:
+- state machine и запрещённые переходы;
+- idempotency same ID/same fingerprint и conflict для другого payload;
+- один active/opening/closing generation на пользователя;
+- exact context isolation между пользователями и поколениями;
+- close vs write interleavings в обоих порядках;
+- stale FSM/callback после revoke и повторного согласия;
+- reminder claim vs close, in-flight/unknown send outcome;
+- AI provider in-flight, post-provider settlement и delivery fence;
+- SQLite lock contention и rollback;
+- PostgreSQL row lock, deadlock/serialization failure и rollback;
+- crash после каждого шага close saga;
+- повторный restore replay;
+- backfill interruption/restart и ambiguity quarantine;
+- payment event не переносит entitlement/product data в новое поколение.
+
+Concurrency tests используют barriers/events, а не sleep. Проверяется состояние всех затронутых таблиц, не только тип исключения. Fake connection tests полезны для SQL contract, но не доказывают совместимость реальной PostgreSQL.
+
+## 12. Решения, блокирующие destructive activation
+
+| Решение | Текущее состояние | Что нужно до включения |
+|---|---|---|
+| Независимый deletion ledger provider/region | не выбран | владелец утверждает провайдера, регион, SLA, failure domain |
+| HMAC/integrity key custody и rotation | не утверждено | отдельное защищённое хранилище, backup/recovery, key version policy |
+| Consent evidence lifecycle | не утверждено полностью | модель доказательства, версии, отзыв, retention и legal review |
+| Payment retention и pending checkout | открыто | политика старых checkout, subscriptions, payment journals и recovery |
+| Reminder in-flight send semantics | открыто | durable lease/claim protocol и честное поведение при unknown HTTP result |
+| AI in-flight cost/data handling | открыто | post-provider policy, reconciliation и retention |
+| Backup/restore deletion replay | не реализовано/не проверено | независимый backup, replay до старта workers, доказанный restore test |
+| SQLite/PostgreSQL schema parity | только статические материалы | реальные read-only profiles и integration tests |
+| Legacy data mapping | не выполнен на live/test copies | безопасная классификация и backfill rehearsal |
+| Production activation | запрещено без отдельного approval | письменное разрешение после Go/No-Go |
+
+## 13. Границы текущей работы
+
+На момент создания этого документа:
+- runtime-код и DDL не менялись;
+- миграции не запускались;
+- тесты и GitHub Actions не запускались;
+- базы данных не подключались и не профилировались;
+- production, Infrlo, Neon и секреты не изменялись/не читались;
+- PR и merge workflow не изменялись.
+
+Следующий безопасный пакет разработки после blueprint — G0: чистые модели, state transition validation и typed errors без DB side effects. Перед G2/G3 требуется согласованный контракт и разрешённое окно реальных backend tests. Перед G8/G9 — решения из раздела 12.
