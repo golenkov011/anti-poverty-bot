@@ -154,6 +154,7 @@ class ExternalOperationUnitOfWork(Protocol):
         owner_id: str,
         lease_token: UUID,
         lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
     ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
         """Atomic claim; only PREPARED/due RETRYABLE_FAILURE can be claimed."""
         ...
@@ -167,14 +168,18 @@ class ExternalOperationUnitOfWork(Protocol):
         expected_fencing_version: int,
         target: ExternalOperationStatus,
         now: datetime,
+        audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Exact lease/status CAS; stale workers must receive a conflict."""
+        """Exact lease/status CAS and audit append in the same transaction."""
+
         ...
 
     def expire_operation_lease(
-        self, *, operation_id: UUID, now: datetime
+        self, *, operation_id: UUID, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Expired in-flight external effects become UNKNOWN, never auto-retry."""
+        """Expire lease to UNKNOWN and append audit in the same transaction."""
+
         ...
 
     def reconcile_unknown(
@@ -185,8 +190,10 @@ class ExternalOperationUnitOfWork(Protocol):
         target: ExternalOperationStatus,
         evidence_ref_hash: str,
         now: datetime,
+        audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Require verified evidence at the service boundary and append audit."""
+        """Require verified evidence and append audit in the same transaction."""
+
         ...
 
     def append_audit_event(
