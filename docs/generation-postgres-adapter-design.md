@@ -57,7 +57,7 @@ CREATE TABLE generation_user_locks (
 Для всех write сценариев обязателен порядок:
 1. per-user mutex row (`generation_user_locks`);
 2. generation row (`user_data_generations`) через `SELECT ... FOR UPDATE`;
-3. operation intent row (`generation_operation_intents`) через точный SELECT/UPDATE;
+3. operation intent row (`generation_operations`) через точный SELECT/UPDATE;
 4. generation-scoped product rows (на будущих этапах).
 
 Ни один сценарий не должен брать operation/generation row lock, а потом пытаться взять user mutex. Это предотвращает класс циклических блокировок между create/close/replay.
@@ -88,7 +88,7 @@ PostgresGenerationRepository(
 
 Не использовать session-level advisory locks: они живут за пределами transaction scope при ошибках возврата соединения в pool. Transaction-scoped advisory locks допустимы только как осознанная альтернатива, но G3 выбирает постоянную mutex row как более прозрачный и проверяемый протокол.
 
-## 5. Draft PostgreSQL schema (не применять)
+## 5. Draft PostgreSQL schema (не применять; минимальный исторический эскиз)
 
 ### `user_data_generations`
 
@@ -115,7 +115,9 @@ WHERE state IN ('opening','active','closing','replay_required');
 
 This index prevents two unresolved generations for one user. Closed historical generations remain.
 
-### `generation_operation_intents`
+### `generation_operations`
+
+Этот минимальный эскиз описывает только ранний G1 contract. Он **не является актуальной полной схемой** и не должен применяться буквально: G31/G32 добавляют immutable procedure identity, row_version, retry/checkpoint metadata, steps, audit и lifecycle notification outbox. Перед созданием адаптера использовать G31/G32 как текущую схему требований; G1 `GenerationOperationRecord` всё ещё не содержит этих полей.
 
 - `operation_id UUID PRIMARY KEY`
 - `user_id BIGINT NOT NULL`
