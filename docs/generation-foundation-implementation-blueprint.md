@@ -18,6 +18,7 @@
 - `docs/generation-coordinator-design.md`
 - `docs/generation-operation-journal-recovery-design.md`
 - `docs/generation-g6-product-integration-map.md`
+- `docs/generation-g7-test-coverage-matrix.md`
 
 ## 1. Назначение
 
@@ -314,3 +315,10 @@ The G5 contract is documented in `docs/generation-operation-journal-recovery-des
 Создана `docs/generation-g6-product-integration-map.md` (23.12.2026). Статически описаны G6A–G6G: диагностический/profile path, планы и задачи, reminder queue и внешняя отправка, paid financial wizards, AI provider/settlement/delivery, consent lifecycle/payment boundary, startup/recovery/backup replay. Добавлены package dependencies, acceptance invariants и решения, блокирующие destructive activation.
 
 Статус: design/mapping only. Никакие runtime Python-файлы, DDL, migrations, БД или окружения не менялись. Tests/Actions не запускались. Generation fence не включён; production activation не разрешена.
+
+
+## G7 status — test traceability
+
+Создана `docs/generation-g7-test-coverage-matrix.md`. Зафиксированы 184 объявленные test functions в пяти проверенных файлах, разделены существующие инварианты и недостающие generation-specific adapter, product, concurrency, migration и recovery tests. Сформирована последовательность будущего выполнения после разрешённого окна.
+
+Статус: статический анализ тестовых исходников. Tests/Actions не запускались; наличие теста не считается доказательством его прохождения. Ветка и PR workflow не менялись.
