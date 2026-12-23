@@ -1570,6 +1570,27 @@ def _seed_account_data():
             "VALUES ('charge-123','payload-123',123,'helper','XTR',300,'paid','2026-01-01')"
         )
         conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES ('charge-123',123,'payload-123','helper','XTR',300,'charge-123','2026-01-01','2027-01-01','enabled','active','2026-01-01','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,status,received_at) "
+            "VALUES ('charge-123',123,'payload-123','XTR',300,0,0,'processed','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,reason,status,created_at) "
+            "VALUES ('charge-123',123,'payload-123','XTR',300,0,0,'verified','resolved','2026-01-01')"
+        )
+        conn.execute(
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES ('charge-123',123,9001,'2026-01-01','completed')"
+        )
+        conn.execute("INSERT INTO payment_user_locks (user_id) VALUES (123)")
+        conn.execute(
             "INSERT INTO payment_intents "
             "(payload,user_id,plan,currency,amount,status,created_at) "
             "VALUES ('pending-123',123,'helper','XTR',300,'pending','2026-01-01')"
@@ -1623,6 +1644,7 @@ def _seed_account_data():
 def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
     _seed_account_data()
 
+    assert mark_subscription_cancelled(123, "charge-123") is True
     delete_account_data(123)
 
     with storage.get_db() as conn:
@@ -1645,6 +1667,20 @@ def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
         assert conn.execute(
             "SELECT COUNT(*) FROM payments WHERE user_id=123"
         ).fetchone()[0] == 1
+        for table in (
+            "telegram_subscription_chains",
+            "telegram_payment_events",
+            "confirmed_payment_reviews",
+            "subscription_cancel_confirmations",
+            "payment_user_locks",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
+            ).fetchone()[0] == 1
+        chain = conn.execute(
+            "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id='charge-123'"
+        ).fetchone()
+        assert chain["auto_renew"] == "disabled"
 
 
 def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monkeypatch):
