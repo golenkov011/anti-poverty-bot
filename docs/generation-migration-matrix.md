@@ -452,3 +452,8 @@ Added a 34-entry logical table-level proposal covering 26 current tables and 8 n
 ## G26 — ownership manifest validator
 
 Added pure validator and 9 synthetic tests for function/table coverage, duplicate/missing entries, source reference counts, new foundation tables, overlap warnings and payment/mixed migration guards. Not executed; no physical schema proof. Details: `docs/generation-g26-table-ownership-validator.md`.
+
+
+## G27 — cross-manifest migration scope validator
+
+Added pure validator and 11 synthetic tests for owner-class parity, generation-parent dependency, explicit product table approval, payment/consent separation and mixed quarantine. Not executed; G25 remains provisional and D-07/D-08 remain open. Details: `docs/generation-g27-migration-scope-validator.md`.
