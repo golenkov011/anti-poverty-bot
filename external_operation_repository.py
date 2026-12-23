@@ -11,6 +11,8 @@ from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
+from generation_models import UserDataContext
+
 from external_operation import (
     ExternalOperationDomain,
     ExternalOperationRecord,
@@ -136,6 +138,14 @@ class ExternalOperationUnitOfWork(Protocol):
     Implementations commit on clean exit and rollback on exception. They must
     never perform network I/O or commit independently inside these methods.
     """
+
+    def lock_product_context(self, context: UserDataContext) -> None:
+        """Lock lifecycle scope and require this exact generation to remain ACTIVE."""
+        ...
+
+    def lock_payment_scope(self, user_id: int) -> None:
+        """Acquire the independent payment mutex; never acquire a generation lock."""
+        ...
 
     def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
         ...
