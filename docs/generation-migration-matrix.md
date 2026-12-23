@@ -417,3 +417,8 @@ Static map added: `docs/generation-g18-ai-reminder-integration-map.md`. AI reque
 ## G19 — product data generation map
 
 Added `docs/generation-g19-product-data-integration-map.md`, based on static review of profile/progress, diagnostic finalization, snapshots, plans/tasks/calendar/history, reminders, expense reports, debt/savings wizards and response delivery. Confirms user_id-only ownership and missing immutable context propagation. Specifies composite-key migration, legacy quarantine, FSM binding and final response fences. No runtime changes/tests/DB.
+
+
+## G20 — consolidated dependency register
+
+Added `docs/generation-g20-dependency-ordered-implementation-register.md`: dependency-ordered Phases A–F, safe offline work, forbidden live operations pending gates, unchanged D-01–D-10 decisions, release blockers and branch state. No runtime tests/Actions/DB/API/production changes.
