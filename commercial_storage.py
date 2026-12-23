@@ -2204,6 +2204,7 @@ def get_plan_history(user_id: int, limit: int = 5):
             "revision.source AS next_revision_source,revision.created_at AS revised_at, "
             "revision.previous_open_count,revision.previous_done_count,revision.new_task_count, "
             "MAX(link.recorded_at) AS diagnostic_recorded_at, "
+            "MAX(link.snapshot_id) AS diagnostic_snapshot_id, "
             "MAX(link.income_kopecks) AS diagnostic_income_kopecks, "
             "MAX(link.balance_kopecks) AS diagnostic_balance_kopecks, "
             "MAX(link.debt_ratio) AS diagnostic_debt_ratio, "
