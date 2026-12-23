@@ -369,6 +369,7 @@ def test_finalization_database_failure_rolls_back_event_status(payment_db, monke
     monkeypatch.setattr(cs, "_execute", original_execute)
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
 
+
 def test_concurrent_finalization_is_idempotent_across_connections(payment_db):
     _seed_confirmed_first_payment()
     start = Barrier(2)
