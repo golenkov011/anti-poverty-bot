@@ -139,8 +139,10 @@ class ExternalOperationUnitOfWork(Protocol):
     never perform network I/O or commit independently inside these methods.
     """
 
-    def lock_product_context(self, context: UserDataContext) -> None:
-        """Lock lifecycle scope and require this exact generation to remain ACTIVE."""
+    def lock_product_context(
+        self, context: UserDataContext, *, allow_closing: bool = False
+    ) -> None:
+        """Lock exact generation; normally require ACTIVE, allow CLOSING only for close-saga steps."""
         ...
 
     def lock_payment_scope(self, user_id: int) -> None:
