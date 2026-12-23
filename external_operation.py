@@ -716,6 +716,8 @@ def release_expired_claimed_external_operation(
         or proof.fencing_version != record.fencing_version
     ):
         raise ExternalOperationLeaseError("claim-not-started proof is stale or mismatched")
+    if proof.issued_at > now:
+        raise ExternalOperationLeaseError("claim-not-started proof cannot be issued in the future")
     if record.lease_expires_at is None or record.lease_expires_at > now:
         raise ExternalOperationLeaseError("CLAIMED lease has not expired")
     return replace(
