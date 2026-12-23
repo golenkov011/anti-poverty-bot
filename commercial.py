@@ -100,6 +100,7 @@ from commercial_storage import (
     set_reminder_timezone,
     set_reminder_daily_time,
     task_progress,
+    get_plan_adherence,
 )
 from diagnostic import diagnose
 from storage import get_user
@@ -3007,6 +3008,18 @@ async def show_progress(message: Message):
     if total:
         percent = round(done * 100 / total)
         lines.append(f"Выполнение плана: {done} из {total} задач ({percent}%).")
+        adherence = get_plan_adherence(message.from_user.id)
+        lines.append(
+            "Соблюдение сроков: "
+            f"вовремя — {adherence['completed_on_time']}, "
+            f"с опозданием — {adherence['completed_late']}; "
+            f"просрочено открытых — {adherence['open_overdue']}."
+        )
+        if adherence["completed_late"]:
+            lines.append(
+                "Среднее опоздание среди завершённых с опозданием задач: "
+                f"{adherence['average_late_days']} дн."
+            )
     if snapshots:
         latest = snapshots[0]
         balance = Decimal(latest["balance_kopecks"]) / Decimal(100)
