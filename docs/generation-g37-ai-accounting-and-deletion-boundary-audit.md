@@ -18,7 +18,18 @@ Exact integration-branch readback:
 
 These are static code observations only; no database rows or runtime execution were inspected.
 
-## 2. Confirmed design coupling
+## 2. Caller and handler mapping
+
+Exact integration-branch readback found:
+- `commercial.py`: imports and calls `begin_ai_request` and `settle_ai_request_by_id` in the paid AI question flow (around lines 3556-3587); provider exception deliberately leaves the reservation pending for manual reconciliation.
+- `commercial.py`: admin confirmation flow calls `claim_ai_request_reconciliation` and `reconcile_ai_request` (around lines 1685-1690); pending queue is separately exposed.
+- `bot.py`: `/revoke_privacy` confirmation calls `revoke_privacy_consent` (around lines 562-563).
+- `bot.py`: account deletion calls Telegram subscription cancellation/sync and then `delete_account_data` (around lines 735 onward).
+- Static grep of the three main handlers did not find calls to legacy `reserve_ai_request`, `record_ai_cost` or `fail_ai_request_by_id`; their reachability elsewhere in the repository is not yet established and must be checked before refactoring.
+
+This confirms the reservation/provider/settlement path and both destructive privacy paths exist in current source. It does not prove a specific race occurred at runtime.
+
+## 3. Confirmed design coupling
 
 Current `ai_usage` is simultaneously:
 1. per-user monthly request quota (`request_count`);
@@ -35,7 +46,7 @@ Current `ai_requests` is simultaneously:
 
 The global ceiling is therefore derived from rows that privacy revoke/account deletion remove. This is the core coupling G25 classified as MIXED_QUARANTINE.
 
-## 3. Material static risk: deleting a user row can reduce global spend accounting
+## 4. Material static risk: deleting a user row can reduce global spend accounting
 
 Observed path:
 - global budget uses `SUM(cost_kopecks) FROM ai_usage WHERE period=?`;
@@ -47,7 +58,7 @@ A second consequence is that deleting a user's `ai_requests` removes the local p
 
 Do not fix this by retaining all user-level AI rows indefinitely. Separate the global cost control from user-level quota and define an explicit bounded reconciliation/deletion protocol.
 
-## 4. Target bounded-context separation proposal (not approved schema)
+## 5. Target bounded-context separation proposal (not approved schema)
 
 A future design should distinguish at least four concepts:
 
@@ -77,7 +88,7 @@ A future design should distinguish at least four concepts:
 
 This is a conceptual split. Exact tables, transactions, locks and foreign keys require D-05, D-02, D-03 and D-10 decisions plus SQLite/PostgreSQL parity design.
 
-## 5. Required lifecycle for revoke/delete with AI in flight
+## 6. Required lifecycle for revoke/delete with AI in flight
 
 Before user/generation data is erased:
 1. fence the exact generation against new AI requests;
@@ -91,7 +102,7 @@ Before user/generation data is erased:
 
 Do not hold a database transaction open across a provider call. Pre-call, post-call and delivery fences are separate short transactions.
 
-## 6. Required decisions and evidence
+## 7. Required decisions and evidence
 
 - D-05: global budget accounting, per-generation quota, provider reservation semantics, timeout/unknown policy, provider invoice reconciliation and allowed metadata.
 - D-02: HMAC/encryption key custody, key version, rotation and destruction for any retained opaque correlation.
@@ -100,7 +111,7 @@ Do not hold a database transaction open across a provider call. Pre-call, post-c
 - D-10: lawful basis, operator obligations, accounting and consumer requirements.
 - Before implementation: map every caller of `begin_ai_request`, `reserve_ai_request`, `settle_ai_request_by_id`, `fail_ai_request_by_id`, `reconcile_ai_request`, `can_spend_ai_budget`, `record_ai_cost` and both deletion functions; verify whether duplicate/legacy APIs remain reachable.
 
-## 7. Release and implementation gates
+## 8. Release and implementation gates
 
 - `ai_usage`, `ai_requests`, `ai_request_reconciliation_confirmations` remain MIXED_QUARANTINE; no generation backfill or schema assumption.
 - Do not simply remove AI data deletion or retain all per-user rows as a workaround.
@@ -109,6 +120,6 @@ Do not hold a database transaction open across a provider call. Pre-call, post-c
 - Prove with isolated SQLite and PostgreSQL independent-connection tests only after the runtime test permission gate and D-08.
 - No production/Neon/Infrlo changes, no secrets, no provider calls, no tests/Actions were run for G37.
 
-## 8. Conclusion
+## 9. Conclusion
 
 G37 confirms why the three AI tables cannot be assigned wholly to PRODUCT or wholly to PAYMENT/OPERATIONAL. Global spend accounting, user quota and per-request reconciliation are currently coupled in user-owned rows. The next safe step is a caller/callsite inventory and a transaction-level split design, while keeping all three existing tables quarantined and preserving current release gates.
