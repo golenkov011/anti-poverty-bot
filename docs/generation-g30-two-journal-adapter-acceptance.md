@@ -130,3 +130,16 @@ Before either external-operation adapter is accepted, it must additionally prove
 - G35 pure-model and fake-repository regressions are authored but not executed; they do not count as isolated DB evidence.
 
 G35 closes the source-contract decisions B5-B8. It does not create an adapter, authorize DDL, or satisfy database-level acceptance evidence.
+
+
+## 10. G36 retention/access and ownership gate
+
+G36 `docs/generation-g36-retention-access-and-ownership-decision-register.md` decomposes G33 B10-B11 into least-privilege roles, per-class retention decisions, audit/deletion/backup boundaries and explicit review/blocked/new table dispositions. It does not choose TTLs or approve legal basis/owner classifications. Before adapter acceptance:
+
+- obtain owner/legal approval of per-class retention and lawful exceptions; do not infer a blanket indefinite audit retention;
+- approve service/operator roles and break-glass access; prove negative permissions;
+- resolve key custody and subject-reference strategy (D-02), consent evidence (D-03), payment retention (D-04), AI accounting split (D-05), deletion/backup replay (D-01/D-09), and legal operator review (D-10);
+- replace provisional G25 with an owner-approved versioned table manifest; explicitly dispose of the three REVIEW rows and three BLOCKED AI rows; approve or reject all eleven NEW rows;
+- retain quarantine as a deliberate, time-bounded decision; do not silently backfill mixed rows.
+
+G36 is design evidence only. B10-B11 remain release blockers until owner/legal approval and required verification evidence exist.
