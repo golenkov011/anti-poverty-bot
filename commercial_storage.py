@@ -89,6 +89,12 @@ def init_commercial_db() -> None:
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
             "completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0, "
             "plan_id TEXT NOT NULL DEFAULT '')",
+            "CREATE TABLE IF NOT EXISTS action_plan_revisions ("
+            "plan_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
+            "previous_plan_id TEXT, source TEXT NOT NULL, created_at TEXT NOT NULL, "
+            "previous_open_count BIGINT NOT NULL DEFAULT 0, "
+            "previous_done_count BIGINT NOT NULL DEFAULT 0, "
+            "new_task_count BIGINT NOT NULL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
@@ -1704,6 +1710,18 @@ def finalize_diagnostic(
             "ORDER BY recorded_at DESC LIMIT 12)",
             (user_id, user_id),
         )
+        previous_plan = _execute(
+            conn,
+            "SELECT plan_id,COUNT(*) AS total, "
+            "SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count, "
+            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done_count "
+            "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
+            "GROUP BY plan_id ORDER BY MAX(created_at) DESC,plan_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        previous_plan_id = previous_plan["plan_id"] if previous_plan else None
+        previous_open_count = int(previous_plan["open_count"] or 0) if previous_plan else 0
+        previous_done_count = int(previous_plan["done_count"] or 0) if previous_plan else 0
         _execute(
             conn,
             "UPDATE action_tasks SET status=CASE WHEN status='done' "
@@ -1732,6 +1750,16 @@ def finalize_diagnostic(
                 "VALUES (?,?,1,?,NULL)",
                 (task_id, user_id, due_at),
             )
+        _execute(
+            conn,
+            "INSERT INTO action_plan_revisions "
+            "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
+            "previous_done_count,new_task_count) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                plan_id, user_id, previous_plan_id, "diagnostic_refresh", now_iso,
+                previous_open_count, previous_done_count, len(selected_titles),
+            ),
+        )
         conn.commit()
         return True
 
@@ -1791,7 +1819,19 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
     plan_id = uuid.uuid4().hex
     created = 0
     with get_db() as conn:
-        # Archive every task from the previous plan; keep its history in storage.
+        # Capture the previous generation before archiving it.
+        previous_plan = _execute(
+            conn,
+            "SELECT plan_id,COUNT(*) AS total, "
+            "SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count, "
+            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done_count "
+            "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
+            "GROUP BY plan_id ORDER BY MAX(created_at) DESC,plan_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        previous_plan_id = previous_plan["plan_id"] if previous_plan else None
+        previous_open_count = int(previous_plan["open_count"] or 0) if previous_plan else 0
+        previous_done_count = int(previous_plan["done_count"] or 0) if previous_plan else 0
         _execute(
             conn,
             "UPDATE action_tasks SET status=CASE WHEN status='done' "
@@ -1822,6 +1862,16 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
                 (task_id, user_id, due_at_iso),
             )
             created += 1
+        _execute(
+            conn,
+            "INSERT INTO action_plan_revisions "
+            "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
+            "previous_done_count,new_task_count) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                plan_id, user_id, previous_plan_id, "manual_rebuild", _iso(now),
+                previous_open_count, previous_done_count, created,
+            ),
+        )
         conn.commit()
     return created
 
@@ -2006,12 +2056,17 @@ def get_plan_history(user_id: int, limit: int = 5):
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT plan_id,MIN(created_at) AS created_at,COUNT(*) AS total, "
-            "SUM(CASE WHEN status='archived_done' THEN 1 ELSE 0 END) AS completed, "
-            "MIN(due_at) AS first_due_at,MAX(due_at) AS last_due_at "
-            "FROM action_tasks WHERE user_id=? "
-            "AND status IN ('archived','archived_done') "
-            "GROUP BY plan_id ORDER BY created_at DESC,plan_id DESC LIMIT ?",
+            "SELECT tasks.plan_id,MIN(tasks.created_at) AS created_at,COUNT(*) AS total, "
+            "SUM(CASE WHEN tasks.status='archived_done' THEN 1 ELSE 0 END) AS completed, "
+            "MIN(tasks.due_at) AS first_due_at,MAX(tasks.due_at) AS last_due_at, "
+            "revision.source AS next_revision_source,revision.created_at AS revised_at, "
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count "
+            "FROM action_tasks AS tasks LEFT JOIN action_plan_revisions AS revision "
+            "ON revision.previous_plan_id=tasks.plan_id "
+            "WHERE tasks.user_id=? AND tasks.status IN ('archived','archived_done') "
+            "GROUP BY tasks.plan_id,revision.source,revision.created_at,"
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count "
+            "ORDER BY created_at DESC,tasks.plan_id DESC LIMIT ?",
             (user_id, limit),
         ).fetchall()
 
