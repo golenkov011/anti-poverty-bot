@@ -193,7 +193,7 @@ AI request, reservation, settlement и delivery привязаны к исход
 
 | Пакет | Состав | Критерий готовности |
 |---|---|---|
-| G0 — models | enums, immutable context, typed errors, state transition validation, fingerprint helper | чистые unit tests; без SQL и побочных эффектов |
+| G0 — models | enums, immutable context, typed errors, state transition validation, fingerprint helper | чистые unit tests; без SQL и побочных эффектов. **Код и тесты подготовлены; выполнение тестов ожидает разрешённого окна.** |
 | G1 — repository protocol | interfaces, transaction/UoW contract, backend capability boundary | contract tests на fake adapters не подменяют реальные backend tests |
 | G2 — SQLite adapter | generation reads, BEGIN IMMEDIATE, CAS transitions, idempotency | реальные SQLite contract/concurrency tests проходят на временной копии |
 | G3 — PostgreSQL adapter | row locks, rowcount/CAS, unique constraints | реальные PostgreSQL contract/concurrency tests проходят на отдельной тестовой БД |
@@ -277,12 +277,13 @@ Concurrency tests используют barriers/events, а не sleep. Пров�
 
 ## 13. Границы текущей работы
 
-На момент создания этого документа:
-- runtime-код и DDL не менялись;
-- миграции не запускались;
-- тесты и GitHub Actions не запускались;
+Текущее состояние после подготовки G0:
+- добавлен чистый модуль `generation_models.py` (без SQL, сети и файловых побочных эффектов);
+- добавлен `tests/test_generation_models.py` с проверками неизменяемого context, валидации identity/timezone, допустимых/запрещённых переходов и стабильности operation fingerprint;
+- тесты не запускались в соответствии с действующим ограничением до 01.01.2027;
+- DDL и миграции не менялись; GitHub Actions не запускались;
 - базы данных не подключались и не профилировались;
 - production, Infrlo, Neon и секреты не изменялись/не читались;
 - PR и merge workflow не изменялись.
 
-Следующий безопасный пакет разработки после blueprint — G0: чистые модели, state transition validation и typed errors без DB side effects. Перед G2/G3 требуется согласованный контракт и разрешённое окно реальных backend tests. Перед G8/G9 — решения из раздела 12.
+Следующий безопасный пакет — G1: repository/UoW contracts и backend-independent test doubles, без подключения к реальным БД. G2/G3 (реальные SQLite/PostgreSQL adapters и интеграционные тесты) остаются за разрешённым окном. Перед G8/G9 обязательны решения из раздела 12.
