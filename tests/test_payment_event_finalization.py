@@ -241,11 +241,16 @@ def test_event_with_invalid_telegram_metadata_is_not_finalized(
     payment_db, column, value
 ):
     _seed_confirmed_first_payment()
+    update_sql = {
+        "currency": "UPDATE telegram_payment_events SET currency=? WHERE charge_id=?",
+        "is_recurring": "UPDATE telegram_payment_events SET is_recurring=? WHERE charge_id=?",
+        "is_first_recurring": (
+            "UPDATE telegram_payment_events SET is_first_recurring=? WHERE charge_id=?"
+        ),
+        "expires_at": "UPDATE telegram_payment_events SET expires_at=? WHERE charge_id=?",
+    }[column]
     with storage.get_db() as conn:
-        conn.execute(
-            f"UPDATE telegram_payment_events SET {column}=? WHERE charge_id=?",
-            (value, "charge-exact-1"),
-        )
+        conn.execute(update_sql, (value, "charge-exact-1"))
         conn.commit()
 
     assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
