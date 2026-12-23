@@ -8,6 +8,7 @@ from tools.generation_profiler import (
     open_sqlite_readonly,
     profile_sqlite,
     profile_sqlite_aggregates,
+    profile_postgres,
     profile_postgres_aggregates,
 )
 
@@ -354,3 +355,73 @@ def test_aggregate_spec_rejects_duplicate_columns_and_empty_owner(tmp_path):
             )
     finally:
         conn.close()
+
+
+
+class _FakePostgresSchemaConnection:
+    def __init__(self, *, read_only=True):
+        self.read_only = read_only
+        self.statements = []
+
+    def execute(self, query, params=None):
+        self.statements.append((query, params))
+        if query == "SHOW transaction_read_only":
+            return _FakeResult([("on" if self.read_only else "off",)])
+        if "SELECT c.relname, c.relkind FROM pg_class" in query:
+            return _FakeResult([("user_answers", "r"), ("task_view", "v")])
+        if "SELECT a.attname, format_type" in query:
+            return _FakeResult([
+                ("user_id", "bigint", True, False),
+                ("income_kopecks", "bigint", True, True),
+            ])
+        if "SELECT conname, contype" in query:
+            return _FakeResult([
+                ("user_answers_pkey", "p", "PRIMARY KEY (user_id)"),
+                ("user_answers_user_fk", "f", "FOREIGN KEY (user_id) REFERENCES users(id)"),
+            ])
+        if "SELECT index_class.relname" in query:
+            return _FakeResult([
+                ("user_answers_pkey", True, True, False),
+                ("idx_user_answers_income", False, False, False),
+            ])
+        if "SELECT tgname FROM pg_trigger" in query:
+            return _FakeResult([("user_answers_audit",)])
+        raise AssertionError(f"Unexpected SQL in fake PostgreSQL schema contract: {query}")
+
+
+def test_postgres_schema_profiler_reports_catalog_metadata_without_row_values():
+    conn = _FakePostgresSchemaConnection()
+    manifest = {
+        "user_answers": {
+            "classification": "PRODUCT",
+            "expected_columns": ["user_id", "income_kopecks"],
+        }
+    }
+    report = profile_postgres(
+        conn,
+        source_label="synthetic-postgres",
+        manifest=manifest,
+        schema="public",
+    )
+    table = report["tables"]["user_answers"]
+    serialized = json.dumps(report, ensure_ascii=False)
+    assert report["status"] == "COMPLETE"
+    assert report["backend"] == "postgres"
+    assert report["views"] == [{"name": "task_view", "kind": "view"}]
+    assert table["classification"] == "PRODUCT"
+    assert table["columns"][0]["declared_type"] == "bigint"
+    assert table["constraints"][0]["type"] == "p"
+    assert table["constraints"][1]["type"] == "f"
+    assert table["indexes"][0]["primary"] is True
+    assert table["triggers"] == ["user_answers_audit"]
+    assert "private payload" not in serialized
+    assert "123456789" not in serialized
+    sql_text = " ".join(query for query, _ in conn.statements)
+    assert "SELECT *" not in sql_text
+    assert all(not query.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "ALTER", "CREATE", "DROP")) for query, _ in conn.statements)
+
+
+def test_postgres_schema_profiler_rejects_non_read_only_transaction():
+    conn = _FakePostgresSchemaConnection(read_only=False)
+    with pytest.raises(ProfilerSafetyError):
+        profile_postgres(conn, source_label="synthetic", manifest={})
