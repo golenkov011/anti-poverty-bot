@@ -43,6 +43,8 @@ def test_prepare_claim_run_finish_are_audited_atomically():
     )
     assert prepared.status is ExternalOperationStatus.PREPARED
     assert claimed.status is ExternalOperationStatus.CLAIMED
+    assert claimed.lease_owner == "worker-1"
+    assert claimed.lease_owner == lease.owner_id
     assert running.status is ExternalOperationStatus.RUNNING
     assert finished.status is ExternalOperationStatus.SUCCEEDED
     assert len(repository.uow.audit_events) == 4
@@ -89,6 +91,34 @@ def test_stale_lease_cannot_finish_after_fencing_version_changes():
             envelope.operation_id, lease_token=lease.lease_token,
             fencing_version=lease.fencing_version, actor_ref_hash=None,
         )
+
+
+def test_expiry_and_reconciliation_use_exact_fencing_contract():
+    repository = InMemoryExternalOperationRepository()
+    now = [NOW]
+    coordinator = ExternalOperationCoordinator(
+        repository, clock=lambda: now[0], lease_duration=timedelta(seconds=1)
+    )
+    envelope = _envelope()
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker-expiry", actor_ref_hash=None,
+    )
+    now[0] = NOW + timedelta(seconds=2)
+    unknown = coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
+    assert unknown.status is ExternalOperationStatus.UNKNOWN
+    assert unknown.lease_owner is None
+    assert unknown.lease_token is None
+    retryable = coordinator.reconcile(
+        envelope.operation_id,
+        target=ExternalOperationStatus.RETRYABLE_FAILURE,
+        evidence_verified=True,
+        evidence_ref_hash="e" * 64,
+        actor_ref_hash=None,
+    )
+    assert retryable.status is ExternalOperationStatus.RETRYABLE_FAILURE
+    assert retryable.fencing_version == lease.fencing_version
+    assert len(repository.uow.audit_events) == 4
 
 
 def test_unknown_operation_is_not_in_due_queue():
