@@ -244,6 +244,8 @@ Migration runner:
 
 ## 10. Связанные документы
 
+- `docs/user-data-context-implementation-spec.md` — детальный контракт `UserDataContext`, его передача через handlers/FSM/storage/workers/AI, generation lifecycle, fencing и порядок PR-sized реализации.
+
 - `docs/generation-ddl-source-map.md`
 - `docs/generation-callsite-fence-audit.md`
 - `docs/generation-foundation-spec.md`
