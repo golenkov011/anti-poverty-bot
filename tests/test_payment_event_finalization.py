@@ -1,6 +1,8 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
+from types import SimpleNamespace
 
 import pytest
 
@@ -672,3 +674,272 @@ def test_concurrent_admin_reconciliation_has_one_transition(payment_db):
         ).fetchone()
     assert review["status"] == "resolved"
     assert review["resolved_at"] is not None
+
+
+def _seed_failed_intent_with_exact_paid_review(charge_id="charge-failed-intent"):
+    expiry = _seed_confirmed_first_payment(
+        user_id=7020,
+        charge_id=charge_id,
+        payload=f"payload-{charge_id}",
+    )
+    payload = f"payload-{charge_id}"
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET status='failed' WHERE payload=?",
+            (payload,),
+        )
+        event = conn.execute(
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at,resolved_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?,NULL)",
+            (
+                charge_id,
+                event["user_id"],
+                event["payload"],
+                event["currency"],
+                event["amount"],
+                event["is_recurring"],
+                event["is_first_recurring"],
+                event["expires_at"],
+                "invoice delivery uncertain",
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        conn.commit()
+    assert expiry is not None
+    assert cs.mark_telegram_payment_event_review(charge_id, "invoice delivery uncertain")
+
+
+def test_failed_intent_without_paid_payment_is_not_recoverable(payment_db):
+    _seed_confirmed_first_payment(
+        user_id=7021,
+        charge_id="charge-no-paid-row",
+        payload="payload-no-paid-row",
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET status='failed' WHERE payload=?",
+            ("payload-no-paid-row",),
+        )
+        conn.execute(
+            "DELETE FROM payments WHERE charge_id=?",
+            ("charge-no-paid-row",),
+        )
+        event = conn.execute(
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-no-paid-row",),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at,resolved_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?,NULL)",
+            (
+                "charge-no-paid-row", event["user_id"], event["payload"],
+                event["currency"], event["amount"], event["is_recurring"],
+                event["is_first_recurring"], event["expires_at"], "test",
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        conn.commit()
+    assert cs.prepare_payment_recovery_confirmation("charge-no-paid-row", 9001) is None
+
+
+def test_exact_paid_payment_with_failed_intent_is_recoverable_and_activated(payment_db):
+    _seed_failed_intent_with_exact_paid_review()
+    prepared = cs.prepare_payment_recovery_confirmation("charge-failed-intent", 9001)
+    assert prepared is not None
+    assert prepared["recovery_mode"] == "existing_payment_record_failed_intent"
+    assert cs.claim_payment_recovery_confirmation(
+        "charge-failed-intent", 9001, auto_renew=False
+    ) is True
+
+    assert cs.recover_confirmed_first_payment("charge-failed-intent", 9001) is True
+    with storage.get_db() as conn:
+        intent = conn.execute(
+            "SELECT status FROM payment_intents WHERE payload=?",
+            ("payload-charge-failed-intent",),
+        ).fetchone()
+        payment_count = conn.execute(
+            "SELECT COUNT(*) AS count FROM payments WHERE charge_id=?",
+            ("charge-failed-intent",),
+        ).fetchone()["count"]
+        review = conn.execute(
+            "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-failed-intent",),
+        ).fetchone()
+        subscription = conn.execute(
+            "SELECT status,telegram_charge_id FROM subscriptions WHERE user_id=?",
+            (7020,),
+        ).fetchone()
+    assert intent["status"] == "paid"
+    assert payment_count == 1
+    assert review["status"] == "resolved"
+    assert subscription["status"] == "active"
+    assert subscription["telegram_charge_id"] == "charge-failed-intent"
+    assert cs.get_telegram_payment_event_status("charge-failed-intent") == "processed"
+
+
+def test_failed_intent_recovery_rejects_mismatched_paid_payment(payment_db):
+    _seed_failed_intent_with_exact_paid_review("charge-mismatch-failed-intent")
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payments SET amount=301 WHERE charge_id=?",
+            ("charge-mismatch-failed-intent",),
+        )
+        conn.commit()
+    assert cs.prepare_payment_recovery_confirmation(
+        "charge-mismatch-failed-intent", 9001
+    ) is None
+
+
+def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db, monkeypatch):
+    _seed_failed_intent_with_exact_paid_review("charge-failed-rollback")
+    prepared = cs.prepare_payment_recovery_confirmation("charge-failed-rollback", 9001)
+    assert prepared is not None
+    assert cs.claim_payment_recovery_confirmation(
+        "charge-failed-rollback", 9001, auto_renew=False
+    ) is True
+    original_execute = cs._execute
+
+    def fail_chain_write(conn, query, params=()):
+        if "UPDATE telegram_subscription_chains SET last_charge_id" in query:
+            raise RuntimeError("injected chain update failure")
+        return original_execute(conn, query, params)
+
+    monkeypatch.setattr(cs, "_execute", fail_chain_write)
+    with pytest.raises(RuntimeError, match="injected chain update failure"):
+        cs.recover_confirmed_first_payment("charge-failed-rollback", 9001)
+    monkeypatch.setattr(cs, "_execute", original_execute)
+
+    with storage.get_db() as conn:
+        intent = conn.execute(
+            "SELECT status FROM payment_intents WHERE payload=?",
+            ("payload-charge-failed-rollback",),
+        ).fetchone()
+        subscription = conn.execute(
+            "SELECT status,telegram_charge_id FROM subscriptions WHERE user_id=?",
+            (7020,),
+        ).fetchone()
+        review = conn.execute(
+            "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-failed-rollback",),
+        ).fetchone()
+        confirmation = conn.execute(
+            "SELECT status FROM payment_recovery_confirmations WHERE charge_id=?",
+            ("charge-failed-rollback",),
+        ).fetchone()
+    assert intent["status"] == "failed"
+    assert subscription["telegram_charge_id"] == "charge-failed-rollback"
+    assert review["status"] == "needs_review"
+    assert confirmation["status"] == "processing"
+    assert cs.get_telegram_payment_event_status("charge-failed-rollback") == "needs_review"
+
+
+def test_buy_invoice_creation_failure_marks_intent_failed(monkeypatch):
+    import commercial
+
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "support@example.test")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda user_id: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda user_id, version: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda user_id: False)
+    async def no_orphan(bot, user_id):
+        return False
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
+    monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
+    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
+    failed = []
+    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+
+    async def fail_invoice(**kwargs):
+        raise RuntimeError("invoice link creation failed")
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7022),
+        bot=SimpleNamespace(create_invoice_link=fail_invoice),
+        answer=lambda *args, **kwargs: asyncio.sleep(0),
+    )
+    asyncio.run(commercial._buy(message, "helper"))
+    assert len(failed) == 1
+    assert failed[0].startswith("ab:helper:7022:")
+
+
+def test_buy_message_delivery_failure_keeps_intent_pending(monkeypatch):
+    import commercial
+
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "support@example.test")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda user_id: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda user_id, version: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda user_id: False)
+    async def no_orphan(bot, user_id):
+        return False
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
+    monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
+    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
+    failed = []
+    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    created = []
+    async def create_invoice(**kwargs):
+        created.append(kwargs["payload"])
+        return "https://t.me/$test-invoice"
+    answers = 0
+    async def fail_delivery(*args, **kwargs):
+        nonlocal answers
+        answers += 1
+        raise RuntimeError("message delivery uncertain")
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7023),
+        bot=SimpleNamespace(create_invoice_link=create_invoice),
+        answer=fail_delivery,
+    )
+    asyncio.run(commercial._buy(message, "helper"))
+    assert len(created) == 1
+    assert failed == []
+    assert answers == 2
+
+
+def test_buy_successful_delivery_keeps_intent_pending(monkeypatch):
+    import commercial
+
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "support@example.test")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda user_id: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda user_id, version: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda user_id: False)
+    async def no_orphan(bot, user_id):
+        return False
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
+    monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
+    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
+    failed = []
+    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    async def create_invoice(**kwargs):
+        return "https://t.me/$test-invoice"
+    answers = []
+    async def answer(*args, **kwargs):
+        answers.append((args, kwargs))
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7024),
+        bot=SimpleNamespace(create_invoice_link=create_invoice),
+        answer=answer,
+    )
+    asyncio.run(commercial._buy(message, "helper"))
+    assert failed == []
+    assert len(answers) == 1
