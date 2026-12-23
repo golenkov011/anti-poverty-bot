@@ -329,3 +329,10 @@ The G5 contract is documented in `docs/generation-operation-journal-recovery-des
 Создана `docs/generation-g8-migration-safety-spec.md`. Спецификация задаёт gates M0–M6: фиксация исходников; read-only профиль отдельной тестовой копии; expand-only schema; deterministic legacy mapping/backfill и quarantine; dual-read validation; key/constraint cutover; rollback rehearsal и deletion replay.
 
 Отдельно закреплены backend-specific различия SQLite/PostgreSQL, границы PRODUCT/CONSENT_EVIDENCE/PAYMENT/OPERATIONAL, независимый глобальный AI spend, release evidence pack и нерешённые решения владельца. G8 design-only: live DB не профилировались, DDL/backfill/cutover не выполнялись, runtime tests и Actions не запускались. Production activation не разрешена.
+
+
+## G9 status — implementation readiness register
+
+Создан `docs/generation-g9-implementation-readiness.md`. Сведены статусы G0–G8, независимые безопасные задачи, блокирующие owner decisions D-01–D-10, пять implementation tracks (pure core, adapters, journal/coordinator, product integration, migration/release evidence), acceptance criteria и общий NO-GO register.
+
+G9 — статический readiness audit. Он не подтверждает runtime readiness и не разрешает DB access, DDL, migration, production activation, tests или Actions. Следующий пакет G10 — закрытие function-to-table/context-fence inventory на уровне всех storage functions, handlers, FSM transitions и workers.
