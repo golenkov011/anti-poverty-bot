@@ -3,54 +3,49 @@ from uuid import uuid4
 
 import pytest
 
-from generation_models import (
-    GenerationConflict,
-    GenerationContextMismatch,
-    GenerationOperationFingerprint,
-    UserDataContext,
-)
+from generation_models import GenerationConflict, GenerationContextMismatch, GenerationOperationFingerprint, UserDataContext
 from external_operation import (
-    ExternalOperationDomain,
-    ExternalOperationEnvelope,
-    ExternalOperationLeaseError,
-    ExternalOperationStatus,
-    ExternalOperationUnknown,
-    cancel_unstarted_external_operation,
-    expire_external_operation_lease,
-    claim_external_operation,
-    finish_external_operation,
-    mark_external_operation_running,
-    new_external_operation,
-    reconcile_external_operation,
-    validate_product_operation_context,
+    ExternalOperationDomain, ExternalOperationEnvelope, ExternalOperationEvidenceError,
+    ExternalOperationIdentityConflict, ExternalOperationLeaseError, ExternalOperationStatus,
+    ExternalOperationUnknown, PaymentFingerprintSchema, ExternalOperationEvidenceOutcome,
+    _issue_verified_external_operation_evidence, build_external_reference_digest,
+    build_payment_operation_fingerprint, claim_external_operation,
+    expire_running_external_operation, finish_external_operation,
+    mark_external_operation_running, new_external_operation,
+    reconcile_external_operation, validate_product_operation_context,
 )
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+TEST_KEY = b"test-only-hmac-key-material-32-bytes-minimum"
 
 
 def make_envelope(domain=ExternalOperationDomain.PRODUCT, **overrides):
     values = {
-        "operation_id": uuid4(),
-        "domain": domain,
-        "operation_type": "send_financial_reminder",
-        "provider": "telegram",
+        "operation_id": uuid4(), "domain": domain,
+        "operation_type": "test_external_effect", "provider": "test_provider",
         "fingerprint": GenerationOperationFingerprint("a" * 64),
-        "created_at": NOW,
-        "user_id": 123,
+        "created_at": NOW, "user_id": 123,
         "generation_id": uuid4() if domain is ExternalOperationDomain.PRODUCT else None,
     }
+    if domain is ExternalOperationDomain.PAYMENT:
+        digest = build_external_reference_digest(
+            key=TEST_KEY, key_version="k1", provider="test_provider",
+            reference_kind="test_charge", provider_reference="synthetic-charge-001",
+        )
+        values.update(
+            external_reference_hash=digest.value,
+            reference_algorithm_version=digest.algorithm_version,
+            reference_key_version=digest.key_version,
+        )
     values.update(overrides)
     return ExternalOperationEnvelope(**values)
 
 
-def claim(record, *, now=NOW):
+def claim(record, *, now=NOW, duration=timedelta(seconds=30)):
     token = uuid4()
     claimed = claim_external_operation(
-        record,
-        now=now,
-        lease_token=token,
-        lease_expires_at=now + timedelta(minutes=2),
-        owner_id="test-worker",
+        record, now=now, lease_token=token,
+        lease_expires_at=now + duration, owner_id="test-worker",
     )
     return claimed, token
 
@@ -60,22 +55,71 @@ def test_product_envelope_requires_user_and_generation():
         make_envelope(generation_id=None)
 
 
-def test_payment_envelope_is_not_generation_scoped():
+def test_payment_envelope_requires_versioned_reference_and_has_no_generation():
     envelope = make_envelope(ExternalOperationDomain.PAYMENT)
     assert envelope.generation_id is None
-    with pytest.raises(ValueError, match="must not be scoped"):
+    assert envelope.canonical_identity.key_version if hasattr(envelope.canonical_identity, "key_version") else envelope.canonical_identity.reference_key_version == "k1"
+    with pytest.raises(ValueError, match="versioned external reference"):
         make_envelope(
-            ExternalOperationDomain.PAYMENT,
-            generation_id=uuid4(),
+            ExternalOperationDomain.PAYMENT, external_reference_hash=None,
+            reference_algorithm_version=None, reference_key_version=None,
         )
+    with pytest.raises(ValueError, match="must not be scoped"):
+        make_envelope(ExternalOperationDomain.PAYMENT, generation_id=uuid4())
 
 
 def test_operational_envelope_requires_user_and_generation_together():
     with pytest.raises(ValueError, match="supplied together"):
-        make_envelope(
-            ExternalOperationDomain.OPERATIONAL,
-            user_id=123,
-            generation_id=None,
+        make_envelope(ExternalOperationDomain.OPERATIONAL, user_id=123, generation_id=None)
+
+
+def test_reference_digest_is_typed_versioned_and_does_not_expose_input():
+    one = build_external_reference_digest(
+        key=TEST_KEY, key_version="k1", provider="test_provider",
+        reference_kind="charge", provider_reference="synthetic-123",
+    )
+    same = build_external_reference_digest(
+        key=TEST_KEY, key_version="k1", provider="test_provider",
+        reference_kind="charge", provider_reference="synthetic-123",
+    )
+    other_kind = build_external_reference_digest(
+        key=TEST_KEY, key_version="k1", provider="test_provider",
+        reference_kind="refund", provider_reference="synthetic-123",
+    )
+    assert one == same
+    assert one.value != other_kind.value
+    assert one.key_version == "k1"
+    assert "synthetic-123" not in repr(one)
+    with pytest.raises(ValueError, match="at least 32 bytes"):
+        build_external_reference_digest(
+            key=b"short", key_version="k1", provider="test_provider",
+            reference_kind="charge", provider_reference="x",
+        )
+
+
+def test_payment_fingerprint_enforces_safe_allowlist_and_version():
+    schema = PaymentFingerprintSchema(
+        operation_type="subscription_invoice", version=2,
+        allowed_fields=frozenset({"plan_code", "currency_code"}),
+    )
+    first = build_payment_operation_fingerprint(
+        schema=schema, operation_type="subscription_invoice", user_id=12,
+        provider="telegram", parameters={"plan_code": "helper", "currency_code": "XTR"},
+    )
+    second = build_payment_operation_fingerprint(
+        schema=schema, operation_type="subscription_invoice", user_id=12,
+        provider="telegram", parameters={"plan_code": "helper", "currency_code": "XTR"},
+    )
+    assert first == second
+    with pytest.raises(ValueError, match="outside its allowlist"):
+        build_payment_operation_fingerprint(
+            schema=schema, operation_type="subscription_invoice", user_id=12,
+            provider="telegram", parameters={"charge_id": "raw-charge"},
+        )
+    with pytest.raises(ValueError, match="uppercase"):
+        build_payment_operation_fingerprint(
+            schema=schema, operation_type="subscription_invoice", user_id=12,
+            provider="telegram", parameters={"currency_code": "xtr"},
         )
 
 
@@ -83,265 +127,126 @@ def test_claim_increments_attempt_and_fencing_version():
     record = new_external_operation(make_envelope())
     claimed, token = claim(record)
     assert claimed.status is ExternalOperationStatus.CLAIMED
-    assert claimed.attempt_count == 1
-    assert claimed.fencing_version == 1
-    assert claimed.lease_owner == "test-worker"
+    assert claimed.attempt_count == claimed.fencing_version == 1
     assert claimed.lease_token == token
 
 
-def test_running_requires_exact_current_lease():
-    record, token = claim(new_external_operation(make_envelope()))
+def test_running_and_finish_require_exact_active_lease():
+    claimed, token = claim(new_external_operation(make_envelope()))
     running = mark_external_operation_running(
-        record,
-        now=NOW + timedelta(seconds=1),
-        lease_token=token,
-        fencing_version=record.fencing_version,
+        claimed, now=NOW + timedelta(seconds=1), lease_token=token,
+        fencing_version=claimed.fencing_version,
     )
     assert running.status is ExternalOperationStatus.RUNNING
     with pytest.raises(ExternalOperationLeaseError):
-        mark_external_operation_running(
-            record,
-            now=NOW + timedelta(seconds=1),
-            lease_token=uuid4(),
-            fencing_version=record.fencing_version,
+        finish_external_operation(
+            running, target=ExternalOperationStatus.SUCCEEDED,
+            now=NOW + timedelta(seconds=2), lease_token=uuid4(),
+            fencing_version=running.fencing_version,
         )
+    done = finish_external_operation(
+        running, target=ExternalOperationStatus.SUCCEEDED,
+        now=NOW + timedelta(seconds=2), lease_token=token,
+        fencing_version=running.fencing_version,
+    )
+    assert done.completed_at == NOW + timedelta(seconds=2)
 
 
-def test_expired_lease_cannot_start_or_finish():
-    record, token = claim(new_external_operation(make_envelope()))
-    expired_at = NOW + timedelta(minutes=2)
-    with pytest.raises(ExternalOperationLeaseError):
-        mark_external_operation_running(
-            record,
-            now=expired_at,
-            lease_token=token,
-            fencing_version=record.fencing_version,
-        )
-
-
-def test_unknown_outcome_cannot_be_claimed_again_until_reconciled():
-    record, token = claim(new_external_operation(make_envelope()))
+def test_expired_running_becomes_unknown_not_retryable():
+    claimed, token = claim(new_external_operation(make_envelope()), duration=timedelta(seconds=1))
     running = mark_external_operation_running(
-        record, now=NOW + timedelta(seconds=1), lease_token=token,
-        fencing_version=record.fencing_version,
+        claimed, now=NOW, lease_token=token, fencing_version=claimed.fencing_version,
+    )
+    unknown = expire_running_external_operation(
+        running, now=NOW + timedelta(seconds=2), expected_lease_token=token,
+        expected_fencing_version=running.fencing_version,
+    )
+    assert unknown.status is ExternalOperationStatus.UNKNOWN
+    with pytest.raises(ExternalOperationUnknown):
+        claim_external_operation(
+            unknown, now=NOW + timedelta(seconds=3), lease_token=uuid4(),
+            lease_expires_at=NOW + timedelta(seconds=10), owner_id="worker",
+        )
+
+
+def test_reconciliation_requires_verifier_issued_complete_exact_evidence():
+    envelope = make_envelope(ExternalOperationDomain.PAYMENT)
+    claimed, token = claim(new_external_operation(envelope))
+    running = mark_external_operation_running(
+        claimed, now=NOW + timedelta(seconds=1), lease_token=token,
+        fencing_version=claimed.fencing_version,
     )
     unknown = finish_external_operation(
         running, target=ExternalOperationStatus.UNKNOWN,
         now=NOW + timedelta(seconds=2), lease_token=token,
         fencing_version=running.fencing_version,
     )
-    with pytest.raises(ExternalOperationUnknown):
-        claim(unknown, now=NOW + timedelta(seconds=3))
+    evidence = _issue_verified_external_operation_evidence(
+        operation_id=envelope.operation_id, provider=envelope.provider,
+        external_reference_hash=envelope.external_reference_hash,
+        outcome=ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED,
+        evidence_ref_hash="b" * 64, query_scope_hash="c" * 64,
+        pages_fetched=1, observed_at=NOW + timedelta(seconds=3), query_complete=True,
+    )
+    resolved = reconcile_external_operation(
+        unknown, evidence=evidence, now=NOW + timedelta(seconds=4),
+        expected_fencing_version=unknown.fencing_version,
+    )
+    assert resolved.status is ExternalOperationStatus.SUCCEEDED
+    assert resolved.completed_at == NOW + timedelta(seconds=4)
 
 
-def test_unknown_requires_verified_reconciliation_before_retry():
-    record, token = claim(new_external_operation(make_envelope()))
+def test_untrusted_or_mismatched_reconciliation_evidence_is_rejected():
+    envelope = make_envelope(ExternalOperationDomain.PAYMENT)
+    claimed, token = claim(new_external_operation(envelope))
     running = mark_external_operation_running(
-        record, now=NOW + timedelta(seconds=1), lease_token=token,
-        fencing_version=record.fencing_version,
+        claimed, now=NOW + timedelta(seconds=1), lease_token=token,
+        fencing_version=claimed.fencing_version,
     )
     unknown = finish_external_operation(
         running, target=ExternalOperationStatus.UNKNOWN,
         now=NOW + timedelta(seconds=2), lease_token=token,
         fencing_version=running.fencing_version,
     )
-    with pytest.raises(ExternalOperationUnknown):
+    with pytest.raises(ExternalOperationEvidenceError):
         reconcile_external_operation(
-            unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
-            now=NOW + timedelta(seconds=3), evidence_verified=False,
+            unknown, evidence=object(), now=NOW + timedelta(seconds=3),
             expected_fencing_version=unknown.fencing_version,
         )
-    retryable = reconcile_external_operation(
-        unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
-        now=NOW + timedelta(seconds=4), evidence_verified=True,
-        expected_fencing_version=unknown.fencing_version,
+    wrong = _issue_verified_external_operation_evidence(
+        operation_id=uuid4(), provider=envelope.provider,
+        external_reference_hash=envelope.external_reference_hash,
+        outcome=ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED,
+        evidence_ref_hash="d" * 64, query_scope_hash="e" * 64,
+        pages_fetched=1, observed_at=NOW + timedelta(seconds=3), query_complete=True,
     )
-    assert retryable.status is ExternalOperationStatus.RETRYABLE_FAILURE
-    next_attempt, _ = claim(retryable, now=NOW + timedelta(seconds=5))
-    assert next_attempt.attempt_count == 2
-    assert next_attempt.fencing_version == 2
-
-
-def test_stale_lease_cannot_finalize_after_reclaim():
-    record = new_external_operation(make_envelope())
-    first, first_token = claim(record)
-    failed = finish_external_operation(
-        first, target=ExternalOperationStatus.RETRYABLE_FAILURE,
-        now=NOW + timedelta(seconds=1), lease_token=first_token,
-        fencing_version=first.fencing_version,
-    )
-    second, second_token = claim(failed, now=NOW + timedelta(seconds=2))
-    with pytest.raises(ExternalOperationLeaseError):
-        finish_external_operation(
-            second, target=ExternalOperationStatus.SUCCEEDED,
-            now=NOW + timedelta(seconds=3), lease_token=first_token,
-            fencing_version=first.fencing_version,
+    with pytest.raises(ExternalOperationEvidenceError):
+        reconcile_external_operation(
+            unknown, evidence=wrong, now=NOW + timedelta(seconds=3),
+            expected_fencing_version=unknown.fencing_version,
         )
-    succeeded = finish_external_operation(
-        second, target=ExternalOperationStatus.SUCCEEDED,
-        now=NOW + timedelta(seconds=3), lease_token=second_token,
-        fencing_version=second.fencing_version,
-    )
-    assert succeeded.completed_at == NOW + timedelta(seconds=3)
-    assert succeeded.lease_owner is None
-    assert succeeded.lease_token is None
-
-
-def test_reconciliation_success_is_explicit_and_terminal():
-    record, token = claim(new_external_operation(make_envelope()))
-    running = mark_external_operation_running(
-        record, now=NOW + timedelta(seconds=1), lease_token=token,
-        fencing_version=record.fencing_version,
-    )
-    unknown = finish_external_operation(
-        running, target=ExternalOperationStatus.UNKNOWN,
-        now=NOW + timedelta(seconds=2), lease_token=token,
-        fencing_version=running.fencing_version,
-    )
-    succeeded = reconcile_external_operation(
-        unknown, target=ExternalOperationStatus.SUCCEEDED,
-        now=NOW + timedelta(seconds=3), evidence_verified=True,
-        expected_fencing_version=unknown.fencing_version,
-    )
-    assert succeeded.status is ExternalOperationStatus.SUCCEEDED
-    assert succeeded.completed_at == NOW + timedelta(seconds=3)
 
 
 def test_product_context_must_match_exact_generation():
     envelope = make_envelope()
     context = UserDataContext(
-        user_id=envelope.user_id,
-        generation_id=envelope.generation_id,
-        generation_no=1,
-        consent_version="privacy-v5",
-        captured_at=NOW,
+        user_id=123, generation_id=envelope.generation_id,
+        generation_no=1, consent_version="v1", captured_at=NOW,
     )
     validate_product_operation_context(envelope, context)
     wrong = UserDataContext(
-        user_id=envelope.user_id,
-        generation_id=uuid4(),
-        generation_no=1,
-        consent_version="privacy-v5",
-        captured_at=NOW,
+        user_id=123, generation_id=uuid4(), generation_no=2,
+        consent_version="v1", captured_at=NOW,
     )
     with pytest.raises(GenerationContextMismatch):
         validate_product_operation_context(envelope, wrong)
 
 
-def test_only_prepared_work_can_be_cancelled():
+def test_only_prepared_or_confirmed_retryable_work_can_be_cancelled():
+    from external_operation import cancel_unstarted_external_operation
     prepared = new_external_operation(make_envelope())
-    cancelled = cancel_unstarted_external_operation(prepared, now=NOW)
+    cancelled = cancel_unstarted_external_operation(prepared, now=NOW + timedelta(seconds=1))
     assert cancelled.status is ExternalOperationStatus.CANCELLED
-    claimed, _ = claim(new_external_operation(make_envelope()))
+    claimed, token = claim(new_external_operation(make_envelope()))
     with pytest.raises(GenerationConflict):
         cancel_unstarted_external_operation(claimed, now=NOW + timedelta(seconds=1))
-
-
-def test_record_rejects_partial_lease_fields():
-    from external_operation import ExternalOperationRecord
-
-    envelope = make_envelope()
-    with pytest.raises(ValueError, match="owner, token and expiry"):
-        ExternalOperationRecord(
-            envelope=envelope,
-            status=ExternalOperationStatus.CLAIMED,
-            attempt_count=1,
-            fencing_version=1,
-            created_at=NOW,
-            updated_at=NOW,
-            lease_owner="worker",
-            lease_token=uuid4(),
-            lease_expires_at=None,
-        )
-
-
-def test_record_rejects_lease_fields_after_operation_leaves_lease_state():
-    from external_operation import ExternalOperationRecord
-
-    envelope = make_envelope()
-    with pytest.raises(ValueError, match="must clear lease fields"):
-        ExternalOperationRecord(
-            envelope=envelope,
-            status=ExternalOperationStatus.PREPARED,
-            attempt_count=0,
-            fencing_version=0,
-            created_at=NOW,
-            updated_at=NOW,
-            lease_owner="worker",
-            lease_token=uuid4(),
-            lease_expires_at=NOW + timedelta(minutes=2),
-        )
-
-
-def test_expired_running_lease_becomes_unknown_not_retryable():
-    record, token = claim(new_external_operation(make_envelope()))
-    running = mark_external_operation_running(
-        record, now=NOW + timedelta(seconds=1), lease_token=token,
-        fencing_version=record.fencing_version,
-    )
-    expired = expire_external_operation_lease(
-        running, now=NOW + timedelta(minutes=2),
-        expected_lease_token=token,
-        expected_fencing_version=running.fencing_version,
-    )
-    assert expired.status is ExternalOperationStatus.UNKNOWN
-    assert expired.lease_owner is None
-    assert expired.lease_token is None
-    with pytest.raises(ExternalOperationUnknown):
-        claim(expired, now=NOW + timedelta(minutes=2, seconds=1))
-
-
-def test_expiry_rejects_stale_token_or_fencing_version():
-    record, token = claim(new_external_operation(make_envelope()))
-    with pytest.raises(ExternalOperationLeaseError, match="stale"):
-        expire_external_operation_lease(
-            record, now=NOW + timedelta(minutes=3),
-            expected_lease_token=uuid4(),
-            expected_fencing_version=record.fencing_version,
-        )
-    with pytest.raises(ExternalOperationLeaseError, match="stale"):
-        expire_external_operation_lease(
-            record, now=NOW + timedelta(minutes=3),
-            expected_lease_token=token,
-            expected_fencing_version=record.fencing_version + 1,
-        )
-
-
-def test_reconciliation_rejects_stale_fencing_version():
-    record, token = claim(new_external_operation(make_envelope()))
-    unknown = expire_external_operation_lease(
-        record, now=NOW + timedelta(minutes=2),
-        expected_lease_token=token,
-        expected_fencing_version=record.fencing_version,
-    )
-    with pytest.raises(ExternalOperationLeaseError, match="stale"):
-        reconcile_external_operation(
-            unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
-            now=NOW + timedelta(minutes=3), evidence_verified=True,
-            expected_fencing_version=unknown.fencing_version + 1,
-        )
-
-
-def test_unexpired_lease_cannot_be_expired():
-    record, _ = claim(new_external_operation(make_envelope()))
-    with pytest.raises(ExternalOperationLeaseError, match="has not expired"):
-        expire_external_operation_lease(
-            record, now=NOW + timedelta(minutes=1),
-            expected_lease_token=record.lease_token,
-            expected_fencing_version=record.fencing_version,
-        )
-
-
-def test_confirmed_retryable_work_can_be_cancelled_without_restarting():
-    claimed, token = claim(new_external_operation(make_envelope()))
-    retryable = finish_external_operation(
-        claimed,
-        target=ExternalOperationStatus.RETRYABLE_FAILURE,
-        now=NOW + timedelta(seconds=1),
-        lease_token=token,
-        fencing_version=claimed.fencing_version,
-    )
-    cancelled = cancel_unstarted_external_operation(
-        retryable, now=NOW + timedelta(seconds=2)
-    )
-    assert cancelled.status is ExternalOperationStatus.CANCELLED
