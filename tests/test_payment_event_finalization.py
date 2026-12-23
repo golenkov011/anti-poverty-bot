@@ -227,3 +227,77 @@ def test_refunding_older_charge_preserves_newer_active_entitlement(payment_db):
     assert subscription["last_payment_charge_id"] == "charge-current-entitlement"
     assert current_payment["status"] == "paid"
 
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("currency", "USD"),
+        ("is_recurring", 0),
+        ("is_first_recurring", None),
+        ("expires_at", None),
+    ],
+)
+def test_event_with_invalid_telegram_metadata_is_not_finalized(
+    payment_db, column, value
+):
+    _seed_confirmed_first_payment()
+    with storage.get_db() as conn:
+        conn.execute(
+            f"UPDATE telegram_payment_events SET {column}=? WHERE charge_id=?",
+            (value, "charge-exact-1"),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
+
+def test_event_expiry_later_than_chain_is_not_finalized(payment_db):
+    _seed_confirmed_first_payment()
+    later_expiry = datetime.now(timezone.utc) + timedelta(days=90)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_payment_events SET expires_at=? WHERE charge_id=?",
+            (later_expiry.isoformat(), "charge-exact-1"),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
+
+def test_missing_latest_paid_payment_prevents_finalization(payment_db):
+    _seed_confirmed_renewal(
+        user_id=7009,
+        first_charge_id="charge-missing-latest-first",
+        renewal_charge_id="charge-missing-latest-renewal",
+        payload="payload-missing-latest",
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "DELETE FROM payments WHERE charge_id=?",
+            ("charge-missing-latest-renewal",),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed(
+        "charge-missing-latest-renewal"
+    ) is False
+    assert (
+        cs.get_telegram_payment_event_status("charge-missing-latest-renewal")
+        == "received"
+    )
+
+
+def test_payment_plan_mismatch_prevents_finalization(payment_db):
+    _seed_confirmed_first_payment()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payments SET plan='premium' WHERE charge_id=?",
+            ("charge-exact-1",),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
