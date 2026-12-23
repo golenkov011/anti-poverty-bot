@@ -319,6 +319,9 @@ class VerifiedExternalOperationEvidence:
     external_reference_hash: str
     outcome: ExternalOperationEvidenceOutcome
     evidence_ref_hash: str
+    query_scope_hash: str
+    pages_fetched: int
+    observed_at: datetime
     query_complete: bool
     _issuer: object = field(repr=False, compare=False)
 
@@ -331,6 +334,10 @@ class VerifiedExternalOperationEvidence:
             raise ValueError("provider must be non-empty")
         _validate_digest(self.external_reference_hash, "external_reference_hash")
         _validate_digest(self.evidence_ref_hash, "evidence_ref_hash")
+        _validate_digest(self.query_scope_hash, "query_scope_hash")
+        if type(self.pages_fetched) is not int or self.pages_fetched < 1:
+            raise ValueError("pages_fetched must be a positive integer")
+        _aware(self.observed_at, "observed_at")
         if not isinstance(self.outcome, ExternalOperationEvidenceOutcome):
             raise TypeError("outcome must be ExternalOperationEvidenceOutcome")
         if self.query_complete is not True:
@@ -344,6 +351,9 @@ def _issue_verified_external_operation_evidence(
     external_reference_hash: str,
     outcome: ExternalOperationEvidenceOutcome,
     evidence_ref_hash: str,
+    query_scope_hash: str,
+    pages_fetched: int,
+    observed_at: datetime,
     query_complete: bool,
 ) -> VerifiedExternalOperationEvidence:
     """Internal constructor reserved for the trusted provider-history verifier."""
@@ -353,6 +363,9 @@ def _issue_verified_external_operation_evidence(
         external_reference_hash=external_reference_hash,
         outcome=outcome,
         evidence_ref_hash=evidence_ref_hash,
+        query_scope_hash=query_scope_hash,
+        pages_fetched=pages_fetched,
+        observed_at=observed_at,
         query_complete=query_complete,
         _issuer=_EVIDENCE_ISSUER,
     )
@@ -365,6 +378,8 @@ class ClaimNotStartedProof:
     operation_id: UUID
     lease_token: UUID
     fencing_version: int
+    proof_ref_hash: str
+    issued_at: datetime
     _issuer: object = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -374,16 +389,21 @@ class ClaimNotStartedProof:
             raise TypeError("claim proof identifiers must be UUIDs")
         if type(self.fencing_version) is not int or self.fencing_version < 1:
             raise ValueError("claim proof fencing_version must be positive")
+        _validate_digest(self.proof_ref_hash, "proof_ref_hash")
+        _aware(self.issued_at, "issued_at")
 
 
 def _issue_claim_not_started_proof(
-    *, operation_id: UUID, lease_token: UUID, fencing_version: int
+    *, operation_id: UUID, lease_token: UUID, fencing_version: int,
+    proof_ref_hash: str, issued_at: datetime,
 ) -> ClaimNotStartedProof:
     """Internal constructor; adapters issue this only from durable pre-invocation evidence."""
     return ClaimNotStartedProof(
         operation_id=operation_id,
         lease_token=lease_token,
         fencing_version=fencing_version,
+        proof_ref_hash=proof_ref_hash,
+        issued_at=issued_at,
         _issuer=_CLAIM_PROOF_ISSUER,
     )
 
