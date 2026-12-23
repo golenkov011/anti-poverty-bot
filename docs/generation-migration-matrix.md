@@ -432,3 +432,8 @@ Added deterministic in-memory UoW fake and 6 synthetic tests for audit atomicity
 ## G22 — legacy mapping and quarantine
 
 Added pure conservative classifier and 9 synthetic tests. Product rows require explicit verified mapping; ambiguous/unapproved rows quarantine; payment/operational/consent evidence stay outside product-generation backfill. D-07 remains open; no real DB profiling/backfill. Details: `docs/generation-g22-legacy-mapping-quarantine.md`.
+
+
+## G23 — deterministic migration batch planner
+
+Added pure planner and 11 synthetic tests for manifest coverage, parent-first order, dependency cycles, count reconciliation, orphan quarantine and separate bounded contexts. No DB profiling/backfill; D-07/D-08 remain open. Details: `docs/generation-g23-legacy-migration-batch-planner.md`.
