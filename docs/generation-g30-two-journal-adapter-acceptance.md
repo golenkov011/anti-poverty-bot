@@ -87,3 +87,31 @@ A fake/in-memory repository is not a substitute for these DB tests.
 ## 7. Go/No-Go
 
 No adapter is ready merely because the source file exists. Each journal needs schema, model, contract, SQLite proof, PostgreSQL proof, crash/recovery proof and owner decisions. No real DB, DDL, migration, test execution or production activation was performed for G30.
+
+
+## 8. G31-G34 acceptance updates (supersede earlier draft details)
+
+G31-G34 refine the contract after this original G30 draft. Before implementation, the adapter acceptance suite must additionally prove:
+
+### Lifecycle journal
+- exact parent ownership: UNIQUE(user_id,generation_id,generation_no) and operation FK on all three columns;
+- audit step ownership: optional composite FK (operation_id,step_id), not step_id-only;
+- canonical aggregate states and transitions from G34; failed retry is step-level retryable_failure + retry_after, not a duplicated aggregate phase;
+- versioned privacy_revoke.v1/account_delete.v1 graphs, required dependencies and explicit persisted skip reasons;
+- lifecycle outbox lease_owner/token/until, fencing_version and row_version CAS;
+- expired SENDING notification becomes DELIVERY_UNKNOWN; never automatically reruns cleanup/ledger/payment cancellation;
+- append-only audit writes and outbox insert atomic with corresponding lifecycle state transition.
+
+### External side-effect journal
+- external audit composite ownership (operation_id,domain);
+- external_operation_notifications is only an intent ledger under current DTO/UoW, not a delivery worker/outbox;
+- exact CAS and lease-expiry/reconciliation semantics must match G33 source-to-schema blockers B5-B8;
+- lease owner persistence must be decided consistently between ExternalOperationLease, ExternalOperationRecord and physical schema.
+
+### Current blocking documents
+- G31 lifecycle typed record/UoW target;
+- G32 two-journal physical schema target;
+- G33 source-to-schema gap register B1-B11;
+- G34 aggregate state machine and versioned procedure registry.
+
+G30's original statement that the operation/step/audit/outbox protocols are simply "not fully converted" is now refined: G31/G32 specify the target shape, but current Python lifecycle DTOs/UoW still do not implement it. G33 records the exact source gaps. G34 is a proposal awaiting owner review. Therefore no executable adapter/DDL work is authorized by this acceptance document yet.
