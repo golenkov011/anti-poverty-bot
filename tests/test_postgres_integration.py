@@ -1113,6 +1113,49 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
             "VALUES (%s,9001,'2026-12-23','pending')",
             (ai_request_id,),
         )
+        charge_id = f"privacy-retained-charge:{postgres_user_id}"
+        payload = f"privacy-retained-payload:{postgres_user_id}"
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (%s,%s,%s,'helper','XTR',300,'paid','2026-12-23')",
+            (charge_id,payload,postgres_user_id),
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (%s,'helper','active','2026-12-23','2027-01-22',%s,1,%s,'2026-12-23')",
+            (postgres_user_id,charge_id,charge_id),
+        )
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (%s,%s,%s,'helper','XTR',300,%s,'2026-12-23','2027-01-22','enabled','active','2026-12-23','2026-12-23')",
+            (charge_id,postgres_user_id,payload,charge_id),
+        )
+        conn.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,status,received_at) "
+            "VALUES (%s,%s,%s,'XTR',300,FALSE,FALSE,'processed','2026-12-23')",
+            (charge_id,postgres_user_id,payload),
+        )
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,reason,status,created_at) "
+            "VALUES (%s,%s,%s,'XTR',300,FALSE,FALSE,'verified','resolved','2026-12-23')",
+            (charge_id,postgres_user_id,payload),
+        )
+        conn.execute(
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (%s,%s,9001,'2026-12-23','completed')",
+            (charge_id,postgres_user_id),
+        )
+        conn.execute(
+            "INSERT INTO payment_user_locks (user_id) VALUES (%s) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (postgres_user_id,),
+        )
         conn.commit()
 
     assert add_plan_tasks(postgres_user_id, ["Проверить бюджет"], 30) == 1
@@ -1141,6 +1184,19 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
             "SELECT COUNT(*) FROM ai_request_reconciliation_confirmations WHERE request_id=%s",
             (ai_request_id,),
         ).fetchone()["count"] == 0
+        for table in (
+            "payments",
+            "subscriptions",
+            "telegram_subscription_chains",
+            "telegram_payment_events",
+            "confirmed_payment_reviews",
+            "subscription_cancel_confirmations",
+            "payment_user_locks",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=%s",
+                (postgres_user_id,),
+            ).fetchone()["count"] == 1
 
 
 
