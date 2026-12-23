@@ -1486,12 +1486,18 @@ def _has_exact_committed_payment_entitlement(
         # this earlier inbox event is finalized.
         latest_payment = _execute(
             conn,
-            "SELECT created_at FROM payments WHERE charge_id=? AND payload=? "
-            "AND user_id=? AND status='paid'",
-            (chain["last_charge_id"], event["payload"], event["user_id"]),
+            "SELECT user_id,payload,plan,currency,amount,status,created_at "
+            "FROM payments WHERE charge_id=?",
+            (chain["last_charge_id"],),
         ).fetchone()
         if (
             latest_payment is None
+            or latest_payment["user_id"] != event["user_id"]
+            or latest_payment["payload"] != event["payload"]
+            or latest_payment["plan"] != payment["plan"]
+            or latest_payment["currency"] != payment["currency"]
+            or latest_payment["amount"] != payment["amount"]
+            or latest_payment["status"] != "paid"
             or latest_payment["created_at"] < payment["created_at"]
             or chain_expiry <= event_expiry
         ):
