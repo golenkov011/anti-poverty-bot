@@ -178,9 +178,10 @@ class ExternalOperationUnitOfWork(Protocol):
         ...
 
     def register_identity_aliases(
-        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...]
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
     ) -> None:
-        """Atomically attach rotation aliases; one alias must never map to two operations."""
+        """Atomically attach rotation aliases and append audit; conflicts never remap an alias."""
         ...
 
     def insert_operation(
