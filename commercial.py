@@ -102,6 +102,7 @@ from commercial_storage import (
     task_progress,
     get_plan_adherence,
     get_task_schedule_history,
+    get_repeatedly_rescheduled_tasks,
 )
 from diagnostic import diagnose
 from storage import get_user
@@ -3064,6 +3065,19 @@ async def show_progress(message: Message):
             f"с опозданием — {adherence['completed_late']}; "
             f"просрочено открытых — {adherence['open_overdue']}."
         )
+        repeated = get_repeatedly_rescheduled_tasks(message.from_user.id)
+        if repeated:
+            lines.append(
+                "Есть задачи с повторными переносами срока. Проверь, не изменились ли "
+                "обстоятельства и не слишком ли велик объём:"
+            )
+            for task in repeated:
+                lines.append(
+                    f"• {task['title']} — переносов: {task['change_count']}."
+                )
+            lines.append(
+                "Я не менял эти задачи автоматически. История: /task_history ID."
+            )
         if adherence["completed_late"]:
             lines.append(
                 "Среднее опоздание среди завершённых с опозданием задач: "
