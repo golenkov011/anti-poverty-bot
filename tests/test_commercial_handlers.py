@@ -3104,3 +3104,31 @@ def test_financial_snapshot_comparison_accepts_sqlite_style_rows():
     assert "Доход: увеличился на 10,000.00 ₽/мес." in lines
     assert "Долговая нагрузка снизилась на 5.0 п.п." in lines
     assert "Финансовый резерв увеличился на 1.0 мес." in lines
+
+
+
+def test_financial_snapshot_comparison_recommends_refresh_when_metrics_move_adversely():
+    latest = {
+        "income_kopecks": 9_000_000,
+        "balance_kopecks": -1_000_000,
+        "debt_ratio": "0.55",
+        "reserve_months": "0.2",
+        "risk_level": "high",
+    }
+    previous = {
+        "income_kopecks": 10_000_000,
+        "balance_kopecks": 500_000,
+        "debt_ratio": "0.40",
+        "reserve_months": "1.0",
+        "risk_level": "medium",
+    }
+
+    lines = commercial._format_financial_snapshot_comparison(latest, previous)
+
+    warning = next(line for line in lines if "В неблагоприятную сторону изменились" in line)
+    assert "месячный баланс" in warning
+    assert "долговая нагрузка" in warning
+    assert "финансовый резерв" in warning
+    assert "уровень риска" in warning
+    assert "/start" in warning
+    assert "Действующий план автоматически не меняется." in warning
