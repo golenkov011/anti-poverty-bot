@@ -113,6 +113,7 @@ def commercial_db(tmp_path, monkeypatch):
 def test_commercial_schema_initialization_creates_all_required_tables(commercial_db):
     expected_tables = {
         "action_tasks",
+        "task_schedule_events",
         "ai_consents",
         "ai_requests",
         "ai_request_reconciliation_confirmations",
