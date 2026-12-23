@@ -2921,7 +2921,7 @@ def has_accepted_terms(user_id: int, version: str = "2026-12-21") -> bool:
     return row is not None
 
 
-PRIVACY_NOTICE_VERSION = "2026-12-22-savings-planning-v5"
+PRIVACY_NOTICE_VERSION = "2026-12-23-plan-history-carryover-v6"
 
 
 
