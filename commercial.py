@@ -3045,6 +3045,68 @@ async def reschedule_plan_task(message: Message):
     )
 
 
+def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[str]:
+    """Describe changes between two user-reported diagnostic snapshots without inferring causes."""
+    lines = []
+    money_fields = (
+        ("income_kopecks", "Доход"),
+        ("balance_kopecks", "Месячный баланс"),
+    )
+    for field, label in money_fields:
+        current = latest.get(field)
+        prior = previous.get(field)
+        if current is None or prior is None:
+            continue
+        try:
+            delta = (Decimal(str(current)) - Decimal(str(prior))) / Decimal(100)
+        except (ArithmeticError, TypeError, ValueError):
+            continue
+        if not delta.is_finite():
+            continue
+        if delta == 0:
+            lines.append(f"{label}: без изменений.")
+            continue
+        direction = "увеличился" if delta > 0 else "уменьшился"
+        if label == "Доход":
+            direction = "увеличился" if delta > 0 else "уменьшился"
+        lines.append(f"{label}: {direction} на {abs(delta):,.2f} ₽/мес.")
+
+    current_ratio = latest.get("debt_ratio")
+    prior_ratio = previous.get("debt_ratio")
+    if current_ratio is not None and prior_ratio is not None:
+        try:
+            delta_pp = (Decimal(str(current_ratio)) - Decimal(str(prior_ratio))) * 100
+        except (ArithmeticError, TypeError, ValueError):
+            delta_pp = None
+        if delta_pp is not None and delta_pp.is_finite():
+            if delta_pp == 0:
+                lines.append("Долговая нагрузка: без изменений.")
+            else:
+                direction = "увеличилась" if delta_pp > 0 else "снизилась"
+                lines.append(f"Долговая нагрузка {direction} на {abs(delta_pp):.1f} п.п.")
+
+    current_reserve = latest.get("reserve_months")
+    prior_reserve = previous.get("reserve_months")
+    if current_reserve is not None and prior_reserve is not None:
+        try:
+            delta_reserve = Decimal(str(current_reserve)) - Decimal(str(prior_reserve))
+        except (ArithmeticError, TypeError, ValueError):
+            delta_reserve = None
+        if delta_reserve is not None and delta_reserve.is_finite():
+            if delta_reserve == 0:
+                lines.append("Финансовый резерв: без изменений.")
+            else:
+                direction = "увеличился" if delta_reserve > 0 else "сократился"
+                lines.append(f"Финансовый резерв {direction} на {abs(delta_reserve):.1f} мес.")
+
+    current_risk = latest.get("risk_level")
+    prior_risk = previous.get("risk_level")
+    if current_risk and prior_risk and current_risk != prior_risk:
+        lines.append(f"Уровень риска по диагностике изменился: {prior_risk} → {current_risk}.")
+    lines.append("Сравнение основано на ответах пользователя и само по себе не устанавливает причины изменений.")
+    return lines
+
+
 @router.message(Command("progress"))
 async def show_progress(message: Message):
     if not await _require_paid_followup(message, "Контроль прогресса и динамики финансов"):
@@ -3098,6 +3160,7 @@ async def show_progress(message: Message):
                 f"Изменение баланса относительно предыдущей диагностики: "
                 f"{direction} на {abs(delta):,.2f} ₽/мес."
             )
+            lines.extend(_format_financial_snapshot_comparison(latest, previous))
         else:
             lines.append("Для сравнения динамики пройди повторную диагностику позже.")
     lines.append("Подробный список шагов: /plan.")
