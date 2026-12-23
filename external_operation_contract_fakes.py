@@ -158,7 +158,7 @@ class InMemoryExternalOperationUnitOfWork:
     ):
         current = self.operations[operation_id]
         if current.status is not expected_status:
-            raise ValueError("operation status CAS conflict")
+            raise ExternalOperationLeaseError("operation status CAS conflict")
         updated = expire_external_operation_lease(
             current, now=now, expected_lease_token=expected_lease_token,
             expected_fencing_version=expected_fencing_version,
@@ -178,7 +178,7 @@ class InMemoryExternalOperationUnitOfWork:
     ):
         current = self.operations[operation_id]
         if current.status is not expected_status:
-            raise ValueError("operation status CAS conflict")
+            raise ExternalOperationLeaseError("operation status CAS conflict")
         if current.fencing_version != expected_fencing_version:
             raise ExternalOperationLeaseError("operation fencing version CAS conflict")
         if audit_event.evidence_ref_hash != evidence_ref_hash:
