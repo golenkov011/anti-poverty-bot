@@ -57,6 +57,12 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
 
 
+def validate_payment_transaction_purpose(purpose: TransactionPurpose) -> None:
+    """Payment UoWs accept only the four explicitly authorized write purposes."""
+    if purpose not in _PAYMENT_WRITE_PURPOSES:
+        raise ValueError("payment UoW does not accept READINESS or unknown purposes")
+
+
 @runtime_checkable
 class PaymentTransactionCapability(Protocol):
     """Payment-domain lock/capability supplied only to a payment transaction."""
