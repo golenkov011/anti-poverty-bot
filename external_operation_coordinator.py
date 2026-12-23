@@ -130,8 +130,8 @@ class ExternalOperationCoordinator:
         envelope: ExternalOperationEnvelope,
         aliases: tuple[ExternalOperationIdentity, ...],
     ) -> tuple[ExternalOperationIdentity, ...]:
-        if not isinstance(aliases, tuple) or not aliases:
-            raise ValueError("identity aliases must be a non-empty immutable tuple")
+        if not isinstance(aliases, tuple) or not aliases or len(aliases) > 16:
+            raise ValueError("identity aliases must be a non-empty tuple of at most 16 versions")
         expected = (
             envelope.domain,
             envelope.user_id,
@@ -216,6 +216,8 @@ class ExternalOperationCoordinator:
             created_at=now,
         )
         aliases = identity_aliases
+        if envelope.domain is ExternalOperationDomain.PAYMENT and aliases is None:
+            raise ValueError("PAYMENT prepare requires the complete HMAC dual-read alias set")
         if aliases is None and envelope.canonical_identity is not None:
             aliases = (envelope.canonical_identity,)
         if aliases is not None:
