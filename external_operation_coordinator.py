@@ -95,10 +95,14 @@ class ExternalOperationCoordinator:
             if context is not None:
                 raise ValueError("PAYMENT operation must not receive product generation context")
             uow.lock_payment_scope(envelope.user_id)
-        elif context is not None:
+        elif envelope.user_id is not None:
+            if context is None:
+                raise ValueError("scoped OPERATIONAL operation requires immutable UserDataContext")
             if envelope.user_id != context.user_id or envelope.generation_id != context.generation_id:
                 raise ValueError("OPERATIONAL context does not match operation scope")
-            uow.lock_product_context(context)
+            uow.lock_product_context(context, allow_closing=allow_closing)
+        elif context is not None:
+            raise ValueError("global OPERATIONAL operation must not receive product context")
 
     def prepare(
         self,
