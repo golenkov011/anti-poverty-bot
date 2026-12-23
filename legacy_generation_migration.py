@@ -95,10 +95,15 @@ class LegacyMigrationDecision:
         if not isinstance(self.reason_code, str) or not self.reason_code.strip():
             raise ValueError("reason_code must be non-empty")
         mapped = self.disposition is LegacyDisposition.MAP_PRODUCT
-        if mapped != (self.generation_id is not None and self.generation_no is not None):
+        has_assignment = self.generation_id is not None or self.generation_no is not None
+        if mapped != has_assignment:
             raise ValueError("only mapped rows may carry generation assignment")
+        if mapped and not isinstance(self.generation_id, UUID):
+            raise TypeError("mapped generation_id must be UUID")
         if mapped and (type(self.generation_no) is not int or self.generation_no <= 0):
             raise ValueError("mapped generation_no must be positive")
+        if mapped and (not isinstance(self.decision_ref, str) or not self.decision_ref.strip()):
+            raise ValueError("mapped rows require an explicit decision_ref")
 
 
 def classify_legacy_row(
