@@ -3047,14 +3047,20 @@ async def reschedule_plan_task(message: Message):
 
 def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[str]:
     """Describe changes between two user-reported diagnostic snapshots without inferring causes."""
+    def value(snapshot, key):
+        try:
+            return snapshot[key]
+        except (KeyError, IndexError, TypeError):
+            return None
+
     lines = []
     money_fields = (
         ("income_kopecks", "Доход"),
         ("balance_kopecks", "Месячный баланс"),
     )
     for field, label in money_fields:
-        current = latest.get(field)
-        prior = previous.get(field)
+        current = value(latest, field)
+        prior = value(previous, field)
         if current is None or prior is None:
             continue
         try:
@@ -3071,8 +3077,8 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
             direction = "увеличился" if delta > 0 else "уменьшился"
         lines.append(f"{label}: {direction} на {abs(delta):,.2f} ₽/мес.")
 
-    current_ratio = latest.get("debt_ratio")
-    prior_ratio = previous.get("debt_ratio")
+    current_ratio = value(latest, "debt_ratio")
+    prior_ratio = value(previous, "debt_ratio")
     if current_ratio is not None and prior_ratio is not None:
         try:
             delta_pp = (Decimal(str(current_ratio)) - Decimal(str(prior_ratio))) * 100
@@ -3085,8 +3091,8 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
                 direction = "увеличилась" if delta_pp > 0 else "снизилась"
                 lines.append(f"Долговая нагрузка {direction} на {abs(delta_pp):.1f} п.п.")
 
-    current_reserve = latest.get("reserve_months")
-    prior_reserve = previous.get("reserve_months")
+    current_reserve = value(latest, "reserve_months")
+    prior_reserve = value(previous, "reserve_months")
     if current_reserve is not None and prior_reserve is not None:
         try:
             delta_reserve = Decimal(str(current_reserve)) - Decimal(str(prior_reserve))
@@ -3099,8 +3105,8 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
                 direction = "увеличился" if delta_reserve > 0 else "сократился"
                 lines.append(f"Финансовый резерв {direction} на {abs(delta_reserve):.1f} мес.")
 
-    current_risk = latest.get("risk_level")
-    prior_risk = previous.get("risk_level")
+    current_risk = value(latest, "risk_level")
+    prior_risk = value(previous, "risk_level")
     if current_risk and prior_risk and current_risk != prior_risk:
         lines.append(f"Уровень риска по диагностике изменился: {prior_risk} → {current_risk}.")
     lines.append("Сравнение основано на ответах пользователя и само по себе не устанавливает причины изменений.")
