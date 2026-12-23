@@ -96,6 +96,7 @@ from commercial_storage import (
     advance_task_reminder,
     task_progress,
     get_plan_adherence,
+    get_task_schedule_history,
     utc_now,
 )
 
@@ -3398,3 +3399,35 @@ def test_plan_adherence_ignores_malformed_legacy_timestamps(commercial_db):
         "open_upcoming": 0,
         "average_late_days": 0.0,
     }
+
+
+
+def test_task_schedule_history_records_repeated_manual_reschedules(commercial_db, monkeypatch):
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = 78203
+    assert add_plan_tasks(user_id, ["Проверить бюджет"], 30) == 1
+    task = get_plan_calendar(user_id)[0]
+
+    assert reschedule_task(user_id, task["task_id"], 7) is True
+    first_due = (base + timedelta(days=7)).isoformat()
+    assert reschedule_task(user_id, task["task_id"], 14) is True
+
+    history = get_task_schedule_history(user_id, task["task_id"])
+    assert history is not None
+    assert history["task"]["title"] == "Проверить бюджет"
+    assert len(history["events"]) == 2
+    assert [event["source"] for event in history["events"]] == ["manual", "manual"]
+    assert history["events"][0]["old_due_at"] == task["due_at"]
+    assert history["events"][0]["new_due_at"] == first_due
+    assert history["events"][1]["old_due_at"] == first_due
+    assert history["events"][1]["new_due_at"] == (base + timedelta(days=14)).isoformat()
+
+
+def test_task_schedule_history_is_scoped_to_owner_and_valid_id(commercial_db):
+    user_id = 78204
+    assert add_plan_tasks(user_id, ["Личная задача"], 30) == 1
+    task = get_plan_calendar(user_id)[0]
+    assert get_task_schedule_history(user_id + 1, task["task_id"]) is None
+    with pytest.raises(ValueError, match="Invalid task identifier"):
+        get_task_schedule_history(user_id, "../not-an-id")
