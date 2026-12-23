@@ -268,7 +268,10 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
         receipt_key = (self._owner, command.operation_id)
         existing = self._state.operation_receipts.get(receipt_key)
         if existing is not None:
-            if existing[0] != command.fingerprint:
+            if (
+                existing[0] != command.fingerprint_key_version
+                or existing[1] != command.fingerprint
+            ):
                 raise ProductWriteConflict(
                     "operation_id was already used with a different fingerprint"
                 )
@@ -316,6 +319,7 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
         )
         self._record_write()
         self._state.operation_receipts[receipt_key] = (
+            command.fingerprint_key_version,
             command.fingerprint,
             result,
         )
