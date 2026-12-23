@@ -519,7 +519,7 @@ def delete_progress(user_id: int):
 
 
 def delete_user(user_id: int):
-    """Atomically delete all financial profile and unfinished progress for a user."""
+    """Legacy helper: delete only profile/progress; use delete_account_data for full deletion."""
     with get_db() as conn:
         _execute(
             conn,
