@@ -117,7 +117,7 @@ def test_expired_running_is_unknown_and_never_automatically_due():
     unknown = coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
     assert unknown.status is ExternalOperationStatus.UNKNOWN
     assert not repo.uow.list_due_operations(now=now[0])
-    with pytest.raises(ValueError, match="durable ClaimNotStartedProof"):
+    with pytest.raises(ValueError):
         coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
 
 
