@@ -364,3 +364,12 @@ G10 подтверждает, что generation fencing ещё не включё
 ## G11 — machine-readable source coverage contract
 
 Добавлены `docs/generation-function-table-manifest.json` (119 storage functions), `tools/generation_manifest.py` (pure AST source-coverage validator), `tests/test_generation_manifest.py` (6 synthetic contract tests) и `docs/generation-g11-source-coverage-contract.md`. Validator проверяет exact module-level function coverage и корректность classification/table-list metadata. Он не подтверждает полноту SQL table references или generation fencing; методы классов и весь repo call graph остаются за пределами manifest. Tests/Actions не запускались.
+
+
+## G12 — full callsite/context propagation map
+
+Создана `docs/generation-g12-full-callsite-context-propagation-map.md` (commit `6a8e8447f7d82156313ebdeffd781dfa6b9f44fe`). Сверены актуальные исходники и их blob SHAs; прямые storage imports/calls сопоставлены с handlers, FSM registrations, reminder worker и startup. Зафиксировано 157 прямых call expressions: 20 в `bot.py`, 135 в `commercial.py`, 2 в `main.py`.
+
+Карта разделяет PRODUCT, CONSENT_EVIDENCE, PAYMENT и OPERATIONAL paths; задаёт immutable context capture для диагностики и каждого paid wizard, generation-bound task ownership, reminder envelopes/claims, AI request/provider/settlement/delivery fences, close saga и startup replay gate. Payment remains separate bounded context with unresolved cross-domain policy.
+
+Ограничение: статический source audit; не доказывает полный transitive call graph, class methods или динамический SQL. Никакой generation fence ещё не внедрён. Tests/Actions/runtime/DB/DDL/migrations не запускались; production, Infrlo, Neon, secrets и PR workflow не изменялись.
