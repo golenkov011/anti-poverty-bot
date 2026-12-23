@@ -113,6 +113,54 @@ class ReadinessRepository(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ExternalOperationSchemaReadiness:
+    """Read-only structural readiness of the ExternalOperation schema."""
+
+    context: MigrationContextRef
+    status: SchemaReadinessStatus
+    checked_at: datetime
+    expected_schema_version: str
+    observed_schema_version: str | None
+    missing_components: tuple[str, ...] = ()
+    reason_code: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.context, MigrationContextRef):
+            raise TypeError("context must be a MigrationContextRef")
+        if not isinstance(self.status, SchemaReadinessStatus):
+            raise TypeError("status must be a SchemaReadinessStatus")
+        _require_aware(self.checked_at, "checked_at")
+        if not isinstance(self.expected_schema_version, str) or not self.expected_schema_version.strip():
+            raise ValueError("expected_schema_version must be non-empty")
+        if self.observed_schema_version is not None and (
+            not isinstance(self.observed_schema_version, str)
+            or not self.observed_schema_version.strip()
+        ):
+            raise ValueError("observed_schema_version must be None or non-empty")
+        if not isinstance(self.missing_components, tuple) or len(self.missing_components) > 128:
+            raise ValueError("missing_components must be a bounded immutable tuple")
+        if any(not isinstance(item, str) or not item.strip() for item in self.missing_components):
+            raise ValueError("missing_components must contain non-empty strings")
+        if len(set(self.missing_components)) != len(self.missing_components):
+            raise ValueError("missing_components must not contain duplicates")
+        if self.reason_code is not None and (
+            not isinstance(self.reason_code, str) or not self.reason_code.strip()
+        ):
+            raise ValueError("reason_code must be None or non-empty")
+
+
+@runtime_checkable
+class ExternalOperationReadinessRepository(Protocol):
+    """Read-only query contract; implementations must not expose DDL/DML operations."""
+
+    def get_external_operation_readiness(
+        self, context: MigrationContextRef
+    ) -> ExternalOperationSchemaReadiness:
+        ...
+
+
+
 def _require_aware(value: datetime, field_name: str) -> None:
     if not isinstance(value, datetime):
         raise TypeError(f"{field_name} must be a datetime")
