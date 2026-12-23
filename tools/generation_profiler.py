@@ -350,6 +350,16 @@ def _postgres_index_columns(definition: str | None) -> tuple[str, ...] | None:
 
 def _unique_keys(table: Mapping[str, Any], backend: str) -> set[tuple[str, ...]]:
     result: set[tuple[str, ...]] = set()
+    primary = tuple(table.get("primary_key", []))
+    if primary:
+        result.add(primary)
+    if backend == "postgres":
+        for constraint in table.get("constraints", []):
+            if constraint.get("type") == "u":
+                match = re.search(r"UNIQUE \\((.*?)\\)", constraint.get("definition") or "", re.IGNORECASE)
+                columns = _simple_identifier_list(match.group(1)) if match else None
+                if columns:
+                    result.add(columns)
     for index in table.get("indexes", []):
         if not index.get("unique") or index.get("partial"):
             continue
