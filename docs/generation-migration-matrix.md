@@ -283,3 +283,11 @@ Blueprint — документ подготовки. Он не меняет runt
 - Fake/structural protocol checks не являются доказательством транзакционной атомарности или конкурентной безопасности реальных backend.
 - Следующий пакет G2 — SQLite adapter; запуск runtime tests и подключение к реальной тестовой БД остаются в разрешённом окне и не затрагивают production.
 - Подробный интерфейс и ограничения: `generation-foundation-implementation-blueprint.md`.
+
+
+## G2 — SQLite adapter design
+
+- Добавлен `docs/generation-sqlite-adapter-design.md`: explicit connection factory, изоляция от существующего `storage.get_db()`, read/write UoW, `BEGIN IMMEDIATE`, draft schema (не применялась), точные repository semantics, CAS/idempotency, безопасное отображение ошибок, 20 SQLite contract/concurrency tests и integration gates.
+- Это design-only. `generation_sqlite.py` ещё не создан; DDL не применялся; SQLite-файл не открывался; runtime tests не запускались.
+- Важное ограничение: G2 не может подменять текущий connection lifecycle и не должен автоматически брать `users_data.db`. Connection factory обязана передаваться явно.
+- G2 implementation остаётся за отдельным gate до согласования retention/deletion-ledger/key custody и разрешённого окна backend tests.
