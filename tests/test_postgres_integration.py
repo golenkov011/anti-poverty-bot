@@ -1099,6 +1099,19 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
             "VALUES (%s,'{}','income')",
             (postgres_user_id,),
         )
+        ai_request_id = f"privacy-revoke-ai:{postgres_user_id}"
+        conn.execute(
+            "INSERT INTO ai_requests "
+            "(request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES (%s,%s,'2026-12',25,'reserved','2026-12-23')",
+            (ai_request_id, postgres_user_id),
+        )
+        conn.execute(
+            "INSERT INTO ai_request_reconciliation_confirmations "
+            "(request_id,admin_id,created_at,status) "
+            "VALUES (%s,9001,'2026-12-23','pending')",
+            (ai_request_id,),
+        )
         conn.commit()
 
     assert add_plan_tasks(postgres_user_id, ["Проверить бюджет"], 30) == 1
@@ -1118,6 +1131,14 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
         assert conn.execute(
             "SELECT COUNT(*) FROM action_plan_revisions WHERE user_id=%s",
             (postgres_user_id,),
+        ).fetchone()["count"] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_requests WHERE user_id=%s",
+            (postgres_user_id,),
+        ).fetchone()["count"] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_request_reconciliation_confirmations WHERE request_id=%s",
+            (ai_request_id,),
         ).fetchone()["count"] == 0
 
 
