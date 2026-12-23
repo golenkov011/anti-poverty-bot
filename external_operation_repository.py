@@ -1,0 +1,227 @@
+"""Backend-neutral persistence contracts for external side-effect operations.
+
+No SQL, driver, network, provider, Telegram or filesystem effects belong here.
+Every claim/CAS/audit/outbox mutation must occur in one caller-owned UoW.
+"""
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol, runtime_checkable
+from uuid import UUID
+
+from external_operation import (
+    ExternalOperationDomain,
+    ExternalOperationRecord,
+    ExternalOperationStatus,
+)
+
+
+def _aware(value: datetime, field: str) -> None:
+    if not isinstance(value, datetime):
+        raise TypeError(f"{field} must be a datetime")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be timezone-aware")
+
+
+def validate_scan_limit(limit: int) -> int:
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("limit must be an integer between 1 and 500")
+    return limit
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalOperationLease:
+    operation_id: UUID
+    owner_id: str
+    lease_token: UUID
+    fencing_version: int
+    expires_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        if not isinstance(self.lease_token, UUID):
+            raise TypeError("lease_token must be a UUID")
+        if not isinstance(self.owner_id, str) or not self.owner_id.strip():
+            raise ValueError("owner_id must be non-empty")
+        if len(self.owner_id) > 128:
+            raise ValueError("owner_id exceeds maximum length")
+        if type(self.fencing_version) is not int or self.fencing_version < 1:
+            raise ValueError("fencing_version must be a positive integer")
+        _aware(self.expires_at, "expires_at")
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalOperationAuditEvent:
+    event_id: UUID
+    operation_id: UUID
+    domain: ExternalOperationDomain
+    action_code: str
+    prior_status: ExternalOperationStatus | None
+    resulting_status: ExternalOperationStatus
+    actor_ref_hash: str | None
+    evidence_ref_hash: str | None
+    created_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.event_id, UUID) or not isinstance(self.operation_id, UUID):
+            raise TypeError("event_id and operation_id must be UUIDs")
+        if not isinstance(self.domain, ExternalOperationDomain):
+            raise TypeError("domain must be an ExternalOperationDomain")
+        if not isinstance(self.resulting_status, ExternalOperationStatus):
+            raise TypeError("resulting_status must be an ExternalOperationStatus")
+        if self.prior_status is not None and not isinstance(
+            self.prior_status, ExternalOperationStatus
+        ):
+            raise TypeError("prior_status must be an ExternalOperationStatus or None")
+        if not isinstance(self.action_code, str) or not self.action_code.strip():
+            raise ValueError("action_code must be non-empty")
+        if len(self.action_code) > 80:
+            raise ValueError("action_code exceeds maximum length")
+        for value, field in (
+            (self.actor_ref_hash, "actor_ref_hash"),
+            (self.evidence_ref_hash, "evidence_ref_hash"),
+        ):
+            if value is not None and (
+                not isinstance(value, str)
+                or len(value) != 64
+                or any(char not in "0123456789abcdef" for char in value)
+            ):
+                raise ValueError(f"{field} must be lowercase SHA-256 hex")
+        _aware(self.created_at, "created_at")
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalOperationNotification:
+    notification_id: UUID
+    operation_id: UUID
+    notification_kind: str
+    recipient_ref_hash: str
+    template_key: str
+    created_at: datetime
+    delivered_at: datetime | None = None
+    delivery_unknown: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.notification_id, UUID) or not isinstance(self.operation_id, UUID):
+            raise TypeError("notification_id and operation_id must be UUIDs")
+        for value, field, maximum in (
+            (self.notification_kind, "notification_kind", 80),
+            (self.template_key, "template_key", 100),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                raise ValueError(f"{field} must be non-empty and at most {maximum} chars")
+        for value, field in (
+            (self.recipient_ref_hash, "recipient_ref_hash"),
+        ):
+            if (
+                not isinstance(value, str)
+                or len(value) != 64
+                or any(char not in "0123456789abcdef" for char in value)
+            ):
+                raise ValueError(f"{field} must be lowercase SHA-256 hex")
+        _aware(self.created_at, "created_at")
+        if self.delivered_at is not None:
+            _aware(self.delivered_at, "delivered_at")
+        if self.delivered_at is not None and self.delivery_unknown:
+            raise ValueError("delivered notification cannot have unknown delivery")
+
+
+@runtime_checkable
+class ExternalOperationUnitOfWork(Protocol):
+    """Single transaction scope for operation, audit and outbox changes.
+
+    Implementations commit on clean exit and rollback on exception. They must
+    never perform network I/O or commit independently inside these methods.
+    """
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        ...
+
+    def insert_operation(
+        self, record: ExternalOperationRecord
+    ) -> ExternalOperationRecord:
+        """Insert once; same immutable identity is idempotent, mismatch conflicts."""
+        ...
+
+    def claim_operation(
+        self,
+        *,
+        operation_id: UUID,
+        now: datetime,
+        owner_id: str,
+        lease_token: UUID,
+        lease_expires_at: datetime,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        """Atomic claim; only PREPARED/due RETRYABLE_FAILURE can be claimed."""
+        ...
+
+    def transition_operation(
+        self,
+        *,
+        operation_id: UUID,
+        expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID,
+        expected_fencing_version: int,
+        target: ExternalOperationStatus,
+        now: datetime,
+    ) -> ExternalOperationRecord:
+        """Exact lease/status CAS; stale workers must receive a conflict."""
+        ...
+
+    def expire_operation_lease(
+        self, *, operation_id: UUID, now: datetime
+    ) -> ExternalOperationRecord:
+        """Expired in-flight external effects become UNKNOWN, never auto-retry."""
+        ...
+
+    def reconcile_unknown(
+        self,
+        *,
+        operation_id: UUID,
+        expected_status: ExternalOperationStatus,
+        target: ExternalOperationStatus,
+        evidence_ref_hash: str,
+        now: datetime,
+    ) -> ExternalOperationRecord:
+        """Require verified evidence at the service boundary and append audit."""
+        ...
+
+    def append_audit_event(
+        self, event: ExternalOperationAuditEvent
+    ) -> ExternalOperationAuditEvent:
+        """Append-only; duplicate event ID with different content conflicts."""
+        ...
+
+    def enqueue_notification(
+        self, notification: ExternalOperationNotification
+    ) -> ExternalOperationNotification:
+        """Unique (operation_id, notification_kind); independent of business status."""
+        ...
+
+    def list_due_operations(
+        self, *, now: datetime, limit: int = 100
+    ) -> tuple[ExternalOperationRecord, ...]:
+        """Bounded deterministic scan; excludes UNKNOWN and NEEDS_REVIEW."""
+        ...
+
+    def list_unresolved_operations(
+        self, *, domain: ExternalOperationDomain | None = None, limit: int = 100
+    ) -> tuple[ExternalOperationRecord, ...]:
+        """Bounded operator/recovery view without sensitive payloads."""
+        ...
+
+
+@runtime_checkable
+class ExternalOperationRepository(Protocol):
+    def unit_of_work(
+        self, *, write: bool = False
+    ) -> AbstractContextManager[ExternalOperationUnitOfWork]:
+        """Return one transaction scope; no implicit DDL or schema migration."""
+        ...
+
+    def schema_ready(self) -> bool:
+        """Read-only schema/constraint readiness check."""
+        ...
