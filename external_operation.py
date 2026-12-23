@@ -196,6 +196,14 @@ class ExternalOperationIdentity:
         _validate_digest(self.external_reference_hash, "external_reference_hash")
 
 
+_PAYMENT_FINGERPRINT_SAFE_FIELDS = frozenset({
+    "plan_code",
+    "operation_variant",
+    "subscription_period_days",
+    "currency_code",
+})
+
+
 @dataclass(frozen=True, slots=True)
 class PaymentFingerprintSchema:
     """Trusted-code allowlist for one payment operation fingerprint version."""
@@ -211,15 +219,8 @@ class PaymentFingerprintSchema:
             raise ValueError("fingerprint schema version must be positive")
         if not isinstance(self.allowed_fields, frozenset):
             raise TypeError("allowed_fields must be an immutable frozenset")
-        for key in self.allowed_fields:
-            if not isinstance(key, str) or not key or len(key) > 64:
-                raise ValueError("fingerprint field names must be non-empty and bounded")
-            lowered = key.casefold()
-            if any(part in lowered for part in (
-                "charge", "token", "payload", "secret", "prompt", "financial",
-                "chat", "message", "email", "phone", "amount", "price", "reference",
-            )):
-                raise ValueError("sensitive or unverified fields cannot enter a payment fingerprint")
+        if not self.allowed_fields.issubset(_PAYMENT_FINGERPRINT_SAFE_FIELDS):
+            raise ValueError("payment fingerprint schema contains a field outside the global safe allowlist")
 
 
 def build_payment_operation_fingerprint(
@@ -249,8 +250,20 @@ def build_payment_operation_fingerprint(
             raise ValueError("payment fingerprint contains a field outside its allowlist")
         if value is not None and type(value) not in {str, int, bool}:
             raise TypeError("payment fingerprint values must be scalar safe values")
-        if isinstance(value, str) and (len(value) > 128 or value != value.strip()):
-            raise ValueError("payment fingerprint string values must be trimmed and bounded")
+        if isinstance(value, str):
+            if (
+                len(value) > 64
+                or value != value.strip()
+                or not value.isascii()
+                or not all(char.isalnum() or char in "._-" for char in value)
+            ):
+                raise ValueError("payment fingerprint strings must be bounded safe identifiers, not free text")
+            if key == "currency_code" and (
+                len(value) != 3 or not value.isalpha() or value.upper() != value
+            ):
+                raise ValueError("currency_code must be a three-letter uppercase code")
+        if type(value) is int and (value < 0 or value > 1_000_000):
+            raise ValueError("payment fingerprint integers must be bounded and non-negative")
         safe[key] = value
     canonical = {
         "canonicalization_version": schema.version,
