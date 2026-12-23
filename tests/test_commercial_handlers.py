@@ -2573,6 +2573,10 @@ def test_plan_history_command_displays_previous_plan_completion(monkeypatch):
     assert "ИСТОРИЯ ПЛАНОВ СОПРОВОЖДЕНИЯ" in output
     assert "01.12.2026" in output
     assert "3/5" in output
+    assert "новая финансовая диагностика" in output.lower()
+    assert "2 открытых, 3 выполненных" in output.lower()
+    assert "в новой версии создано 4 задач" in output.lower()
+    assert "/plan_archive" in output
     assert "повторная диагностика создаёт новый план" in output.lower()
 
 
