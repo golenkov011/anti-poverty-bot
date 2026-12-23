@@ -340,3 +340,10 @@ Blueprint — документ подготовки. Он не меняет runt
 Создана `docs/generation-g7-test-coverage-matrix.md`. Статически сверены пять тестовых файлов: 184 объявленные test functions (8 generation models, 6 repository contracts, 21 profiler, 27 core storage, 122 commercial storage). Это число объявлений, не число успешно выполненных тестов.
 
 Матрица фиксирует существующее покрытие и gaps: нет реальных generation adapters, product fence integration tests, полного race suite, live schema parity и restore/deletion-ledger replay proof. Ни один тест не запускался; runtime/Actions/DB остаются запрещены до отдельного разрешения.
+
+
+## G8 — migration safety specification
+
+Создана `docs/generation-g8-migration-safety-spec.md`: M0 source freeze/manifest; M1 read-only profile только разрешённой тестовой копии; M2 expand-only schema; M3 deterministic parent-first backfill с checkpoint и quarantine; M4 dual-read/shadow validation; M5 generation-aware key/constraint cutover; M6 rollback rehearsal и deletion-ledger replay до старта workers.
+
+Документ описывает SQLite/PostgreSQL различия и gates, но не разрешает запускать их. На 23.12.2026 live profiles, DDL, backfill, contract tests и restore rehearsal не выполнялись. Legacy mapping, deletion ledger/key custody, consent/payment retention и target test DB остаются открытыми решениями.
