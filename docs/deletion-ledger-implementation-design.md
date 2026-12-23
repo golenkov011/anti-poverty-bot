@@ -149,3 +149,94 @@
 ## 11. Текущий статус
 
 Это архитектурная спецификация, не работающая функция. Не созданы внешнее хранилище, ключи, таблица поколений, миграции, обработчики tombstone, replay worker или тесты. Runtime tests и GitHub Actions не запускались. Production, Infrlo, Neon production и secrets не менялись.
+
+
+## 12. Карта текущих точек чтения/записи (статический аудит 23.12.2026)
+
+Карта составлена по текущим версиям `storage.py`, `commercial_storage.py`, `bot.py` и `commercial.py`. Это перечень точек, которые необходимо охватить при внедрении поколений; он не означает, что код уже поддерживает generation.
+
+### 12.1. Базовые диагностические данные
+
+| Таблица | Текущие ключи | Основные точки доступа | Требование |
+|---|---|---|---|
+| `user_answers` | `user_id` PK | `get_user`, `_save_user_record`, `save_user`, `complete_diagnostic` | Чтение/UPSERT только для активного generation |
+| `diagnostic_progress` | `user_id` PK | `save_progress`, `get_progress`, `delete_progress`, `complete_diagnostic` | Привязка progress к тому же generation, что и профиль |
+| `financial_snapshots` | `snapshot_id`, `user_id` | `finalize_diagnostic`, `record_financial_snapshot`, `get_financial_snapshots` | Создание, ограничение истории и выборка только в рамках generation |
+
+### 12.2. Планы, задачи и напоминания
+
+| Таблица | Текущие ключи | Основные точки доступа | Требование |
+|---|---|---|---|
+| `plan_diagnostic_links` | `plan_id`, `user_id` | `finalize_diagnostic`, история планов | Generation на план |
+| `action_tasks` | `task_id`, `user_id` | `finalize_diagnostic`, `add_plan_tasks`, `list_tasks`, `complete_task`, перенос/архивация | Все мутации проверяют активный generation |
+| `action_plan_revisions` | `plan_id`, `user_id` | `finalize_diagnostic`, история/перенос задач | Не связывать старую ревизию с новой generation |
+| `task_schedule_events` | `event_id`, `task_id`, `user_id` | перенос, адаптивное расписание | События принадлежат generation задачи |
+| `user_reminders` | `user_id` PK | `get_reminder_settings`, setters, `set_reminders`, worker | Настройки старого поколения не должны включаться после нового согласия |
+| `task_reminders` | `task_id` PK, `user_id` | создание/перенос/worker | Проверять generation задачи и владельца |
+
+### 12.3. Согласия, AI и платные финансовые данные
+
+| Таблица | Текущие ключи | Основные точки доступа | Требование |
+|---|---|---|---|
+| `privacy_acceptances` | `user_id` PK | `accept_privacy_consent`, `has_privacy_consent`, `revoke_privacy_consent` | Согласие должно ссылаться на generation; новое согласие создаёт новое поколение только после успешной проверки реестра |
+| `terms_acceptances` | `user_id` PK | `accept_terms`, `has_accepted_terms` | Отдельно решить: доказательство принятия условий может иметь самостоятельный срок/основание хранения |
+| `ai_consents` | `user_id` PK | `set_ai_consent`, `has_ai_consent`, `revoke_ai_consent` | AI-согласие строго в пределах активного generation |
+| `ai_usage` | `user_id, period` PK | резерв/settlement/лимиты AI | Старый usage не должен расходовать лимит новой generation |
+| `ai_requests` | `request_id`, `user_id` | `begin_ai_request`, settlement, reconciliation | Generation в запросе; зависимые подтверждения очищать/сохранять по утверждённой политике |
+| `ai_request_reconciliation_confirmations` | `request_id` PK, `admin_id` | подготовка/подтверждение сверки | Удалять только подтверждения, относящиеся к удаляемому AI request |
+| `expense_breakdowns` | `user_id` PK | save/get/delete/cleanup | Generation обязателен; срок 30 дней остаётся отдельной политикой |
+
+### 12.4. Платёжные и операционные данные
+
+| Таблица | Текущие ключи | Требование |
+|---|---|---|
+| `payment_intents` | payload PK, user_id | Удалять/закрывать незавершённые intents в согласованном объёме; не затрагивать оплаченные операции без сверки |
+| `payment_recovery_confirmations` | charge_id PK, user_id, admin_id | Проверить, относится ли подтверждение к продуктовой generation; при удалении незавершённое подтверждение должно быть безопасно закрыто |
+| `payments` | charge_id PK, user_id, payload | Не удалять механически; отдельная политика идентификаторов и сроков |
+| `telegram_payment_events` | charge_id PK, user_id, payload | Платёжный inbox может содержать незавершённые события; классификация и retention до реализации |
+| `confirmed_payment_reviews` | charge_id PK, user_id, payload | Сохранять только если есть утверждённое основание; иначе минимизировать |
+| `subscriptions` | user_id PK | Entitlement и отмена — отдельный платёжный контур; не применять generation-delete без точного chain evidence |
+| `telegram_subscription_chains` | initial_charge_id PK, user_id, invoice_payload | Не анонимны; нужен точный сценарий восстановления состояния |
+| `subscription_cancel_confirmations` | initial_charge_id PK, user_id, admin_id | Незавершённые админ-подтверждения должны быть классифицированы и безопасно закрыты |
+| `payment_user_locks` | user_id PK | Техническая сериализация; определить безопасное сохранение/удаление без гонки с платежами |
+
+### 12.5. Обязательные точки интеграции обработчиков
+
+- `cmd_start` должен различать отсутствие generation, активное согласие и закрытое поколение; не должен молча создавать новое поколение.
+- `cmd_accept_privacy` — единственная точка явного принятия основного privacy notice; создание нового поколения должно быть атомарно согласовано с durable intent и внешним ledger.
+- `confirm_privacy_revoke` вызывает двухфазный orchestrator вместо прямого `revoke_privacy_consent`.
+- `confirm_delete_me` требует отдельной саги: durable deletion intent → точная проверка/отмена Telegram subscription при необходимости → локальное удаление поколения → завершение ledger event. Повторный запуск после частичного сбоя должен сначала читать состояние саги и не повторять внешний вызов вслепую.
+- Все команды чтения платных функций и `ask_ai` должны проверять актуальную generation вместе с consent/subscription.
+- Reminder worker и любые фоновые обработчики обязаны проверять generation перед отправкой или изменением данных.
+- Admin recovery/payment handlers должны сохранять изоляцию платёжного контура и не восстанавливать доступ только по наличию старых продуктовых строк.
+
+## 13. Порядок реализации по безопасным вертикальным этапам
+
+1. **Инвентаризация и тестовые фикстуры:** добавить единый перечень таблиц и тестовые сценарии; без изменения runtime поведения.
+2. **Generation core:** реализовать получение/создание активного generation и закрытие под блокировкой пользователя; добавить SQLite/PostgreSQL тесты изолированно.
+3. **Expand schema:** добавить таблицу поколений и nullable generation_id в продуктовые таблицы; миграция с backfill, сверкой количества строк и повторным запуском.
+4. **Read/write fencing:** последовательно перевести базовый профиль и диагностику, затем планы/задачи/напоминания, затем AI/расходы; каждая операция fail-closed при отсутствии активного поколения.
+5. **Consent orchestration:** подключить явное согласие и отзыв к durable ledger; не оставлять путь, который обходит orchestrator.
+6. **Account deletion saga:** отдельно согласовать точный платёжный evidence и внешнюю отмену; поддержать возобновление после каждого crash point.
+7. **Restore replay:** только после независимого ledger и проверенного ключевого восстановления; запускать на изолированной копии.
+8. **Contract phase:** NOT NULL/ограничения и удаление legacy путей только после полного backfill и успешной матрицы тестов.
+
+### Запреты на ранние изменения
+
+- Не добавлять `generation_id` только в DDL, оставляя прежние запросы без фильтра: это создаст ложное ощущение изоляции.
+- Не использовать один общий generation для платежных записей без утверждённой политики.
+- Не считать `terms_acceptances` эквивалентом privacy consent.
+- Не открывать новое поколение на `/start`; требуется явное согласие.
+- Не выполнять Telegram cancellation/refund API из restore replay.
+- Не запускать миграцию на production и не менять внешнюю инфраструктуру в рамках статического этапа.
+
+## 14. Новые выводы статического аудита
+
+1. Основное privacy consent сейчас хранится одной строкой на `user_id`; `accept_privacy_consent` делает UPSERT, а `revoke_privacy_consent` удаляет строку. Модель поколений потребует изменить контракт этих функций и их вызывающие обработчики.
+2. `/start` только проверяет текущее согласие и не создаёт новую запись; новое согласие принимается отдельной кнопкой. Это подходящая точка для будущего создания generation, но сейчас она не защищена независимым ledger.
+3. `revoke_privacy_consent` удаляет `privacy_acceptances`, но сохраняет `terms_acceptances`; `delete_account_data` удаляет оба типа согласий. Это различие должно сохраниться до отдельного решения по retention.
+4. `delete_account_data` сначала отменяет подписку во внешнем Telegram API в обработчике, затем локально помечает subscription cancelled и только потом удаляет продуктовые данные. Будущий durable intent должен предшествовать внешнему вызову, иначе сбой между Telegram и локальным удалением оставит незафиксированное частичное состояние.
+5. `user_id` — первичный ключ в нескольких продуктовых таблицах, поэтому недостаточно добавить generation только к дочерним таблицам: базовые upsert/get и уникальные ключи тоже требуют расширения либо отдельной миграционной стратегии.
+6. В текущей схеме нет единой внешней ссылки на generation у платёжных таблиц; платежи и подписки нельзя автоматически классифицировать как принадлежащие старому или новому поколению без отдельной бизнес/правовой модели.
+
+Статус остаётся проектным: код, схема, обработчики и тесты не изменены; runtime tests и GitHub Actions не запускались.
