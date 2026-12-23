@@ -122,7 +122,10 @@ class PlanRevision:
     def __post_init__(self) -> None:
         if not isinstance(self.plan_id, str) or not self.plan_id.strip():
             raise ValueError("plan_id must be non-empty")
-        if self.previous_plan_id is not None and not self.previous_plan_id.strip():
+        if self.previous_plan_id is not None and (
+            not isinstance(self.previous_plan_id, str)
+            or not self.previous_plan_id.strip()
+        ):
             raise ValueError("previous_plan_id must be non-empty or None")
         if not isinstance(self.source, str) or not self.source.strip():
             raise ValueError("source must be non-empty")
@@ -160,6 +163,14 @@ class PlanDiagnosticLink:
             raise ValueError("income_kopecks must be a non-negative integer")
         if type(self.balance_kopecks) is not int:
             raise TypeError("balance_kopecks must be an integer")
+        for field, value in (
+            ("debt_ratio", self.debt_ratio),
+            ("reserve_months", self.reserve_months),
+        ):
+            if value is not None and (
+                not isinstance(value, Decimal) or not value.is_finite()
+            ):
+                raise ValueError(f"{field} must be a finite Decimal or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,9 +197,14 @@ class ActionTask:
         _require_aware(self.created_at, "created_at")
         if self.completed_at is not None:
             _require_aware(self.completed_at, "completed_at")
+        if not isinstance(self.plan_id, str):
+            raise TypeError("plan_id must be a string")
         if self.plan_id and not self.plan_id.strip():
             raise ValueError("plan_id must be non-empty or empty")
-        if self.supersedes_task_id is not None and not self.supersedes_task_id.strip():
+        if self.supersedes_task_id is not None and (
+            not isinstance(self.supersedes_task_id, str)
+            or not self.supersedes_task_id.strip()
+        ):
             raise ValueError("supersedes_task_id must be non-empty or None")
         if type(self.schedule_locked) is not bool:
             raise TypeError("schedule_locked must be bool")
@@ -242,7 +258,7 @@ class ProductUnitOfWork(Protocol):
         ...
 
     def save_user(self, answers: UserAnswers) -> None:
-        """Insert/update profile under the approved composite owner key."""
+        """Insert/update profile; answers.user_id must equal owner.user_id."""
         ...
 
     def get_progress(self) -> DiagnosticProgress | None:
@@ -250,7 +266,7 @@ class ProductUnitOfWork(Protocol):
         ...
 
     def save_progress(self, progress: DiagnosticProgress) -> None:
-        """Insert/update progress for this generation only."""
+        """Insert/update progress; progress.answers.user_id must match owner."""
         ...
 
     def delete_progress(self) -> int:
@@ -322,5 +338,10 @@ class ProductRepository(Protocol):
         *,
         write: bool = False,
     ) -> AbstractContextManager[ProductUnitOfWork]:
-        """Open one transaction for the exact captured user generation."""
+        """Open one transaction for the exact captured user generation.
+
+        The adapter must reject non-ACTIVE generations and any mismatch in
+        user_id, generation_id, generation_no or consent_version. It must not
+        silently capture a replacement/current generation.
+        """
         ...
