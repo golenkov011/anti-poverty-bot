@@ -65,3 +65,19 @@ This register does not authorize:
 - database schema, test-branch state, or production changes;
 - Telegram API calls, live payments, deployment, merge or PR workflow changes;
 - paid services or billing changes.
+
+## G136 follow-up — focused tests prepared (2026-12-23)
+
+The focused test file `tests/test_payment_event_finalization.py` was extended on the same integration branch. The following cases now have test code, but **none of these tests has been executed**:
+
+- G136-01: exact subsequent recurring payment can be finalized.
+- G136-02: an earlier first-payment event can be finalized after a later renewal advances the same subscription chain.
+- G136-10: confirmed refund is a terminal inbox outcome; the event becomes processed while the refunded subscription is cancelled.
+- Additional safeguard: refunding an older charge does not cancel a newer active entitlement; the latest charge remains paid and access remains active.
+
+The original six focused tests remain present. This changes the evidence state from “test not authored” to “test authored, execution pending” for the cases above only. It does not establish that the tests pass, that PostgreSQL behavior matches SQLite, or that concurrency/rollback behavior is correct.
+
+Still unimplemented as test cases from the original G136 gap list: missing latest payment row; non-XTR currency; non-recurring/unknown recurring flag; missing or later expiry; inactive/duplicate/mismatched chain variants; subscription/chain expiry mismatch; plan mismatch; concurrent finalization; storage failure before commit; SQLite/PostgreSQL parity.
+
+No test execution, compile, GitHub Actions, database access, schema change, Telegram API call, production operation, deployment, merge, or PR workflow change was performed.
+
