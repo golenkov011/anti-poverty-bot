@@ -114,9 +114,18 @@
 ## 5. Миграционный порядок по фазам
 
 ### Фаза 0 — inventory (без DDL)
-1. Зафиксировать точный DDL SQLite и PostgreSQL по всем таблицам.
-2. Найти все SELECT/INSERT/UPDATE/DELETE/UPSERT и worker queries для каждой таблицы.
-3. Составить таблицу функций с обязательным UserDataContext.
+
+**Статус на 23.12.2026: source-level inventory выполнен частично и документирован.**
+
+- Выполнено: статическая карта 25 явных CREATE TABLE, полей, PK, индексов и обнаруженных additive migrations в `docs/generation-ddl-source-map.md`.
+- Выполнено: статический аудит CRUD entrypoints, worker/FSM/AI callsites и generation fence gaps в `docs/generation-callsite-fence-audit.md`.
+- Не выполнено: read-only профилирование реальных SQLite/PostgreSQL каталогов. Источник DDL не доказывает live schema или то, что все legacy migrations уже применены.
+- Не выполнено: runtime-сопоставление SQL callsites и тестов на обеих реальных БД.
+
+Оставшиеся шаги:
+1. Сверить live DDL SQLite и PostgreSQL read-only профилями после разрешённого окна и только на разрешённых тестовых контурах.
+2. Довести статический список SQL callsites до полного function-to-table coverage, включая динамически собранные запросы и все JOIN/subquery paths.
+3. Утвердить по каждой таблице `UserDataContext` contract, key/index transition, retention class и delete semantics.
 4. Зафиксировать row counts, distinct user counts, индексы, constraints и orphan checks в тестовой копии.
 5. Никаких изменений production и никаких предположений о пустой БД.
 
@@ -235,6 +244,8 @@ Migration runner:
 
 ## 10. Связанные документы
 
+- `docs/generation-ddl-source-map.md`
+- `docs/generation-callsite-fence-audit.md`
 - `docs/generation-foundation-spec.md`
 - `docs/deletion-ledger-implementation-design.md`
 - `docs/storage-parity-readiness.md`
