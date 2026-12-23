@@ -15,7 +15,8 @@ from external_operation import (
     ExternalOperationLeaseError,
     ExternalOperationStatus,
     ExternalOperationUnknown,
-    cancel_prepared_external_operation,
+    cancel_unstarted_external_operation,
+    expire_external_operation_lease,
     claim_external_operation,
     finish_external_operation,
     mark_external_operation_running,
@@ -223,7 +224,7 @@ def test_product_context_must_match_exact_generation():
 
 def test_only_prepared_work_can_be_cancelled():
     prepared = new_external_operation(make_envelope())
-    cancelled = cancel_prepared_external_operation(prepared, now=NOW)
+    cancelled = cancel_unstarted_external_operation(prepared, now=NOW)
     assert cancelled.status is ExternalOperationStatus.CANCELLED
     claimed, _ = claim(new_external_operation(make_envelope()))
     with pytest.raises(GenerationConflict):
@@ -261,4 +262,38 @@ def test_record_rejects_lease_fields_after_operation_leaves_lease_state():
             updated_at=NOW,
             lease_token=uuid4(),
             lease_expires_at=NOW + timedelta(minutes=2),
+        )
+
+
+def test_expired_running_lease_becomes_unknown_not_retryable():
+    record, token = claim(new_external_operation(make_envelope()))
+    running = mark_external_operation_running(
+        record, now=NOW + timedelta(seconds=1), lease_token=token,
+        fencing_version=record.fencing_version,
+    )
+    expired = expire_external_operation_lease(
+        running, now=NOW + timedelta(minutes=2)
+    )
+    assert expired.status is ExternalOperationStatus.UNKNOWN
+    assert expired.lease_token is None
+    with pytest.raises(ExternalOperationUnknown):
+        claim(expired, now=NOW + timedelta(minutes=2, seconds=1))
+
+
+def test_unexpired_lease_cannot_be_expired():
+    record, _ = claim(new_external_operation(make_envelope()))
+    with pytest.raises(ExternalOperationLeaseError, match="has not expired"):
+        expire_external_operation_lease(
+            record, now=NOW + timedelta(minutes=1)
+        )
+
+
+def test_only_prepared_or_confirmed_retryable_work_can_be_cancelled():
+    prepared = new_external_operation(make_envelope())
+    cancelled = cancel_unstarted_external_operation(prepared, now=NOW)
+    assert cancelled.status is ExternalOperationStatus.CANCELLED
+    claimed, _ = claim(new_external_operation(make_envelope()))
+    with pytest.raises(GenerationConflict):
+        cancel_unstarted_external_operation(
+            claimed, now=NOW + timedelta(seconds=1)
         )
