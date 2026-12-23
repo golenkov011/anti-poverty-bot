@@ -156,7 +156,7 @@ class ExternalOperationCoordinator:
 
     def prepare_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         envelope: ExternalOperationEnvelope,
         *,
         actor_ref_hash: str | None,
@@ -207,7 +207,7 @@ class ExternalOperationCoordinator:
 
     def claim_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         operation_id: UUID,
         *,
         owner_id: str,
@@ -261,7 +261,7 @@ class ExternalOperationCoordinator:
 
     def mark_running_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         operation_id: UUID,
         *,
         lease_token: UUID,
@@ -311,7 +311,7 @@ class ExternalOperationCoordinator:
 
     def finish_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         operation_id: UUID,
         *,
         target: ExternalOperationStatus,
@@ -363,7 +363,7 @@ class ExternalOperationCoordinator:
 
     def expire_claimed_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         operation_id: UUID,
         *,
         proof: ClaimNotStartedProof,
@@ -394,7 +394,7 @@ class ExternalOperationCoordinator:
 
     def expire_running_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         operation_id: UUID,
         *,
         actor_ref_hash: str | None,
@@ -447,7 +447,7 @@ class ExternalOperationCoordinator:
 
     def reconcile_in(
         self,
-        uow: ExternalOperationUnitOfWork,
+        uow: OperationUnitOfWork,
         operation_id: UUID,
         *,
         evidence: VerifiedExternalOperationEvidence,
