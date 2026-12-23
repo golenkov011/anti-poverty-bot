@@ -22,6 +22,8 @@ Machine-readable file: `docs/generation-g25-table-ownership-manifest.json`.
 
 **OPERATIONAL / new Generation Foundation:** user_data_generations, generation_user_locks, generation_operations, generation_operation_steps, generation_operation_audit, generation_notification_outbox, external deletion ledger/tombstones.
 
+**Separate external side-effect journal (OPERATIONAL):** external_operations, external_operation_audit, external_operation_notifications. This is distinct from the generation lifecycle journal: it supports PRODUCT/PAYMENT/OPERATIONAL side-effect domains, and PAYMENT operations have no product generation_id. It does not replace payment source-of-truth or AI usage accounting.
+
 ## 3. Important caveats
 
 - The manifest is a proposed ownership boundary, not a confirmed physical schema. PK/FK details and actual DDL must be checked against a read-only schema profile in an authorized isolated DB.
@@ -38,3 +40,8 @@ D-01/D-02/D-03/D-04/D-05/D-07/D-08/D-09/D-10 remain open where applicable. A "co
 ## 5. No operational change
 
 No DB schema was read or changed, no DDL/backfill ran, no tests/Actions were run, and production/Neon/Infrlo/Telegram/AI/payment settings remain untouched.
+
+
+## G29 clarification — two operation journals
+
+The G2 draft table name `generation_operation_intents` is superseded by `generation_operations` from G5; do not create duplicate lifecycle intent tables. The generic G16/G17 external side-effect journal is separate: `external_operations`, `external_operation_audit`, `external_operation_notifications`. G25 JSON now contains 37 logical entries. All new entries remain provisional and require schema/owner review; no DDL is approved.
