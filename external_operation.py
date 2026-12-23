@@ -329,10 +329,53 @@ def reconcile_external_operation(
     )
 
 
-def cancel_prepared_external_operation(
+def expire_external_operation_lease(
     record: ExternalOperationRecord, *, now: datetime
 ) -> ExternalOperationRecord:
-    """Cancel work only before it has been claimed or sent."""
+    """Turn an expired in-flight lease into UNKNOWN; expiry never proves no effect."""
+    _aware(now, "now")
+    if record.status not in {
+        ExternalOperationStatus.CLAIMED,
+        ExternalOperationStatus.RUNNING,
+    }:
+        raise GenerationConflict("only claimed/running operations have an expirable lease")
+    if record.lease_expires_at is None or record.lease_expires_at > now:
+        raise ExternalOperationLeaseError("external operation lease has not expired")
+    return replace(
+        record,
+        status=ExternalOperationStatus.UNKNOWN,
+        lease_token=None,
+        lease_expires_at=None,
+        updated_at=now,
+    )
+
+
+def cancel_unstarted_external_operation(
+    record: ExternalOperationRecord, *, now: datetime
+) -> ExternalOperationRecord:
+    """Cancel prepared or confirmed-retryable work, never in-flight/unknown work."""
+    _aware(now, "now")
+    if ExternalOperationStatus.CANCELLED not in _ALLOWED[record.status]:
+        raise GenerationConflict("operation can no longer be safely cancelled")
+    return replace(
+        record,
+        status=ExternalOperationStatus.CANCELLED,
+        updated_at=now,
+    )
+
+
+def validate_product_operation_context(
+    envelope: ExternalOperationEnvelope, context: UserDataContext
+) -> None:
+    """Require the exact immutable generation for every PRODUCT operation."""
+    if envelope.domain is not ExternalOperationDomain.PRODUCT:
+        raise ValueError("generation context fence applies only to PRODUCT operations")
+    if (
+        envelope.user_id != context.user_id
+        or envelope.generation_id != context.generation_id
+    ):
+        raise GenerationContextMismatch("external operation belongs to another generation")
+    """Cancel prepared or confirmed-retryable work, never in-flight/unknown work."""
     _aware(now, "now")
     if ExternalOperationStatus.CANCELLED not in _ALLOWED[record.status]:
         raise GenerationConflict("operation can no longer be safely cancelled")
