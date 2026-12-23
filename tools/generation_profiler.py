@@ -491,6 +491,22 @@ def compare_schema_profiles(
             add(name, "UNIQUE_KEY_MISMATCH", "ERROR", f"SQLite unique keys {sorted(left_unique)!r}; PostgreSQL unique keys {sorted(right_unique)!r}")
         left_fk, left_fk_complete = _foreign_keys(left, "sqlite")
         right_fk, right_fk_complete = _foreign_keys(right, "postgres")
+        complex_indexes = any(
+            index.get("partial")
+            or (
+                backend == "sqlite"
+                and any(not item.get("name") for item in index.get("columns", []))
+            )
+            or (
+                backend == "postgres"
+                and index.get("unique")
+                and _postgres_index_columns(index.get("definition")) is None
+            )
+            for backend, table in (("sqlite", left), ("postgres", right))
+            for index in table.get("indexes", [])
+        )
+        if complex_indexes:
+            add(name, "INDEX_REVIEW_REQUIRED", "WARNING", "Partial or expression index semantics require manual review")
         if not right_fk_complete:
             add(name, "FOREIGN_KEY_REVIEW_REQUIRED", "WARNING", "A PostgreSQL FK definition could not be normalized safely")
         elif left_fk != right_fk:
