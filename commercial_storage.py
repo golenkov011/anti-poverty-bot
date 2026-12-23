@@ -1859,6 +1859,20 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
                 due = due.replace(tzinfo=timezone.utc)
             checkpoints.append(due)
     checkpoints.sort()
+    has_overdue = False
+    for row in rows:
+        due = datetime.fromisoformat(row["due_at"])
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        if (
+            due < now
+            and not bool(row["schedule_locked"])
+            and not checkpoint_re.match(row["title"].strip())
+        ):
+            has_overdue = True
+            break
+    if not has_overdue:
+        return 0
 
     cursor = now + timedelta(days=1)
     changed = 0
@@ -1875,7 +1889,7 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
 
         if due < cursor:
             candidate = cursor
-            next_checkpoint = next((point for point in checkpoints if point > due), None)
+            next_checkpoint = next((point for point in checkpoints if point > now), None)
             if next_checkpoint is not None and candidate >= next_checkpoint:
                 candidate = next_checkpoint - timedelta(days=1)
             if candidate <= due:
