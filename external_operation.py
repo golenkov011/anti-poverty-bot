@@ -180,11 +180,14 @@ class ExternalOperationRecord:
             ExternalOperationStatus.CLAIMED,
             ExternalOperationStatus.RUNNING,
         }
+        has_lease_owner = self.lease_owner is not None
         has_lease_token = self.lease_token is not None
         has_lease_expiry = self.lease_expires_at is not None
-        if leased and not (has_lease_token and has_lease_expiry):
-            raise ValueError("claimed/running records require a complete lease")
-        if not leased and (has_lease_token or has_lease_expiry):
+        if leased and not (has_lease_owner and has_lease_token and has_lease_expiry):
+            raise ValueError("claimed/running records require owner, token and expiry")
+        if has_lease_owner and (not isinstance(self.lease_owner, str) or not self.lease_owner.strip() or len(self.lease_owner) > 128):
+            raise ValueError("lease_owner must be non-empty and at most 128 chars")
+        if not leased and (has_lease_owner or has_lease_token or has_lease_expiry):
             raise ValueError("non-leased operation states must clear lease fields")
         if self.status is ExternalOperationStatus.SUCCEEDED and self.completed_at is None:
             raise ValueError("succeeded operation requires completed_at")
@@ -210,12 +213,15 @@ def claim_external_operation(
     now: datetime,
     lease_token: UUID,
     lease_expires_at: datetime,
+    owner_id: str,
 ) -> ExternalOperationRecord:
     """Claim only prepared/retryable work; UNKNOWN is never automatically reclaimed."""
     _aware(now, "now")
     _aware(lease_expires_at, "lease_expires_at")
     if not isinstance(lease_token, UUID):
         raise TypeError("lease_token must be a UUID")
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+        raise ValueError("owner_id must be non-empty and at most 128 chars")
     if lease_expires_at <= now:
         raise ValueError("lease_expires_at must be later than now")
     if record.status is ExternalOperationStatus.UNKNOWN:
@@ -227,6 +233,7 @@ def claim_external_operation(
         status=ExternalOperationStatus.CLAIMED,
         attempt_count=record.attempt_count + 1,
         fencing_version=record.fencing_version + 1,
+        lease_owner=owner_id,
         lease_token=lease_token,
         lease_expires_at=lease_expires_at,
         updated_at=now,
@@ -291,6 +298,7 @@ def finish_external_operation(
     return replace(
         record,
         status=target,
+        lease_owner=None,
         lease_token=None,
         lease_expires_at=None,
         updated_at=now,
@@ -304,9 +312,14 @@ def reconcile_external_operation(
     target: ExternalOperationStatus,
     now: datetime,
     evidence_verified: bool,
+    expected_fencing_version: int,
 ) -> ExternalOperationRecord:
     """Resolve UNKNOWN/NEEDS_REVIEW only with explicit verified external evidence."""
     _aware(now, "now")
+    if type(expected_fencing_version) is not int or expected_fencing_version < 0:
+        raise ValueError("expected_fencing_version must be a non-negative integer")
+    if record.fencing_version != expected_fencing_version:
+        raise ExternalOperationLeaseError("operation fencing version is stale")
     if record.status not in {
         ExternalOperationStatus.UNKNOWN,
         ExternalOperationStatus.NEEDS_REVIEW,
@@ -330,7 +343,8 @@ def reconcile_external_operation(
 
 
 def expire_external_operation_lease(
-    record: ExternalOperationRecord, *, now: datetime
+    record: ExternalOperationRecord, *, now: datetime,
+    expected_lease_token: UUID, expected_fencing_version: int,
 ) -> ExternalOperationRecord:
     """Turn an expired in-flight lease into UNKNOWN; expiry never proves no effect."""
     _aware(now, "now")
@@ -339,11 +353,15 @@ def expire_external_operation_lease(
         ExternalOperationStatus.RUNNING,
     }:
         raise GenerationConflict("only claimed/running operations have an expirable lease")
+    if (record.lease_token != expected_lease_token
+        or record.fencing_version != expected_fencing_version):
+        raise ExternalOperationLeaseError("external operation lease token or fencing version is stale")
     if record.lease_expires_at is None or record.lease_expires_at > now:
         raise ExternalOperationLeaseError("external operation lease has not expired")
     return replace(
         record,
         status=ExternalOperationStatus.UNKNOWN,
+        lease_owner=None,
         lease_token=None,
         lease_expires_at=None,
         updated_at=now,
