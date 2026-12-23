@@ -172,7 +172,7 @@ class ExternalOperationUnitOfWork(Protocol):
         lease_expires_at: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
-        """Atomic claim; only PREPARED/due RETRYABLE_FAILURE can be claimed."""
+        """Atomic claim; persist owner/token/expiry/fence and return the exact persisted lease."""
         ...
 
     def transition_operation(
@@ -195,7 +195,7 @@ class ExternalOperationUnitOfWork(Protocol):
         expected_lease_token: UUID, expected_fencing_version: int,
         now: datetime, audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Exact status/token/fencing CAS or locked-row validation; audit rolls back on conflict."""
+        """Exact status/token/fencing CAS or locked-row validation; require rowcount=1 and rollback audit on conflict."""
 
         ...
 
@@ -210,7 +210,7 @@ class ExternalOperationUnitOfWork(Protocol):
         now: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Exact status/fencing CAS or locked-row validation; evidence and audit are atomic."""
+        """Exact status/fencing CAS or locked-row validation; require rowcount=1 and rollback audit on conflict."""
 
         ...
 
