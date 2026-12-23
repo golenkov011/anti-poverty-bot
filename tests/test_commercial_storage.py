@@ -95,6 +95,7 @@ from commercial_storage import (
     is_task_reminder_due,
     advance_task_reminder,
     task_progress,
+    get_plan_adherence,
     utc_now,
 )
 
@@ -3340,3 +3341,60 @@ def test_adaptive_calendar_does_not_stack_multiple_overdue_tasks_before_locked_d
     assert updated[locked_id]["due_at"] == locked_at
     assert updated[first_id]["due_at"] == (base + timedelta(days=1)).isoformat()
     assert updated[second_id]["due_at"] == second_old
+
+
+
+def test_plan_adherence_distinguishes_on_time_late_and_overdue_tasks(commercial_db):
+    user_id = 78201
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    due_yesterday = (now - timedelta(days=1)).isoformat()
+    due_tomorrow = (now + timedelta(days=1)).isoformat()
+    on_time_due = (now - timedelta(days=2)).isoformat()
+    on_time_completed = (now - timedelta(days=2) + timedelta(hours=1)).isoformat()
+    late_completed = (now - timedelta(hours=12)).isoformat()
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at,completed_at) "
+            "VALUES "
+            "('adherence-on-time',?,'Выполнено вовремя',?,'done',?,?),"
+            "('adherence-late',?,'Выполнено с опозданием',?,'done',?,?),"
+            "('adherence-overdue',?,'Просрочено',?,'open',?,NULL),"
+            "('adherence-upcoming',?,'Предстоит',?,'open',?,NULL)",
+            (
+                user_id, on_time_due, now.isoformat(), on_time_completed,
+                user_id, due_yesterday, now.isoformat(), late_completed,
+                user_id, due_yesterday, now.isoformat(),
+                user_id, due_tomorrow, now.isoformat(),
+            ),
+        )
+        conn.commit()
+
+    assert get_plan_adherence(user_id, now) == {
+        "completed_on_time": 1,
+        "completed_late": 1,
+        "open_overdue": 1,
+        "open_upcoming": 1,
+        "average_late_days": 0.5,
+    }
+
+
+def test_plan_adherence_ignores_malformed_legacy_timestamps(commercial_db):
+    user_id = 78202
+    now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at,completed_at) "
+            "VALUES ('adherence-invalid',?,'Старая запись','not-a-date','open',?,NULL)",
+            (user_id, now.isoformat()),
+        )
+        conn.commit()
+    assert get_plan_adherence(user_id, now) == {
+        "completed_on_time": 0,
+        "completed_late": 0,
+        "open_overdue": 0,
+        "open_upcoming": 0,
+        "average_late_days": 0.0,
+    }
