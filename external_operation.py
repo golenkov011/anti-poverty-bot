@@ -5,7 +5,10 @@ Unknown outcomes are terminal for automatic retry and require reconciliation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -94,6 +97,208 @@ def _positive_id(value: int | None, field: str) -> None:
         raise ValueError(f"{field} must be a positive integer")
 
 
+
+class ExternalOperationIdentityConflict(ExternalOperationError):
+    """The same provider-effect identity was presented with different semantics."""
+
+
+class ExternalOperationEvidenceError(ExternalOperationError):
+    """Reconciliation evidence was not issued by the trusted verifier boundary."""
+
+
+def _validate_digest(value: str, field_name: str) -> None:
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(char not in "0123456789abcdef" for char in value)
+    ):
+        raise ValueError(f"{field_name} must be lowercase 64-character hex")
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalOperationIdentity:
+    """One versioned, non-secret HMAC alias for a logical external operation."""
+
+    domain: ExternalOperationDomain
+    user_id: int
+    provider: str
+    operation_type: str
+    external_reference_hash: str
+    reference_algorithm_version: str
+    reference_key_version: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.domain, ExternalOperationDomain):
+            raise TypeError("domain must be an ExternalOperationDomain")
+        _positive_id(self.user_id, "user_id")
+        for value, field_name, maximum in (
+            (self.provider, "provider", 80),
+            (self.operation_type, "operation_type", 100),
+            (self.reference_algorithm_version, "reference_algorithm_version", 40),
+            (self.reference_key_version, "reference_key_version", 80),
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                raise ValueError(f"{field_name} must be non-empty and at most {maximum} chars")
+        _validate_digest(self.external_reference_hash, "external_reference_hash")
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentFingerprintSchema:
+    """Trusted-code allowlist for one payment operation fingerprint version."""
+
+    operation_type: str
+    version: int
+    allowed_fields: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.operation_type, str) or not self.operation_type.strip():
+            raise ValueError("operation_type must be non-empty")
+        if type(self.version) is not int or self.version < 1:
+            raise ValueError("fingerprint schema version must be positive")
+        if not isinstance(self.allowed_fields, frozenset):
+            raise TypeError("allowed_fields must be an immutable frozenset")
+        for key in self.allowed_fields:
+            if not isinstance(key, str) or not key or len(key) > 64:
+                raise ValueError("fingerprint field names must be non-empty and bounded")
+            lowered = key.casefold()
+            if any(part in lowered for part in (
+                "charge", "token", "payload", "secret", "prompt", "financial",
+                "chat", "message", "email", "phone", "amount", "price", "reference",
+            )):
+                raise ValueError("sensitive or unverified fields cannot enter a payment fingerprint")
+
+
+def build_payment_operation_fingerprint(
+    *,
+    schema: PaymentFingerprintSchema,
+    user_id: int,
+    provider: str,
+    parameters: Mapping[str, str | int | bool | None] | None = None,
+) -> GenerationOperationFingerprint:
+    """Build a versioned PAYMENT fingerprint without generation_id.
+
+    The schema must be a static allowlist defined by trusted application code.
+    Values are scalar, bounded and never accept provider IDs or user free text.
+    """
+    if not isinstance(schema, PaymentFingerprintSchema):
+        raise TypeError("schema must be a PaymentFingerprintSchema")
+    _positive_id(user_id, "user_id")
+    if not isinstance(provider, str) or not provider.strip() or len(provider) > 80:
+        raise ValueError("provider must be non-empty and bounded")
+    if parameters is None:
+        parameters = {}
+    if not isinstance(parameters, Mapping):
+        raise TypeError("parameters must be a mapping")
+    safe: dict[str, str | int | bool | None] = {}
+    for key, value in parameters.items():
+        if not isinstance(key, str) or key not in schema.allowed_fields:
+            raise ValueError("payment fingerprint contains a field outside its allowlist")
+        if value is not None and type(value) not in {str, int, bool}:
+            raise TypeError("payment fingerprint values must be scalar safe values")
+        if isinstance(value, str) and (len(value) > 128 or value != value.strip()):
+            raise ValueError("payment fingerprint string values must be trimmed and bounded")
+        safe[key] = value
+    canonical = {
+        "canonicalization_version": schema.version,
+        "domain": ExternalOperationDomain.PAYMENT.value,
+        "operation_type": schema.operation_type,
+        "provider": provider.strip(),
+        "user_id": user_id,
+        "parameters": safe,
+    }
+    encoded = json.dumps(
+        canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return GenerationOperationFingerprint(hashlib.sha256(encoded).hexdigest())
+
+
+class ExternalOperationEvidenceOutcome(StrEnum):
+    EFFECT_CONFIRMED = "effect_confirmed"
+    NO_EFFECT_CONFIRMED = "no_effect_confirmed"
+
+
+_EVIDENCE_ISSUER = object()
+_CLAIM_PROOF_ISSUER = object()
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedExternalOperationEvidence:
+    """Verifier-issued result; ordinary callers must not construct this value."""
+
+    operation_id: UUID
+    provider: str
+    external_reference_hash: str
+    outcome: ExternalOperationEvidenceOutcome
+    evidence_ref_hash: str
+    query_complete: bool
+    _issuer: object = field(repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._issuer is not _EVIDENCE_ISSUER:
+            raise ExternalOperationEvidenceError("evidence was not issued by the trusted verifier")
+        if not isinstance(self.operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        if not isinstance(self.provider, str) or not self.provider.strip():
+            raise ValueError("provider must be non-empty")
+        _validate_digest(self.external_reference_hash, "external_reference_hash")
+        _validate_digest(self.evidence_ref_hash, "evidence_ref_hash")
+        if not isinstance(self.outcome, ExternalOperationEvidenceOutcome):
+            raise TypeError("outcome must be ExternalOperationEvidenceOutcome")
+        if self.query_complete is not True:
+            raise ExternalOperationEvidenceError("incomplete provider history cannot resolve UNKNOWN")
+
+
+def _issue_verified_external_operation_evidence(
+    *,
+    operation_id: UUID,
+    provider: str,
+    external_reference_hash: str,
+    outcome: ExternalOperationEvidenceOutcome,
+    evidence_ref_hash: str,
+    query_complete: bool,
+) -> VerifiedExternalOperationEvidence:
+    """Internal constructor reserved for the trusted provider-history verifier."""
+    return VerifiedExternalOperationEvidence(
+        operation_id=operation_id,
+        provider=provider,
+        external_reference_hash=external_reference_hash,
+        outcome=outcome,
+        evidence_ref_hash=evidence_ref_hash,
+        query_complete=query_complete,
+        _issuer=_EVIDENCE_ISSUER,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimNotStartedProof:
+    """Repository-issued proof that provider invocation never began for this claim."""
+
+    operation_id: UUID
+    lease_token: UUID
+    fencing_version: int
+    _issuer: object = field(repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self._issuer is not _CLAIM_PROOF_ISSUER:
+            raise ExternalOperationLeaseError("claim release proof was not issued by the repository")
+        if not isinstance(self.operation_id, UUID) or not isinstance(self.lease_token, UUID):
+            raise TypeError("claim proof identifiers must be UUIDs")
+        if type(self.fencing_version) is not int or self.fencing_version < 1:
+            raise ValueError("claim proof fencing_version must be positive")
+
+
+def _issue_claim_not_started_proof(
+    *, operation_id: UUID, lease_token: UUID, fencing_version: int
+) -> ClaimNotStartedProof:
+    """Internal constructor; adapters issue this only from durable pre-invocation evidence."""
+    return ClaimNotStartedProof(
+        operation_id=operation_id,
+        lease_token=lease_token,
+        fencing_version=fencing_version,
+        _issuer=_CLAIM_PROOF_ISSUER,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ExternalOperationEnvelope:
     """Immutable, non-secret identity and scope for one logical external action."""
@@ -107,6 +312,10 @@ class ExternalOperationEnvelope:
     user_id: int | None = None
     generation_id: UUID | None = None
     external_reference_hash: str | None = None
+    reference_algorithm_version: str | None = None
+    reference_key_version: str | None = None
+    fingerprint_schema_version: int = 1
+    workflow_id: UUID | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.operation_id, UUID):
@@ -124,6 +333,10 @@ class ExternalOperationEnvelope:
         if not isinstance(self.fingerprint, GenerationOperationFingerprint):
             raise TypeError("fingerprint must be a GenerationOperationFingerprint")
         _aware(self.created_at, "created_at")
+        if type(self.fingerprint_schema_version) is not int or self.fingerprint_schema_version < 1:
+            raise ValueError("fingerprint_schema_version must be a positive integer")
+        if self.workflow_id is not None and not isinstance(self.workflow_id, UUID):
+            raise TypeError("workflow_id must be a UUID or None")
         if self.domain in {ExternalOperationDomain.PRODUCT, ExternalOperationDomain.PAYMENT}:
             _positive_id(self.user_id, "user_id")
         elif self.user_id is not None:
@@ -137,13 +350,33 @@ class ExternalOperationEnvelope:
         elif (self.user_id is None) != (self.generation_id is None):
             raise ValueError("OPERATIONAL user_id and generation_id must be supplied together")
         if self.external_reference_hash is not None:
-            value = self.external_reference_hash
-            if (
-                not isinstance(value, str)
-                or len(value) != 64
-                or any(char not in "0123456789abcdef" for char in value)
+            _validate_digest(self.external_reference_hash, "external_reference_hash")
+            for value, field_name, maximum in (
+                (self.reference_algorithm_version, "reference_algorithm_version", 40),
+                (self.reference_key_version, "reference_key_version", 80),
             ):
-                raise ValueError("external_reference_hash must be lowercase SHA-256 hex")
+                if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                    raise ValueError(f"{field_name} is required with an external reference digest")
+        elif self.reference_algorithm_version is not None or self.reference_key_version is not None:
+            raise ValueError("reference digest version metadata requires external_reference_hash")
+        if self.domain is ExternalOperationDomain.PAYMENT and self.external_reference_hash is None:
+            raise ValueError("PAYMENT operation requires a versioned external reference digest")
+
+    @property
+    def canonical_identity(self) -> ExternalOperationIdentity | None:
+        if self.external_reference_hash is None:
+            return None
+        if self.user_id is None:
+            raise ValueError("external operation identity requires user_id")
+        return ExternalOperationIdentity(
+            domain=self.domain,
+            user_id=self.user_id,
+            provider=self.provider,
+            operation_type=self.operation_type,
+            external_reference_hash=self.external_reference_hash,
+            reference_algorithm_version=self.reference_algorithm_version,
+            reference_key_version=self.reference_key_version,
+        )
 
 
 @dataclass(frozen=True, slots=True)
