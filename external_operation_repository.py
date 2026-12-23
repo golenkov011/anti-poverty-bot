@@ -150,6 +150,7 @@ class ExternalOperationUnitOfWork(Protocol):
         ...
 
     def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        """Read inside the UoW; mutation methods must re-lock or exact-CAS the row."""
         ...
 
     def insert_operation(
@@ -185,15 +186,16 @@ class ExternalOperationUnitOfWork(Protocol):
         now: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Exact lease/status CAS and audit append in the same transaction."""
+        """Lock exact row or atomic CAS; require rowcount=1; append audit in same transaction."""
 
         ...
 
     def expire_operation_lease(
-        self, *, operation_id: UUID, now: datetime,
-        audit_event: ExternalOperationAuditEvent,
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Expire lease to UNKNOWN and append audit in the same transaction."""
+        """Exact status/token/fencing CAS or locked-row validation; audit rolls back on conflict."""
 
         ...
 
@@ -202,12 +204,13 @@ class ExternalOperationUnitOfWork(Protocol):
         *,
         operation_id: UUID,
         expected_status: ExternalOperationStatus,
+        expected_fencing_version: int,
         target: ExternalOperationStatus,
         evidence_ref_hash: str,
         now: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Require verified evidence and append audit in the same transaction."""
+        """Exact status/fencing CAS or locked-row validation; evidence and audit are atomic."""
 
         ...
 
