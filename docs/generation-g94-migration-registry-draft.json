@@ -102,8 +102,7 @@
       "context": "C1",
       "version": "0.1.0-draft",
       "dependencies": [
-        "S0-BASELINE-001",
-        "OPS1-F-LIFECYCLE-001"
+        "S0-BASELINE-001"
       ],
       "owner_decisions": [
         "G34",
@@ -130,8 +129,7 @@
       "context": "OPS1-F",
       "version": "0.1.0-draft",
       "dependencies": [
-        "S0-BASELINE-001",
-        "C1-CONSENT-EVIDENCE-001"
+        "S0-BASELINE-001"
       ],
       "owner_decisions": [
         "G34",
