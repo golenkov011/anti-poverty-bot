@@ -336,3 +336,10 @@ The G5 contract is documented in `docs/generation-operation-journal-recovery-des
 Создан `docs/generation-g9-implementation-readiness.md`. Сведены статусы G0–G8, независимые безопасные задачи, блокирующие owner decisions D-01–D-10, пять implementation tracks (pure core, adapters, journal/coordinator, product integration, migration/release evidence), acceptance criteria и общий NO-GO register.
 
 G9 — статический readiness audit. Он не подтверждает runtime readiness и не разрешает DB access, DDL, migration, production activation, tests или Actions. Следующий пакет G10 — закрытие function-to-table/context-fence inventory на уровне всех storage functions, handlers, FSM transitions и workers.
+
+
+## G10 status — function-to-table/context-fence inventory
+
+Создан `docs/generation-g10-function-table-fence-inventory.md` (commit `1393975d630e0846d0ce908c79a359a71a91e660`, blob SHA `ba76ff6bdbee1670054c6e04a3df2ffb24826d5d`). В двух storage-модулях перечислены все 119 объявлений функций: 17 в `storage.py` и 102 в `commercial_storage.py`; записаны прямые SQL table references и предварительные классы PRODUCT/CONSENT_EVIDENCE/PAYMENT/OPERATIONAL/MIXED. Проверены основные handler/FSM/worker/startup поверхности в bot.py, commercial.py и main.py.
+
+Критические gaps подтверждены source-level: generation context не передаётся существующим storage APIs; reminder due queue не несёт generation_id; paid FSM не привязан к immutable generation; AI user quota смешана с service-level spend design; consent projections mutable; revoke/delete не используют coordinator/deletion ledger; payment lock остаётся отдельной concurrency boundary. Это declaration-level inventory двух storage-файлов, не полный repo call graph. SQL извлечение статическое. Tests/Actions/runtime/DB не запускались.
