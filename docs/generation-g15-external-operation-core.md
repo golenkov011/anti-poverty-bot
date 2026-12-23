@@ -6,7 +6,7 @@
 ## 1. Added implementation
 
 - `external_operation.py` — pure immutable envelope/record, operation domains, state machine, lease and fencing checks, explicit unknown-outcome reconciliation.
-- `tests/test_external_operation.py` — 12 test functions for domain scope, lease ownership, stale fencing, unknown outcomes, explicit reconciliation and cancellation safety.
+- `tests/test_external_operation.py` — 17 test functions for domain scope, lease ownership, stale fencing, expired-lease recovery, unknown outcomes, explicit reconciliation and cancellation safety.
 
 Source has no DB, Telegram, AI provider, network or filesystem calls. It imports only Python standard library and existing `generation_models.py`.
 
@@ -29,7 +29,7 @@ Alternative outcomes:
 - `prepared/retryable_failure → claimed` for a new attempt with a new lease token and incremented fencing version;
 - `prepared/retryable_failure → cancelled` before an external call is claimed.
 
-UNKNOWN cannot be automatically claimed again. Reconciliation is a required explicit step. A stale/expired lease or mismatched fencing version cannot start or finalize work.
+UNKNOWN cannot be automatically claimed again. Expired CLAIMED/RUNNING leases are explicitly converted to UNKNOWN (never directly to retryable); reconciliation is a required explicit step. A stale/expired lease or mismatched fencing version cannot start or finalize work. Cancellation is limited to PREPARED or confirmed RETRYABLE_FAILURE; claimed/running/unknown work cannot be cancelled as if no external effect occurred.
 
 ## 4. Important implementation limits
 
@@ -42,4 +42,7 @@ UNKNOWN cannot be automatically claimed again. Reconciliation is a required expl
 
 ## 5. Verification status
 
-Files were written and then fetched back from the target branch. Final source blob SHA: `1564d988c7bf50d82578eb39a987162db97f234c`; test blob SHA: `17c9cdb3448324bdcb8b24435149860df4bae174`. The test file contains 14 test functions. Tests were authored but not executed due the existing test/Actions permission gate. No runtime, DB, DDL, migration, Telegram/AI API, production or deployment was run.
+Files were written and then fetched back from the target branch. Final source blob SHA: `1802e26b59802a3f02729f3166a5a8fcf625c2e8`; test blob SHA: `a9f95f5c5a89eb74a88e0fe55c1102e3fee179d4`. The test file contains 17 test functions. Tests were authored but not executed due the existing test/Actions permission gate. No runtime, DB, DDL, migration, Telegram/AI API, production or deployment was run.
+
+
+Дополнительная safety-проверка: истечение lease переводит операцию в UNKNOWN; оно не доказывает, что запрос не был принят внешним сервисом. Отмена разрешена только для PREPARED или подтверждённо RETRYABLE_FAILURE. Проверки частично заполненной lease и lease-полей вне CLAIMED/RUNNING добавлены в модель и тесты.
