@@ -120,3 +120,12 @@
 
 
 Дополнение 23.12.2026: добавлена атомарная ветка восстановления первого recurring-платежа, когда Telegram event и review существуют, а локальная платёжная запись отсутствует. При подтверждении создаются платёжный журнал, статус invoice intent, entitlement и chain в одной транзакции. SQLite/PostgreSQL/handler regression tests добавлены, но не запускались.
+
+
+## Release gate: Telegram payment confirmed but inbox write failed
+
+Отдельно учитывать сценарий, когда Telegram прислал `successful_payment`, но первая запись в `telegram_payment_events` завершилась ошибкой. В этом случае событие не появится в `/payment_events`, а текущая двухэтапная команда `/payment_recover` не сможет его обработать: она требует уже сохранённые event и review. Не просить пользователя платить повторно.
+
+Read-only `getStarTransactions` может подтвердить transaction ID, amount, date, invoice payload, user и при наличии `subscription_period`, но не возвращает поля `SuccessfulPayment.is_recurring`, `is_first_recurring` и `subscription_expiration_date`. Не выдавать доступ и не рассчитывать точный срок подписки только из этих данных. Перед коммерческим запуском нужна отдельная процедура восстановления отсутствующего inbox event с проверкой всей цепочки и авторитетного срока; пока она не реализована, случай передаётся в ручную поддержку без повторного списания.
+
+См. официальную спецификацию Telegram Bot API: https://core.telegram.org/bots/api#startransaction и https://core.telegram.org/bots/api#successfulpayment.
