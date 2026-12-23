@@ -715,6 +715,10 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
         intent = get_payment_intent(query.invoice_payload)
         if intent is not None:
             created_at = datetime.fromisoformat(intent["created_at"])
+            if created_at.tzinfo is None:
+                # Legacy SQLite/PostgreSQL timestamps without an offset are UTC.
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            invoice_age = datetime.now(timezone.utc) - created_at.astimezone(timezone.utc)
             valid = (
                 os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
                 and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
@@ -732,7 +736,7 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
                     )
                 )
                 and intent["plan"] in PLANS
-                and datetime.now(timezone.utc) - created_at <= timedelta(minutes=30)
+                and timedelta(0) <= invoice_age <= timedelta(minutes=30)
             )
             if valid:
                 valid = claim_payment_intent_for_checkout(
