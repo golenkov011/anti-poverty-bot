@@ -263,3 +263,4 @@ Migration runner:
 
 Карта callsites сверена по SHA исходников, указанным в самом документе. Это статическая подготовка; runtime-код и DDL не менялись, тесты не запускались.
 - SQL/JOIN/bulk operations audit: docs/generation-sql-query-fence-audit.md.
+- Transaction/locking/concurrency audit: docs/generation-transaction-concurrency-audit.md.
