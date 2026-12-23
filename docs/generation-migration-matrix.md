@@ -347,3 +347,8 @@ Blueprint — документ подготовки. Он не меняет runt
 Создана `docs/generation-g8-migration-safety-spec.md`: M0 source freeze/manifest; M1 read-only profile только разрешённой тестовой копии; M2 expand-only schema; M3 deterministic parent-first backfill с checkpoint и quarantine; M4 dual-read/shadow validation; M5 generation-aware key/constraint cutover; M6 rollback rehearsal и deletion-ledger replay до старта workers.
 
 Документ описывает SQLite/PostgreSQL различия и gates, но не разрешает запускать их. На 23.12.2026 live profiles, DDL, backfill, contract tests и restore rehearsal не выполнялись. Legacy mapping, deletion ledger/key custody, consent/payment retention и target test DB остаются открытыми решениями.
+
+
+## G9 — implementation readiness
+
+Создан `docs/generation-g9-implementation-readiness.md`: сводный статус G0–G8; разделение независимых задач и owner-blocked decisions; tracks A–E; общие acceptance criteria; release NO-GO conditions; ограничения подготовительной работы до разрешённого runtime окна. G9 является статическим аудитом и не разрешает DB/DDL/migration/production actions.
