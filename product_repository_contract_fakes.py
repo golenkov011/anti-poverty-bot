@@ -15,6 +15,8 @@ from generation_models import UserDataContext
 from models import UserAnswers
 from product_repository import (
     ActionTask,
+    DiagnosticFinalizationCommand,
+    DiagnosticFinalizationResult,
     DiagnosticProgress,
     FinancialSnapshot,
     PlanDiagnosticLink,
@@ -43,6 +45,7 @@ class _State:
     tasks: dict
     schedule_events: dict
     task_reminder_due_at: dict
+    operation_receipts: dict
 
 
 class FakeProductRepository(ProductRepository):
@@ -54,7 +57,7 @@ class FakeProductRepository(ProductRepository):
         ):
             raise ValueError("fail_after_write must be a positive integer or None")
         self._active: dict[int, UserDataContext] = {}
-        self._state = _State({}, {}, {}, {}, {}, {}, {}, {})
+        self._state = _State({}, {}, {}, {}, {}, {}, {}, {}, {})
         self.fail_after_write = fail_after_write
 
     def register_active_context(self, context: UserDataContext) -> None:
@@ -251,6 +254,72 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
         for task, key in zip(batch, keys):
             self._record_write()
             self._state.tasks[key] = task
+
+    def finalize_diagnostic(
+        self,
+        command: DiagnosticFinalizationCommand,
+    ) -> DiagnosticFinalizationResult:
+        self._check()
+        if not isinstance(command, DiagnosticFinalizationCommand):
+            raise TypeError("command must be DiagnosticFinalizationCommand")
+        if command.answers.user_id != self._owner.user_id:
+            raise ProductContextMismatch("finalization answers do not match owner")
+
+        receipt_key = (self._owner, command.operation_id)
+        existing = self._state.operation_receipts.get(receipt_key)
+        if existing is not None:
+            if existing[0] != command.fingerprint:
+                raise ProductWriteConflict(
+                    "operation_id was already used with a different fingerprint"
+                )
+            return replace(existing[1], already_committed=True)
+
+        progress = self._state.progress.get(self._owner)
+        if progress is None or progress != command.expected_progress:
+            raise ProductWriteConflict(
+                "diagnostic progress changed or does not match finalization command"
+            )
+
+        # Archive the previous generation-local plan before inserting its successor.
+        for key, task in tuple(self._state.tasks.items()):
+            owner, _ = key
+            if owner == self._owner and task.status in {"open", "done"}:
+                self._record_write()
+                target = "archived_done" if task.status == "done" else "archived"
+                self._state.tasks[key] = replace(task, status=target)
+
+        for key in tuple(self._state.task_reminder_due_at):
+            if key[0] == self._owner:
+                self._record_write()
+                self._state.task_reminder_due_at.pop(key, None)
+
+        self.save_user(command.answers)
+        self.insert_snapshot(command.snapshot)
+        self.create_plan_revision(command.revision)
+        self.insert_tasks(command.tasks)
+
+        # New task reminders are created in the same transaction as their tasks.
+        for task in command.tasks:
+            self._record_write()
+            self._state.task_reminder_due_at[(self._owner, task.task_id)] = task.due_at
+
+        self.create_plan_diagnostic_link(command.link)
+        deleted = self.delete_progress()
+        if deleted != 1:
+            raise ProductWriteConflict("diagnostic progress changed during finalization")
+
+        result = DiagnosticFinalizationResult(
+            operation_id=command.operation_id,
+            snapshot_id=command.snapshot.snapshot_id,
+            plan_id=command.revision.plan_id,
+            task_ids=tuple(task.task_id for task in command.tasks),
+        )
+        self._record_write()
+        self._state.operation_receipts[receipt_key] = (
+            command.fingerprint,
+            result,
+        )
+        return result
 
     def list_tasks(self, *, statuses: tuple[str, ...] = ()) -> tuple[ActionTask, ...]:
         self._check()
