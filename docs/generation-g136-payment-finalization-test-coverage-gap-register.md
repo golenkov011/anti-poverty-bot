@@ -107,7 +107,7 @@ Two further isolated SQLite test scenarios have been authored in `tests/test_pay
 
 These are authored assertions only. The rollback behavior is inferred from the storage transaction lifecycle and must be confirmed by execution; no test has been run. The duplicate-chain case uses a second row with a distinct primary key but identical user/payload identity to exercise the finalizer's exact-one-chain guard.
 
-The focused suite now has 19 test functions/scenarios by authored source count, with four parameterized metadata variants (23 individual parameter outcomes if each parameter combination is counted separately). This is not a pass count.
+The focused suite now has 16 test functions, including one parameterized function with four metadata cases (19 individual test outcomes when those parameter cases are expanded). This is an authored-source count, not a pass count.
 
 Remaining major evidence gaps: concurrent finalization under two independent connections; PostgreSQL row-lock and transaction parity; failures during commit/connection loss; inactive-chain and subscription/chain expiry mismatch permutations; and a clean isolated test run. No production source modules were modified.
 
