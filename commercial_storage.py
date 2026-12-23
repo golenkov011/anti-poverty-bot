@@ -1962,7 +1962,7 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
                 # task overdue rather than creating a collision or moving a
                 # protected date.
                 candidate = next_barrier - timedelta(days=1)
-            if candidate <= due or candidate <= now:
+            if candidate < cursor or candidate <= due or candidate <= now:
                 cursor = max(cursor, due + timedelta(days=1))
                 continue
 
