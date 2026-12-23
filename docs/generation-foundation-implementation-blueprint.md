@@ -429,3 +429,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G23 — deterministic legacy migration batch planner
 
 Добавлен `legacy_migration_batch_planner.py` и 11 synthetic test functions. Planner проверяет полноту manifest coverage, отсутствующие/лишние таблицы, наличие parent profiles, циклы зависимостей, parent-first deterministic order, сверку mapped/quarantined/separate с row_count и включение orphan rows в quarantine. PAYMENT/OPERATIONAL/CONSENT_EVIDENCE остаются отдельными; MIXED quarantine. No DB profile/backfill; D-07/D-08 open. См. `docs/generation-g23-legacy-migration-batch-planner.md`.
+
+
+## G24 — table ownership coverage gap report
+
+Сопоставлен G11 manifest (119 функций storage.py/commercial_storage.py, 26 distinct table names) с G19 product map. Добавлены `docs/generation-g24-table-coverage-gap-report.md/.json`. Выявлено, что function classifications нельзя переносить на таблицы: action_tasks/task_reminders/user_reminders пересекают PAYMENT/PRODUCT из-за классификации schema initializer; ai_usage и subscriptions имеют смешанные метки; ai_requests/reconciliation mixed. Generation registry/journal/audit/outbox/deletion ledger/consent evidence отсутствуют в текущем manifest. Требуется отдельный authoritative table-level ownership manifest до DDL/backfill. No DB/schema/tests/Actions.
