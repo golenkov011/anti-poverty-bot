@@ -2,7 +2,7 @@
 
 Дата: 23.12.2026  
 Ветка: integration/final-diagnostic-polling-postgres-2026-12-21  
-Статус: проектная спецификация; исполняемый profiler не создан и не запускался.
+Статус: спецификация + первая реализация schema-only profiler; runtime-проверка отложена до разрешённого окна.
 
 ## 1. Назначение
 
@@ -191,6 +191,6 @@ Report status: COMPLETE, INCOMPLETE, NON_AUTHORITATIVE или FAILED. COMPLETE �
 
 ## 14. Текущий статус и ограничения
 
-Это спецификация, а не готовый исполняемый инструмент. Profiler не создан и не запускался. Никакие БД не открывались для profiling; row counts и фактическая схема подключённых баз не подтверждены этим документом. Runtime tests и GitHub Actions не запускались. Production, Infrlo, Neon production, secrets и старые Infrlo SQLite данные не затрагивались.
+Первая реализация schema-only profiler добавлена в `tools/generation_profiler.py`: SQLite read-only connection с явным allowed_root и query_only guard; PostgreSQL catalog reader с проверкой read-only transaction; инвентаризация таблиц, колонок, PK/constraints, индексов, FK/trigger/view metadata; UNKNOWN/missing/column drift переводят отчёт в INCOMPLETE; digest строится по каноническому отчёту без временных полей. Синтетические SQLite fixtures и пять тестовых сценариев добавлены в `tests/test_generation_profiler.py`. Runtime tests не запускались в соответствии с ограничением до 01.01.2027; поэтому совместимость запросов с реальным драйвером PostgreSQL и все тесты пока не подтверждены. Никакие БД не открывались для profiling; row counts и фактическая схема подключённых баз не подтверждены. GitHub Actions не запускались. Production, Infrlo, Neon production, secrets и старые Infrlo SQLite данные не затрагивались.
 
 Следующий этап: утвердить manifest таблиц на основании повторного полного inventory исходников, затем создать schema-only profiler на synthetic fixtures. Любой доступ к реальной базе потребует отдельного разрешения владельца.
