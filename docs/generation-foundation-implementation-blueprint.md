@@ -348,3 +348,12 @@ G9 — статический readiness audit. Он не подтверждае�
 ## G11 status — machine-readable source coverage contract
 
 Созданы `docs/generation-function-table-manifest.json`, `tools/generation_manifest.py`, `tests/test_generation_manifest.py` и `docs/generation-g11-source-coverage-contract.md`. Manifest перечисляет 119 module-level функций в `storage.py` и `commercial_storage.py` (17 + 102), с классом данных и прямыми SQL references. Pure AST validator проверяет новые/устаревшие функции, допустимую классификацию и форму table list, не импортирует приложение и не открывает БД. Добавлены шесть синтетических pytest fixtures. Код и тесты не запускались; G11 означает подготовленную автоматическую проверку, а не подтверждённый runtime pass. Manifest пока не покрывает методы классов, все handlers/workers и полный transitive SQL graph.
+
+
+## G12 status — full callsite and generation-context propagation map
+
+Создана `docs/generation-g12-full-callsite-context-propagation-map.md` (commit `6a8e8447f7d82156313ebdeffd781dfa6b9f44fe`). Повторно сверены source SHA `storage.py`, `commercial_storage.py`, `bot.py`, `commercial.py`, `main.py`, `diagnostic.py`; сопоставлены прямые storage imports/calls, handler/FSM registrations и startup/worker wiring.
+
+На snapshot найдены 157 прямых вызовов импортированных storage API в вызывающих модулях: 20 `bot.py`, 135 `commercial.py`, 2 `main.py`. Карта связывает их с diagnostic/profile, consent/revoke/delete, expenses/debt/savings, plan/tasks, reminders/Telegram send, AI provider/settlement/delivery, payment bounded context и startup/recovery.
+
+G12 уточняет scenario capture points и immutable ctx propagation, exact storage fences, reminder/AI durable envelopes, close saga и отдельную payment boundary. Это статический callsite map, а не исчерпывающий transitive call graph: class methods, динамические вызовы и полный SQL graph не доказаны. Runtime fence не внедрён. Tests/Actions/DB/DDL/migrations не запускались; production, Infrlo, Neon, secrets и PR workflow не изменялись. Следующий безопасный пакет — machine-readable caller manifest/static coverage checker и затем pure core implementation, не меняющая внешние среды.
