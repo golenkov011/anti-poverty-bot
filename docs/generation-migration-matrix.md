@@ -262,3 +262,4 @@ Migration runner:
 - Карта внедрения по конкретным функциям и обработчикам: docs/generation-callsite-implementation-map.md.
 
 Карта callsites сверена по SHA исходников, указанным в самом документе. Это статическая подготовка; runtime-код и DDL не менялись, тесты не запускались.
+- SQL/JOIN/bulk operations audit: docs/generation-sql-query-fence-audit.md.
