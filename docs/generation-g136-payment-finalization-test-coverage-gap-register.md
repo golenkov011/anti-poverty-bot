@@ -1,0 +1,67 @@
+# G136 — Payment event finalization test coverage gap register
+
+Date: 2026-12-23
+
+## Scope and evidence
+
+This is a documentation-only continuation of the approved payment finalization work.
+
+Reviewed:
+- `commercial_storage.py`, blob SHA `a46396402494e11865563673a5ba09e2e08d9f94`
+- `tests/test_payment_event_finalization.py`, blob SHA `2121912dd33e10a4405869e21e9a846b206ac290`
+
+The focused test file currently contains six tests:
+1. exact first payment and entitlement can be finalized;
+2. already-processed event is idempotent;
+3. missing paid payment prevents finalization;
+4. mismatched intent prevents finalization;
+5. mismatched subscription chain prevents finalization;
+6. conflicting Telegram event identity prevents finalization.
+
+No source or test files were changed. No tests, compile, Actions, database operations, Telegram API calls, production operations, deployment, merge or PR workflow changes were performed.
+
+## Additional test cases required before acceptance
+
+| ID | Scenario | Expected invariant |
+|---|---|---|
+| G136-01 | Exact subsequent recurring payment | Event finalizes only after the renewal payment, active subscription and same chain are committed consistently. |
+| G136-02 | Earlier event finalized after a later renewal has advanced the same chain | Earlier event may finalize only when the latest charge is a verified later paid payment in the same user/payload chain and chain expiry is later. |
+| G136-03 | Latest charge has no matching paid payment row | Earlier event remains unprocessed. |
+| G136-04 | Event currency is not XTR | Event remains unprocessed. |
+| G136-05 | Event is not recurring or first-recurring flag is unknown | Event remains unprocessed. |
+| G136-06 | Event expiry is absent or later than chain expiry | Event remains unprocessed. |
+| G136-07 | Chain is inactive, duplicated for user+payload, or initial charge differs | Event remains unprocessed. |
+| G136-08 | Subscription expiry differs from chain expiry | Event remains unprocessed. |
+| G136-09 | Payment plan differs from intent/chain plan | Event remains unprocessed. |
+| G136-10 | Refund terminal transition has already marked the event processed | Refund handling remains compatible; no active entitlement is recreated and no false failure is reported. |
+| G136-11 | Two concurrent finalization attempts for the same event | At most one transition occurs; both callers observe a consistent terminal result. |
+| G136-12 | Storage failure before finalization commit | No partial processed status is persisted; retry can safely reconcile. |
+| G136-13 | SQLite and PostgreSQL adapter parity | Locking, row counts, conditional update and timestamp handling have equivalent observable outcomes. |
+
+## Static observations
+
+- The finalizer's helper requires a paid payment, paid intent, active subscription and one matching active chain.
+- Refund finalization is a separate terminal path in `mark_payment_refunded`; it can mark the corresponding inbox event processed after refund confirmation. This behavior must be explicitly preserved by regression tests.
+- The current test fixture selects SQLite. It does not prove PostgreSQL locking or transaction behavior.
+- The current six tests do not exercise renewals, a chain advanced beyond the event being finalized, refund terminal handling, concurrency, or injected storage failures.
+
+These are coverage gaps, not assertions that those paths are defective.
+
+## Acceptance rule
+
+The payment finalization patch remains **implemented, statically reviewed, and runtime-unverified** until:
+- focused tests pass on an isolated SQLite test database;
+- the PostgreSQL-specific locking/parity cases pass against the isolated Neon test branch;
+- failure-injection and concurrency checks pass;
+- no production secrets, production database, or live Telegram payment flow are used.
+
+No new tests were added in this documentation step. Test execution remains subject to explicit user authorization and the existing date/Actions restrictions.
+
+## Permission boundary
+
+This register does not authorize:
+- running tests, compile, CI or GitHub Actions;
+- changing source outside the specifically approved payment patch;
+- database schema, test-branch state, or production changes;
+- Telegram API calls, live payments, deployment, merge or PR workflow changes;
+- paid services or billing changes.
