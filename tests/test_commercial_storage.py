@@ -1149,6 +1149,39 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert "refund-charge-renewal" in chain["review_reason"]
 
 
+def test_refunding_intermediate_renewal_flags_its_chain_and_preserves_latest_access(commercial_db):
+    user_id = 778
+    payload = "three-payment-chain"
+    create_payment_intent(user_id, "helper", 300, payload)
+    first_expiry = utc_now() + timedelta(days=30)
+    middle_expiry = utc_now() + timedelta(days=60)
+    latest_expiry = utc_now() + timedelta(days=90)
+    assert activate_subscription(
+        charge_id="chain-first", payload=payload, user_id=user_id,
+        plan="helper", currency="XTR", amount=300, expires_at=first_expiry,
+    )
+    assert activate_subscription(
+        charge_id="chain-middle", payload=payload, user_id=user_id,
+        plan="helper", currency="XTR", amount=300, expires_at=middle_expiry,
+        is_first_recurring=False,
+    )
+    assert activate_subscription(
+        charge_id="chain-latest", payload=payload, user_id=user_id,
+        plan="helper", currency="XTR", amount=300, expires_at=latest_expiry,
+        is_first_recurring=False,
+    )
+
+    assert mark_payment_refund_pending("chain-middle")
+    assert mark_payment_refunded("chain-middle")
+
+    entitlement = get_subscription(user_id)
+    assert entitlement is not None
+    assert entitlement["last_payment_charge_id"] == "chain-latest"
+    chain = get_telegram_subscription_chain("chain-first")
+    assert chain["state"] == "review_required"
+    assert "chain-middle" in chain["review_reason"]
+
+
 def test_refund_state_requires_pending_and_finalizes_once(commercial_db):
     create_payment_intent(7771, "helper", 300, "refund-state-payload")
     assert activate_subscription(
