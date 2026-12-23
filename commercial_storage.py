@@ -87,7 +87,8 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS action_tasks ("
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, "
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
-            "completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0)",
+            "completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0, "
+            "plan_id TEXT NOT NULL DEFAULT '')",
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
@@ -227,6 +228,18 @@ def init_commercial_db() -> None:
                 conn,
                 "ALTER TABLE action_tasks ADD COLUMN schedule_locked INTEGER NOT NULL DEFAULT 0",
             )
+        if "plan_id" not in action_task_columns:
+            _execute(
+                conn,
+                "ALTER TABLE action_tasks ADD COLUMN plan_id TEXT NOT NULL DEFAULT ''",
+            )
+        # Older rows had no explicit plan key. Their shared creation timestamp
+        # is the best available grouping key and is backfilled once.
+        _execute(
+            conn,
+            "UPDATE action_tasks SET plan_id='legacy-' || CAST(user_id AS TEXT) || '-' || created_at "
+            "WHERE plan_id=''",
+        )
         if "interval_hours" not in user_reminder_columns:
             _execute(
                 conn,
@@ -1569,6 +1582,7 @@ def finalize_diagnostic(
     due_days_by_task = _plan_task_due_days(selected_titles, horizon_days)
     now = utc_now()
     now_iso = _iso(now)
+    plan_id = uuid.uuid4().hex
 
     with get_db() as conn:
         progress = _execute(
@@ -1708,9 +1722,9 @@ def finalize_diagnostic(
             _execute(
                 conn,
                 "INSERT INTO action_tasks "
-                "(task_id,user_id,title,due_at,status,created_at,completed_at) "
-                "VALUES (?,?,?,?, 'open',?,NULL)",
-                (task_id, user_id, title, due_at, now_iso),
+                "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
+                "VALUES (?,?,?,?, 'open',?,NULL,?)",
+                (task_id, user_id, title, due_at, now_iso, plan_id),
             )
             _execute(
                 conn,
@@ -1774,6 +1788,7 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
     selected_titles = [title.strip() for title in selected_titles]
     due_days_by_task = _plan_task_due_days(selected_titles, horizon_days)
     now = utc_now()
+    plan_id = uuid.uuid4().hex
     created = 0
     with get_db() as conn:
         # Archive every task from the previous plan; keep its history in storage.
@@ -1796,9 +1811,9 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
             _execute(
                 conn,
                 "INSERT INTO action_tasks "
-                "(task_id,user_id,title,due_at,status,created_at,completed_at) "
-                "VALUES (?,?,?,?, 'open',?,NULL)",
-                (task_id, user_id, title, due_at_iso, _iso(now)),
+                "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
+                "VALUES (?,?,?,?, 'open',?,NULL,?)",
+                (task_id, user_id, title, due_at_iso, _iso(now), plan_id),
             )
             _execute(
                 conn,
@@ -1991,12 +2006,12 @@ def get_plan_history(user_id: int, limit: int = 5):
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT created_at,COUNT(*) AS total, "
+            "SELECT plan_id,MIN(created_at) AS created_at,COUNT(*) AS total, "
             "SUM(CASE WHEN status='archived_done' THEN 1 ELSE 0 END) AS completed, "
             "MIN(due_at) AS first_due_at,MAX(due_at) AS last_due_at "
             "FROM action_tasks WHERE user_id=? "
             "AND status IN ('archived','archived_done') "
-            "GROUP BY created_at ORDER BY created_at DESC LIMIT ?",
+            "GROUP BY plan_id ORDER BY created_at DESC,plan_id DESC LIMIT ?",
             (user_id, limit),
         ).fetchall()
 
