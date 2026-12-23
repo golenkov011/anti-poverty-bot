@@ -58,7 +58,7 @@ def test_product_envelope_requires_user_and_generation():
 def test_payment_envelope_requires_versioned_reference_and_has_no_generation():
     envelope = make_envelope(ExternalOperationDomain.PAYMENT)
     assert envelope.generation_id is None
-    assert envelope.canonical_identity.key_version if hasattr(envelope.canonical_identity, "key_version") else envelope.canonical_identity.reference_key_version == "k1"
+    assert envelope.canonical_identity.reference_key_version == "k1"
     with pytest.raises(ValueError, match="versioned external reference"):
         make_envelope(
             ExternalOperationDomain.PAYMENT, external_reference_hash=None,
