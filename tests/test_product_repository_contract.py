@@ -57,7 +57,13 @@ def make_snapshot(snapshot_id="snapshot-1"):
 
 
 
-def make_finalization_command(context, *, operation_id=None, fingerprint="a" * 64):
+def make_finalization_command(
+    context,
+    *,
+    operation_id=None,
+    fingerprint="a" * 64,
+    fingerprint_key_version="test-key-v1",
+):
     now = datetime.now(timezone.utc)
     progress_answers = UserAnswers(
         user_id=context.user_id,
@@ -105,6 +111,7 @@ def make_finalization_command(context, *, operation_id=None, fingerprint="a" * 6
     return progress, DiagnosticFinalizationCommand(
         operation_id=operation_id or uuid4(),
         fingerprint=fingerprint,
+        fingerprint_key_version=fingerprint_key_version,
         expected_progress=progress,
         answers=final_answers,
         snapshot=snapshot,
@@ -312,3 +319,24 @@ def test_diagnostic_finalization_failure_rolls_back_every_write_and_keeps_progre
         assert uow.get_progress() == progress
         assert uow.list_snapshots() == ()
         assert uow.list_tasks() == ()
+
+
+def test_diagnostic_finalization_rejects_key_version_mismatch():
+    repo = FakeProductRepository()
+    context = make_context()
+    repo.register_active_context(context)
+    progress, command = make_finalization_command(context)
+    with repo.unit_of_work(context, write=True) as uow:
+        uow.save_progress(progress)
+    with repo.unit_of_work(context, write=True) as uow:
+        uow.finalize_diagnostic(command)
+
+    conflicting = make_finalization_command(
+        context,
+        operation_id=command.operation_id,
+        fingerprint=command.fingerprint,
+        fingerprint_key_version="rotated-key-v2",
+    )[1]
+    with pytest.raises(ProductWriteConflict):
+        with repo.unit_of_work(context, write=True) as uow:
+            uow.finalize_diagnostic(conflicting)
