@@ -148,7 +148,7 @@ A separate MTProto implementation could rely on the explicit first-payment charg
 
 1. G160 refund evidence must distinguish Bot API StarTransaction from MTProto StarTransaction; no Bot API refund boolean exists in the documented object.
 2. G160 must not use a fixed page-count scan as proof of absence. Bot API pagination uses integer offset/limit and documents no snapshot cursor or total count.
-3. G160 must treat RefundedPayment.total_amount as a non-negative total-refund field; the sign of StarTransaction.amount remains unspecified for refund-specific interpretation.
+3. G160 must treat RefundedPayment.total_amount as the documented total-refunded-price field; the Bot API does not explicitly define a negative-value convention for it, and the sign of StarTransaction.amount remains unspecified for refund-specific interpretation.
 4. G159 cancellation identity remains conditional on confirming the exact Bot API chain reference used by editUserStarSubscription.
 5. The existing G159 refund workflow must not rely on transaction ID alone because a refund transaction's id coincides with the original transaction identifier.
 6. A separate live API experiment or controlled test account validation may be useful, but it requires explicit user authorization and must not be run against production or real customer payments.
