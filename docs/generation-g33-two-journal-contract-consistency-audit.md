@@ -120,16 +120,15 @@ The following current branch files were updated and read back:
 
 G25 was inspected as JSON: 37 logical table entries. Its table names already cover the lifecycle and external journal tables. G25 remains provisional; this audit does not approve it.
 
-## 7. G34 implementation order
+## 7. G35 implementation order
 
-Do not start database adapters yet. Next source-only steps:
+Do not start database adapters yet. External-operation source contracts B5-B8 have been strengthened, with synthetic coverage authored but not executed. Remaining lifecycle work is dependency-ordered:
 
-1. Define lifecycle aggregate state transition matrix and versioned procedure/step registry (B3/B4).
+1. Obtain owner review of G34 aggregate lifecycle states, transition rules, procedure graphs, skip rules and legacy APPLIED handling (B3/B4).
 2. Add immutable typed lifecycle operation, step, audit and notification records, including validation and pure transition functions (B1).
-3. Extend GenerationUnitOfWork with exact CAS, claim/lease expiry, append-only audit, lifecycle outbox claim/ack and bounded scans (B2).
-4. Strengthen external operation lease expiry/reconciliation CAS and settle lease_owner persistence (B5-B8).
-5. Add synthetic unit/contract tests for these pure contracts and fake repositories. Do not execute tests until the existing permission/date gate is met.
-6. Only then derive executable SQLite/PostgreSQL DDL and adapter parity suites, after owner/legal blockers are resolved.
+3. Extend GenerationUnitOfWork with exact CAS, step claims/lease expiry, append-only audit, lifecycle outbox claim/ack and bounded scans (B2).
+4. Add synthetic unit/contract tests for lifecycle contracts and adapter fakes. Do not execute tests until the existing permission/date gate is met.
+5. Only after B1-B4 and owner/legal decisions, derive executable SQLite/PostgreSQL DDL and adapter parity suites.
 
 ## 8. Verification and safety
 
