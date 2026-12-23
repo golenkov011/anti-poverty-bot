@@ -528,6 +528,60 @@
         "D-03",
         "D-02"
       ]
+    },
+    {
+      "table_name": "external_operations",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "generic provider side-effect lifecycle across PRODUCT/PAYMENT/OPERATIONAL domains; not a billing source of truth",
+      "key_strategy": "operation_id PK; domain checks; PRODUCT requires user_id+generation_id; PAYMENT requires user_id and forbids generation_id; OPERATIONAL global or paired scope",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-02",
+        "D-03",
+        "D-04",
+        "D-05",
+        "D-08",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "external_operation_audit",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "append-only audit for generic external side-effect transitions",
+      "key_strategy": "event_id PK; operation_id FK to external_operations; immutable event references",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-02",
+        "D-03",
+        "D-08",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "external_operation_notifications",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "notification outbox for external operation outcomes, separate from business completion",
+      "key_strategy": "notification_id PK; unique(operation_id,notification_kind)",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-02",
+        "D-03",
+        "D-08",
+        "D-09"
+      ]
     }
-  ]
+  ],
+  "notes": "Function-level labels are evidence only. This table-level manifest proposes one owner class per table; rows marked review/blocked/new require explicit owner/architecture approval before DDL or migration. G29 distinguishes generation lifecycle journal (generation_operations/steps) from generic external side-effect journal (external_operations/audit/notifications)."
 }
