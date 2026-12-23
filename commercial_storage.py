@@ -891,40 +891,73 @@ def _payment_recovery_candidate(conn, charge_id: str):
     ).fetchone()
 
 
+def _first_payment_recovery_mode(candidate):
+    """Classify exact first-payment evidence without granting access."""
+    if (
+        candidate is None
+        or candidate["review_status"] != "needs_review"
+        or candidate["currency"] != "XTR"
+        or candidate["is_recurring"] != 1
+        or candidate["is_first_recurring"] != 1
+        or candidate["expires_at"] is None
+        or candidate["event_status"] not in {"received", "needs_review"}
+        or candidate["event_user_id"] != candidate["user_id"]
+        or candidate["event_payload"] != candidate["payload"]
+        or candidate["event_currency"] != candidate["currency"]
+        or candidate["event_amount"] != candidate["amount"]
+        or candidate["event_is_recurring"] != 1
+        or candidate["event_is_first_recurring"] != 1
+        or candidate["event_expires_at"] != candidate["expires_at"]
+        or candidate["intent_plan"] not in {"helper", "premium"}
+        or candidate["intent_user_id"] != candidate["user_id"]
+        or candidate["intent_currency"] != candidate["currency"]
+        or candidate["intent_amount"] != candidate["amount"]
+    ):
+        return None
+
+    payment_fields = (
+        candidate["payment_user_id"],
+        candidate["payment_payload"],
+        candidate["payment_currency"],
+        candidate["payment_amount"],
+        candidate["payment_plan"],
+        candidate["payment_status"],
+    )
+    if all(value is None for value in payment_fields):
+        if candidate["intent_status"] in {"pending", "checkout", "expired"}:
+            return "missing_payment_record"
+        return None
+
+    if (
+        candidate["payment_status"] == "paid"
+        and candidate["payment_user_id"] == candidate["user_id"]
+        and candidate["payment_payload"] == candidate["payload"]
+        and candidate["payment_currency"] == candidate["currency"]
+        and candidate["payment_amount"] == candidate["amount"]
+        and candidate["payment_plan"] == candidate["intent_plan"]
+        and candidate["intent_status"] == "paid"
+    ):
+        return "existing_payment_record"
+    return None
+
+
 def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
-    """Prepare a second-step recovery only for a complete first-recurring payment record."""
+    """Prepare exact first-recurring recovery from a verified payment event."""
     if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid payment recovery identity")
     with get_db() as conn:
         candidate = _payment_recovery_candidate(conn, charge_id)
-        if candidate is None or candidate["review_status"] != "needs_review":
+        recovery_mode = _first_payment_recovery_mode(candidate)
+        if recovery_mode is None:
             return None
-        if (
-            candidate["currency"] != "XTR"
-            or candidate["is_recurring"] != 1
-            or candidate["is_first_recurring"] != 1
-            or candidate["expires_at"] is None
-            or candidate["event_status"] not in {"received", "needs_review"}
-            or candidate["event_user_id"] != candidate["user_id"]
-            or candidate["event_payload"] != candidate["payload"]
-            or candidate["event_currency"] != candidate["currency"]
-            or candidate["event_amount"] != candidate["amount"]
-            or candidate["event_is_recurring"] != 1
-            or candidate["event_is_first_recurring"] != 1
-            or candidate["event_expires_at"] != candidate["expires_at"]
-            or candidate["payment_status"] != "paid"
-            or candidate["payment_user_id"] != candidate["user_id"]
-            or candidate["payment_payload"] != candidate["payload"]
-            or candidate["payment_currency"] != candidate["currency"]
-            or candidate["payment_amount"] != candidate["amount"]
-            or candidate["payment_plan"] != candidate["intent_plan"]
-            or candidate["intent_plan"] not in {"helper", "premium"}
-            or candidate["intent_status"] != "paid"
-            or candidate["intent_user_id"] != candidate["user_id"]
-            or candidate["intent_currency"] != candidate["currency"]
-            or candidate["intent_amount"] != candidate["amount"]
-        ):
-            return None
+        if recovery_mode == "missing_payment_record":
+            conflicting_payment = _execute(
+                conn,
+                "SELECT charge_id FROM payments WHERE user_id=? AND payload=? LIMIT 1",
+                (candidate["user_id"], candidate["payload"]),
+            ).fetchone()
+            if conflicting_payment is not None:
+                return None
         expiry = datetime.fromisoformat(candidate["expires_at"])
         if expiry.tzinfo is None:
             expiry = expiry.replace(tzinfo=timezone.utc)
@@ -976,7 +1009,9 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
         conn.commit()
         if created.rowcount != 1:
             return None
-        return candidate
+        result = dict(candidate)
+        result["recovery_mode"] = recovery_mode
+        return result
 
 
 def claim_payment_recovery_confirmation(
