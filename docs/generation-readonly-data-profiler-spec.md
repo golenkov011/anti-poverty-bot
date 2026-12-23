@@ -232,3 +232,31 @@ PostgreSQL aggregate-путь реализован симметрично и п�
 ### 16.2 Индексная семантика в schema inventory
 
 Schema-only inventory расширен: SQLite теперь читает index_xinfo и сохраняет упорядоченные индексные колонки (включая идентификатор выражения, если имя колонки отсутствует); PostgreSQL сохраняет pg_get_indexdef и partial predicate из pg_get_expr. Это необходимо для проверки уникальности и candidate-key mapping, а не только наличия имени индекса. Синтетические проверки обновлены. Реальная PostgreSQL SQL-совместимость по-прежнему не подтверждена.
+
+
+## 17. Cross-backend logical schema comparison (23.12.2026)
+
+Добавлена функция compare_schema_profiles(sqlite_report, postgres_report). Она принимает только два schema-only отчёта, не открывает соединения и не читает строки пользовательских таблиц.
+
+### Сравниваемые свойства
+- Наличие таблиц и колонок.
+- Консервативные семейства типов (например SQLite INTEGER ↔ PostgreSQL BIGINT, VARCHAR(n) ↔ character varying(n), numeric precision modifiers).
+- Эффективная NOT NULL семантика с учётом того, что SQLite PRAGMA может показывать notnull=false для INTEGER PRIMARY KEY.
+- Порядок колонок PK.
+- Простые уникальные ключи по индексам/constraints.
+- Простые FK, включая составные связи с группировкой SQLite foreign_key_list по id/seq.
+- Наличие default проверяется только как boolean presence; выражения defaults не эквивалентируются автоматически.
+
+### Явные исключения и review
+- SQLite BOOLEAN affinity неотличима от NUMERIC без контракта; для таких полей предусмотрен явный logical_type_overrides mapping table -> column -> canonical family.
+- Partial/expression indexes, нестандартные/quoted expression keys и неразбираемые FK definitions дают REVIEW warning, а не ложное MATCH.
+- Сравнение FK пока не доказывает совпадение ON DELETE/ON UPDATE semantics; это отдельный review пункт до миграции.
+- Массивы, enum, domains, generated columns, collations, deferrability и точная семантика DEFAULT expressions не нормализуются этим первым контрактом.
+- Сравнение не доказывает бизнес-уникальность; оно показывает только catalog-level constraints/indexes.
+- Любой неполный исходный profile добавляет PROFILE_INCOMPLETE warning; missing table/column или несовпадающий PK/тип/nullability/unique/FK — ERROR.
+
+### Статус
+- Добавлены synthetic tests на INTEGER↔BIGINT, составные PK/FK key mapping, unique key parity, тип/nullability/unique mismatch, incomplete profile, VARCHAR modifiers, явный BOOLEAN override, invalid override и partial-index warning.
+- В test file сейчас 20 test functions; они не запускались.
+- Реальные SQLite/PostgreSQL профили не создавались; runtime compatibility не подтверждена.
+- Backfill/DDL/production/Neon не затрагивались.
