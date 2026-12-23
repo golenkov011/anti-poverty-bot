@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
@@ -282,6 +283,187 @@ def profile_postgres(
         "unknown_tables": unknown,
         "missing_manifest_tables": missing,
         "column_mismatches": mismatches,
+    }
+    report["digest"] = _canonical_digest(report)
+    return report
+
+
+
+def _logical_type(backend: str, declared_type: str | None) -> str:
+    """Map backend-specific declarations to conservative cross-backend families."""
+    value = (declared_type or "").strip().casefold()
+    if backend == "sqlite":
+        if "int" in value:
+            return "INTEGER"
+        if any(token in value for token in ("char", "clob", "text")):
+            return "TEXT"
+        if not value or "blob" in value:
+            return "BLOB"
+        if any(token in value for token in ("real", "floa", "doub")):
+            return "REAL"
+        return "NUMERIC"
+    aliases = {
+        "int2": "INTEGER", "smallint": "INTEGER",
+        "int": "INTEGER", "int4": "INTEGER", "integer": "INTEGER",
+        "int8": "INTEGER", "bigint": "INTEGER",
+        "varchar": "TEXT", "character varying": "TEXT",
+        "char": "TEXT", "character": "TEXT", "text": "TEXT", "name": "TEXT",
+        "decimal": "NUMERIC", "numeric": "NUMERIC",
+        "float4": "REAL", "real": "REAL", "float8": "REAL",
+        "double precision": "REAL",
+        "bytea": "BLOB",
+        "bool": "BOOLEAN", "boolean": "BOOLEAN",
+        "date": "DATE",
+        "uuid": "UUID",
+        "json": "JSON", "jsonb": "JSON",
+        "timestamp without time zone": "TIMESTAMP",
+        "timestamp with time zone": "TIMESTAMP_TZ",
+        "time without time zone": "TIME",
+        "time with time zone": "TIME_TZ",
+    }
+    return aliases.get(value, value.upper() or "UNKNOWN")
+
+
+def _simple_identifier_list(value: str) -> tuple[str, ...] | None:
+    parts = [part.strip() for part in value.split(",")]
+    names = []
+    for part in parts:
+        part = part.strip('"')
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", part):
+            return None
+        names.append(part)
+    return tuple(names)
+
+
+def _postgres_index_columns(definition: str | None) -> tuple[str, ...] | None:
+    if not definition:
+        return None
+    match = re.search(r"\\((.*)\\)\\s*$", definition)
+    if not match:
+        return None
+    return _simple_identifier_list(match.group(1))
+
+
+def _unique_keys(table: Mapping[str, Any], backend: str) -> set[tuple[str, ...]]:
+    result: set[tuple[str, ...]] = set()
+    for index in table.get("indexes", []):
+        if not index.get("unique") or index.get("partial"):
+            continue
+        if backend == "sqlite":
+            columns = index.get("columns", [])
+            names = tuple(item.get("name") for item in columns)
+            if names and all(isinstance(name, str) and name for name in names):
+                result.add(names)
+        else:
+            names = _postgres_index_columns(index.get("definition"))
+            if names:
+                result.add(names)
+    return result
+
+
+def _foreign_keys(table: Mapping[str, Any], backend: str) -> tuple[set[tuple[Any, ...]], bool]:
+    result: set[tuple[Any, ...]] = set()
+    complete = True
+    if backend == "sqlite":
+        for fk in table.get("foreign_keys", []):
+            result.add(((fk.get("from"),), fk.get("to_table"), (fk.get("to"),)))
+    else:
+        for constraint in table.get("constraints", []):
+            if constraint.get("type") != "f":
+                continue
+            definition = constraint.get("definition") or ""
+            match = re.search(
+                r"FOREIGN KEY \\((.*?)\\) REFERENCES ([^ (]+)\\((.*?)\\)",
+                definition,
+                flags=re.IGNORECASE,
+            )
+            if not match:
+                complete = False
+                continue
+            local = _simple_identifier_list(match.group(1))
+            remote = _simple_identifier_list(match.group(3))
+            target = match.group(2).strip('"').split(".")[-1].strip('"')
+            if local is None or remote is None:
+                complete = False
+                continue
+            result.add((local, target, remote))
+    return result, complete
+
+
+def compare_schema_profiles(
+    sqlite_report: Mapping[str, Any],
+    postgres_report: Mapping[str, Any],
+    *,
+    table_names: list[str] | None = None,
+) -> dict[str, Any]:
+    """Compare schema-only SQLite/PostgreSQL reports without reading table rows.
+
+    Only conservative logical type families and simple identifier-based keys are
+    compared. Complex expression/partial indexes and unparseable FK definitions
+    are reported as review warnings rather than silently treated as equivalent.
+    """
+    if sqlite_report.get("backend") != "sqlite" or sqlite_report.get("mode") != "schema-only":
+        raise ProfilerSafetyError("First report must be a SQLite schema-only profile")
+    if postgres_report.get("backend") != "postgres" or postgres_report.get("mode") != "schema-only":
+        raise ProfilerSafetyError("Second report must be a PostgreSQL schema-only profile")
+    sqlite_tables = sqlite_report.get("tables", {})
+    postgres_tables = postgres_report.get("tables", {})
+    selected = sorted(set(table_names) if table_names is not None else set(sqlite_tables) | set(postgres_tables))
+    findings: list[dict[str, Any]] = []
+
+    def add(table: str, code: str, severity: str, detail: str) -> None:
+        findings.append({"table": table, "code": code, "severity": severity, "detail": detail})
+
+    for name in selected:
+        left = sqlite_tables.get(name)
+        right = postgres_tables.get(name)
+        if left is None or right is None:
+            add(name, "TABLE_MISSING", "ERROR", "Table exists in only one backend profile")
+            continue
+        left_cols = {item["name"]: item for item in left.get("columns", [])}
+        right_cols = {item["name"]: item for item in right.get("columns", [])}
+        for col in sorted(set(left_cols) - set(right_cols)):
+            add(name, "COLUMN_MISSING_POSTGRES", "ERROR", f"Column {col} is absent in PostgreSQL")
+        for col in sorted(set(right_cols) - set(left_cols)):
+            add(name, "COLUMN_MISSING_SQLITE", "ERROR", f"Column {col} is absent in SQLite")
+        for col in sorted(set(left_cols) & set(right_cols)):
+            a, b = left_cols[col], right_cols[col]
+            at = _logical_type("sqlite", a.get("declared_type"))
+            bt = _logical_type("postgres", b.get("declared_type"))
+            if at != bt:
+                add(name, "COLUMN_TYPE_MISMATCH", "ERROR", f"Column {col}: SQLite {at}, PostgreSQL {bt}")
+            if bool(a.get("not_null")) != bool(b.get("not_null")):
+                add(name, "NULLABILITY_MISMATCH", "ERROR", f"Column {col} has different NOT NULL semantics")
+            if bool(a.get("default_present")) != bool(b.get("default_present")):
+                add(name, "DEFAULT_PRESENCE_MISMATCH", "WARNING", f"Column {col} differs in default presence; expressions need review")
+        left_pk = tuple(left.get("primary_key", []))
+        right_pk = tuple(
+            _simple_identifier_list(match.group(1)) or ()
+            for constraint in right.get("constraints", [])
+            if constraint.get("type") == "p"
+            for match in [re.search(r"PRIMARY KEY \\((.*?)\\)", constraint.get("definition") or "", re.IGNORECASE)]
+            if match
+        )
+        right_pk = right_pk[0] if right_pk else ()
+        if left_pk != right_pk:
+            add(name, "PRIMARY_KEY_MISMATCH", "ERROR", f"SQLite PK {left_pk!r}; PostgreSQL PK {right_pk!r}")
+        left_unique = _unique_keys(left, "sqlite")
+        right_unique = _unique_keys(right, "postgres")
+        if left_unique != right_unique:
+            add(name, "UNIQUE_KEY_MISMATCH", "ERROR", f"SQLite unique keys {sorted(left_unique)!r}; PostgreSQL unique keys {sorted(right_unique)!r}")
+        left_fk, left_fk_complete = _foreign_keys(left, "sqlite")
+        right_fk, right_fk_complete = _foreign_keys(right, "postgres")
+        if not right_fk_complete:
+            add(name, "FOREIGN_KEY_REVIEW_REQUIRED", "WARNING", "A PostgreSQL FK definition could not be normalized safely")
+        elif left_fk != right_fk:
+            add(name, "FOREIGN_KEY_MISMATCH", "ERROR", "SQLite and PostgreSQL foreign-key relationships differ")
+    status = "MISMATCH" if any(item["severity"] == "ERROR" for item in findings) else ("REVIEW" if findings else "MATCH")
+    report = {
+        "report_version": REPORT_VERSION,
+        "mode": "schema-compare",
+        "status": status,
+        "tables_compared": selected,
+        "findings": findings,
     }
     report["digest"] = _canonical_digest(report)
     return report
