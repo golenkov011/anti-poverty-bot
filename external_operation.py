@@ -225,8 +225,13 @@ class PaymentFingerprintSchema:
     allowed_fields: frozenset[str]
 
     def __post_init__(self) -> None:
-        if not isinstance(self.operation_type, str) or not self.operation_type.strip() or len(self.operation_type) > 100:
-            raise ValueError("operation_type must be non-empty and bounded")
+        if (
+            not isinstance(self.operation_type, str)
+            or not self.operation_type.strip()
+            or self.operation_type != self.operation_type.strip()
+            or len(self.operation_type) > 100
+        ):
+            raise ValueError("operation_type must be canonical, non-empty and bounded")
         if type(self.version) is not int or self.version < 1:
             raise ValueError("fingerprint schema version must be positive")
         if not isinstance(self.allowed_fields, frozenset):
@@ -253,8 +258,13 @@ def build_payment_operation_fingerprint(
     if operation_type != schema.operation_type:
         raise ValueError("operation_type does not match the approved fingerprint schema")
     _positive_id(user_id, "user_id")
-    if not isinstance(provider, str) or not provider.strip() or len(provider) > 80:
-        raise ValueError("provider must be non-empty and bounded")
+    if (
+        not isinstance(provider, str)
+        or not provider.strip()
+        or provider != provider.strip()
+        or len(provider) > 80
+    ):
+        raise ValueError("provider must be canonical, non-empty and bounded")
     if parameters is None:
         parameters = {}
     if not isinstance(parameters, Mapping):
