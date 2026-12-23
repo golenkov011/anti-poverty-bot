@@ -221,6 +221,16 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
             "VALUES (456,'2026-12',1)"
         )
         conn.execute(
+            "INSERT INTO ai_requests "
+            "(request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES ('privacy-ai-request',456,'2026-12',25,'reserved','2026-12-22')"
+        )
+        conn.execute(
+            "INSERT INTO ai_request_reconciliation_confirmations "
+            "(request_id,admin_id,created_at,status,outcome,input_tokens,output_tokens,actual_cost_kopecks) "
+            "VALUES ('privacy-ai-request',9001,'2026-12-22','pending',NULL,NULL,NULL,NULL)"
+        )
+        conn.execute(
             "INSERT INTO payment_intents "
             "(payload,user_id,plan,currency,amount,status,created_at) "
             "VALUES ('privacy-pending',456,'helper','XTR',300,'pending','2026-12-22')"
@@ -251,12 +261,16 @@ def test_privacy_consent_is_versioned_and_can_be_withdrawn(commercial_db):
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
             "financial_snapshots", "plan_diagnostic_links", "action_tasks", "user_reminders",
-            "ai_consents", "ai_usage", "expense_breakdowns", "payment_intents",
+            "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=456"
             ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id='privacy-ai-request'"
+        ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT COUNT(*) FROM payments WHERE user_id=456"
         ).fetchone()[0] == 1
@@ -1593,6 +1607,11 @@ def _seed_account_data():
             "VALUES ('request-123',123,'2026-01',10,'reserved','2026-01-01')"
         )
         conn.execute(
+            "INSERT INTO ai_request_reconciliation_confirmations "
+            "(request_id,admin_id,created_at,status,outcome,input_tokens,output_tokens,actual_cost_kopecks) "
+            "VALUES ('request-123',9001,'2026-01-01','pending',NULL,NULL,NULL,NULL)"
+        )
+        conn.execute(
             "INSERT INTO financial_snapshots "
             "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
             "VALUES ('snapshot-123',123,'2026-01-01',100000,50000,'medium')"
@@ -1614,6 +1633,10 @@ def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
             ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id='request-123'"
+        ).fetchone()[0] == 0
         subscription = conn.execute(
             "SELECT status,auto_renew FROM subscriptions WHERE user_id=123"
         ).fetchone()
@@ -1646,6 +1669,10 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE user_id=123"
             ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id='request-123'"
+        ).fetchone()[0] == 1
         subscription = conn.execute(
             "SELECT status,auto_renew FROM subscriptions WHERE user_id=123"
         ).fetchone()
