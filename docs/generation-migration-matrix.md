@@ -1,0 +1,243 @@
+# Generation ID — матрица миграции SQLite/PostgreSQL
+
+Дата: 23.12.2026  
+Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`  
+Статус: статический проектный документ; SQL и runtime-код не применялись.
+
+## 1. Цель
+
+Документ переводит Generation Foundation из общей архитектуры в конкретный порядок миграции существующих таблиц. Главный инвариант: ни одна продуктовая операция не должна читать или изменять данные закрытого/чужого поколения, а повторное согласие создаёт новый изолированный набор данных.
+
+Таблицы и имена сверены со статически прочитанными `storage.py` и `commercial_storage.py` текущей ветки. Перед реализацией требуется повторно сверить актуальные DDL и все SQL call sites, поскольку этот документ не является миграционным скриптом.
+
+## 2. Правила совместимости SQLite и PostgreSQL
+
+### 2.1. Типы и идентификаторы
+
+| Назначение | SQLite | PostgreSQL |
+|---|---|---|
+| generation_id | TEXT с каноническим UUID | UUID предпочтительно; TEXT допустим только при едином контракте |
+| user_id | INTEGER | BIGINT |
+| generation_no | INTEGER | BIGINT |
+| timestamps | TEXT UTC ISO-8601 | TEXT UTC ISO-8601 на первом этапе; переход на TIMESTAMPTZ — отдельное изменение |
+| boolean flags | INTEGER 0/1 | BOOLEAN либо INTEGER, но единообразно в адаптере |
+| counters / kopecks | INTEGER | BIGINT |
+
+Не смешивать UUID-строки с разным регистром/форматом. Генератор ID должен создавать UUID v4/рандомный UUID; значение из callback или пользовательского ввода не принимается.
+
+### 2.2. DDL и миграционный стиль
+
+- Все DDL выполняются через отдельные migration-функции, а не неявно в каждом старте бота.
+- Миграция имеет идентификатор и запись в `schema_migrations` с checksum/временем; повторный запуск проверяет фактическую схему, а не только наличие номера.
+- SQLite миграции, требующие изменения PRIMARY KEY, выполняются через create-copy-validate-swap в транзакции с резервной копией и проверкой индексов/триггеров. Не полагаться на `ALTER COLUMN` или одинаковую поддержку partial indexes.
+- PostgreSQL изменения сначала expand-only; тяжёлый backfill отдельными ограниченными batch-транзакциями; NOT NULL/unique constraints — отдельная contract-фаза.
+- Не использовать общий `CREATE TABLE IF NOT EXISTS` как доказательство корректной версии существующей таблицы.
+- SQL placeholders остаются через существующий `_execute`; динамические имена таблиц/столбцов только из фиксированного allowlist.
+- Не держать транзакцию открытой во время внешних HTTP запросов.
+- Любая ошибка схемы/неизвестная версия — startup fail closed.
+
+## 3. Целевая матрица таблиц
+
+Обозначения:
+- **G** — добавить generation_id, сделать обязательным после backfill.
+- **G+PK** — generation_id включается в натуральный PK/unique constraint.
+- **G+FK** — связь на родительскую сущность должна включать generation_id (или составной FK).
+- **P** — отдельный payment/operational bounded context; не переносить в product generation автоматически.
+- **R** — retention/legal review; решение о сроках и полях отдельно.
+
+| Таблица | Текущий ключ/связь (по текущему DDL) | План | Критичная проверка |
+|---|---|---|---|
+| `user_answers` | PK `user_id` | G+PK: PK (`user_id`, `generation_id`) либо generation_id PK + user_id index | `_save_user_record`, get/save/complete diagnostic должны принимать context |
+| `diagnostic_progress` | PK `user_id` | G+PK | Сохранение/восстановление шага и last_message_id только внутри generation |
+| `financial_snapshots` | PK `snapshot_id`, user_id | G | Все выборки/trim/snapshot insert фильтруют generation |
+| `plan_diagnostic_links` | PK `plan_id`, user_id, snapshot_id | G+FK | Plan и snapshot принадлежат одному generation |
+| `action_plan_revisions` | PK `plan_id`, unique previous_plan_id partial | G+FK | Unique previous_plan_id становится generation-scoped; план не ссылается на старое поколение |
+| `action_tasks` | PK `task_id`, user_id, plan_id | G+FK | task_id lookup, list/update/done/reschedule/archive фильтруют generation |
+| `task_schedule_events` | PK `event_id`, task_id, user_id | G+FK | Event generation совпадает с задачей |
+| `user_reminders` | PK `user_id` | G+PK | Настройки нового поколения не наследуют старые |
+| `task_reminders` | PK `task_id`, user_id | G+FK | Worker join на active generation перед отправкой |
+| `ai_consents` | PK `user_id` | G+PK | AI consent отдельный и не наследуется |
+| `privacy_acceptances` | PK `user_id` | G+PK + R | Текущая версия согласия относится к конкретному generation |
+| `terms_acceptances` | PK `user_id` | G+PK + R | Отдельная цель и срок хранения; не удалять автоматически по аналогии с privacy |
+| `ai_usage` | PK (`user_id`, `period`) | G+PK: (`generation_id`, `period`) + user index | Бюджет не переносится между поколениями |
+| `ai_requests` | PK `request_id`, user_id | G | Pending request старого поколения не settlement в новом |
+| `ai_request_reconciliation_confirmations` | PK `request_id`, admin_id | G+FK через request | Старое подтверждение не может закрыть новый request |
+| `expense_breakdowns` | PK `user_id` | G+PK | TTL cleanup и /expenses_view/delete scoped |
+| `payment_intents` | PK `payload`, user_id | P + R | Незавершённый checkout должен быть отнесён к исходному поколению или закрыт по политике; payload не переиспользовать |
+| `payment_recovery_confirmations` | PK `charge_id`, user/admin | P + R | Восстановление первого платежа — точная payment chain, не открытие product generation |
+| `payments` | PK `charge_id` | P + R | Сохранить платёжный аудит; минимизация и срок отдельно |
+| `telegram_payment_events` | PK `charge_id` | P + R | Inbox идемпотентен, но не даёт доступ в новое поколение |
+| `confirmed_payment_reviews` | PK `charge_id` | P + R | Review не может восстановить product data |
+| `subscriptions` | PK `user_id` | P + R | Entitlement не равно согласию; новая generation не наследует данные |
+| `telegram_subscription_chains` | PK `initial_charge_id` | P + R | Точная chain/charge; не удалять при обычном privacy revoke |
+| `subscription_cancel_confirmations` | PK `initial_charge_id` | P + R | Операционный след с ограниченным доступом |
+| `payment_user_locks` | PK `user_id` | P + R | Оставить отдельным lock domain; не смешивать lock order без анализа |
+| `generation_operation_intents` | новая таблица | generation_id + event_id unique | Идемпотентный close/replay |
+| `user_data_generations` | новая таблица | PK generation_id; unique user/generation_no | Единственное active поколение; state transitions |
+
+## 4. Особые связи и опасные места
+
+### 4.1. Tasks и plans
+
+Текущая схема использует task UUID и plan UUID, но generation fence должен проходить через всю цепочку:
+- `action_tasks.generation_id`;
+- `action_plan_revisions.generation_id`;
+- `plan_diagnostic_links.generation_id`;
+- `task_schedule_events.generation_id`;
+- `task_reminders.generation_id`.
+
+Все операции по task_id дополнительно проверяют user_id и generation_id. Нельзя считать UUID достаточной авторизацией. При reschedule/complete/archive обновление должно иметь optimistic concurrency и generation predicate.
+
+### 4.2. AI
+
+- Резерв бюджета и строка `ai_requests` создаются в рамках того же generation context.
+- Settlement допускается только для того же request_id + generation_id.
+- Ручная сверка администратора подтверждает конкретный запрос, но не меняет generation.
+- Если ответ провайдера пришёл после закрытия generation, не доставлять его и не записывать usage в новое поколение.
+- Не отправлять AI-запрос, если проверка поколения/согласия/подписки недоступна.
+
+### 4.3. Reminders
+
+- Worker выбирает due rows только вместе с активным generation.
+- Проверка active state непосредственно перед Telegram send обязательна.
+- Между выборкой и отправкой поколение может закрыться; поэтому нужна вторая проверка и понятная race policy. Для строгого fencing нельзя считать предварительный SELECT достаточным.
+- После close старые reminder rows удаляются/отключаются в пределах generation; новый generation получает чистые настройки.
+
+### 4.4. Payments
+
+- Telegram charge history, payments и subscription chain — доказательства платёжного процесса, не продуктовые данные поколения.
+- Старый payment event не должен воскрешать закрытое поколение.
+- Оплата может оставаться юридически/операционно необходимой записью после удаления аккаунта; точный состав и retention требует решения владельца и юриста.
+- Нельзя присоединять старые payment records к новой generation без явного policy и проверенного mapping.
+- Закрытие generation не вызывает повторный Telegram cancel/refund API.
+
+## 5. Миграционный порядок по фазам
+
+### Фаза 0 — inventory (без DDL)
+1. Зафиксировать точный DDL SQLite и PostgreSQL по всем таблицам.
+2. Найти все SELECT/INSERT/UPDATE/DELETE/UPSERT и worker queries для каждой таблицы.
+3. Составить таблицу функций с обязательным UserDataContext.
+4. Зафиксировать row counts, distinct user counts, индексы, constraints и orphan checks в тестовой копии.
+5. Никаких изменений production и никаких предположений о пустой БД.
+
+### Фаза 1 — expand schema
+1. Создать `schema_migrations`, `user_data_generations`, `generation_operation_intents`.
+2. Добавить nullable `generation_id` к product tables.
+3. Создать временные индексы по (user_id, generation_id) и generation_id.
+4. Не менять существующие PK/unique constraints.
+5. Новая версия приложения пока продолжает прежний путь; Generation Foundation выключен.
+
+### Фаза 2 — legacy mapping/backfill
+1. Создать ровно одно legacy generation на каждого пользователя, у которого есть продуктовые данные.
+2. Не активировать его автоматически, если актуальное privacy consent отсутствует или версия устарела.
+3. Заполнить generation_id в родительских сущностях первыми: profiles/progress, snapshots, plans, tasks.
+4. Затем заполнить зависимые таблицы: links, revisions, task events, task reminders, AI requests/confirmations.
+5. Для таблиц с user_id PK (expenses/reminders/consents/AI usage) использовать однозначную связь пользователя с legacy generation.
+6. Payment tables не backfill-ить автоматически.
+7. Каждый batch фиксирует checkpoint; повторный запуск не дублирует строки и не меняет уже заполненные generation_id.
+8. Неоднозначные orphan rows помещать в quarantine/review, не угадывать generation.
+
+### Фаза 3 — validation
+Для каждой таблицы:
+- count before/after;
+- NULL generation_id count = 0 для product rows;
+- orphan generation count = 0;
+- cross-user parent-child mismatch = 0;
+- duplicate natural key within generation = 0;
+- строки закрытых поколений не попадают в активные запросы;
+- checksum/aggregate по критичным суммам/счётчикам не изменился.
+
+### Фаза 4 — dual-read
+- В тестовом контуре выполнять старый и новый read path и сравнивать результаты.
+- Не выполнять двойные записи в две модели без отдельной идемпотентной стратегии.
+- Любое расхождение блокирует включение fence.
+
+### Фаза 5 — enforce fence
+- Все product storage API получают UserDataContext.
+- В каждой операции есть user_id + generation_id + active-state guard.
+- Уникальные ограничения/UPSERT переводятся на generation scope.
+- Старые API без контекста удаляются только после миграции всех handlers/workers.
+- Startup fail closed при отсутствующей миграции или неизвестном состоянии.
+
+### Фаза 6 — contract constraints
+- Сделать generation_id NOT NULL.
+- Создать новые PK/unique indexes после отдельной проверки дублей.
+- Удалить старые ограничения только когда новый код больше не обращается к старой схеме.
+- Для SQLite применить проверенный rebuild с сохранением всех индексов/триггеров; для PostgreSQL — отдельные DDL транзакции и проверка блокировок.
+
+### Фаза 7 — external ledger and restore
+- Внешний ledger и key management должны быть выбраны и проверены до включения destructive workflow.
+- Restore replay до polling/workers.
+- Неизвестный event/sequence/key version = no-go.
+
+## 6. Требования к migration ledger
+
+Рекомендуемая таблица:
+- `migration_id` TEXT PRIMARY KEY;
+- `checksum` TEXT NOT NULL;
+- `started_at`, `completed_at`;
+- `status` started/completed/needs_review;
+- `backend_version`;
+- `details_json` без персональных и финансовых значений.
+
+Migration runner:
+- получает advisory/SQLite write lock;
+- проверяет checksum для уже применённого migration_id;
+- если migration_id completed и checksum совпадает — no-op;
+- если checksum отличается — hard fail;
+- если status started/needs_review — запускает explicit recovery routine, не слепо повторяет DDL;
+- не пишет секреты, URL подключения и строки пользовательских данных в details_json.
+
+## 7. Минимальный набор fault-injection тестов
+
+1. Crash после создания таблиц, до nullable columns.
+2. Crash после добавления части nullable columns.
+3. Crash в середине backfill batch.
+4. Повторный запуск после commit batch, до checkpoint update.
+5. Повторный запуск с тем же migration_id и другим checksum.
+6. Два параллельных migration runner.
+7. Два параллельных поколения одного user_id: UPSERT одного не меняет другое.
+8. Close vs diagnostic save.
+9. Close vs plan task complete/reschedule.
+10. Close vs reminder selection/send.
+11. Close vs AI provider response/settlement.
+12. Старый payment event после создания нового generation.
+13. Restore старого backup + replay deletion events.
+14. Потеря HMAC key version / ledger unavailable.
+15. SQLite DB с нестандартным индексом/trigger при rebuild — migration отказывается от потери объекта.
+16. PostgreSQL lock timeout/deadlock — операция откатывается, generation не становится ложно active/closed.
+
+Тесты должны быть параметризованы на SQLite и PostgreSQL, где это возможно. PostgreSQL integration tests должны работать только на отдельной тестовой ветке/БД и не использовать production DATABASE_URL.
+
+## 8. Go/No-Go условия
+
+**No-Go**, если:
+- есть хотя бы одна продуктовая таблица с NULL/неоднозначным generation mapping;
+- есть handler/worker без контекста;
+- есть read/write query без generation predicate;
+- old FSM/callback может писать в новое поколение;
+- AI/reminder может доставить результат после close;
+- restore replay не завершён;
+- нет независимого ledger или доступной версии ключа;
+- платежная обработка может открыть закрытые продуктовые данные;
+- миграция не повторяема или не сохраняет custom indexes/triggers.
+
+**Go** только после полного backfill, parity tests, fault-injection, restore replay и ручного утверждения.
+
+## 9. Запреты на текущем этапе
+
+- Этот документ не разрешает применять миграции к production.
+- Не включать `STORAGE_BACKEND=postgres` в production.
+- Не изменять Infrlo, Neon production, секреты, платные планы или внешние сервисы.
+- Не переносить старую Infrlo SQLite базу.
+- Не запускать GitHub Actions/runtime tests до разрешённого окна.
+- Не объединять PR и не менять его базу/статус без отдельного согласования.
+
+## 10. Связанные документы
+
+- `docs/generation-foundation-spec.md`
+- `docs/deletion-ledger-implementation-design.md`
+- `docs/storage-parity-readiness.md`
+- `docs/privacy-data-inventory.md`
+- `docs/backup-restore-runbook.md`
+- `docs/operations-recovery-runbook.md`
