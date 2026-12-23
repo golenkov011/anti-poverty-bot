@@ -407,3 +407,8 @@ Validator должен обнаруживать новые/удалённые ca
 ## G17 — coordinator and operation lifecycle
 
 Добавлен pure coordinator с prepare/claim/mark-running/finish/expire/reconcile, scope fencing and audit-event handoff. PRODUCT and PAYMENT lock domains explicitly separated; scoped OPERATIONAL requires immutable context; close-saga CLOSING allowance is explicit. 9 synthetic tests added, not executed. No adapters, DDL, runtime integration or provider calls. Details: `docs/generation-g17-external-operation-coordinator.md`.
+
+
+## G18 — AI/reminder generation integration map
+
+Static map added: `docs/generation-g18-ai-reminder-integration-map.md`. AI request reservation identity is local only and currently not propagated to provider; reminder due queues are user_id/task_id-only and pre-send checks are not atomic with revoke/close. Required generation fences, stable occurrence IDs, unknown-outcome handling, settlement/delivery ordering, startup sequence and D-06 in-flight send policy are specified. No runtime code/DB/provider integration.
