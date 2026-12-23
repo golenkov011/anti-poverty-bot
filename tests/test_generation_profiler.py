@@ -181,6 +181,11 @@ def test_sqlite_aggregate_profiler_reports_counts_without_row_values(tmp_path):
         assert metrics["distinct_owners"] == 1
         assert metrics["duplicate_candidate_key_groups"] == 0
         assert metrics["timestamp_ranges"]["created_at"]["min"] == "2026-01-01T10:00:00Z"
+        assert report["report_version"] == "1"
+        assert report["backend"] == "sqlite"
+        assert report["mode"] == "aggregate-only"
+        assert report["digest"] == profile_sqlite_aggregates(conn, manifest=manifest)["digest"]
+        assert metrics["classification"] == "PRODUCT"
         assert "700001" not in serialized
         assert "secret alpha" not in serialized
         assert "private_payload" not in serialized
@@ -305,3 +310,43 @@ def test_postgres_aggregate_profiler_rejects_non_read_only_transaction():
     conn = _FakePostgresConnection(read_only=False)
     with pytest.raises(ProfilerSafetyError):
         profile_postgres_aggregates(conn, manifest={"sample_records": {"aggregates": {}}})
+
+
+
+def test_sqlite_aggregate_profiler_rejects_null_byte_identifier(tmp_path):
+    db_path = tmp_path / "identifier.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+    conn = open_sqlite_readonly(db_path, allowed_root=tmp_path)
+    try:
+        with pytest.raises(ProfilerSafetyError):
+            profile_sqlite_aggregates(
+                conn,
+                manifest={"bad\\x00table": {"aggregates": {"candidate_key_columns": ["id"]}}},
+            )
+    finally:
+        conn.close()
+
+
+def test_aggregate_spec_rejects_duplicate_columns_and_empty_owner(tmp_path):
+    db_path = tmp_path / "aggregate_validation.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY, user_id INTEGER)")
+    conn.commit()
+    conn.close()
+    conn = open_sqlite_readonly(db_path, allowed_root=tmp_path)
+    try:
+        with pytest.raises(ProfilerSafetyError):
+            profile_sqlite_aggregates(
+                conn,
+                manifest={"sample": {"aggregates": {"candidate_key_columns": ["id", "id"]}}},
+            )
+        with pytest.raises(ProfilerSafetyError):
+            profile_sqlite_aggregates(
+                conn,
+                manifest={"sample": {"aggregates": {"owner_column": ""}}},
+            )
+    finally:
+        conn.close()
