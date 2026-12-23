@@ -102,9 +102,14 @@ class InMemoryExternalOperationUnitOfWork:
         return record
 
     def claim_operation(
-        self, *, operation_id, now, owner_id, lease_token, lease_expires_at, audit_event
+        self, *, operation_id, expected_status, expected_fencing_version,
+        now, owner_id, lease_token, lease_expires_at, audit_event
     ):
         current = self.operations[operation_id]
+        if current.status is not expected_status:
+            raise ExternalOperationLeaseError("operation status CAS conflict")
+        if current.fencing_version != expected_fencing_version:
+            raise ExternalOperationLeaseError("operation fencing version CAS conflict")
         claimed = claim_external_operation(
             current, now=now, lease_token=lease_token,
             lease_expires_at=lease_expires_at, owner_id=owner_id,
