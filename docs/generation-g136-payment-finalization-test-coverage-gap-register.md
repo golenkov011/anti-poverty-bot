@@ -121,3 +121,26 @@ The focused suite now has 17 test functions, including one parameterized functio
 
 PostgreSQL locking and parity still require a separately authorized isolated test run against the designated Neon test branch. No tests, compile, Actions, database service access, schema changes, Telegram API calls, production operations, deployment, merge, or PR workflow changes were performed.
 
+## G136 PostgreSQL parity protocol — static preparation only (2026-12-23)
+
+The current focused fixture is deliberately SQLite-only: it sets `STORAGE_BACKEND=sqlite`, redirects `storage.DB_PATH` to a per-test temporary file, and initializes the common plus commercial schema. It must not be described as PostgreSQL coverage.
+
+Before a PostgreSQL test run is authorized, the runner must:
+
+1. Use only the dedicated Neon test branch `antibednost-test-2026-12-21`; never production.
+2. Obtain `DATABASE_URL` from the protected `POSTGRES_TEST_DATABASE_URL` environment variable without printing it or embedding it in logs.
+3. Set `STORAGE_BACKEND=postgres` for the test process and confirm the resolved database identity/host is the designated test endpoint before any DDL or writes.
+4. Ensure the test schema is isolated from other test runs; do not run the existing `init_db()` / `init_commercial_db()` initializers against a shared schema until their full DDL/backfill effects have been reviewed for that test branch.
+5. Exercise exact first-payment finalization, already-processed idempotency, invalid/missing evidence rejection, later-renewal ordering, refund terminal compatibility, duplicate chain rejection, and two independent concurrent finalizer connections.
+6. Verify that one concurrent call performs the transition and the other observes the committed terminal state; neither call may produce duplicate entitlement or inconsistent event state.
+7. Inject a transaction failure before the final status update and verify no partial status/review update remains. Separately test connection/commit failure because a failure after the server commits can have an ambiguous client outcome.
+8. Record backend, isolated schema identity, test command, case identifiers, result, and sanitized error summary. Never record the connection string.
+
+Static compatibility notes:
+- `storage._execute()` converts `?` placeholders to PostgreSQL `%s`; the finalizer's current statements use parameter placeholders in a form supported by that adapter.
+- PostgreSQL finalization appends `FOR UPDATE` to the per-user lock-row select; SQLite relies on its write transaction/locking behavior. These are different locking mechanisms, so a SQLite concurrency result cannot establish PostgreSQL serialization.
+- `storage.get_db()` closes connections in `finally` and does not auto-commit. The finalizer explicitly commits successful transitions; an exception before commit should be rolled back on connection close, but this remains unverified until the isolated failure-injection case runs.
+- The current concurrency test uses two worker threads and the normal connection factory, but it is still SQLite-only because the fixture forces that backend.
+
+No PostgreSQL test fixture was added in this step: safely initializing or cleaning a shared Neon test schema requires a separately reviewed isolation/reset contract. No database was contacted and no test, compile, Actions, deployment, or production operation was run.
+
