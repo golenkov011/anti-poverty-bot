@@ -22,6 +22,7 @@ from diagnostic import diagnose
 import storage
 from commercial_storage import (
     activate_subscription,
+    delete_account_data,
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
@@ -2511,3 +2512,87 @@ def test_postgres_operational_queue_summary_reads_all_queue_tables(postgres_user
         "expired_payment_intents",
     }
     assert all(type(row["count"]) is int and row["count"] >= 0 for row in summary)
+
+
+def test_postgres_account_deletion_retains_payment_audit_records(postgres_user_id):
+    user_id = postgres_user_id
+    charge_id = f"delete-account-charge:{user_id}"
+    payload = f"delete-account-payload:{user_id}"
+    storage.save_user(UserAnswers(user_id=user_id, income=61000, current_step="complete"))
+    storage.save_progress(UserAnswers(user_id=user_id, income=62000), "income")
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (%s,%s,%s,'helper','XTR',300,'paid','2026-12-23')",
+            (charge_id,payload,user_id),
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (%s,'helper','active','2026-12-23','2027-01-22',%s,1,%s,'2026-12-23')",
+            (user_id,charge_id,charge_id),
+        )
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (%s,%s,%s,'helper','XTR',300,%s,'2026-12-23','2027-01-22','enabled','active','2026-12-23','2026-12-23')",
+            (charge_id,user_id,payload,charge_id),
+        )
+        conn.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,status,received_at) "
+            "VALUES (%s,%s,%s,'XTR',300,0,0,'processed','2026-12-23')",
+            (charge_id,user_id,payload),
+        )
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,reason,status,created_at) "
+            "VALUES (%s,%s,%s,'XTR',300,0,0,'verified','resolved','2026-12-23')",
+            (charge_id,user_id,payload),
+        )
+        conn.execute(
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (%s,%s,9001,'2026-12-23','completed')",
+            (charge_id,user_id),
+        )
+        conn.execute(
+            "INSERT INTO payment_user_locks (user_id) VALUES (%s) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        conn.commit()
+
+    assert mark_subscription_cancelled(user_id, charge_id) is True
+    delete_account_data(user_id)
+
+    with storage.get_db() as conn:
+        for table in ("user_answers", "diagnostic_progress"):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=%s",
+                (user_id,),
+            ).fetchone()["count"] == 0
+        subscription = conn.execute(
+            "SELECT status,auto_renew FROM subscriptions WHERE user_id=%s",
+            (user_id,),
+        ).fetchone()
+        assert (subscription["status"], subscription["auto_renew"]) == ("cancelled", 0)
+        for table in (
+            "payments",
+            "telegram_subscription_chains",
+            "telegram_payment_events",
+            "confirmed_payment_reviews",
+            "subscription_cancel_confirmations",
+            "payment_user_locks",
+        ):
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE user_id=%s",
+                (user_id,),
+            ).fetchone()["count"] == 1
+        chain = conn.execute(
+            "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=%s",
+            (charge_id,),
+        ).fetchone()
+        assert chain["auto_renew"] == "disabled"
