@@ -155,7 +155,7 @@
 | PAYMENT | 8 таблиц из §3.1 | Платёжный bounded context и законное хранение нельзя смешивать с удалением product generation | Не добавлять generation_id механически; отдельно определить payment-to-generation reference и retention policy |
 | OPERATIONAL | `ai_usage`, `ai_request_reconciliation_confirmations` | Смешаны пользовательские лимиты и операторская сверка | Разделить usage budget projection от durable operator audit; утвердить lifecycle до миграции |
 
-**Счёт по текущей классификации:** PRODUCT 13 (включая 2 базовые таблицы), CONSENT_EVIDENCE 3, PAYMENT 8, OPERATIONAL 2 = 26? Нет: таблицы PAYMENT 8, PRODUCT 11 (9 commercial + 2 core), CONSENT 3, OPERATIONAL 2 — всего 24? Перед утверждением classification counts требуется пересчитать manifest. Source DDL inventory насчитывает 25 таблиц: 2 core + 23 commercial. Таблица `ai_requests` относится к PRODUCT; `ai_usage` и reconciliation confirmations — OPERATIONAL. Количества классов не являются разрешением на backfill.
+**Счёт по source-level классификации после сверки:** PRODUCT 11 (9 commercial + 2 core), CONSENT_EVIDENCE 3, PAYMENT 9, OPERATIONAL 2 — всего 25. Таблица `ai_requests` относится к PRODUCT; `ai_usage` и `ai_request_reconciliation_confirmations` — OPERATIONAL. Этот счёт описывает текущую классификацию в данном документе и не является разрешением на backfill.
 
 ## 7. Что нельзя выводить из исходников
 
