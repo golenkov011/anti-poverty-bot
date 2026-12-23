@@ -111,7 +111,7 @@ Constraints:
 
 The partial unique index prevents more than one unresolved generation per user on SQLite. PostgreSQL parity must be separately tested; do not assume syntax/semantics without actual adapter tests.
 
-### `generation_operations`
+### `generation_operation_intents`
 
 | Column | SQLite type | Rule |
 |---|---|---|
@@ -256,12 +256,3 @@ No runtime tests, Actions, database connections, DDL, migrations or environment 
 ### Additional referential-integrity clarification
 
 The operation-intent table must not rely on a foreign key to generation_id alone. Its composite foreign key includes both user_id and generation_id, backed by a matching UNIQUE key on the parent generation table. This makes ownership consistency a database invariant as well as an application check. SQLite and PostgreSQL DDL must both implement and contract-test the same rule.
-
-
-## 12. G29 schema boundary reconciliation
-
-The former draft name `generation_operation_intents` is superseded by the canonical lifecycle journal name `generation_operations`. Do not create both tables. The minimal G2 columns remain a base only; before adapter implementation the schema/model must be reconciled with G5 durable lifecycle journal fields, including procedure version, current step, retry/checkpoint metadata and immutable operation identity. G5 `generation_operation_steps`, audit and notification outbox remain separate lifecycle tables.
-
-The G16/G17 provider-side-effect journal is a separate logical bounded context because it supports PAYMENT operations without product generation_id and has a distinct payment lock. Its proposed tables are `external_operations`, `external_operation_audit` and `external_operation_notifications`; they are not aliases for `generation_operations` and do not replace payment or AI accounting source tables.
-
-No DDL or adapter was created by this reconciliation. `schema_ready()` remains read-only. SQLite implementation must wait until G2/G5 lifecycle model fields and G16 external-operation schema are fully reconciled and their tests are specified.
