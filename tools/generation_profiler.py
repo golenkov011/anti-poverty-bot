@@ -296,7 +296,7 @@ def profile_postgres(
 def _logical_type(backend: str, declared_type: str | None) -> str:
     """Map backend-specific declarations to conservative cross-backend families."""
     value = (declared_type or "").strip().casefold()
-    value = re.sub(r"\\s*\\([^)]*\\)", "", value).strip()
+    value = re.sub(r"\s*\([^)]*\)", "", value).strip()
     if backend == "sqlite":
         if "int" in value:
             return "INTEGER"
@@ -343,7 +343,7 @@ def _simple_identifier_list(value: str) -> tuple[str, ...] | None:
 def _postgres_index_columns(definition: str | None) -> tuple[str, ...] | None:
     if not definition:
         return None
-    match = re.search(r"\\((.*)\\)\\s*$", definition)
+    match = re.search(r"\((.*)\)\s*$", definition)
     if not match:
         return None
     return _simple_identifier_list(match.group(1))
@@ -357,7 +357,7 @@ def _unique_keys(table: Mapping[str, Any], backend: str) -> set[tuple[str, ...]]
     if backend == "postgres":
         for constraint in table.get("constraints", []):
             if constraint.get("type") == "u":
-                match = re.search(r"UNIQUE \\((.*?)\\)", constraint.get("definition") or "", re.IGNORECASE)
+                match = re.search(r"UNIQUE \((.*?)\)", constraint.get("definition") or "", re.IGNORECASE)
                 columns = _simple_identifier_list(match.group(1)) if match else None
                 if columns:
                     result.add(columns)
@@ -396,7 +396,7 @@ def _foreign_keys(table: Mapping[str, Any], backend: str) -> tuple[set[tuple[Any
                 continue
             definition = constraint.get("definition") or ""
             match = re.search(
-                r"FOREIGN KEY \\((.*?)\\) REFERENCES ([^ (]+)\\((.*?)\\)",
+                r"FOREIGN KEY \((.*?)\) REFERENCES ([^ (]+)\((.*?)\)",
                 definition,
                 flags=re.IGNORECASE,
             )
@@ -479,7 +479,7 @@ def compare_schema_profiles(
             _simple_identifier_list(match.group(1)) or ()
             for constraint in right.get("constraints", [])
             if constraint.get("type") == "p"
-            for match in [re.search(r"PRIMARY KEY \\((.*?)\\)", constraint.get("definition") or "", re.IGNORECASE)]
+            for match in [re.search(r"PRIMARY KEY \((.*?)\)", constraint.get("definition") or "", re.IGNORECASE)]
             if match
         )
         right_pk = right_pk[0] if right_pk else ()
