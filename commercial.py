@@ -3073,8 +3073,6 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
             lines.append(f"{label}: без изменений.")
             continue
         direction = "увеличился" if delta > 0 else "уменьшился"
-        if label == "Доход":
-            direction = "увеличился" if delta > 0 else "уменьшился"
         lines.append(f"{label}: {direction} на {abs(delta):,.2f} ₽/мес.")
 
     current_ratio = value(latest, "debt_ratio")
@@ -3141,7 +3139,8 @@ async def show_progress(message: Message):
             )
             for task in repeated:
                 lines.append(
-                    f"• {task['title']} — переносов: {task['change_count']}."\n                    f"ID: {task['task_id']}."
+                    f"• {task['title']} — переносов: {task['change_count']}.\n"
+                    f"ID: {task['task_id']}."
                 )
             lines.append(
                 "Я не менял эти задачи автоматически. История: /task_history ID."
