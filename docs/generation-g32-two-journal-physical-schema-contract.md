@@ -269,15 +269,17 @@ This external notification contract is intentionally smaller than lifecycle outb
 - External non-idempotent lease expiry becomes UNKNOWN; no blind retry.
 - Deletion/revoke close saga remains the lifecycle journal's responsibility.
 
-## 6. G25 ownership manifest delta required
+## 6. G25 ownership manifest reconciliation
 
-G25 currently lists lifecycle journal tables but must be checked for all newly introduced physical names. The manifest must include the exact set:
-- generation_user_locks (OPERATIONAL; PostgreSQL-only physical mutex, no legacy backfill);
-- external_operations (OPERATIONAL; no legacy backfill);
-- external_operation_audit (OPERATIONAL; no legacy backfill);
-- external_operation_notifications (OPERATIONAL; no legacy backfill).
+The current G25 JSON was read and parsed on this branch: 37 logical table entries. It already contains all four relevant names:
+- generation_user_locks (OPERATIONAL; PostgreSQL mutex; new schema, no legacy backfill);
+- external_operations (OPERATIONAL; new schema, no legacy backfill);
+- external_operation_audit (OPERATIONAL; new schema, no legacy backfill);
+- external_operation_notifications (OPERATIONAL; new schema, no legacy backfill).
 
-Lifecycle tables remain the Generation Foundation ownership class. Do not label external journals as PRODUCT because PAYMENT-domain rows intentionally have no generation_id. G25 remains provisional and requires owner approval before DDL.
+It also contains generation_operations, generation_operation_steps, generation_operation_audit and generation_notification_outbox as OPERATIONAL control-plane tables. Therefore G32 requires no G25 table-name delta at this point.
+
+This is a naming/coverage verification only. G25 remains provisional, not owner-approved, and does not prove physical PK/FK/CHECK/index/retention correctness. Do not label external journals as PRODUCT because PAYMENT-domain rows intentionally have no generation_id.
 
 ## 7. Unresolved blockers before executable DDL
 
