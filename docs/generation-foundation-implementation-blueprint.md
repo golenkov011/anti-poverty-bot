@@ -2,7 +2,7 @@
 
 Дата: 23.12.2026  
 Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`  
-Статус: подготовка реализации; документ-only. Runtime-код, DDL, миграции и окружения не изменялись. Тесты и GitHub Actions не запускались.
+Статус: поэтапная подготовка реализации. G0/G1 domain/contracts source files созданы; G2 пока описан как design-only. DDL, миграции и окружения не изменялись. Тесты и GitHub Actions не запускались.
 
 Связанные документы:
 - `docs/generation-foundation-spec.md`
@@ -13,6 +13,7 @@
 - `docs/generation-migration-matrix.md`
 - `docs/generation-callsite-fence-audit.md`
 - `docs/generation-sql-query-fence-audit.md`
+- `docs/generation-sqlite-adapter-design.md`
 
 ## 1. Назначение
 
