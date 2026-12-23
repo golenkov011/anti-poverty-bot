@@ -412,3 +412,8 @@ Validator должен обнаруживать новые/удалённые ca
 ## G18 — AI/reminder generation integration map
 
 Static map added: `docs/generation-g18-ai-reminder-integration-map.md`. AI request reservation identity is local only and currently not propagated to provider; reminder due queues are user_id/task_id-only and pre-send checks are not atomic with revoke/close. Required generation fences, stable occurrence IDs, unknown-outcome handling, settlement/delivery ordering, startup sequence and D-06 in-flight send policy are specified. No runtime code/DB/provider integration.
+
+
+## G19 — product data generation map
+
+Added `docs/generation-g19-product-data-integration-map.md`, based on static review of profile/progress, diagnostic finalization, snapshots, plans/tasks/calendar/history, reminders, expense reports, debt/savings wizards and response delivery. Confirms user_id-only ownership and missing immutable context propagation. Specifies composite-key migration, legacy quarantine, FSM binding and final response fences. No runtime changes/tests/DB.
