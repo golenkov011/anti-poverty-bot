@@ -4,13 +4,14 @@ from uuid import uuid4
 import pytest
 
 from external_operation import (
+    ExternalOperationLeaseError,
     ExternalOperationDomain,
     ExternalOperationEnvelope,
     ExternalOperationStatus,
 )
 from external_operation_coordinator import ExternalOperationCoordinator
 from generation_models import GenerationOperationFingerprint
-from tests.external_operation_contract_fakes import InMemoryExternalOperationRepository
+from external_operation_contract_fakes import InMemoryExternalOperationRepository
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 
@@ -53,6 +54,7 @@ def test_audit_mismatch_rolls_back_operation_insert():
     coordinator = ExternalOperationCoordinator(repository, clock=lambda: NOW)
     record = coordinator.prepare(envelope, actor_ref_hash=None)
     repository.uow.operations.clear()
+    repository.uow.audit_events.clear()
     from external_operation_repository import ExternalOperationAuditEvent
     invalid = ExternalOperationAuditEvent(
         event_id=uuid4(), operation_id=envelope.operation_id,
@@ -81,7 +83,7 @@ def test_stale_lease_cannot_finish_after_fencing_version_changes():
         lease_token=current.lease_token, lease_expires_at=current.lease_expires_at,
     )
     repository.uow.operations[envelope.operation_id] = current
-    with pytest.raises(Exception):
+    with pytest.raises(ExternalOperationLeaseError):
         coordinator.mark_running(
             envelope.operation_id, lease_token=lease.lease_token,
             fencing_version=lease.fencing_version, actor_ref_hash=None,
@@ -126,3 +128,6 @@ def test_due_scan_is_bounded_and_deterministic():
     due = repository.uow.list_due_operations(now=NOW, limit=2)
     assert len(due) == 2
     assert due[0].created_at <= due[1].created_at
+    assert [item.envelope.operation_id for item in due] == [
+        item.envelope.operation_id for item in repository.uow.list_due_operations(now=NOW, limit=2)
+    ]
