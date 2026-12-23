@@ -2840,12 +2840,17 @@ async def show_archived_plan_tasks(message: Message):
         "в текущий план с новым сроком от сегодняшнего дня.",
     ]
     for index, task in enumerate(tasks, 1):
-        due = datetime.fromisoformat(task["due_at"])
-        if due.tzinfo is None:
-            due = due.replace(tzinfo=timezone.utc)
+        try:
+            due = datetime.fromisoformat(task["due_at"])
+            if due.tzinfo is None:
+                due = due.replace(tzinfo=timezone.utc)
+            due_label = f"{due:%d.%m.%Y}"
+        except (TypeError, ValueError, OverflowError):
+            due_label = "дата не распознана"
+            logging.warning("Archived task has invalid due_at (task_id=%s)", task["task_id"])
         blocks.append(
             f"{index}. {task['title']}\\n"
-            f"Старый срок: {due:%d.%m.%Y} · ID: {task['task_id']}\\n"
+            f"Старый срок: {due_label} · ID: {task['task_id']}\\n"
             f"Перенос: /carry_task {task['task_id']} 7"
         )
     await _answer_telegram_blocks(message, blocks)
