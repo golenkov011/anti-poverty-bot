@@ -1861,6 +1861,16 @@ async def admin_prepare_payment_recovery(message: Message):
         return
     charge_id = parts[1].strip()
     try:
+        payment_record = get_payment_by_charge_id(charge_id)
+        if payment_record is None:
+            event = get_telegram_payment_event(charge_id)
+            if not await _telegram_history_confirms_orphan_first_payment(message.bot, event):
+                await message.answer(
+                    "Платёжная запись отсутствует. Восстановление не подготовлено: "
+                    "полная история Telegram Stars не подтвердила единственное точное совпадение "
+                    "charge ID, пользователя, invoice payload и суммы. Доступ не изменён."
+                )
+                return
         candidate = prepare_payment_recovery_confirmation(charge_id, message.from_user.id)
     except Exception as exc:
         logging.error(
@@ -1872,9 +1882,17 @@ async def admin_prepare_payment_recovery(message: Message):
     if candidate is None:
         await message.answer(
             "Платёж не подходит для безопасного автоматизированного восстановления. "
-            "Нужна ручная сверка в Telegram и платёжных записях. Доступ не изменён."
+            "Если событие ещё не перенесено в ручную проверку, сначала используй "
+            "/payment_event_review CHARGE_ID. Доступ не изменён."
         )
         return
+    if candidate["recovery_mode"] == "missing_payment_record":
+        payment_record_note = (
+            "Платёжная запись в локальном журнале отсутствует. После второго подтверждения "
+            "она будет создана в одной транзакции с подпиской и цепочкой."
+        )
+    else:
+        payment_record_note = "Существующая платёжная запись сверена с событием и счётом."
     await message.answer(
         "ПРОВЕРКА ПЛАТЕЖА ДЛЯ ВОССТАНОВЛЕНИЯ\n"
         f"Charge ID: {candidate['charge_id']}\n"
@@ -1882,8 +1900,9 @@ async def admin_prepare_payment_recovery(message: Message):
         f"Тариф из локального счёта: {candidate['intent_plan']}\n"
         f"Сумма: {candidate['amount']} {candidate['currency']}\n"
         f"Подтверждённый Telegram срок: {candidate['expires_at']}\n"
-        "Проверки пройдены: первичный recurring-платёж, совпадение Telegram event, "
-        "payment ledger и invoice intent.\n\n"
+        f"{payment_record_note}\n"
+        "Проверки пройдены: первичный recurring-платёж, совпадение Telegram event и invoice intent; "
+        "для отсутствующей записи дополнительно проверена полная история Telegram Stars.\n\n"
         "Перед продолжением самостоятельно сверь в Telegram исходный charge ID, "
         "пользователя, сумму, срок подписки и текущее состояние автопродления. "
         "Если всё совпадает, в течение 10 минут отправь:\n"
