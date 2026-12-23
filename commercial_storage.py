@@ -1917,7 +1917,7 @@ def complete_task(user_id: int, task_id: str) -> bool:
 
 
 def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -> int:
-    """Move overdue, unlocked actions forward while preserving milestones and manual dates."""
+    """Move overdue, unlocked actions forward without crossing fixed schedule barriers."""
     rows = _execute(
         conn,
         "SELECT task_id,title,due_at,schedule_locked FROM action_tasks "
@@ -1927,48 +1927,41 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
     if not rows:
         return 0
 
-    checkpoint_re = re.compile(r"^Контрольная точка\s+(30|60|90)\s+дней:", re.IGNORECASE)
-    checkpoints = []
-    for row in rows:
-        if checkpoint_re.match(row["title"].strip()):
-            due = datetime.fromisoformat(row["due_at"])
-            if due.tzinfo is None:
-                due = due.replace(tzinfo=timezone.utc)
-            checkpoints.append(due)
-    checkpoints.sort()
+    checkpoint_re = re.compile(r"^Контрольная точка\\s+(30|60|90)\\s+дней:", re.IGNORECASE)
+    parsed = []
+    fixed_barriers = []
     has_overdue = False
-    for row in rows:
-        due = datetime.fromisoformat(row["due_at"])
-        if due.tzinfo is None:
-            due = due.replace(tzinfo=timezone.utc)
-        if (
-            due < now
-            and not bool(row["schedule_locked"])
-            and not checkpoint_re.match(row["title"].strip())
-        ):
-            has_overdue = True
-            break
-    if not has_overdue:
-        return 0
-
-    cursor = now + timedelta(days=1)
-    changed = 0
     for row in rows:
         due = datetime.fromisoformat(row["due_at"])
         if due.tzinfo is None:
             due = due.replace(tzinfo=timezone.utc)
         is_checkpoint = bool(checkpoint_re.match(row["title"].strip()))
         is_locked = bool(row["schedule_locked"])
+        parsed.append((row, due, is_checkpoint, is_locked))
+        if (is_checkpoint or is_locked) and due > now:
+            fixed_barriers.append(due)
+        if due < now and not is_locked and not is_checkpoint:
+            has_overdue = True
+    if not has_overdue:
+        return 0
+    fixed_barriers.sort()
 
+    cursor = now + timedelta(days=1)
+    changed = 0
+    for row, due, is_checkpoint, is_locked in parsed:
         if is_checkpoint or is_locked:
             cursor = max(cursor, due + timedelta(days=1))
             continue
 
         if due < cursor:
             candidate = cursor
-            next_checkpoint = next((point for point in checkpoints if point > now), None)
-            if next_checkpoint is not None and candidate >= next_checkpoint:
-                candidate = next_checkpoint - timedelta(days=1)
+            next_barrier = next((point for point in fixed_barriers if point > now and candidate >= point), None)
+            if next_barrier is not None:
+                # Keep at least one calendar day before every fixed milestone
+                # or user-selected date. If there is no safe slot, leave this
+                # task overdue rather than creating a collision or moving a
+                # protected date.
+                candidate = next_barrier - timedelta(days=1)
             if candidate <= due or candidate <= now:
                 cursor = max(cursor, due + timedelta(days=1))
                 continue
@@ -1992,7 +1985,6 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
                 due = candidate
         cursor = max(cursor, due + timedelta(days=1))
     return changed
-
 
 def rebalance_overdue_tasks(user_id: int) -> int:
     """Adapt overdue unlocked actions; completed, manually moved and milestone dates stay fixed."""
