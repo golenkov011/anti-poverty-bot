@@ -1,0 +1,792 @@
+{
+  "manifest_version": 1,
+  "description": "Static coverage contract for module-level storage functions; classification is a review label, not proof of generation fencing.",
+  "source_ref": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "modules": {
+    "storage.py": {
+      "functions": {
+        "_backend": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_migration_allowed": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_validate_progress_payload": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_execute": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "get_db": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_sqlite_create_user_table": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_migrate_sqlite_money_schema": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_answers",
+            "user_answers_v2"
+          ]
+        },
+        "_migrate_postgres_money_schema": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_answers"
+          ]
+        },
+        "init_db": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "get_user": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_answers"
+          ]
+        },
+        "_save_user_record": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_answers"
+          ]
+        },
+        "save_user": {
+          "classification": "PRODUCT",
+          "tables": []
+        },
+        "complete_diagnostic": {
+          "classification": "PRODUCT",
+          "tables": [
+            "diagnostic_progress"
+          ]
+        },
+        "save_progress": {
+          "classification": "PRODUCT",
+          "tables": [
+            "diagnostic_progress"
+          ]
+        },
+        "get_progress": {
+          "classification": "PRODUCT",
+          "tables": [
+            "diagnostic_progress"
+          ]
+        },
+        "delete_progress": {
+          "classification": "PRODUCT",
+          "tables": [
+            "diagnostic_progress"
+          ]
+        },
+        "delete_user": {
+          "classification": "PRODUCT",
+          "tables": [
+            "diagnostic_progress",
+            "user_answers"
+          ]
+        }
+      }
+    },
+    "commercial_storage.py": {
+      "functions": {
+        "utc_now": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_iso": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "init_commercial_db": {
+          "classification": "PAYMENT",
+          "tables": [
+            "task_reminders",
+            "action_tasks",
+            "user_reminders",
+            "payment_recovery_confirmations",
+            "payment_intents",
+            "subscriptions",
+            "payments",
+            "ai_usage"
+          ]
+        },
+        "create_payment_intent": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "payment_intents"
+          ]
+        },
+        "mark_payment_intent_failed": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_intents"
+          ]
+        },
+        "get_payment_intent": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_intents"
+          ]
+        },
+        "claim_payment_intent_for_checkout": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "payment_intents",
+            "subscriptions"
+          ]
+        },
+        "activate_subscription": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "payments",
+            "payment_intents",
+            "subscriptions",
+            "telegram_subscription_chains"
+          ]
+        },
+        "record_confirmed_payment_for_review": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "confirmed_payment_reviews",
+            "payment_intents",
+            "telegram_subscription_chains",
+            "payments"
+          ]
+        },
+        "list_confirmed_payment_reviews": {
+          "classification": "PAYMENT",
+          "tables": [
+            "confirmed_payment_reviews"
+          ]
+        },
+        "_payment_recovery_candidate": {
+          "classification": "PAYMENT",
+          "tables": [
+            "confirmed_payment_reviews",
+            "telegram_payment_events",
+            "payments",
+            "payment_intents"
+          ]
+        },
+        "_first_payment_recovery_mode": {
+          "classification": "PAYMENT",
+          "tables": []
+        },
+        "prepare_payment_recovery_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payments",
+            "subscriptions",
+            "telegram_subscription_chains",
+            "payment_recovery_confirmations",
+            "confirmed_payment_reviews"
+          ]
+        },
+        "claim_payment_recovery_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_recovery_confirmations"
+          ]
+        },
+        "list_payment_recovery_confirmations": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_recovery_confirmations"
+          ]
+        },
+        "release_payment_recovery_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_recovery_confirmations",
+            "confirmed_payment_reviews"
+          ]
+        },
+        "recover_confirmed_first_payment": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_recovery_confirmations",
+            "payment_user_locks",
+            "subscriptions",
+            "telegram_subscription_chains",
+            "payments",
+            "payment_intents",
+            "confirmed_payment_reviews",
+            "telegram_payment_events"
+          ]
+        },
+        "record_telegram_payment_event": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events"
+          ]
+        },
+        "get_telegram_payment_event": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events"
+          ]
+        },
+        "get_telegram_payment_event_status": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events"
+          ]
+        },
+        "mark_telegram_payment_event_review": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events"
+          ]
+        },
+        "mark_telegram_payment_event_processed": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events"
+          ]
+        },
+        "list_pending_telegram_payment_events": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events"
+          ]
+        },
+        "list_telegram_subscription_chains": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_subscription_chains"
+          ]
+        },
+        "get_telegram_subscription_chain": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_subscription_chains"
+          ]
+        },
+        "prepare_chain_cancel_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_subscription_chains",
+            "subscription_cancel_confirmations"
+          ]
+        },
+        "claim_chain_cancel_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscription_cancel_confirmations"
+          ]
+        },
+        "list_chain_cancel_confirmations": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscription_cancel_confirmations"
+          ]
+        },
+        "finish_chain_cancel_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscription_cancel_confirmations"
+          ]
+        },
+        "mark_telegram_subscription_chain_cancelled": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscriptions",
+            "telegram_subscription_chains"
+          ]
+        },
+        "get_subscription": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscriptions"
+          ]
+        },
+        "get_subscription_for_cancellation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscriptions"
+          ]
+        },
+        "_plan_task_due_days": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "finalize_diagnostic": {
+          "classification": "PRODUCT",
+          "tables": [
+            "diagnostic_progress",
+            "user_answers",
+            "financial_snapshots",
+            "action_tasks",
+            "task_reminders",
+            "action_plan_revisions",
+            "plan_diagnostic_links"
+          ]
+        },
+        "record_financial_snapshot": {
+          "classification": "PRODUCT",
+          "tables": [
+            "financial_snapshots"
+          ]
+        },
+        "get_financial_snapshots": {
+          "classification": "PRODUCT",
+          "tables": [
+            "financial_snapshots"
+          ]
+        },
+        "add_plan_tasks": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_reminders",
+            "action_plan_revisions"
+          ]
+        },
+        "list_tasks": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks"
+          ]
+        },
+        "complete_task": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_reminders"
+          ]
+        },
+        "_rebalance_overdue_tasks_in_transaction": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_reminders",
+            "task_schedule_events"
+          ]
+        },
+        "rebalance_overdue_tasks": {
+          "classification": "PRODUCT",
+          "tables": []
+        },
+        "reschedule_task": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_schedule_events",
+            "task_reminders"
+          ]
+        },
+        "get_repeatedly_rescheduled_tasks": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_schedule_events"
+          ]
+        },
+        "get_task_schedule_history": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_schedule_events"
+          ]
+        },
+        "get_plan_adherence": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks"
+          ]
+        },
+        "task_progress": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks"
+          ]
+        },
+        "get_plan_calendar": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks"
+          ]
+        },
+        "get_plan_history": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "action_plan_revisions",
+            "plan_diagnostic_links"
+          ]
+        },
+        "get_archived_open_tasks": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks"
+          ]
+        },
+        "carry_forward_archived_task": {
+          "classification": "PRODUCT",
+          "tables": [
+            "action_tasks",
+            "task_reminders"
+          ]
+        },
+        "_next_daily_reminder_at": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "get_reminder_settings": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "get_reminder_interval_hours": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "_upsert_reminder_settings": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "set_reminder_interval_hours": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders",
+            "task_reminders",
+            "action_tasks"
+          ]
+        },
+        "set_reminder_timezone": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "set_reminder_daily_time": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "set_reminders": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "get_due_reminders": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "is_reminder_due": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "advance_reminder": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders"
+          ]
+        },
+        "get_due_task_reminders": {
+          "classification": "PRODUCT",
+          "tables": [
+            "task_reminders",
+            "action_tasks",
+            "user_reminders"
+          ]
+        },
+        "is_task_reminder_due": {
+          "classification": "PRODUCT",
+          "tables": [
+            "task_reminders",
+            "action_tasks",
+            "user_reminders"
+          ]
+        },
+        "advance_task_reminder": {
+          "classification": "PRODUCT",
+          "tables": [
+            "user_reminders",
+            "task_reminders",
+            "action_tasks"
+          ]
+        },
+        "set_ai_consent": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "ai_consents"
+          ]
+        },
+        "has_ai_consent": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "ai_consents"
+          ]
+        },
+        "revoke_ai_consent": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "ai_consents"
+          ]
+        },
+        "can_spend_ai_budget": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_usage"
+          ]
+        },
+        "record_ai_cost": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_usage"
+          ]
+        },
+        "begin_ai_request": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_usage",
+            "ai_requests"
+          ]
+        },
+        "_finish_ai_request": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_requests",
+            "ai_usage"
+          ]
+        },
+        "settle_ai_request_by_id": {
+          "classification": "MIXED",
+          "tables": []
+        },
+        "fail_ai_request_by_id": {
+          "classification": "MIXED",
+          "tables": []
+        },
+        "get_operational_queue_summary": {
+          "classification": "OPERATIONAL",
+          "tables": []
+        },
+        "list_pending_ai_requests": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_requests"
+          ]
+        },
+        "prepare_ai_request_reconciliation": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_requests",
+            "ai_request_reconciliation_confirmations"
+          ]
+        },
+        "claim_ai_request_reconciliation": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_request_reconciliation_confirmations"
+          ]
+        },
+        "reconcile_ai_request": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_request_reconciliation_confirmations",
+            "ai_requests",
+            "ai_usage"
+          ]
+        },
+        "reserve_ai_request": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_usage"
+          ]
+        },
+        "settle_ai_request": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_usage"
+          ]
+        },
+        "consume_ai_quota": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_usage"
+          ]
+        },
+        "accept_terms": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "terms_acceptances"
+          ]
+        },
+        "has_accepted_terms": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "terms_acceptances"
+          ]
+        },
+        "save_expense_breakdown": {
+          "classification": "PRODUCT",
+          "tables": [
+            "expense_breakdowns"
+          ]
+        },
+        "get_expense_breakdown": {
+          "classification": "PRODUCT",
+          "tables": [
+            "expense_breakdowns"
+          ]
+        },
+        "cleanup_expired_expense_breakdowns": {
+          "classification": "PRODUCT",
+          "tables": [
+            "expense_breakdowns"
+          ]
+        },
+        "delete_expense_breakdown": {
+          "classification": "PRODUCT",
+          "tables": [
+            "expense_breakdowns"
+          ]
+        },
+        "accept_privacy_consent": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "privacy_acceptances"
+          ]
+        },
+        "has_privacy_consent": {
+          "classification": "CONSENT_EVIDENCE",
+          "tables": [
+            "privacy_acceptances"
+          ]
+        },
+        "revoke_privacy_consent": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_request_reconciliation_confirmations",
+            "ai_requests"
+          ]
+        },
+        "delete_account_data": {
+          "classification": "MIXED",
+          "tables": [
+            "ai_request_reconciliation_confirmations",
+            "ai_requests",
+            "subscriptions"
+          ]
+        },
+        "mark_subscription_cancelled": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "telegram_subscription_chains",
+            "subscriptions"
+          ]
+        },
+        "sync_subscription_auto_renew": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "subscriptions",
+            "payments",
+            "telegram_subscription_chains"
+          ]
+        },
+        "get_payment_by_charge_id": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payments",
+            "subscriptions"
+          ]
+        },
+        "mark_payment_refund_pending": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payments",
+            "payment_user_locks"
+          ]
+        },
+        "mark_payment_refunded": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payments",
+            "payment_user_locks",
+            "confirmed_payment_reviews",
+            "telegram_payment_events",
+            "subscriptions",
+            "telegram_subscription_chains"
+          ]
+        },
+        "_renewal_recovery_state": {
+          "classification": "PAYMENT",
+          "tables": [
+            "subscriptions",
+            "payments",
+            "telegram_subscription_chains"
+          ]
+        },
+        "prepare_payment_renewal_recovery_confirmation": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_recovery_confirmations",
+            "confirmed_payment_reviews"
+          ]
+        },
+        "recover_confirmed_renewal_payment": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_recovery_confirmations",
+            "payment_user_locks",
+            "subscriptions",
+            "telegram_subscription_chains",
+            "confirmed_payment_reviews",
+            "telegram_payment_events"
+          ]
+        },
+        "has_unresolved_payment_activity": {
+          "classification": "PAYMENT",
+          "tables": [
+            "confirmed_payment_reviews",
+            "telegram_payment_events",
+            "payments"
+          ]
+        },
+        "record_orphan_star_payment_for_refund": {
+          "classification": "PAYMENT",
+          "tables": [
+            "payment_user_locks",
+            "payments"
+          ]
+        },
+        "reconcile_payment_event_as_processed": {
+          "classification": "PAYMENT",
+          "tables": [
+            "telegram_payment_events",
+            "payment_user_locks",
+            "payments",
+            "subscriptions",
+            "telegram_subscription_chains",
+            "confirmed_payment_reviews"
+          ]
+        }
+      }
+    }
+  }
+}
