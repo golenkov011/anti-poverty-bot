@@ -300,3 +300,12 @@ Blueprint — документ подготовки. Он не меняет runt
 - Это уточнение контракта, не реализация. `generation_sqlite.py` отсутствует; DDL и миграции не применялись; тесты и Actions не запускались.
 
 - Дополнительно закреплена DB-level ownership integrity: operation intent использует составной FK `(user_id, generation_id)` на generation, а parent содержит соответствующий UNIQUE key. Одной ссылки по UUID недостаточно для защиты от несоответствия владельца.
+
+
+## G3 — PostgreSQL adapter design
+
+- Создан `docs/generation-postgres-adapter-design.md`: explicit psycopg 3 connection factory, transaction lifecycle, persistent per-user mutex row, lock order user → generation → operation, row-level locks, CAS/idempotency, SQLSTATE mapping, draft PostgreSQL DDL и 24 contract/concurrency tests.
+- PostgreSQL mutex row решает гонку создания первого поколения, когда generation row ещё отсутствует. Lock row сохраняется после закрытия поколения; его удаление запрещено.
+- Существующая зависимость `psycopg[binary]>=3.2,<4` уже объявлена; новая зависимость не добавлялась.
+- Это design-only. `generation_postgres.py` не создан; к Neon не подключались; DDL не применялся; тесты и Actions не запускались.
+- Реальный row-lock/unique-index/isolation behavior должен быть подтверждён тестами на отдельной тестовой PostgreSQL базе, а не fake connection.
