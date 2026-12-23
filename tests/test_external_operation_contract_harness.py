@@ -80,7 +80,8 @@ def test_stale_lease_cannot_finish_after_fencing_version_changes():
         envelope=current.envelope, status=current.status,
         attempt_count=current.attempt_count, fencing_version=current.fencing_version + 1,
         created_at=current.created_at, updated_at=current.updated_at,
-        lease_token=current.lease_token, lease_expires_at=current.lease_expires_at,
+        lease_owner=current.lease_owner, lease_token=current.lease_token,
+        lease_expires_at=current.lease_expires_at,
     )
     repository.uow.operations[envelope.operation_id] = current
     with pytest.raises(ExternalOperationLeaseError):
