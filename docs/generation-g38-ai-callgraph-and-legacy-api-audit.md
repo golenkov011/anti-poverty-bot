@@ -14,6 +14,7 @@ Inspected exact branch readbacks:
 - `tests/test_commercial_storage.py` — `f9cfeb133b3a77c2600144a380d71e53f92339d3`;
 - `tests/test_commercial_handlers.py` — `23e88b21ca819ea82c266d9e340a70f0858154f9`;
 - `tests/test_commercial_privacy_gate.py` — `082bf01bdcdae263fe4ba151eeb21096d8aef08c`;
+- `tests/test_postgres_integration.py` — `a5f09c7499cfe40c19d5d898bd32f70011e9590d`;
 - `docs/generation-g18-ai-reminder-integration-map.md` — `a39b8b935168329e38d4976a8ca1254e820d8f27`;
 - `docs/ai-operations-readiness.md` — `4188c35a1a545e279af0b96a1a8888727e0d1241`.
 
@@ -157,6 +158,11 @@ No tests were found in the inspected AI test files for:
 - recovery when the per-user usage row is removed but provider request remains billable;
 - proof that legacy APIs have no remaining runtime callers across every module.
 
+PostgreSQL test source adds two important clarifications:
+- `test_postgres_ai_reservations_serialize_global_quota_and_budget` still exercises legacy `reserve_ai_request`; `test_postgres_ai_request_ledger_is_idempotent` separately exercises the newer ledger API. Both API generations therefore remain in the PostgreSQL test contract.
+- `test_postgres_privacy_consent_can_be_accepted_and_revoked` and the account-deletion integration test explicitly assert that reserved `ai_requests` and their reconciliation confirmations are deleted. This confirms deletion behavior is currently encoded as expected behavior in tests, not merely an incidental implementation detail. The tests do not establish safe handling of a provider call already in flight.
+- PostgreSQL integration imports and exercises request-ledger settlement/failure, but the inspected test module does not import or call `prepare_ai_request_reconciliation`, `claim_ai_request_reconciliation` or `reconcile_ai_request`. Manual reconciliation parity on PostgreSQL is therefore not demonstrated by the current test source.
+
 Existing tests are source evidence only; none were executed in G38.
 
 ## 6. Required target contract
@@ -181,6 +187,7 @@ Existing tests are source evidence only; none were executed in G38.
 - D-10: operator/legal/accounting requirements and processor terms.
 - G34 owner review remains a prerequisite before lifecycle typed implementation/adapters.
 - G25 AI tables remain MIXED_QUARANTINE; no migration/backfill/DDL.
+- Existing PostgreSQL deletion tests currently require removal of reserved AI request/reconciliation rows; changing this acceptance behavior requires an explicit revised lifecycle/deletion policy and updated tests, not an undocumented code change.
 - Do not change production, Neon, Infrlo, provider settings, secrets, bot polling, deployment or PR workflow.
 - No tests, Actions, provider calls or DB operations were executed.
 
