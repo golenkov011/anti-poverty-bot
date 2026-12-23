@@ -223,6 +223,8 @@ class ExternalOperationCoordinator:
             return uow.insert_operation_if_absent(
                 record, aliases=checked_aliases, audit_event=audit
             ).record
+        if not isinstance(uow, ExternalOperationUnitOfWork):
+            raise TypeError("operations without a canonical identity require the full operation UoW")
         return uow.insert_operation(record, audit_event=audit)
 
     def prepare(
