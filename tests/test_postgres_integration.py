@@ -1136,13 +1136,13 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
         conn.execute(
             "INSERT INTO telegram_payment_events "
             "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,status,received_at) "
-            "VALUES (%s,%s,%s,'XTR',300,FALSE,FALSE,'processed','2026-12-23')",
+            "VALUES (%s,%s,%s,'XTR',300,0,0,'processed','2026-12-23')",
             (charge_id,postgres_user_id,payload),
         )
         conn.execute(
             "INSERT INTO confirmed_payment_reviews "
             "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,reason,status,created_at) "
-            "VALUES (%s,%s,%s,'XTR',300,FALSE,FALSE,'verified','resolved','2026-12-23')",
+            "VALUES (%s,%s,%s,'XTR',300,0,0,'verified','resolved','2026-12-23')",
             (charge_id,postgres_user_id,payload),
         )
         conn.execute(
