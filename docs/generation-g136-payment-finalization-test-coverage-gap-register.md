@@ -144,3 +144,11 @@ Static compatibility notes:
 
 No PostgreSQL test fixture was added in this step: safely initializing or cleaning a shared Neon test schema requires a separately reviewed isolation/reset contract. No database was contacted and no test, compile, Actions, deployment, or production operation was run.
 
+## G136 follow-up — inactive and inconsistent chain cases prepared (2026-12-23)
+
+Two additional negative cases were authored:
+- a chain moved to `review_required` must not support inbox finalization;
+- a subscription expiry that differs from its chain expiry must not support finalization.
+
+The focused suite now has 19 test functions, including one parameterized function with four metadata cases (22 individual test outcomes when expanded). This remains an authored-source count only. No tests have been run.
+
