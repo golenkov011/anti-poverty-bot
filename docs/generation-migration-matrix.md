@@ -380,3 +380,10 @@ G10 подтверждает, что generation fencing ещё не включё
 Добавлены `docs/generation-callsite-manifest.json` (140 caller/API rows, 156 direct function calls), `tools/generation_callsite_manifest.py` (AST-based pure validator) и `tests/test_generation_callsite_manifest.py` (6 synthetic tests). Manifest фиксирует прямые вызовы импортированных module-level storage functions в `bot.py`, `commercial.py`, `main.py`, включая caller, API, module и count; записаны source blob SHAs.
 
 Validator должен обнаруживать новые/удалённые caller/API pairs и изменённое число вызовов, не импортируя приложение и не открывая БД. Это статический baseline; динамические вызовы, middleware/callback transitive paths и фактические generation fences не покрыты. Тесты не запускались.
+
+
+## G14 — external side-effect/event boundaries
+
+Добавлены `docs/generation-g14-external-side-effect-audit.md` и `docs/generation-external-side-effect-manifest.json` (16 reviewed high-risk boundaries). Зафиксированы Telegram Stars invoice/pre-checkout, exact-charge cancellation/refund, payment event ingress, refund notification, reminder sends, AI provider request и чувствительные Telegram delivery paths.
+
+Критические пробелы: AI request_id не передаётся из handler в provider adapter; provider call не имеет idempotency/correlation key; reminder worker проверяет consent/due до HTTP, но отсутствует durable generation-bound send claim и post-send result; data-bearing Telegram responses нуждаются в последнем generation fence. Payment lifecycle остаётся отдельным bounded context. Runtime/tests/Actions/DB/API не запускались.
