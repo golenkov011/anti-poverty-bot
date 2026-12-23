@@ -203,8 +203,9 @@ class ExternalOperationUnitOfWork(Protocol):
         """Atomically resolve/insert aliases and append audit only on first insert.
 
         Same identity and fingerprint returns the existing record. A fingerprint
-        mismatch raises ExternalOperationIdentityConflict. Alias uniqueness and
-        operation creation must share this transaction.
+        mismatch raises ExternalOperationIdentityConflict. A supplied workflow_id
+        must match an existing non-null workflow_id; correlation is never rewritten.
+        Alias uniqueness and operation creation must share this transaction.
         """
         ...
 
