@@ -14,9 +14,12 @@ from uuid import UUID
 from generation_models import UserDataContext
 
 from external_operation import (
+    ClaimNotStartedProof,
     ExternalOperationDomain,
+    ExternalOperationIdentity,
     ExternalOperationRecord,
     ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
 )
 
 
@@ -131,6 +134,20 @@ class ExternalOperationNotification:
             raise ValueError("delivered notification cannot have unknown delivery")
 
 
+@dataclass(frozen=True, slots=True)
+class ExternalOperationPrepareResult:
+    """Atomic prepare-or-get result; created is true only for the first insert."""
+
+    record: ExternalOperationRecord
+    created: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.record, ExternalOperationRecord):
+            raise TypeError("record must be an ExternalOperationRecord")
+        if type(self.created) is not bool:
+            raise TypeError("created must be bool")
+
+
 @runtime_checkable
 class ExternalOperationUnitOfWork(Protocol):
     """Single transaction scope for operation, audit and outbox changes.
@@ -153,6 +170,18 @@ class ExternalOperationUnitOfWork(Protocol):
         """Read inside the UoW; mutation methods must re-lock or exact-CAS the row."""
         ...
 
+    def get_operation_by_identity(
+        self, identity: ExternalOperationIdentity
+    ) -> ExternalOperationRecord | None:
+        """Resolve any still-valid versioned HMAC alias to its one logical operation."""
+        ...
+
+    def register_identity_aliases(
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...]
+    ) -> None:
+        """Atomically attach rotation aliases; one alias must never map to two operations."""
+        ...
+
     def insert_operation(
         self,
         record: ExternalOperationRecord,
@@ -160,6 +189,21 @@ class ExternalOperationUnitOfWork(Protocol):
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
         """Insert once and append creation audit atomically."""
+        ...
+
+    def insert_operation_if_absent(
+        self,
+        record: ExternalOperationRecord,
+        *,
+        aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationPrepareResult:
+        """Atomically resolve/insert aliases and append audit only on first insert.
+
+        Same identity and fingerprint returns the existing record. A fingerprint
+        mismatch raises ExternalOperationIdentityConflict. Alias uniqueness and
+        operation creation must share this transaction.
+        """
         ...
 
     def claim_operation(
@@ -192,13 +236,20 @@ class ExternalOperationUnitOfWork(Protocol):
 
         ...
 
-    def expire_operation_lease(
-        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
-        expected_lease_token: UUID, expected_fencing_version: int,
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
         now: datetime, audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Exact status/token/fencing CAS or locked-row validation; require rowcount=1 and rollback audit on conflict."""
+        """Release CLAIMED only with durable proof no provider invocation began."""
+        ...
 
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        """Exact RUNNING/token/fence CAS to UNKNOWN; never auto-retry."""
         ...
 
     def reconcile_unknown(
@@ -208,12 +259,11 @@ class ExternalOperationUnitOfWork(Protocol):
         expected_status: ExternalOperationStatus,
         expected_fencing_version: int,
         target: ExternalOperationStatus,
-        evidence_ref_hash: str,
+        evidence: VerifiedExternalOperationEvidence,
         now: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        """Exact status/fencing CAS or locked-row validation; require rowcount=1 and rollback audit on conflict."""
-
+        """Persist only verifier-issued evidence and its exact state transition."""
         ...
 
     def append_audit_event(
@@ -251,4 +301,20 @@ class ExternalOperationRepository(Protocol):
 
     def schema_ready(self) -> bool:
         """Read-only schema/constraint readiness check."""
+        ...
+
+
+@runtime_checkable
+class ReadOnlyExternalOperationQueries(Protocol):
+    """Read-only operator/readiness view; deliberately exposes no UoW or mutators."""
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        ...
+
+    def list_unresolved_operations(
+        self, *, domain: ExternalOperationDomain | None = None, limit: int = 100
+    ) -> tuple[ExternalOperationRecord, ...]:
+        ...
+
+    def schema_ready(self) -> bool:
         ...
