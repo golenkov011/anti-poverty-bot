@@ -193,4 +193,21 @@ Report status: COMPLETE, INCOMPLETE, NON_AUTHORITATIVE или FAILED. COMPLETE �
 
 Первая реализация schema-only profiler добавлена в `tools/generation_profiler.py`: SQLite read-only connection с явным allowed_root и query_only guard; PostgreSQL catalog reader с проверкой read-only transaction; инвентаризация таблиц, колонок, PK/constraints, индексов, FK/trigger/view metadata; UNKNOWN/missing/column drift переводят отчёт в INCOMPLETE; digest строится по каноническому отчёту без временных полей. Синтетические SQLite fixtures и пять тестовых сценариев добавлены в `tests/test_generation_profiler.py`. Runtime tests не запускались в соответствии с ограничением до 01.01.2027; поэтому совместимость запросов с реальным драйвером PostgreSQL и все тесты пока не подтверждены. Никакие БД не открывались для profiling; row counts и фактическая схема подключённых баз не подтверждены. GitHub Actions не запускались. Production, Infrlo, Neon production, secrets и старые Infrlo SQLite данные не затрагивались.
 
-Следующий этап: утвердить manifest таблиц на основании повторного полного inventory исходников, затем создать schema-only profiler на synthetic fixtures. Любой доступ к реальной базе потребует отдельного разрешения владельца.
+Следующий этап: дополнить PostgreSQL synthetic fixture/contract tests, проверить SQL совместимость в разрешённом тестовом окне, затем расширить manifest точными ожидаемыми колонками после полного повторного inventory. Любой доступ к реальной базе потребует отдельного разрешения владельца.
+
+## 15. Реализованный aggregate-only слой
+
+В `tools/generation_profiler.py` добавлены `profile_sqlite_aggregates` и `profile_postgres_aggregates`. Они работают только при явном описании агрегатов в manifest и только на уже открытом read-only соединении/транзакции.
+
+Поддерживаемые метрики:
+- общее число строк;
+- число строк с NULL в разрешённой owner-колонке;
+- число различных владельцев;
+- количество групп дубликатов по явно заданному candidate key;
+- min/max только для явно разрешённых timestamp-колонок.
+
+Профайлер не выбирает пользовательские значения, Telegram ID, финансовые ответы, payload, тексты или JSON. Имена колонок берутся только из manifest, проверяются по каталогу таблицы и экранируются как SQL identifiers. Если запрошенной колонки нет, возвращается `SCHEMA_MISMATCH` без частичного подсчёта по таблице. Timestamp ranges потенциально раскрывают временные границы активности, поэтому их следует включать только при обоснованной необходимости и не публиковать в открытых отчётах.
+
+Добавлены три синтетических SQLite-теста: aggregate redaction/metrics, duplicate candidate keys и fail-closed при неизвестной колонке. Вместе с пятью schema-only тестами в файле сейчас восемь сценариев; они не запускались из-за действующего ограничения на runtime tests до 01.01.2027.
+
+PostgreSQL aggregate-путь реализован симметрично, но не проверен на синтетическом PostgreSQL fixture и реальном драйвере. До такой проверки его нельзя считать подтверждённым.
