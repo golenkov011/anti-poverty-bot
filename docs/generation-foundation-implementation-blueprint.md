@@ -322,3 +322,10 @@ The G5 contract is documented in `docs/generation-operation-journal-recovery-des
 Создана `docs/generation-g7-test-coverage-matrix.md`. Зафиксированы 184 объявленные test functions в пяти проверенных файлах, разделены существующие инварианты и недостающие generation-specific adapter, product, concurrency, migration и recovery tests. Сформирована последовательность будущего выполнения после разрешённого окна.
 
 Статус: статический анализ тестовых исходников. Tests/Actions не запускались; наличие теста не считается доказательством его прохождения. Ветка и PR workflow не менялись.
+
+
+## G8 status — migration safety specification
+
+Создана `docs/generation-g8-migration-safety-spec.md`. Спецификация задаёт gates M0–M6: фиксация исходников; read-only профиль отдельной тестовой копии; expand-only schema; deterministic legacy mapping/backfill и quarantine; dual-read validation; key/constraint cutover; rollback rehearsal и deletion replay.
+
+Отдельно закреплены backend-specific различия SQLite/PostgreSQL, границы PRODUCT/CONSENT_EVIDENCE/PAYMENT/OPERATIONAL, независимый глобальный AI spend, release evidence pack и нерешённые решения владельца. G8 design-only: live DB не профилировались, DDL/backfill/cutover не выполнялись, runtime tests и Actions не запускались. Production activation не разрешена.
