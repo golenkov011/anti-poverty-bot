@@ -57,7 +57,6 @@ _ALLOWED = {
         ExternalOperationStatus.RETRYABLE_FAILURE,
         ExternalOperationStatus.UNKNOWN,
         ExternalOperationStatus.NEEDS_REVIEW,
-        ExternalOperationStatus.CANCELLED,
     }),
     ExternalOperationStatus.RUNNING: frozenset({
         ExternalOperationStatus.SUCCEEDED,
