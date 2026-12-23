@@ -234,7 +234,7 @@ def test_only_prepared_work_can_be_cancelled():
     assert cancelled.status is ExternalOperationStatus.CANCELLED
     claimed, _ = claim(new_external_operation(make_envelope()))
     with pytest.raises(GenerationConflict):
-        cancel_prepared_external_operation(claimed, now=NOW + timedelta(seconds=1))
+        cancel_unstarted_external_operation(claimed, now=NOW + timedelta(seconds=1))
 
 
 def test_record_rejects_partial_lease_fields():
