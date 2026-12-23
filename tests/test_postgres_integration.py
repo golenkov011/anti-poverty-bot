@@ -1067,6 +1067,7 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
         )
         conn.commit()
 
+    assert add_plan_tasks(postgres_user_id, ["Проверить бюджет"], 30) == 1
     revoke_privacy_consent(postgres_user_id)
 
     assert not has_privacy_consent(postgres_user_id)
@@ -1078,6 +1079,10 @@ def test_postgres_privacy_consent_can_be_accepted_and_revoked(postgres_user_id):
         ).fetchone()["count"] == 0
         assert conn.execute(
             "SELECT COUNT(*) FROM diagnostic_progress WHERE user_id=%s",
+            (postgres_user_id,),
+        ).fetchone()["count"] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM action_plan_revisions WHERE user_id=%s",
             (postgres_user_id,),
         ).fetchone()["count"] == 0
 
