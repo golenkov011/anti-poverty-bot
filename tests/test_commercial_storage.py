@@ -2447,7 +2447,12 @@ def test_task_reminders_backfill_and_privacy_erasure(commercial_db):
             conn, "SELECT COUNT(*) AS count FROM task_reminders WHERE user_id=?",
             (user_id,),
         ).fetchone()
+        remaining_revisions = storage._execute(
+            conn, "SELECT COUNT(*) AS count FROM action_plan_revisions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
     assert remaining["count"] == 0
+    assert remaining_revisions["count"] == 0
 
 
 def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db, monkeypatch):
