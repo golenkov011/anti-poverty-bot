@@ -1886,7 +1886,7 @@ async def admin_prepare_payment_recovery(message: Message):
             "/payment_event_review CHARGE_ID. Доступ не изменён."
         )
         return
-    if candidate["recovery_mode"] == "missing_payment_record":
+    if candidate.get("recovery_mode") == "missing_payment_record":
         payment_record_note = (
             "Платёжная запись в локальном журнале отсутствует. После второго подтверждения "
             "она будет создана в одной транзакции с подпиской и цепочкой."
