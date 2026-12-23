@@ -134,7 +134,7 @@ G34 определяет нормативную модель жизненног�
 2. **Нет aggregate failed_retryable:** безопасный повтор описывается только на уровне точного шага (retryable_failure + retry_after), а операция сохраняет текущую фазу.
 3. **Два неизменяемых графа процедур:** privacy_revoke.v1 и account_delete.v1, с точными зависимостями и skip reason codes. Для обеих процедур v1 ledger receipt обязателен до cleanup; переход в cleanup без receipt запрещён.
 4. **Неоднозначные legacy APPLIED:** только quarantine/review; прямое преобразование в новый статус запрещено без точных доказательств.
-5. **Lifecycle notification outbox:** отдельный worker/контур доставки; timeout становится DELIVERY_UNKNOWN и не запускает повторно cleanup, Telegram cancellation или ledger append.
+5. **Lifecycle notification outbox:** владелец должен выбрать, входит ли worker доставки уведомлений в lifecycle implementation или является отдельным operational worker с собственным recovery SLO. Техническая рекомендация — отдельный worker/контур с отдельным SLO; timeout становится DELIVERY_UNKNOWN и не запускает повторно cleanup, Telegram cancellation или ledger append.
 
 **Рекомендация:** одобрять G34 как единый согласованный контракт только после проверки всех пяти пунктов. Если любой пункт отклонён, зафиксировать конкретную поправку и выпустить новую версию G34 до реализации.
 
