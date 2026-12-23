@@ -2,7 +2,7 @@
 
 Дата: 23.12.2026  
 Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`  
-Статус: поэтапная подготовка реализации. G0/G1 domain/contracts source files созданы; G2 SQLite и G3 PostgreSQL описаны как design-only. Адаптеры, DDL, миграции и окружения не подключались/не изменялись. Тесты и GitHub Actions не запускались.
+Статус: поэтапная подготовка реализации. G0/G1 domain/contracts source files созданы; G2 SQLite, G3 PostgreSQL и G4 Coordinator описаны как design-only. Адаптеры, DDL, миграции и окружения не подключались/не изменялись. Тесты и GitHub Actions не запускались.
 
 Связанные документы:
 - `docs/generation-foundation-spec.md`
@@ -15,6 +15,7 @@
 - `docs/generation-sql-query-fence-audit.md`
 - `docs/generation-sqlite-adapter-design.md`
 - `docs/generation-postgres-adapter-design.md`
+- `docs/generation-coordinator-design.md`
 
 ## 1. Назначение
 
@@ -294,3 +295,8 @@ Concurrency tests используют barriers/events, а не sleep. Пров�
 ## G3 status — PostgreSQL adapter design
 
 PostgreSQL-specific contract is documented in `docs/generation-postgres-adapter-design.md`. It uses a persistent per-user mutex row because a generation row cannot be locked before the first generation exists. All mutations follow the same lock order: user mutex → generation row → operation intent. The adapter is not implemented or connected; Neon remains untouched.
+
+
+## G4 status — Coordinator
+
+The coordinator contract is documented in `docs/generation-coordinator-design.md`. It defines explicit-consent generation creation, immutable context capture, exact-context checks, durable close fencing, external-step reconciliation, generation-scoped cleanup and no automatic data carry-forward. It is not implemented or wired into handlers/workers.
