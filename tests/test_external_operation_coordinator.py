@@ -19,7 +19,7 @@ def _envelope(domain=ExternalOperationDomain.PRODUCT):
     values = dict(
         operation_id=uuid4(), domain=domain, operation_type="coordinator_test",
         provider="test_provider", fingerprint=GenerationOperationFingerprint("a" * 64),
-        created_at=NOW, user_id=42,
+        created_at=NOW, user_id=None if domain is ExternalOperationDomain.OPERATIONAL else 42,
         generation_id=uuid4() if domain is ExternalOperationDomain.PRODUCT else None,
     )
     if domain is ExternalOperationDomain.PAYMENT:
