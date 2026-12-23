@@ -483,7 +483,7 @@ def compare_schema_profiles(
             if override is not None and (not isinstance(override, str) or not override.strip()):
                 raise ProfilerSafetyError("Logical type overrides must be non-empty strings")
             at = override.strip().upper() if override else _logical_type("sqlite", a.get("declared_type"))
-            bt = override.upper() if override else _logical_type("postgres", b.get("declared_type"))
+            bt = override.strip().upper() if override else _logical_type("postgres", b.get("declared_type"))
             if at != bt:
                 add(name, "COLUMN_TYPE_MISMATCH", "ERROR", f"Column {col}: SQLite {at}, PostgreSQL {bt}")
             a_not_null = bool(a.get("not_null") or a.get("primary_key_order"))
