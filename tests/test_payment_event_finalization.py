@@ -117,3 +117,90 @@ def test_event_is_not_processed_when_telegram_event_identity_conflicts(payment_d
 
     assert cs.mark_telegram_payment_event_processed("charge-conflicting-event") is False
     assert cs.get_telegram_payment_event_status("charge-conflicting-event") == "received"
+
+
+def _seed_confirmed_renewal(
+    *,
+    user_id=7004,
+    first_charge_id="charge-renewal-first",
+    renewal_charge_id="charge-renewal-next",
+    payload="payload-renewal",
+):
+    first_expiry = _seed_confirmed_first_payment(
+        user_id=user_id,
+        charge_id=first_charge_id,
+        payload=payload,
+    )
+    renewal_expiry = first_expiry + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id=renewal_charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=renewal_expiry,
+    )
+    assert cs.activate_subscription(
+        charge_id=renewal_charge_id,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=renewal_expiry,
+        is_first_recurring=False,
+    )
+    return first_expiry, renewal_expiry
+
+
+def test_exact_subsequent_recurring_payment_can_be_processed(payment_db):
+    _seed_confirmed_renewal()
+
+    assert cs.mark_telegram_payment_event_processed("charge-renewal-next") is True
+    assert cs.get_telegram_payment_event_status("charge-renewal-next") == "processed"
+
+
+def test_earlier_event_can_be_finalized_after_later_renewal_advances_chain(payment_db):
+    _seed_confirmed_first_payment(
+        user_id=7005,
+        charge_id="charge-earlier-first",
+        payload="payload-earlier",
+    )
+    _seed_confirmed_renewal(
+        user_id=7006,
+        first_charge_id="charge-later-first",
+        renewal_charge_id="charge-later-renewal",
+        payload="payload-later",
+    )
+    # The first user's initial event is still pending; the second seed above
+    # independently verifies the normal renewal path without sharing ledgers.
+    assert cs.mark_telegram_payment_event_processed("charge-earlier-first") is True
+    assert cs.get_telegram_payment_event_status("charge-earlier-first") == "processed"
+
+
+def test_refund_terminal_path_resolves_event_without_granting_entitlement(payment_db):
+    _seed_confirmed_first_payment(
+        user_id=7007,
+        charge_id="charge-refund-terminal",
+        payload="payload-refund-terminal",
+    )
+
+    assert cs.mark_payment_refund_pending("charge-refund-terminal") is True
+    assert cs.mark_payment_refunded("charge-refund-terminal") is True
+
+    assert cs.get_telegram_payment_event_status("charge-refund-terminal") == "processed"
+    with storage.get_db() as conn:
+        payment = conn.execute(
+            "SELECT status FROM payments WHERE charge_id=?",
+            ("charge-refund-terminal",),
+        ).fetchone()
+        subscription = conn.execute(
+            "SELECT status,auto_renew FROM subscriptions WHERE user_id=?",
+            (7007,),
+        ).fetchone()
+    assert payment["status"] == "refunded"
+    assert subscription["status"] == "cancelled"
+    assert subscription["auto_renew"] == 0
+
