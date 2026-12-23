@@ -2029,6 +2029,61 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
         return updated.rowcount == 1
 
 
+def get_plan_adherence(user_id: int, now: datetime | None = None) -> dict[str, int | float]:
+    """Summarize active-plan execution against the currently scheduled due dates."""
+    reference = now or utc_now()
+    if reference.tzinfo is None:
+        raise ValueError("Adherence reference time must be timezone-aware")
+    with get_db() as conn:
+        rows = _execute(
+            conn,
+            "SELECT due_at,status,completed_at FROM action_tasks "
+            "WHERE user_id=? AND status IN ('open','done')",
+            (user_id,),
+        ).fetchall()
+
+    completed_on_time = 0
+    completed_late = 0
+    open_overdue = 0
+    open_upcoming = 0
+    late_seconds = []
+    for row in rows:
+        try:
+            due_at = datetime.fromisoformat(row["due_at"])
+            if due_at.tzinfo is None:
+                due_at = due_at.replace(tzinfo=timezone.utc)
+            if row["status"] == "done":
+                if not row["completed_at"]:
+                    continue
+                completed_at = datetime.fromisoformat(row["completed_at"])
+                if completed_at.tzinfo is None:
+                    completed_at = completed_at.replace(tzinfo=timezone.utc)
+                delay = (completed_at - due_at).total_seconds()
+                if delay > 0:
+                    completed_late += 1
+                    late_seconds.append(delay)
+                else:
+                    completed_on_time += 1
+            elif due_at < reference:
+                open_overdue += 1
+            else:
+                open_upcoming += 1
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+    average_late_days = (
+        round(sum(late_seconds) / len(late_seconds) / 86400, 1)
+        if late_seconds else 0.0
+    )
+    return {
+        "completed_on_time": completed_on_time,
+        "completed_late": completed_late,
+        "open_overdue": open_overdue,
+        "open_upcoming": open_upcoming,
+        "average_late_days": average_late_days,
+    }
+
+
 def task_progress(user_id: int) -> tuple[int, int]:
     with get_db() as conn:
         row = _execute(
