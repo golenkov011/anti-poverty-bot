@@ -264,3 +264,10 @@ Migration runner:
 Карта callsites сверена по SHA исходников, указанным в самом документе. Это статическая подготовка; runtime-код и DDL не менялись, тесты не запускались.
 - SQL/JOIN/bulk operations audit: docs/generation-sql-query-fence-audit.md.
 - Transaction/locking/concurrency audit: docs/generation-transaction-concurrency-audit.md.
+
+
+## Implementation blueprint
+
+- `docs/generation-foundation-implementation-blueprint.md` — сводный пошаговый план реализации G0–G9: модули, типы и интерфейсы, state machine, концептуальная схема, SQLite/PostgreSQL transaction protocol, close saga, reminder/AI race handling, файловая карта, backfill, contract tests и блокирующие owner/legal/provider decisions.
+
+Blueprint — документ подготовки. Он не меняет runtime-код/DDL и не разрешает destructive activation. Следующий безопасный пакет — G0 (чистые модели и проверки переходов); DB adapters, миграции и lifecycle activation остаются за отдельными gates.
