@@ -95,6 +95,8 @@ def init_commercial_db() -> None:
             "previous_open_count BIGINT NOT NULL DEFAULT 0, "
             "previous_done_count BIGINT NOT NULL DEFAULT 0, "
             "new_task_count BIGINT NOT NULL DEFAULT 0)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_action_plan_revisions_previous "
+            "ON action_plan_revisions(previous_plan_id) WHERE previous_plan_id IS NOT NULL",
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
