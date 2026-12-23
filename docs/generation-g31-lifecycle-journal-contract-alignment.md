@@ -163,11 +163,11 @@ All state changes and corresponding audit/step/outbox writes must share one call
 
 Lifecycle tables must implement, at minimum:
 
-- user_data_generations: PK generation_id; UNIQUE (user_id, generation_id); UNIQUE (user_id, generation_no); one unresolved generation per user using a backend-appropriate partial unique index or equivalent serialized invariant.
-- generation_operations: PK operation_id; composite FK (user_id, generation_id) → generation; immutable identity NOT NULL; CHECK values for aggregate state; row_version > 0; attempt_count >= 0; unique idempotency identity policy.
-- generation_operation_steps: PK step_id; FK operation_id; UNIQUE (operation_id, step_name); UNIQUE idempotency_key; CHECK enums and lease-field pairing; row_version > 0; attempt_count >= 0.
-- generation_operation_audit: PK audit_event_id; FK operation_id; optional step FK; append-only access policy; deterministic created_at ordering with event ID tie-breaker.
-- generation_notification_outbox: PK notification_id; FK operation_id; UNIQUE (operation_id, notification_kind); CHECK state/lease/delivery consistency.
+- user_data_generations: PK generation_id; UNIQUE (user_id, generation_id); UNIQUE (user_id, generation_no); UNIQUE (user_id, generation_id, generation_no); one unresolved generation per user using a backend-appropriate partial unique index or equivalent serialized invariant.
+- generation_operations: PK operation_id; composite FK (user_id, generation_id, generation_no) → user_data_generations; immutable identity NOT NULL; CHECK values for aggregate state; row_version > 0; attempt_count >= 0; unique idempotency identity policy.
+- generation_operation_steps: PK step_id; FK operation_id; UNIQUE (operation_id, step_id) for composite audit ownership; UNIQUE (operation_id, step_name); UNIQUE idempotency_key; CHECK enums and lease-field pairing; row_version > 0; attempt_count >= 0.
+- generation_operation_audit: PK audit_event_id; FK operation_id; optional composite FK (operation_id, step_id) to steps; append-only access policy; deterministic created_at ordering with event ID tie-breaker.
+- generation_notification_outbox: PK notification_id; FK operation_id; UNIQUE (operation_id, notification_kind); lease owner/token/expiry/fencing and row-version CAS; expired SENDING becomes DELIVERY_UNKNOWN; CHECK state/lease/delivery consistency.
 
 SQLite and PostgreSQL DDL must preserve the same logical checks. Backend-specific syntax may differ. Exact unresolved-generation predicate, JSON representation, timestamp precision, partial-index portability and append-only database privileges must be proven in G32 rather than guessed here.
 
