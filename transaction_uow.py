@@ -6,11 +6,27 @@ factory, migration, commit implementation, or network/provider behavior.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
+from uuid import UUID
 
-from external_operation_repository import ExternalOperationUnitOfWork
-from readiness_contracts import MigrationContextRef, SchemaReadinessReport
+from external_operation import (
+    ClaimNotStartedProof,
+    ExternalOperationIdentity,
+    ExternalOperationRecord,
+    ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
+)
+from external_operation_repository import (
+    ExternalOperationAuditEvent,
+    ExternalOperationLease,
+    ExternalOperationPrepareResult,
+)
+from readiness_contracts import (
+    ExternalOperationSchemaReadiness,
+    MigrationContextRef,
+)
 
 
 class TransactionPurpose(StrEnum):
@@ -43,10 +59,82 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
 
 @runtime_checkable
 class PaymentTransactionCapability(Protocol):
-    """Narrow payment view supplied only to an approved payment transaction."""
+    """Payment-domain lock/capability supplied only to a payment transaction."""
 
     def lock_payment_scope(self, user_id: int) -> None:
         """Acquire the payment mutex before touching payment or operation rows."""
+        ...
+
+
+@runtime_checkable
+class PaymentExternalOperationCapability(Protocol):
+    """Restricted ExternalOperation surface available inside a Payment UoW.
+
+    It intentionally excludes PRODUCT generation locks, operational notification
+    outboxes, broad queue scans and schema mutation/readiness methods.
+    """
+
+    def lock_payment_scope(self, user_id: int) -> None:
+        ...
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        ...
+
+    def get_operation_by_identity(
+        self, identity: ExternalOperationIdentity
+    ) -> ExternalOperationRecord | None:
+        ...
+
+    def register_identity_aliases(
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...]
+    ) -> None:
+        ...
+
+    def insert_operation_if_absent(
+        self,
+        record: ExternalOperationRecord,
+        *,
+        aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationPrepareResult:
+        ...
+
+    def claim_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime, owner_id: str,
+        lease_token: UUID, lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        ...
+
+    def transition_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        target: ExternalOperationStatus, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def reconcile_unknown(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, target: ExternalOperationStatus,
+        evidence: VerifiedExternalOperationEvidence, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
         ...
 
 
@@ -62,16 +150,16 @@ class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """Payment-only composition: Payment and ExternalOperation share one UoW."""
 
     payment: PaymentTransactionCapability
-    external_operations: ExternalOperationUnitOfWork
+    external_operations: PaymentExternalOperationCapability
 
 
 @runtime_checkable
 class ReadinessQueryCapability(Protocol):
     """Read-only readiness projection; no insert/update/delete/DDL methods exist."""
 
-    def get_readiness_report(
+    def get_external_operation_readiness(
         self, context: MigrationContextRef
-    ) -> SchemaReadinessReport:
+    ) -> ExternalOperationSchemaReadiness:
         ...
 
 
