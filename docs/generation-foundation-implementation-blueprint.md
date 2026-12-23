@@ -434,3 +434,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G24 — table ownership coverage gap report
 
 Сопоставлен G11 manifest (119 функций storage.py/commercial_storage.py, 26 distinct table names) с G19 product map. Добавлены `docs/generation-g24-table-coverage-gap-report.md/.json`. Выявлено, что function classifications нельзя переносить на таблицы: action_tasks/task_reminders/user_reminders пересекают PAYMENT/PRODUCT из-за классификации schema initializer; ai_usage и subscriptions имеют смешанные метки; ai_requests/reconciliation mixed. Generation registry/journal/audit/outbox/deletion ledger/consent evidence отсутствуют в текущем manifest. Требуется отдельный authoritative table-level ownership manifest до DDL/backfill. No DB/schema/tests/Actions.
+
+
+## G25 — provisional table-level ownership manifest
+
+Создано `docs/generation-g25-table-ownership-manifest.json/.md`: 34 logical table entries (26 current manifest tables + 8 proposed Generation Foundation tables), each with one proposed owner class, approval status, key strategy and migration action. PRODUCT task/reminder tables separated from PAYMENT despite initializer function labels; subscriptions remains PAYMENT source; AI request/usage tables remain MIXED_QUARANTINE; consent projections remain separate evidence scope. Это provisional proposal, не owner-approved DDL. D-01–D-10 gates remain. No schema/DB/tests/Actions.
