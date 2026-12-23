@@ -1835,6 +1835,40 @@ def test_done_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
     assert any("не удалось проверить подписку" in answer.lower() for answer in message.answers)
 
 
+def test_ai_command_fails_closed_when_privacy_consent_lookup_fails(monkeypatch):
+    def fail_lookup(_):
+        raise RuntimeError("simulated storage outage")
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", fail_lookup)
+    monkeypatch.setattr(
+        commercial, "get_subscription",
+        lambda _: (_ for _ in ()).throw(AssertionError("subscription must not be checked")),
+    )
+    message = FakeMessage("/ask финансовый вопрос", FakeBot())
+
+    asyncio.run(commercial.ask_ai(message))
+
+    assert len(message.answers) == 1
+    assert "не удалось проверить согласие" in message.answers[0].lower()
+    assert "запрос не отправлен" in message.answers[0].lower()
+
+
+def test_ai_command_fails_closed_when_provider_consent_lookup_fails(monkeypatch):
+    def fail_lookup(_):
+        raise RuntimeError("simulated storage outage")
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"plan": "helper"})
+    monkeypatch.setattr(commercial, "has_ai_consent", fail_lookup)
+    message = FakeMessage("/ask финансовый вопрос", FakeBot())
+
+    asyncio.run(commercial.ask_ai(message))
+
+    assert len(message.answers) == 1
+    assert "не удалось проверить отдельное согласие" in message.answers[0].lower()
+    assert "запрос не отправлен" in message.answers[0].lower()
+
+
 def test_ai_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
     def fail_lookup(_):
         raise RuntimeError("simulated storage outage")
