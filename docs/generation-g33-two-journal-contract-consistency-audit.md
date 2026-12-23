@@ -97,7 +97,7 @@ The following source contracts were updated and read back on the integration bra
 - UNKNOWN/NEEDS_REVIEW reconciliation requires exact expected fencing_version.
 - Coordinator passes expected status/token/fencing values to repository UoW methods.
 - Repository contract requires exact row lock or atomic CAS with rowcount=1; audit append and operation mutation are one transaction.
-- Synthetic regression cases were added for stale expiry and stale reconciliation; tests have not been executed.
+- Synthetic regression cases were added for stale expiry, stale reconciliation, persisted lease-owner lifecycle and stale-CAS audit rollback; tests have not been executed.
 
 These are source/protocol contracts only. SQLite/PostgreSQL adapters must implement and later prove the locking/CAS and rollback guarantees.
 
