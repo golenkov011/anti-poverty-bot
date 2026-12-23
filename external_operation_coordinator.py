@@ -102,6 +102,8 @@ class ExternalOperationCoordinator:
         allow_closing: bool = False,
     ) -> None:
         if envelope.domain is ExternalOperationDomain.PRODUCT:
+            if not isinstance(uow, ExternalOperationUnitOfWork):
+                raise TypeError("PRODUCT operations require the full generation-scoped operation UoW")
             if context is None:
                 raise ValueError("PRODUCT operation requires immutable UserDataContext")
             validate_product_operation_context(envelope, context)
@@ -113,6 +115,8 @@ class ExternalOperationCoordinator:
                 raise ValueError("PAYMENT operation requires user_id")
             uow.lock_payment_scope(envelope.user_id)
         elif envelope.user_id is not None:
+            if not isinstance(uow, ExternalOperationUnitOfWork):
+                raise TypeError("scoped OPERATIONAL operations require the full operation UoW")
             if context is None:
                 raise ValueError("scoped OPERATIONAL operation requires immutable UserDataContext")
             if envelope.user_id != context.user_id or envelope.generation_id != context.generation_id:
