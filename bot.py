@@ -206,7 +206,8 @@ def format_diagnostic_comparison(snapshots) -> str:
         if field == "debt_ratio":
             lines.append(
                 f"{label}: {format_percent(old_decimal)} → {format_percent(new_decimal)} "
-                f"({format_percent(abs(delta))} {'рост' if delta > 0 else 'снижение'}; {note})."
+                f"({(abs(delta) * Decimal('100')).quantize(Decimal('0.1'))} п.п. "
+                f"{'рост' if delta > 0 else 'снижение'}; {note})."
             )
         else:
             old_months = format_months(old_decimal)
@@ -248,7 +249,7 @@ def format_diagnostic_comparison(snapshots) -> str:
         "Сравнение основано на ответах диагностики и не подтверждает движение денег "
         "по банковским счетам. Проверь точность введённых данных."
     )
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def build_action_plan_titles(plan: list[str], subscription) -> list[str]:
@@ -1049,7 +1050,7 @@ async def p_stability(message: Message, state: FSMContext):
         )
 
     await message.answer(
-        result_text + "\\n\\n" + comparison_text,
+        result_text + "\n\n" + comparison_text,
         reply_markup=get_kb("Начать диагностику"),
     )
     await state.clear()
