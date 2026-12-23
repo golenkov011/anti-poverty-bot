@@ -85,7 +85,7 @@ Resolution:
 | B6 | External lease expiry API is weaker than full fencing contract | Earlier expiry API lacked expected lease token/fencing version | Resolved in G35: expiry now carries expected status, lease token and fencing_version through pure model, coordinator and UoW; stale lease is rejected. Physical mutation must lock exact row or atomic-CAS all predicates with rowcount=1; audit shares transaction. |
 | B7 | External unknown reconciliation CAS needs exact lease generation | Earlier reconciliation API accepted expected_status but no expected_fencing_version | Resolved in G35: reconciliation now requires expected_status and expected_fencing_version through pure model, coordinator and UoW; stale concurrent reconciliation is rejected and audit is atomic. |
 | B8 | External operation row lock is implicit | Coordinator performs an initial read; repository must defend against a concurrent writer | Resolved at contract level in G35: every mutating UoW method must lock the exact operation row or execute one atomic exact-predicate UPDATE CAS and require rowcount=1. Any mismatch aborts the UoW, rolling back the audit append. Adapter implementation still must prove this behavior. |
-| B9 | SQLite/PostgreSQL adapters do not exist | G2/G3 are designs only; no generation SQLite/Postgres adapter module | Implement only after B1-B8 and owner/legal decisions; no implicit DDL |
+| B9 | SQLite/PostgreSQL adapters do not exist | G2/G3 are designs only; no generation SQLite/Postgres adapter module | Implement only after lifecycle blockers B1-B4 and owner/legal decisions; adapters must implement exact status/token/fencing CAS for claims, transitions, expiry and reconciliation, with rowcount=1 and audit rollback; no implicit DDL |
 | B10 | Audit and outbox retention/access are unresolved | G31/G32 specify append-only intent, but not approved roles, retention, deletion exceptions or recipient hash policy | Owner/legal decision and backup/restore treatment before DDL |
 | B11 | G25 remains provisional | 37 logical tables; several REVIEW/BLOCKED/MIXED_QUARANTINE rows and owner decisions remain | Explicit owner approval; no schema migration from provisional classifications |
 
@@ -96,7 +96,7 @@ The following source contracts were updated and read back on the integration bra
 - Pure lease expiry requires exact expected lease token and fencing_version.
 - UNKNOWN/NEEDS_REVIEW reconciliation requires exact expected fencing_version.
 - Coordinator passes expected status/token/fencing values to repository UoW methods.
-- Repository contract requires exact row lock or atomic CAS with rowcount=1; audit append and operation mutation are one transaction.
+- Repository contract requires exact row lock or atomic CAS with rowcount=1 for claims, transitions, expiry and reconciliation; audit append and operation mutation are one transaction.
 - Synthetic regression cases were added for stale expiry, stale reconciliation, persisted lease-owner lifecycle and stale-CAS audit rollback; tests have not been executed.
 
 These are source/protocol contracts only. SQLite/PostgreSQL adapters must implement and later prove the locking/CAS and rollback guarantees.
