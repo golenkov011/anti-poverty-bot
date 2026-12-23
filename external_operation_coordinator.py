@@ -158,6 +158,38 @@ class ExternalOperationCoordinator:
             raise ValueError("identity aliases must include the envelope's current digest alias")
         return aliases
 
+    def register_identity_aliases_in(
+        self,
+        uow: OperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        aliases: tuple[ExternalOperationIdentity, ...],
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> None:
+        """Attach HMAC rotation aliases to an existing operation in the caller's UoW."""
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        checked_aliases = self._validate_aliases(current.envelope, aliases)
+        audit = self._audit(
+            operation_id=operation_id,
+            domain=current.envelope.domain,
+            action_code="operation_identity_aliases_registered",
+            prior=current.status,
+            resulting=current.status,
+            actor_ref_hash=actor_ref_hash,
+            created_at=now,
+        )
+        uow.register_identity_aliases(
+            operation_id=operation_id,
+            aliases=checked_aliases,
+            audit_event=audit,
+        )
+
     def prepare_in(
         self,
         uow: OperationUnitOfWork,
