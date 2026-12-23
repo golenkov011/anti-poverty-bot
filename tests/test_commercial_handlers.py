@@ -2752,3 +2752,60 @@ def test_action_plan_checkpoints_match_subscription_horizon():
         "Контрольная точка 60 дней",
         "Контрольная точка 90 дней",
     ]
+
+
+def test_first_diagnostic_comparison_has_no_false_previous_period():
+    text = bot_module.format_diagnostic_comparison([
+        {
+            "income_kopecks": 10000000,
+            "balance_kopecks": 4500000,
+            "debt_ratio": "0.15",
+            "reserve_months": "1.2",
+            "risk_level": "low",
+        }
+    ])
+    assert "первая сохранённая диагностика" in text
+
+
+def test_repeat_diagnostic_comparison_reports_direction_and_percentage_points():
+    previous = {
+        "income_kopecks": 10000000,
+        "balance_kopecks": -3500000,
+        "debt_ratio": "0.50",
+        "reserve_months": "0.2",
+        "risk_level": "high",
+    }
+    current = {
+        "income_kopecks": 11000000,
+        "balance_kopecks": 1500000,
+        "debt_ratio": "0.35",
+        "reserve_months": "1.1",
+        "risk_level": "medium",
+    }
+    text = bot_module.format_diagnostic_comparison([current, previous])
+    assert "положительная динамика денежного баланса" in text
+    assert "15.0 п.п. снижение; положительная динамика" in text
+    assert "0.9 мес. рост; положительная динамика" in text
+    assert "средний → высокий" not in text
+    assert "высокий → средний (улучшение)" in text
+    assert "не подтверждает движение денег" in text
+
+
+def test_repeat_diagnostic_comparison_marks_missing_metrics_as_unavailable():
+    previous = {
+        "income_kopecks": 10000000,
+        "balance_kopecks": 0,
+        "debt_ratio": None,
+        "reserve_months": None,
+        "risk_level": "medium",
+    }
+    current = {
+        "income_kopecks": 10000000,
+        "balance_kopecks": 0,
+        "debt_ratio": None,
+        "reserve_months": None,
+        "risk_level": "medium",
+    }
+    text = bot_module.format_diagnostic_comparison([current, previous])
+    assert text.count("недостаточно сопоставимых данных") == 2
+    assert "без изменений" in text
