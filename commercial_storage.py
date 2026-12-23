@@ -2767,6 +2767,7 @@ def get_operational_queue_summary():
         ("ai_reconciliation", "ai_request_reconciliation_confirmations", "status IN ('pending','processing')", "created_at"),
         ("subscription_chains_review", "telegram_subscription_chains", "state='review_required'", "updated_at"),
         ("payment_intents", "payment_intents", "status IN ('pending','checkout')", "created_at"),
+        ("expired_payment_intents", "payment_intents", "status='expired'", "created_at"),
     )
     summary = []
     with get_db() as conn:
