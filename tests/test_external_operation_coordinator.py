@@ -22,8 +22,8 @@ class _Uow:
         self.calls.append(("exit", exc_type))
         return False
 
-    def lock_product_context(self, context):
-        self.calls.append(("product_lock", context))
+    def lock_product_context(self, context, *, allow_closing=False):
+        self.calls.append(("product_lock", context, allow_closing))
 
     def lock_payment_scope(self, user_id):
         self.calls.append(("payment_lock", user_id))
@@ -49,7 +49,7 @@ class _Repo:
 
 def _envelope(domain=ExternalOperationDomain.PRODUCT, user_id=42, generation_id=None):
     from external_operation import ExternalOperationEnvelope
-    from generation_models import GenerationOperationFingerprint
+    from generation_models import GenerationOperationFingerprint, GenerationContextMismatch
     return ExternalOperationEnvelope(
         operation_id=uuid4(), domain=domain, operation_type="test_action",
         provider="telegram", fingerprint=GenerationOperationFingerprint("a" * 64),
@@ -80,7 +80,7 @@ def test_product_prepare_rejects_mismatched_context_before_write():
     )
     repo = _Repo()
     coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
-    with pytest.raises(Exception):
+    with pytest.raises(GenerationContextMismatch):
         coordinator.prepare(envelope, actor_ref_hash=None, context=context)
     assert not any(call[0] == "insert" for call in repo.uow.calls)
 
@@ -126,3 +126,29 @@ def test_coordinator_uses_injected_id_factory():
         actor_ref_hash=None, created_at=NOW,
     )
     assert event.event_id == fixed
+
+
+
+def test_scoped_operational_prepare_requires_context():
+    envelope = _envelope(domain=ExternalOperationDomain.OPERATIONAL, user_id=42)
+    repo = _Repo()
+    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
+    with pytest.raises(ValueError, match="requires immutable"):
+        coordinator.prepare(envelope, actor_ref_hash=None)
+    assert not any(call[0] == "insert" for call in repo.uow.calls)
+
+
+def test_close_saga_can_explicitly_allow_closing_generation():
+    from generation_models import UserDataContext
+    envelope = _envelope()
+    context = UserDataContext(
+        user_id=42, generation_id=envelope.generation_id,
+        generation_no=1, consent_version="v1", captured_at=NOW,
+    )
+    repo = _Repo()
+    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
+    coordinator.prepare(
+        envelope, actor_ref_hash=None, context=context, allow_closing=True
+    )
+    lock = next(call for call in repo.uow.calls if call[0] == "product_lock")
+    assert lock[2] is True
