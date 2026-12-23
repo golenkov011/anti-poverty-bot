@@ -2242,6 +2242,7 @@ def test_postgres_adaptive_calendar_preserves_milestones_and_manual_deadlines(po
     clock[0] = base + timedelta(days=25)
 
     assert rebalance_overdue_tasks(user_id) >= 2
+    assert rebalance_overdue_tasks(user_id) == 0
     updated = {task["title"]: task for task in get_plan_calendar(user_id)}
     assert datetime.fromisoformat(updated["Составить бюджет"]["due_at"]) >= clock[0]
     assert datetime.fromisoformat(updated["Проверить расходы"]["due_at"]) > datetime.fromisoformat(updated["Составить бюджет"]["due_at"])
