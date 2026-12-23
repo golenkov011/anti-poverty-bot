@@ -169,3 +169,8 @@ Backfill запрещён, пока не выполнено всё перечи�
 ### 12. Профайлер: дополнительное усиление 23.12.2026
 
 Ветка содержит canonical aggregate report с версией, backend, классификацией таблиц и digest; timestamp-значения драйвера нормализуются перед сериализацией. Усилена валидация manifest identifiers (включая NUL byte), пустых owner-колонок и дублирующихся candidate/timestamp полей. Для PostgreSQL добавлен synthetic fake-catalog contract schema-only, покрывающий таблицу/view, типы колонок, PK/FK constraints, индексы, trigger и read-only guard. Всего в тестовом файле 14 тестовых функций; они не запускались. Реальная PostgreSQL совместимость и live schema не подтверждены.
+
+
+### 13. Индексная семантика профайлера
+
+В schema-only отчёте индекс описывается не только именем/флагами unique/partial: SQLite добавляет упорядоченные элементы из PRAGMA index_xinfo, PostgreSQL — pg_get_indexdef и partial predicate. Это позволяет отдельно анализировать состав индексов и потенциальные candidate keys при подготовке generation_id миграции. Наличие индекса само по себе не подтверждает бизнес-уникальность; решение остаётся за отдельным mapping/constraint review.
