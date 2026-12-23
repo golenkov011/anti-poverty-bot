@@ -207,6 +207,7 @@ Required columns from ExternalOperationEnvelope/Record:
 - status PREPARED/CLAIMED/RUNNING/SUCCEEDED/RETRYABLE_FAILURE/UNKNOWN/NEEDS_REVIEW/CANCELLED;
 - attempt_count non-negative;
 - fencing_version non-negative;
+- lease_owner nullable opaque worker reference (max 128 chars);
 - lease_token nullable UUID;
 - lease_expires_at nullable UTC;
 - completed_at nullable UTC.
@@ -218,8 +219,9 @@ Domain/scope CHECK:
 - external_reference_hash is a digest only; no raw provider reference.
 
 Lease CHECK:
-- CLAIMED/RUNNING require lease_token and lease_expires_at;
-- all other statuses clear lease fields;
+- CLAIMED/RUNNING require lease_owner, lease_token and lease_expires_at;
+- lease_owner is persisted diagnostic/recovery metadata, not an authorization credential;
+- all other statuses clear lease_owner and both lease fields;
 - SUCCEEDED requires completed_at; non-success states clear completed_at;
 - fencing_version >= 0 and attempt_count >= 0.
 
@@ -274,6 +276,9 @@ This external notification contract is intentionally only a durable notification
 - Never acquire payment lock while holding generation lock, or vice versa.
 - No network I/O inside either UoW.
 - Every claim/CAS/expiry/reconciliation and its audit event is one transaction.
+- Expiry CAS requires exact operation_id + expected status + lease_token + fencing_version.
+- UNKNOWN/NEEDS_REVIEW reconciliation CAS requires exact operation_id + expected status + fencing_version.
+- Every mutation must lock the exact external_operations row (e.g. SELECT FOR UPDATE) or use one atomic UPDATE with all expected predicates and require rowcount=1. A failed CAS must abort the UoW so its audit append rolls back.
 - UNKNOWN and NEEDS_REVIEW are excluded from automatic due queues.
 - External non-idempotent lease expiry becomes UNKNOWN; no blind retry.
 - Deletion/revoke close saga remains the lifecycle journal's responsibility.
