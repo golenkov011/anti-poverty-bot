@@ -2376,8 +2376,7 @@ def test_task_reminders_backfill_and_privacy_erasure(commercial_db):
 
 def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db, monkeypatch):
     base = datetime(2026, 12, 1, tzinfo=timezone.utc)
-    moments = iter([base, base + timedelta(days=1), base + timedelta(days=2)])
-    monkeypatch.setattr(commercial_storage, "utc_now", lambda: next(moments))
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
     user_id = 55204
     first = UserAnswers(
         user_id=user_id,
@@ -2394,6 +2393,8 @@ def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(comm
     assert finalize_diagnostic(first, diagnose(first), first_titles) is True
     first_tasks = list_tasks(user_id)
     assert len(first_tasks) == 2
+    first_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+    assert {task["plan_id"] for task in get_plan_calendar(user_id)} == {first_plan_id}
     assert complete_task(user_id, first_tasks[0]["task_id"]) is True
 
     second = UserAnswers(
@@ -2410,8 +2411,11 @@ def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(comm
     storage.save_progress(second, "stability")
     assert finalize_diagnostic(second, diagnose(second), ["Новый приоритет"]) is True
 
+    second_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
     history = get_plan_history(user_id)
+    assert first_plan_id != second_plan_id
     assert len(history) == 1
+    assert history[0]["plan_id"] == first_plan_id
     assert history[0]["total"] == 2
     assert history[0]["completed"] == 1
     assert [task["title"] for task in list_tasks(user_id)] == ["Новый приоритет"]
