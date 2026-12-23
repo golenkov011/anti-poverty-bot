@@ -19,14 +19,14 @@ New immutable DTOs:
 - ReminderSettings;
 - TaskReminder.
 
-New context-bound ProductUnitOfWork signatures:
-- plan calendar/history;
-- plan adherence and task progress;
-- repeatedly rescheduled and archived-open task queries;
-- carry-forward of an archived task;
-- overdue task rebalance;
-- reminder settings and task reminder read/write;
-- expense report save/get/delete/expiry cleanup.
+New immutable DTOs: PlanProgress, RepeatedlyRescheduledTask, ExpenseBreakdown, ReminderSettings and TaskReminder.
+
+Separate context-bound interfaces were added to keep transaction boundaries explicit:
+- ProductPlanRepository/ProductPlanUnitOfWork: calendar/history, adherence/progress, repeated-reschedule/archive queries, carry-forward, rebalance and task-reminder writes;
+- ExpenseBreakdownRepository/ExpenseBreakdownUnitOfWork: report save/get/delete/expiry cleanup;
+- ReminderSettingsRepository/ReminderSettingsUnitOfWork: user-level reminder preference read/write.
+
+The core ProductUnitOfWork remains the smaller atomic profile/progress/snapshot/plan/task transaction contract and is fully implemented by the in-memory fake.
 
 ReminderSettings validation matches current configured interval options 24/48/72/168 hours and validates HH:MM range. It does not perform IANA timezone lookup; concrete adapter/service must validate timezone names with the approved timezone database behavior.
 
@@ -65,7 +65,7 @@ No reminder scheduler, Telegram client, DB adapter or physical lease schema was 
 ## 5. Static safety review
 
 Readback confirms:
-- ProductRepository remains pure and unused by current bot runtime;
+- ProductRepository and the separate plan/expense/reminder-settings Protocols remain pure and unused by current bot runtime;
 - reminder_repository.py contains Protocols/DTOs only;
 - no SQLite/PostgreSQL imports, SQL, environment access, DB connection, network call or live Telegram send;
 - no existing bot caller imports the new modules;
