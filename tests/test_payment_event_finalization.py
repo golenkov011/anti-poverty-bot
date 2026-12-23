@@ -450,3 +450,200 @@ def test_earlier_event_rejects_mismatched_latest_payment_evidence(
     assert cs.mark_telegram_payment_event_processed("charge-earlier-valid") is False
     assert cs.get_telegram_payment_event_status("charge-earlier-valid") == "received"
 
+
+
+def _insert_pending_payment_review(charge_id, user_id, payload):
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at,resolved_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)",
+            (
+                charge_id,
+                user_id,
+                payload,
+                "XTR",
+                300,
+                1,
+                1,
+                (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+                "test review",
+                "needs_review",
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        conn.commit()
+
+
+def test_admin_reconciliation_uses_exact_evidence_and_resolves_review(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
+    _insert_pending_payment_review("charge-exact-1", 7001, "payload-exact-1")
+
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is True
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()
+    assert review["status"] == "resolved"
+    assert review["resolved_at"] is not None
+
+
+@pytest.mark.parametrize(
+    ("mutation_sql", "value"),
+    [
+        ("UPDATE payment_intents SET user_id=? WHERE payload=?", 79999),
+        ("UPDATE payment_intents SET plan=? WHERE payload=?", "premium"),
+        ("UPDATE payment_intents SET currency=? WHERE payload=?", "USD"),
+        ("UPDATE payment_intents SET amount=? WHERE payload=?", 301),
+        ("UPDATE payment_intents SET status=? WHERE payload=?", "expired"),
+    ],
+)
+def test_admin_reconciliation_rejects_mismatched_intent_and_preserves_review(
+    payment_db, mutation_sql, value
+):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
+    _insert_pending_payment_review("charge-exact-1", 7001, "payload-exact-1")
+    with storage.get_db() as conn:
+        conn.execute(mutation_sql, (value, "payload-exact-1"))
+        conn.commit()
+
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "needs_review"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()
+    assert review["status"] == "needs_review"
+    assert review["resolved_at"] is None
+
+
+def test_admin_reconciliation_rejects_missing_payment_intent(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
+    _insert_pending_payment_review("charge-exact-1", 7001, "payload-exact-1")
+    with storage.get_db() as conn:
+        conn.execute(
+            "DELETE FROM payment_intents WHERE payload=?",
+            ("payload-exact-1",),
+        )
+        conn.commit()
+
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "needs_review"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()
+    assert review["status"] == "needs_review"
+    assert review["resolved_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("user_id", 79999),
+        ("payload", "wrong-renewal-payload"),
+        ("plan", "premium"),
+        ("currency", "USD"),
+        ("amount", 301),
+        ("status", "refund_pending"),
+    ],
+)
+def test_admin_reconciliation_rejects_mismatched_latest_renewal_evidence(
+    payment_db, column, value
+):
+    _seed_confirmed_renewal(
+        user_id=7012,
+        first_charge_id="charge-admin-earlier",
+        renewal_charge_id="charge-admin-latest",
+        payload="payload-admin-renewal",
+    )
+    assert cs.mark_telegram_payment_event_review("charge-admin-earlier", "manual review")
+    _insert_pending_payment_review(
+        "charge-admin-earlier", 7012, "payload-admin-renewal"
+    )
+    update_sql = {
+        "user_id": "UPDATE payments SET user_id=? WHERE charge_id=?",
+        "payload": "UPDATE payments SET payload=? WHERE charge_id=?",
+        "plan": "UPDATE payments SET plan=? WHERE charge_id=?",
+        "currency": "UPDATE payments SET currency=? WHERE charge_id=?",
+        "amount": "UPDATE payments SET amount=? WHERE charge_id=?",
+        "status": "UPDATE payments SET status=? WHERE charge_id=?",
+    }[column]
+    with storage.get_db() as conn:
+        conn.execute(update_sql, (value, "charge-admin-latest"))
+        conn.commit()
+
+    assert cs.reconcile_payment_event_as_processed("charge-admin-earlier") is False
+    assert (
+        cs.get_telegram_payment_event_status("charge-admin-earlier") == "needs_review"
+    )
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-admin-earlier",),
+        ).fetchone()
+    assert review["status"] == "needs_review"
+    assert review["resolved_at"] is None
+
+
+def test_admin_reconciliation_succeeds_without_optional_review_row(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is True
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
+
+
+def test_admin_reconciliation_preserves_already_processed_return_behavior(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is True
+    with storage.get_db() as conn:
+        before = conn.execute(
+            "SELECT processed_at FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()["processed_at"]
+
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is False
+    with storage.get_db() as conn:
+        after = conn.execute(
+            "SELECT processed_at FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()["processed_at"]
+    assert after == before
+
+
+def test_admin_reconciliation_rolls_back_review_when_event_update_fails(
+    payment_db, monkeypatch
+):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
+    _insert_pending_payment_review("charge-exact-1", 7001, "payload-exact-1")
+    original_execute = cs._execute
+
+    def fail_event_transition(conn, query, params=()):
+        if (
+            "UPDATE telegram_payment_events SET status='processed'" in query
+            and "WHERE charge_id=? AND status IN ('received','needs_review')" in query
+        ):
+            raise RuntimeError("injected reconciliation transition failure")
+        return original_execute(conn, query, params)
+
+    monkeypatch.setattr(cs, "_execute", fail_event_transition)
+    with pytest.raises(RuntimeError, match="injected reconciliation transition failure"):
+        cs.reconcile_payment_event_as_processed("charge-exact-1")
+    monkeypatch.setattr(cs, "_execute", original_execute)
+
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "needs_review"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()
+    assert review["status"] == "needs_review"
+    assert review["resolved_at"] is None
