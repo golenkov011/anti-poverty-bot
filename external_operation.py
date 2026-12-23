@@ -223,6 +223,7 @@ class PaymentFingerprintSchema:
 def build_payment_operation_fingerprint(
     *,
     schema: PaymentFingerprintSchema,
+    operation_type: str,
     user_id: int,
     provider: str,
     parameters: Mapping[str, str | int | bool | None] | None = None,
@@ -234,6 +235,8 @@ def build_payment_operation_fingerprint(
     """
     if not isinstance(schema, PaymentFingerprintSchema):
         raise TypeError("schema must be a PaymentFingerprintSchema")
+    if operation_type != schema.operation_type:
+        raise ValueError("operation_type does not match the approved fingerprint schema")
     _positive_id(user_id, "user_id")
     if not isinstance(provider, str) or not provider.strip() or len(provider) > 80:
         raise ValueError("provider must be non-empty and bounded")
