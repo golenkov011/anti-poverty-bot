@@ -1851,8 +1851,13 @@ def test_postgres_finalization_rejects_stale_in_memory_answers(postgres_user_id)
 
 
 def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_open_plan(
-    postgres_user_id,
+    postgres_user_id, monkeypatch
 ):
+    from datetime import datetime, timezone
+    import commercial_storage
+
+    base = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
     user_id = postgres_user_id
     first = UserAnswers(
         user_id=user_id,
@@ -1871,6 +1876,8 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     first_tasks = list_tasks(user_id)
     assert len(first_tasks) == 2
     assert all(len(task["task_id"]) == 32 for task in first_tasks)
+    first_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+    assert {task["plan_id"] for task in get_plan_calendar(user_id)} == {first_plan_id}
     completed_id = first_tasks[0]["task_id"]
     assert complete_task(user_id, completed_id)
     previous_profile = storage.get_user(user_id)
@@ -1893,6 +1900,8 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     assert storage.get_progress(user_id).income_kopecks == second.income_kopecks
 
     assert finalize_diagnostic(second, diagnose(second), second_titles) is True
+    second_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+    assert first_plan_id != second_plan_id
     assert storage.get_user(user_id) == second
     assert storage.get_progress(user_id) is None
     assert len(get_financial_snapshots(user_id, limit=20)) == 2
@@ -1912,6 +1921,9 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     assert {task["task_id"] for task in archived} == {task["task_id"] for task in first_tasks}
     assert {task["status"] for task in archived} == {"archived", "archived_done"}
     assert sum(task["status"] == "archived_done" for task in archived) == 1
+    history = get_plan_history(user_id)
+    assert len(history) == 1
+    assert history[0]["plan_id"] == first_plan_id
     assert not complete_task(user_id, completed_id)
     assert task_progress(user_id) == (0, len(second_titles))
 
