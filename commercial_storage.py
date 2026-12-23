@@ -88,7 +88,7 @@ def init_commercial_db() -> None:
             "task_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, "
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
             "completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0, "
-            "plan_id TEXT NOT NULL DEFAULT '')",
+            "plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT)",
             "CREATE TABLE IF NOT EXISTS action_plan_revisions ("
             "plan_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
             "previous_plan_id TEXT, source TEXT NOT NULL, created_at TEXT NOT NULL, "
@@ -239,6 +239,16 @@ def init_commercial_db() -> None:
                 conn,
                 "ALTER TABLE action_tasks ADD COLUMN plan_id TEXT NOT NULL DEFAULT ''",
             )
+        if "supersedes_task_id" not in action_task_columns:
+            _execute(
+                conn,
+                "ALTER TABLE action_tasks ADD COLUMN supersedes_task_id TEXT",
+            )
+        _execute(
+            conn,
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_action_tasks_supersedes "
+            "ON action_tasks(supersedes_task_id) WHERE supersedes_task_id IS NOT NULL",
+        )
         # Older rows had no explicit plan key. Their shared creation timestamp
         # is the best available grouping key and is backfilled once.
         _execute(
@@ -2069,6 +2079,87 @@ def get_plan_history(user_id: int, limit: int = 5):
             "ORDER BY created_at DESC,tasks.plan_id DESC LIMIT ?",
             (user_id, limit),
         ).fetchall()
+
+
+def get_archived_open_tasks(user_id: int, limit: int = 30):
+    """List unfinished archived tasks that have not already been carried forward."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Archived task limit must be between 1 and 100")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT archived.task_id,archived.plan_id,archived.title,archived.due_at,"
+            "archived.created_at,archived.schedule_locked "
+            "FROM action_tasks AS archived WHERE archived.user_id=? "
+            "AND archived.status='archived' AND NOT EXISTS ("
+            "SELECT 1 FROM action_tasks AS carried "
+            "WHERE carried.supersedes_task_id=archived.task_id) "
+            "ORDER BY archived.created_at DESC,archived.due_at,archived.task_id LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+
+
+def carry_forward_archived_task(user_id: int, task_id: str, days_from_today: int):
+    """Copy one user-confirmed unfinished archived task into the active plan."""
+    if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
+        raise ValueError("Carried task due date must be between 1 and 30 days")
+    if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+        raise ValueError("Invalid archived task identifier")
+    now = utc_now()
+    now_iso = _iso(now)
+    due_at = _iso(now + timedelta(days=days_from_today))
+    new_task_id = uuid.uuid4().hex
+    with get_db() as conn:
+        archived = _execute(
+            conn,
+            "SELECT title FROM action_tasks WHERE user_id=? AND task_id=? "
+            "AND status='archived'",
+            (user_id, task_id),
+        ).fetchone()
+        if archived is None:
+            conn.commit()
+            return None
+        active = _execute(
+            conn,
+            "SELECT plan_id FROM action_tasks WHERE user_id=? "
+            "AND status IN ('open','done') ORDER BY created_at DESC,task_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if active is None:
+            conn.commit()
+            return None
+        duplicate = _execute(
+            conn,
+            "SELECT 1 FROM action_tasks WHERE user_id=? AND plan_id=? "
+            "AND status IN ('open','done') AND lower(trim(title))=lower(trim(?)) LIMIT 1",
+            (user_id, active["plan_id"], archived["title"]),
+        ).fetchone()
+        if duplicate is not None:
+            conn.commit()
+            return None
+        inserted = _execute(
+            conn,
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at,completed_at,"
+            "schedule_locked,plan_id,supersedes_task_id) "
+            "VALUES (?,?,?,?,'open',?,NULL,1,?,?) "
+            "ON CONFLICT(supersedes_task_id) DO NOTHING",
+            (
+                new_task_id, user_id, archived["title"], due_at, now_iso,
+                active["plan_id"], task_id,
+            ),
+        )
+        if inserted.rowcount != 1:
+            conn.commit()
+            return None
+        _execute(
+            conn,
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+            "VALUES (?,?,1,?,NULL)",
+            (new_task_id, user_id, due_at),
+        )
+        conn.commit()
+        return new_task_id
 
 
 REMINDER_INTERVAL_OPTIONS = (24, 48, 72, 168)
