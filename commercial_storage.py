@@ -1955,7 +1955,7 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
 
         if due < cursor:
             candidate = cursor
-            next_barrier = next((point for point in fixed_barriers if point > now and candidate >= point), None)
+            next_barrier = next((point for point in fixed_barriers if point > now and candidate.date() >= point.date()), None)
             if next_barrier is not None:
                 # Keep at least one calendar day before every fixed milestone
                 # or user-selected date. If there is no safe slot, leave this
