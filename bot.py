@@ -1,6 +1,8 @@
 import logging
 import re
 import sqlite3
+
+from app.safe_logging import log_exception_safely
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from dataclasses import replace
@@ -338,7 +340,7 @@ async def require_current_privacy_consent(
         if has_privacy_consent(message.from_user.id):
             return True
     except Exception:
-        logging.exception("Cannot verify privacy consent during diagnostic")
+        log_exception_safely("Cannot verify privacy consent during diagnostic")
         await state.clear()
         await message.answer(
             "Не удалось проверить согласие из-за ошибки хранилища. "
@@ -362,7 +364,7 @@ async def persist_progress(message: Message, answers: UserAnswers, next_step: st
         save_progress(answers, next_step, message_id)
         answers.last_message_id = message_id
     except (sqlite3.Error, StorageError):
-        logging.exception(
+        log_exception_safely(
             "Cannot save diagnostic progress"
         )
         await message.answer(
@@ -464,7 +466,7 @@ async def cmd_start(message: Message, state: FSMContext):
     try:
         consented = has_privacy_consent(message.from_user.id)
     except Exception:
-        logging.exception("Cannot verify privacy consent during /start")
+        log_exception_safely("Cannot verify privacy consent during /start")
         await message.answer(
             "Не удалось проверить согласие из-за ошибки хранилища. "
             "Финансовые ответы не собираются; попробуй позже."
@@ -515,7 +517,7 @@ async def cmd_accept_privacy(message: Message):
     try:
         accept_privacy_consent(message.from_user.id)
     except Exception:
-        logging.exception("Cannot persist explicit privacy consent")
+        log_exception_safely("Cannot persist explicit privacy consent")
         await message.answer(
             "Не удалось сохранить согласие из-за ошибки хранилища. "
             "Согласие не подтверждено, финансовые ответы не собираются. "
@@ -559,7 +561,7 @@ async def confirm_privacy_revoke(message: Message, state: FSMContext):
     try:
         revoke_privacy_consent(message.from_user.id)
     except Exception:
-        logging.exception("Cannot revoke financial-data consent")
+        log_exception_safely("Cannot revoke financial-data consent")
         await message.answer(
             "Не удалось завершить отзыв согласия из-за ошибки хранилища. "
             "Состояние данных не подтверждено; попробуй позже или обратись в поддержку."
@@ -613,13 +615,13 @@ async def cmd_last_result(message: Message):
         ]
         await message.answer(format_diagnostic_report(result, actions or None))
     except (sqlite3.Error, StorageError):
-        logging.exception("Cannot restore the last diagnostic report")
+        log_exception_safely("Cannot restore the last diagnostic report")
         await message.answer(
             "Не удалось загрузить сохранённый результат из-за ошибки хранилища. "
             "Данные не изменены; попробуй позже."
         )
     except (TypeError, ValueError, OverflowError):
-        logging.exception("Saved diagnostic profile cannot be recalculated")
+        log_exception_safely("Saved diagnostic profile cannot be recalculated")
         await message.answer(
             "Не удалось безопасно восстановить результат из сохранённого профиля. "
             "Данные не изменены; обратись в поддержку."
@@ -732,7 +734,7 @@ async def confirm_delete_me(message: Message, state: FSMContext):
                 )
         delete_account_data(message.from_user.id)
     except Exception:
-        logging.exception(
+        log_exception_safely(
             "Cannot cancel subscription or delete financial records"
         )
         await message.answer(
@@ -784,7 +786,7 @@ async def cmd_cancel(message: Message, state: FSMContext):
     try:
         delete_progress(message.from_user.id)
     except (sqlite3.Error, StorageError):
-        logging.exception(
+        log_exception_safely(
             "Cannot cancel diagnostic progress"
         )
         await message.answer(
@@ -804,7 +806,7 @@ async def start_diag(message: Message, state: FSMContext):
     try:
         consented = has_privacy_consent(message.from_user.id)
     except Exception:
-        logging.exception("Cannot verify privacy consent")
+        log_exception_safely("Cannot verify privacy consent")
         await message.answer(
             "Не удалось проверить согласие из-за временной ошибки хранилища. "
             "Финансовые ответы не собираются; попробуй позже."
@@ -831,14 +833,14 @@ async def start_diag(message: Message, state: FSMContext):
         if progress is not None and progress.current_step not in STEP_CONFIG:
             raise ProgressDataError("Saved diagnostic step is unknown")
     except (sqlite3.Error, StorageError):
-        logging.exception("Cannot read diagnostic progress")
+        log_exception_safely("Cannot read diagnostic progress")
         await message.answer(
             "Временная ошибка базы данных. Сохранённые ответы не удалены. "
             "Попробуй нажать кнопку ещё раз позже."
         )
         return
     except ProgressDataError:
-        logging.exception("Cannot restore diagnostic progress")
+        log_exception_safely("Cannot restore diagnostic progress")
         await message.answer(
             "Не удалось безопасно восстановить незавершённую диагностику. "
             "Сохранённые данные не удалены. Если хочешь начать заново, "
@@ -1078,7 +1080,7 @@ async def p_stability(message: Message, state: FSMContext):
     try:
         result = diagnose(answers)
     except (TypeError, ValueError, OverflowError):
-        logging.exception(
+        log_exception_safely(
             "Cannot calculate diagnostic"
         )
         await message.answer(
@@ -1098,7 +1100,7 @@ async def p_stability(message: Message, state: FSMContext):
             horizon_days=horizon_days,
         )
     except (sqlite3.Error, StorageError):
-        logging.exception("Cannot atomically finalize diagnostic and action plan")
+        log_exception_safely("Cannot atomically finalize diagnostic and action plan")
         await message.answer(
             "Не удалось подтвердить завершение диагностики из-за ошибки базы данных. "
             "Повтори последний ответ позже: если результат уже успел сохраниться, "
