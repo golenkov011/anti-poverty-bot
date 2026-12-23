@@ -666,6 +666,8 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             "после чего можно будет запросить новый."
         )
         return
+    # Invoice creation and message delivery are separate failure boundaries.
+    # Only a definitive create_invoice_link failure closes the reserved intent.
     try:
         # Telegram recurring Stars subscriptions are created through
         # createInvoiceLink; sendInvoice does not expose subscription_period.
@@ -678,14 +680,6 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             prices=[LabeledPrice(label=PLANS[plan]["title"], amount=amount)],
             subscription_period=SUBSCRIPTION_PERIOD_SECONDS,
         )
-        await message.answer(
-            "Нажми кнопку ниже, чтобы оформить подписку на 30 дней через Telegram Stars.",
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[
-                    [InlineKeyboardButton(text="Оплатить подписку", url=invoice_url)]
-                ]
-            ),
-        )
     except Exception:
         try:
             mark_payment_intent_failed(payload)
@@ -696,6 +690,29 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             )
         log_exception_safely("Could not create Telegram Stars subscription link")
         await message.answer("Не удалось создать счёт. Попробуй позже.")
+        return
+
+    try:
+        await message.answer(
+            "Нажми кнопку ниже, чтобы оформить подписку на 30 дней через Telegram Stars.",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text="Оплатить подписку", url=invoice_url)]
+                ]
+            ),
+        )
+    except Exception:
+        # The URL may already have reached the user. Keep the intent pending:
+        # marking it failed could make a later confirmed charge unrecoverable.
+        log_exception_safely("Could not deliver Telegram Stars subscription link")
+        try:
+            await message.answer(
+                "Не удалось подтвердить доставку сообщения со счётом. Возможно, счёт уже "
+                "создан и отправлен. Не запрашивай и не оплачивай новый счёт повторно. "
+                "Проверь сообщения от бота; если счёт не виден, обратись в /paysupport."
+            )
+        except Exception:
+            log_exception_safely("Could not send invoice delivery uncertainty notice")
 
 
 @router.message(Command("buy_helper"))
