@@ -387,3 +387,10 @@ No DB adapter, durable journal, lock, Telegram/AI integration or runtime handler
 ### G15 hardening addendum
 
 G15 core дополнен `expire_external_operation_lease`: истёкшая lease в CLAIMED/RUNNING переводит запись в UNKNOWN, а не в retryable_failure. UNKNOWN не может быть автоматически reclaimed; только verified reconciliation может подтвердить SUCCEEDED либо RETRYABLE_FAILURE. Отмена допускается лишь для PREPARED/confirmed RETRYABLE_FAILURE. Lease invariants запрещают частично заполненные token/expiry и lease-поля вне CLAIMED/RUNNING. Финальные readback SHAs: source `1802e26b59802a3f02729f3166a5a8fcf625c2e8`, tests `a9f95f5c5a89eb74a88e0fe55c1102e3fee179d4`, 17 test functions. Tests not run.
+
+
+## G16 status — external-operation persistence contracts
+
+Добавлен `external_operation_repository.py` (backend-neutral Repository/UoW Protocols, immutable Lease/Audit/Notification DTOs, bounded scan validation) и `tests/test_external_operation_repository.py` (9 pure DTO/validation test functions). Спецификация: `docs/generation-g16-external-operation-persistence-contract.md`.
+
+Контракт требует атомарности: operation insert + creation audit; claim + audit; каждый status CAS + audit; expired lease → UNKNOWN + audit; reconciliation + audit; business completion + outbox. State-changing methods require audit event argument. PRODUCT lock order: lifecycle mutex → generation → operation → product rows → audit/outbox. PAYMENT remains on separate payment lock and cannot carry generation_id. No network I/O inside UoW. Low-entropy identifiers must use versioned HMAC/random opaque references, not unsalted SHA-256. SQLite/PostgreSQL adapters remain unimplemented; runtime/tests/Actions/DB not run.
