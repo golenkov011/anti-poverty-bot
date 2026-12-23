@@ -31,6 +31,7 @@ from commercial_storage import (
     has_privacy_consent,
     revoke_privacy_consent,
     list_tasks,
+    get_financial_snapshots,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -152,6 +153,102 @@ def format_months(value: Decimal) -> str:
     """Format reserve months to one decimal using half-up rounding."""
     months = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     return f"{months:.1f}"
+
+
+def format_diagnostic_comparison(snapshots) -> str:
+    """Describe changes from the previous completed diagnostic without financial overclaims."""
+    if len(snapshots) < 2:
+        return (
+            "Это первая сохранённая диагностика. При следующем повторном прохождении "
+            "здесь появится сравнение финансовых показателей."
+        )
+
+    current, previous = snapshots[0], snapshots[1]
+    lines = ["СРАВНЕНИЕ С ПРЕДЫДУЩЕЙ ДИАГНОСТИКОЙ"]
+
+    current_balance = int(current["balance_kopecks"])
+    previous_balance = int(previous["balance_kopecks"])
+    balance_delta = current_balance - previous_balance
+    if balance_delta > 0:
+        balance_note = "положительная динамика денежного баланса"
+    elif balance_delta < 0:
+        balance_note = "денежный баланс снизился"
+    else:
+        balance_note = "денежный баланс не изменился"
+    lines.append(
+        f"Месячный баланс: {format_kopecks(previous_balance)} → "
+        f"{format_kopecks(current_balance)} ₽ "
+        f"({balance_delta / 100:+,.2f} ₽). {balance_note}."
+    )
+
+    for field, label, higher_is_better in (
+        ("debt_ratio", "Долговая нагрузка", False),
+        ("reserve_months", "Финансовый резерв", True),
+    ):
+        old_value = previous[field]
+        new_value = current[field]
+        if old_value is None or new_value is None:
+            lines.append(f"{label}: недостаточно сопоставимых данных для сравнения.")
+            continue
+        try:
+            old_decimal = Decimal(str(old_value))
+            new_decimal = Decimal(str(new_value))
+        except Exception:
+            lines.append(f"{label}: не удалось безопасно сравнить сохранённые значения.")
+            continue
+        delta = new_decimal - old_decimal
+        if delta == 0:
+            note = "без изменений"
+        elif (delta > 0) == higher_is_better:
+            note = "положительная динамика"
+        else:
+            note = "неблагоприятная динамика"
+        if field == "debt_ratio":
+            lines.append(
+                f"{label}: {format_percent(old_decimal)} → {format_percent(new_decimal)} "
+                f"({format_percent(abs(delta))} {'рост' if delta > 0 else 'снижение'}; {note})."
+            )
+        else:
+            old_months = format_months(old_decimal)
+            new_months = format_months(new_decimal)
+            lines.append(
+                f"{label}: {old_months} → {new_months} мес. "
+                f"({abs(delta):.1f} мес. {'рост' if delta > 0 else 'снижение'}; {note})."
+            )
+
+    risk_order = {
+        "low": 0, "низкий": 0,
+        "medium": 1, "средний": 1,
+        "high": 2, "высокий": 2,
+    }
+    old_risk = str(previous["risk_level"]).strip().casefold()
+    new_risk = str(current["risk_level"]).strip().casefold()
+    old_rank = risk_order.get(old_risk)
+    new_rank = risk_order.get(new_risk)
+    old_label = RISK_LEVEL_LABELS.get(old_risk, str(previous["risk_level"]))
+    new_label = RISK_LEVEL_LABELS.get(new_risk, str(current["risk_level"]))
+    if old_rank is None or new_rank is None:
+        lines.append(f"Уровень риска: {old_label} → {new_label}.")
+    elif new_rank < old_rank:
+        lines.append(f"Уровень риска: {old_label} → {new_label} (улучшение).")
+    elif new_rank > old_rank:
+        lines.append(f"Уровень риска: {old_label} → {new_label} (ухудшение).")
+    else:
+        lines.append(f"Уровень риска: {old_label} → {new_label} (без изменений).")
+
+    old_income = int(previous["income_kopecks"])
+    new_income = int(current["income_kopecks"])
+    income_delta = new_income - old_income
+    lines.append(
+        f"Доход: {format_kopecks(old_income)} → {format_kopecks(new_income)} ₽ "
+        f"({income_delta / 100:+,.2f} ₽). Изменение дохода само по себе не означает "
+        "улучшение или ухудшение финансового положения."
+    )
+    lines.append(
+        "Сравнение основано на ответах диагностики и не подтверждает движение денег "
+        "по банковским счетам. Проверь точность введённых данных."
+    )
+    return "\\n".join(lines)
 
 
 def build_action_plan_titles(plan: list[str], subscription) -> list[str]:
@@ -939,9 +1036,20 @@ async def p_stability(message: Message, state: FSMContext):
         return
 
     result_text = format_diagnostic_report(result)
+    try:
+        snapshots = get_financial_snapshots(message.from_user.id, limit=2)
+        comparison_text = format_diagnostic_comparison(snapshots)
+    except Exception as exc:
+        logging.error(
+            "Diagnostic comparison read failed (exception_type=%s)", type(exc).__name__
+        )
+        comparison_text = (
+            "Результат диагностики сохранён, но сравнение с предыдущими данными "
+            "временно недоступно. История не изменена."
+        )
 
     await message.answer(
-        result_text,
+        result_text + "\\n\\n" + comparison_text,
         reply_markup=get_kb("Начать диагностику"),
     )
     await state.clear()
