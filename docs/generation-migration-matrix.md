@@ -359,3 +359,8 @@ Blueprint — документ подготовки. Он не меняет runt
 Создан `docs/generation-g10-function-table-fence-inventory.md` (blob SHA `ba76ff6bdbee1670054c6e04a3df2ffb24826d5d`). На source snapshot перечислены все 119 функций двух storage-модулей (17 `storage.py`, 102 `commercial_storage.py`), их прямые SQL references и context class. Дополнена карта handler/FSM/worker/startup.
 
 G10 подтверждает, что generation fencing ещё не включён в действующие storage callsites. Особые gaps: user_id-only product ownership, generation-less reminder queue, FSM drafts без immutable context, AI quota/global spend boundary, mutable consent projection, отсутствие coordinator/deletion ledger/startup replay. Полный repo call graph и динамический SQL ещё не закрыты; G10 — статический inventory, не migration proof. Никаких DB/DDL/tests/Actions не выполнялось.
+
+
+## G11 — machine-readable source coverage contract
+
+Добавлены `docs/generation-function-table-manifest.json` (119 storage functions), `tools/generation_manifest.py` (pure AST source-coverage validator), `tests/test_generation_manifest.py` (6 synthetic contract tests) и `docs/generation-g11-source-coverage-contract.md`. Validator проверяет exact module-level function coverage и корректность classification/table-list metadata. Он не подтверждает полноту SQL table references или generation fencing; методы классов и весь repo call graph остаются за пределами manifest. Tests/Actions не запускались.
