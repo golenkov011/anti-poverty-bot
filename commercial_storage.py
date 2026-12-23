@@ -1927,7 +1927,7 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
     if not rows:
         return 0
 
-    checkpoint_re = re.compile(r"^Контрольная точка\\s+(30|60|90)\\s+дней:", re.IGNORECASE)
+    checkpoint_re = re.compile(r"^Контрольная точка\s+(30|60|90)\s+дней:", re.IGNORECASE)
     parsed = []
     fixed_barriers = []
     has_overdue = False
