@@ -326,3 +326,10 @@ Blueprint — документ подготовки. Он не меняет runt
 - Уточнено: истёкший lease не делает внешний non-idempotent шаг retryable; он переводится в unknown/reconciliation. Старый worker не может завершить локальный шаг с устаревшим fencing token.
 - Cleanup batch и checkpoint должны фиксироваться атомарно; уведомление пользователю отделено от бизнес-завершения и не запускает повторно cleanup.
 - Это design-only. Нет operation journal schema, recovery worker, outbox, DDL, runtime wiring; тесты и Actions не запускались.
+
+
+## G6 status — product integration map
+
+Создана статическая карта `docs/generation-g6-product-integration-map.md` (23.12.2026). Она связывает актуальные callsites и generation fence требования по пакетам G6A–G6G: диагностика/профиль; планы/задачи; reminders/workers; расходы/долги/накопления; AI; consent/revoke/delete и payment boundary; startup/recovery/backup.
+
+Карта сверена с source SHA, перечисленными в документе. Это не live schema proof и не реализация. Runtime-код, DDL, миграции и БД не изменялись; тесты и Actions не запускались. Перед реализацией требуется повторно сверить все затронутые исходники и расширить function-to-table coverage при появлении новых callsites.
