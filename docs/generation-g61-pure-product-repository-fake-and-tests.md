@@ -7,7 +7,7 @@
 ## 1. Added files
 
 - product_repository_contract_fakes.py — deterministic in-memory fake, final blob SHA 38887a540a486902f21b0ea8bc5b6d66a00c1857.
-- tests/test_product_repository_contract.py — 10 pure contract test functions, blob SHA c7a7402e2bc6a55131ce8b40c60fde19f708a77c.
+- tests/test_product_repository_contract.py — 11 pure contract test functions, blob SHA c7a7402e2bc6a55131ce8b40c60fde19f708a77c.
 - product_repository.py — context-bound Protocol/DTO source, blob SHA 980aa77fc75ddc8d76c63763bf45ef87b4abe568.
 
 The fake uses in-memory dictionaries and deep-copy transaction snapshots. It does not import or call SQLite/PostgreSQL adapters, storage.py, commercial_storage.py, bot.py or commercial.py.
@@ -30,7 +30,7 @@ This fake is a contract test double only. It is not evidence of SQLite/PostgreSQ
 
 ## 3. Test source inventory
 
-Ten test functions are now present:
+Eleven test functions are now present:
 1. exact owner key construction;
 2. stale/closed generation rejection;
 3. same user, two generation isolation;
@@ -40,9 +40,10 @@ Ten test functions are now present:
 7. reschedule failure rollback across task/reminder/event;
 8. diagnostic finalization idempotency for same operation ID and fingerprint;
 9. rejection of operation ID reuse with a different fingerprint;
-10. full diagnostic finalization rollback after an injected mid-transaction failure.
+10. full diagnostic finalization rollback after an injected mid-transaction failure;
+11. rejection of operation receipt replay with a different fingerprint key version.
 
-The finalization fake stores an in-memory operation receipt keyed by exact ProductOwnerKey + operation_id. It does not define or approve the production receipt table/schema. The production fingerprint provenance and keying policy remain subject to D-02 and owner review.
+The finalization fake stores an in-memory operation receipt keyed by exact ProductOwnerKey + operation_id and compares both HMAC fingerprint digest and key version. It does not define or approve the production receipt table/schema. The production fingerprint provenance and keying policy remain subject to D-02 and owner review.
 
 All tests are source-only and remain NOT RUN.
 
