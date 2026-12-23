@@ -2708,7 +2708,7 @@ async def show_plan_calendar(message: Message):
         logging.error(
             "Plan calendar read/adaptation failed (exception_type=%s)", type(exc).__name__
         )
-        await message.answer("Не удалось обновить календарь. Данные не изменены; попробуй позже.")
+        await message.answer("Не удалось обновить или загрузить календарь. Повтори команду позже.")
         return
     if not tasks:
         await message.answer("Активного календаря пока нет. Сначала пройди диагностику и открой /plan.")
@@ -2741,6 +2741,8 @@ async def show_plan_calendar(message: Message):
         f"Горизонт: до {max_day} дней · задач: {total} · выполнено: {completed} · просрочено: {overdue}",
         f"Прогресс: {round(completed * 100 / total)}%.",
     ]
+    if adjusted:
+        blocks.append(f"Автоматически скорректированы сроки {adjusted} просроченных/последующих задач; контрольные точки и вручную перенесённые даты сохранены.")
     for week in sorted(weeks):
         first_day = (week - 1) * 7 + 1
         last_day = min(week * 7, max_day)
@@ -2848,8 +2850,13 @@ async def mark_task_done(message: Message):
             "Если финансовая ситуация существенно изменилась, пройди диагностику повторно."
         )
     else:
-        extra = f" Календарь адаптирован: скорректировано сроков — {adjusted}." if adjusted else ""
-        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.{extra}")
+        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
+
+    if adjusted:
+        await message.answer(
+            f"Я также адаптировал календарь: скорректировано сроков — {adjusted}. "
+            "Контрольные точки и вручную перенесённые задачи сохранены."
+        )
 
 
 @router.message(Command("reschedule"))
