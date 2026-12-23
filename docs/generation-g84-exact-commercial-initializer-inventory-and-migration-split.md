@@ -9,7 +9,9 @@
 | Операция внутри initializer | Количество |
 |---|---:|
 | `CREATE TABLE IF NOT EXISTS` | 23 |
-| Буквальные `CREATE INDEX IF NOT EXISTS` | 7 |
+| `CREATE INDEX IF NOT EXISTS` | 7 |
+| `CREATE UNIQUE INDEX IF NOT EXISTS` | 2 |
+| Всего уникальных имен индексов в initializer | 9 |
 | Буквальные `ALTER TABLE` | 14 |
 | Дополнительный динамический `ALTER TABLE ai_usage` | 1 |
 | Итого ALTER-операций по исходному коду | 15 |
@@ -20,7 +22,7 @@
 | Backfill `UPDATE subscriptions` | 1 |
 | Явный `conn.commit()` | 1 |
 
-**Уточнение относительно G75:** прежняя сводка указывала 14 ALTER по 6 таблицам и 9 индексов. Точное повторное извлечение из актуального blob показывает 14 буквальных ALTER плюс один динамический ALTER для `ai_usage`, то есть 15 изменений по 7 таблицам; буквальных CREATE INDEX — 7. Значение «9 индексов» исходным кодом в этом initializer не подтверждается. Это исправление инвентаризации, а не изменение кода.
+**Уточнение относительно G75:** прежняя сводка указывала 14 ALTER по 6 таблицам и 9 индексов. Повторная проверка подтверждает 15 ALTER по 7 таблицам и 9 индексов: 7 обычных CREATE INDEX и 2 CREATE UNIQUE INDEX (один из них находится в условно выполняемой миграционной части). Значение 9 индексов подтверждается, прежний подсчет G84 был неполным. Это исправление инвентаризации, а не изменение кода.
 
 ## 2. Полный список создаваемых таблиц и bounded context
 
@@ -52,7 +54,7 @@
 
 Табличная классификация не является утверждением владельца: все решения G25/D-01–D-10 сохраняют прежний статус до явного согласования.
 
-## 3. Семь буквальных индексов
+## 3. Девять индексов
 
 1. `idx_subscription_chains_user_state` → `telegram_subscription_chains(user_id,state)` — PAY1.
 2. `idx_subscription_chains_user_payload` → `telegram_subscription_chains(user_id,invoice_payload)` — PAY1.
@@ -61,6 +63,8 @@
 5. `idx_task_schedule_events_user_task` → `task_schedule_events(user_id,task_id,created_at)` — P1.
 6. `idx_plan_diagnostic_links_user` → `plan_diagnostic_links(user_id,created_at)` — P1/review.
 7. `idx_task_reminders_due` → `task_reminders(enabled,next_at)` — P2.
+8. `idx_action_plan_revisions_previous` → `action_plan_revisions(previous_plan_id)` с частичным условием `previous_plan_id IS NOT NULL` — P1.
+9. `idx_action_tasks_supersedes` → `action_tasks(supersedes_task_id)` с частичным условием `supersedes_task_id IS NOT NULL` — P1.
 
 ## 4. ALTER-миграции: точные таблицы и изменения
 
