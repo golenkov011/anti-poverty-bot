@@ -349,6 +349,10 @@ def expire_external_operation_lease(
 ) -> ExternalOperationRecord:
     """Turn an expired in-flight lease into UNKNOWN; expiry never proves no effect."""
     _aware(now, "now")
+    if not isinstance(expected_lease_token, UUID):
+        raise TypeError("expected_lease_token must be a UUID")
+    if type(expected_fencing_version) is not int or expected_fencing_version < 0:
+        raise ValueError("expected_fencing_version must be a non-negative integer")
     if record.status not in {
         ExternalOperationStatus.CLAIMED,
         ExternalOperationStatus.RUNNING,
