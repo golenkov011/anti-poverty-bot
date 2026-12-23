@@ -248,11 +248,18 @@ def build_payment_operation_fingerprint(
     for key, value in parameters.items():
         if not isinstance(key, str) or key not in schema.allowed_fields:
             raise ValueError("payment fingerprint contains a field outside its allowlist")
-        if value is not None and type(value) not in {str, int, bool}:
-            raise TypeError("payment fingerprint values must be scalar safe values")
+        expected_type = {
+            "plan_code": str,
+            "operation_variant": str,
+            "subscription_period_days": int,
+            "currency_code": str,
+        }[key]
+        if value is not None and type(value) is not expected_type:
+            raise TypeError(f"{key} has an invalid value type for the approved fingerprint schema")
         if isinstance(value, str):
             if (
-                len(value) > 64
+                not value
+                or len(value) > 64
                 or value != value.strip()
                 or not value.isascii()
                 or not all(char.isalnum() or char in "._-" for char in value)
