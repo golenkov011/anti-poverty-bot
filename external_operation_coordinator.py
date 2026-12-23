@@ -419,7 +419,9 @@ class ExternalOperationCoordinator:
             operation_id=operation_id, domain=current.envelope.domain,
             action_code="operation_claim_released_not_started",
             prior=current.status, resulting=predicted.status,
-            actor_ref_hash=actor_ref_hash, created_at=now,
+            actor_ref_hash=actor_ref_hash,
+            evidence_ref_hash=proof.proof_ref_hash,
+            created_at=now,
         )
         return uow.release_expired_claimed_operation(
             operation_id=operation_id,
