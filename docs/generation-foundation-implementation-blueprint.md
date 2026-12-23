@@ -194,7 +194,7 @@ AI request, reservation, settlement и delivery привязаны к исход
 | Пакет | Состав | Критерий готовности |
 |---|---|---|
 | G0 — models | enums, immutable context, typed errors, state transition validation, fingerprint helper | чистые unit tests; без SQL и побочных эффектов. **Код и тесты подготовлены; выполнение тестов ожидает разрешённого окна.** |
-| G1 — repository protocol | interfaces, transaction/UoW contract, backend capability boundary | contract tests на fake adapters не подменяют реальные backend tests |
+| G1 — repository protocol | interfaces, immutable records, transaction/UoW contract, exact-context validator, bounded recovery scan | **Интерфейс и contract-shape tests подготовлены; реальные backend adapters и runtime tests ещё не выполнены.** |
 | G2 — SQLite adapter | generation reads, BEGIN IMMEDIATE, CAS transitions, idempotency | реальные SQLite contract/concurrency tests проходят на временной копии |
 | G3 — PostgreSQL adapter | row locks, rowcount/CAS, unique constraints | реальные PostgreSQL contract/concurrency tests проходят на отдельной тестовой БД |
 | G4 — coordinator | opening/activate/close intent orchestration, recovery states | crash-point/fault-injection tests; без production activation |
@@ -286,4 +286,4 @@ Concurrency tests используют barriers/events, а не sleep. Пров�
 - production, Infrlo, Neon и секреты не изменялись/не читались;
 - PR и merge workflow не изменялись.
 
-Следующий безопасный пакет — G1: repository/UoW contracts и backend-independent test doubles, без подключения к реальным БД. G2/G3 (реальные SQLite/PostgreSQL adapters и интеграционные тесты) остаются за разрешённым окном. Перед G8/G9 обязательны решения из раздела 12.
+Пакеты G0 и G1 подготовлены: `generation_models.py`, `generation_repository.py`, `tests/test_generation_models.py`, `tests/test_generation_repository.py`. Тесты не запускались. Следующий пакет — G2: SQLite adapter, но до разрешённого окна пока допустимы только статическая подготовка и тестовый дизайн; реальные SQLite/PostgreSQL adapters, миграции и integration tests остаются за отдельными gates. Перед G8/G9 обязательны решения из раздела 12.
