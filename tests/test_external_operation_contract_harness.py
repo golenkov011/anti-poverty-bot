@@ -154,6 +154,43 @@ def test_stale_expiry_cas_rolls_back_without_audit_append():
     assert len(repository.uow.audit_events) == 2
 
 
+def test_stale_reconciliation_cas_rolls_back_without_audit_append():
+    repository = InMemoryExternalOperationRepository()
+    now = [NOW]
+    coordinator = ExternalOperationCoordinator(
+        repository, clock=lambda: now[0], lease_duration=timedelta(seconds=1)
+    )
+    envelope = _envelope()
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(envelope.operation_id, owner_id="worker", actor_ref_hash=None)
+    now[0] = NOW + timedelta(seconds=2)
+    unknown = coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
+    from external_operation_repository import ExternalOperationAuditEvent
+    event = ExternalOperationAuditEvent(
+        event_id=uuid4(), operation_id=envelope.operation_id,
+        domain=envelope.domain, action_code="operation_reconciled",
+        prior_status=ExternalOperationStatus.UNKNOWN,
+        resulting_status=ExternalOperationStatus.RETRYABLE_FAILURE,
+        actor_ref_hash=None, evidence_ref_hash="e" * 64,
+        created_at=NOW + timedelta(seconds=3),
+    )
+    with pytest.raises(ExternalOperationLeaseError, match="fencing version"):
+        with repository.unit_of_work(write=True) as uow:
+            uow.reconcile_unknown(
+                operation_id=envelope.operation_id,
+                expected_status=ExternalOperationStatus.UNKNOWN,
+                expected_fencing_version=lease.fencing_version + 1,
+                target=ExternalOperationStatus.RETRYABLE_FAILURE,
+                evidence_ref_hash="e" * 64,
+                now=NOW + timedelta(seconds=3),
+                audit_event=event,
+            )
+    current = repository.uow.operations[envelope.operation_id]
+    assert current.status is ExternalOperationStatus.UNKNOWN
+    assert current.fencing_version == unknown.fencing_version
+    assert len(repository.uow.audit_events) == 3
+
+
 def test_unknown_operation_is_not_in_due_queue():
     repository = InMemoryExternalOperationRepository()
     coordinator = ExternalOperationCoordinator(
