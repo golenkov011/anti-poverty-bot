@@ -449,3 +449,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G27 — cross-manifest migration scope validator
 
 Добавлен `tools/generation_migration_scope_validator.py` и 11 synthetic tests. Валидатор сверяет owner class table manifest с типом batch input, требует зарегистрированный OPERATIONAL generation parent и явную parent dependency для PRODUCT rows, не допускает mapping unapproved tables, запрещает product backfill PAYMENT/OPERATIONAL/CONSENT_EVIDENCE и требует quarantine для MIXED. Tests not run; G25 provisional, D-07/D-08 open. См. `docs/generation-g27-migration-scope-validator.md`.
+
+
+## G28 — release evidence checklist
+
+Создан `docs/generation-g28-release-evidence-checklist.md`: единые уровни доказательств DESIGN/STATIC/SYNTHETIC/ISOLATED_DB/INTEGRATION/OWNER_APPROVED/RELEASE_VERIFIED, gate matrix по adapters, journal, table ownership, legacy migration, consent, keys, deletion ledger, product isolation, AI/reminders, payments, restore, legal и operations. Явно фиксирует NO-GO до закрытия обязательных evidence и D-01–D-10. Ни один тест не запускался; production/DB/Actions/API не затрагивались.
