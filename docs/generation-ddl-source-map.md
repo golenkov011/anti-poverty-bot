@@ -149,7 +149,8 @@
 
 | Класс | Таблицы | Ключевая проблема | Предварительное направление |
 |---|---|---|---|
-| PRODUCT | `user_answers`, `diagnostic_progress`, `expense_breakdowns`, `user_reminders`, `ai_usage` | PK = `user_id`; несколько поколений одновременно невозможны | Составной ключ либо новый surrogate key; generation fence во всех CRUD/upsert |
+| PRODUCT | `user_answers`, `diagnostic_progress`, `expense_breakdowns`, `user_reminders` | PK = `user_id`; несколько поколений одновременно невозможны | Составной ключ либо новый surrogate key; generation fence во всех CRUD/upsert |
+| PRODUCT | `ai_usage` | Составной PK `(user_id, period)`; персональные лимиты сейчас не разделены по поколениям | Включить generation в персональную quota projection; глобальный месячный бюджет сервиса оставить отдельным агрегатом |
 | PRODUCT | `financial_snapshots`, `action_tasks`, `task_schedule_events`, `action_plan_revisions`, `plan_diagnostic_links`, `task_reminders`, `ai_requests` | PK сущности не кодирует generation; дочерние связи логические | Добавить generation ownership и generation-aware unique/index/join; проверить связь task/request/plan/snapshot |
 | CONSENT_EVIDENCE | `ai_consents`, `privacy_acceptances`, `terms_acceptances` | Текущие записи по user_id перезаписываются/удаляются, истории нет | Отделить generation-scoped projection от append-only evidence; никакого auto-inherit |
 | PAYMENT | 6 таблиц из §3.1 | Платёжный bounded context и законное хранение нельзя смешивать с удалением product generation | Не добавлять generation_id механически; отдельно определить payment-to-generation reference и retention policy |
