@@ -728,6 +728,40 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert renewal_charge in chain["review_reason"]
 
 
+def test_postgres_refunding_intermediate_renewal_flags_chain_and_preserves_latest_access(postgres_user_id):
+    from datetime import timedelta
+    from commercial_storage import utc_now
+
+    user_id = postgres_user_id
+    payload = f"intermediate-refund:{abs(user_id)}"
+    create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=f"intermediate-first:{abs(user_id)}", payload=payload,
+        user_id=user_id, plan="helper", currency="XTR", amount=300,
+        expires_at=utc_now() + timedelta(days=30),
+    )
+    assert activate_subscription(
+        charge_id=f"intermediate-middle:{abs(user_id)}", payload=payload,
+        user_id=user_id, plan="helper", currency="XTR", amount=300,
+        expires_at=utc_now() + timedelta(days=60), is_first_recurring=False,
+    )
+    assert activate_subscription(
+        charge_id=f"intermediate-latest:{abs(user_id)}", payload=payload,
+        user_id=user_id, plan="helper", currency="XTR", amount=300,
+        expires_at=utc_now() + timedelta(days=90), is_first_recurring=False,
+    )
+
+    middle_charge = f"intermediate-middle:{abs(user_id)}"
+    assert mark_payment_refund_pending(middle_charge)
+    assert mark_payment_refunded(middle_charge)
+    entitlement = get_subscription(user_id)
+    assert entitlement is not None
+    assert entitlement["last_payment_charge_id"] == f"intermediate-latest:{abs(user_id)}"
+    chain = get_telegram_subscription_chain(f"intermediate-first:{abs(user_id)}")
+    assert chain["state"] == "review_required"
+    assert middle_charge in chain["review_reason"]
+
+
 def test_postgres_confirmed_payment_can_activate_after_intent_ttl(postgres_user_id):
     user_id = postgres_user_id
     payload = f"late-success:{abs(user_id)}"
