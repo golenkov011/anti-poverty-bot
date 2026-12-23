@@ -233,3 +233,73 @@ def test_sqlite_aggregate_profiler_fails_closed_on_unknown_manifest_column(tmp_p
         assert "row_count" not in report["tables"]["sample"]
     finally:
         conn.close()
+
+
+
+class _FakePostgresConnection:
+    def __init__(self, *, read_only=True):
+        self.read_only = read_only
+        self.statements = []
+
+    def execute(self, query, params=None):
+        self.statements.append((query, params))
+        if query == "SHOW transaction_read_only":
+            return _FakeResult([("on" if self.read_only else "off",)])
+        if "SELECT a.attname FROM pg_attribute" in query:
+            return _FakeResult([("id",), ("user_id",), ("created_at",), ("payload",)])
+        if "SELECT COUNT(*) FROM \"public\".\"sample_records\"" in query:
+            if "WHERE" not in query:
+                return _FakeResult([(4,)])
+            if "IS NULL" in query:
+                return _FakeResult([(1,)])
+            if "GROUP BY" in query:
+                return _FakeResult([(1,)])
+        if "COUNT(DISTINCT" in query:
+            return _FakeResult([(2,)])
+        if "MIN(" in query and "MAX(" in query:
+            return _FakeResult([("2026-01-01", "2026-01-04")])
+        raise AssertionError(f"Unexpected SQL in fake PostgreSQL contract: {query}")
+
+
+class _FakeResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchone(self):
+        return self.rows[0]
+
+    def fetchall(self):
+        return self.rows
+
+
+def test_postgres_aggregate_profiler_uses_read_only_aggregate_queries():
+    conn = _FakePostgresConnection()
+    manifest = {
+        "sample_records": {
+            "aggregates": {
+                "owner_column": "user_id",
+                "timestamp_columns": ["created_at"],
+                "candidate_key_columns": ["user_id", "id"],
+            }
+        }
+    }
+    report = profile_postgres_aggregates(conn, manifest=manifest)
+    metrics = report["tables"]["sample_records"]
+    assert metrics["row_count"] == 4
+    assert metrics["owner_null_rows"] == 1
+    assert metrics["distinct_owners"] == 2
+    assert metrics["duplicate_candidate_key_groups"] == 1
+    assert metrics["timestamp_ranges"]["created_at"] == {
+        "min": "2026-01-01",
+        "max": "2026-01-04",
+    }
+    sql_text = " ".join(query for query, _ in conn.statements)
+    assert "SELECT *" not in sql_text
+    assert "payload" not in sql_text
+    assert all(not query.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "ALTER", "CREATE", "DROP")) for query, _ in conn.statements)
+
+
+def test_postgres_aggregate_profiler_rejects_non_read_only_transaction():
+    conn = _FakePostgresConnection(read_only=False)
+    with pytest.raises(ProfilerSafetyError):
+        profile_postgres_aggregates(conn, manifest={"sample_records": {"aggregates": {}}})
