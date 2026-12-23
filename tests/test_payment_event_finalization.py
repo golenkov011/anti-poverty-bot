@@ -415,18 +415,36 @@ def test_subscription_chain_expiry_mismatch_prevents_finalization(payment_db):
     assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
 
-def test_earlier_event_rejects_mismatched_latest_payment_evidence(payment_db):
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("user_id", 79999),
+        ("payload", "different-latest-payload"),
+        ("plan", "premium"),
+        ("currency", "USD"),
+        ("amount", 301),
+        ("status", "refund_pending"),
+    ],
+)
+def test_earlier_event_rejects_mismatched_latest_payment_evidence(
+    payment_db, column, value
+):
     _seed_confirmed_renewal(
         user_id=7011,
         first_charge_id="charge-earlier-valid",
         renewal_charge_id="charge-latest-corrupt",
         payload="payload-latest-corrupt",
     )
+    update_sql = {
+        "user_id": "UPDATE payments SET user_id=? WHERE charge_id=?",
+        "payload": "UPDATE payments SET payload=? WHERE charge_id=?",
+        "plan": "UPDATE payments SET plan=? WHERE charge_id=?",
+        "currency": "UPDATE payments SET currency=? WHERE charge_id=?",
+        "amount": "UPDATE payments SET amount=? WHERE charge_id=?",
+        "status": "UPDATE payments SET status=? WHERE charge_id=?",
+    }[column]
     with storage.get_db() as conn:
-        conn.execute(
-            "UPDATE payments SET amount=301 WHERE charge_id=?",
-            ("charge-latest-corrupt",),
-        )
+        conn.execute(update_sql, (value, "charge-latest-corrupt"))
         conn.commit()
 
     assert cs.mark_telegram_payment_event_processed("charge-earlier-valid") is False
