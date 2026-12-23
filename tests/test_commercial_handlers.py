@@ -3036,3 +3036,40 @@ def test_financial_snapshot_comparison_does_not_invent_missing_metrics():
     assert not any("Долговая нагрузка" in line for line in lines)
     assert not any("Финансовый резерв" in line for line in lines)
     assert not any("Уровень риска" in line for line in lines)
+
+
+
+def test_progress_repeated_reschedule_warning_includes_actionable_task_id(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(commercial, "task_progress", lambda user_id: (1, 2))
+    monkeypatch.setattr(
+        commercial,
+        "get_plan_adherence",
+        lambda user_id: {
+            "completed_on_time": 1,
+            "completed_late": 0,
+            "open_overdue": 1,
+            "open_upcoming": 0,
+            "average_late_days": 0.0,
+        },
+    )
+    monkeypatch.setattr(
+        commercial,
+        "get_repeatedly_rescheduled_tasks",
+        lambda user_id: [
+            {"task_id": "a" * 32, "title": "Сверить расходы", "change_count": 2}
+        ],
+    )
+    monkeypatch.setattr(commercial, "get_financial_snapshots", lambda user_id, limit: [])
+    message = FakeMessage("/progress", FakeBot())
+
+    asyncio.run(commercial.show_progress(message))
+
+    output = "\\n".join(message.answers)
+    assert "Сверить расходы" in output
+    assert "переносов: 2" in output
+    assert "ID: " + "a" * 32 in output
+    assert "/task_history ID" in output
