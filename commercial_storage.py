@@ -1839,6 +1839,79 @@ def complete_task(user_id: int, task_id: str) -> bool:
         return cursor.rowcount == 1
 
 
+def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -> int:
+    """Move overdue, unlocked actions forward while preserving milestones and manual dates."""
+    rows = _execute(
+        conn,
+        "SELECT task_id,title,due_at,schedule_locked FROM action_tasks "
+        "WHERE user_id=? AND status='open' ORDER BY due_at,created_at,task_id",
+        (user_id,),
+    ).fetchall()
+    if not rows:
+        return 0
+
+    checkpoint_re = re.compile(r"^Контрольная точка\s+(30|60|90)\s+дней:", re.IGNORECASE)
+    checkpoints = []
+    for row in rows:
+        if checkpoint_re.match(row["title"].strip()):
+            due = datetime.fromisoformat(row["due_at"])
+            if due.tzinfo is None:
+                due = due.replace(tzinfo=timezone.utc)
+            checkpoints.append(due)
+    checkpoints.sort()
+
+    cursor = now + timedelta(days=1)
+    changed = 0
+    for row in rows:
+        due = datetime.fromisoformat(row["due_at"])
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        is_checkpoint = bool(checkpoint_re.match(row["title"].strip()))
+        is_locked = bool(row["schedule_locked"])
+
+        if is_checkpoint or is_locked:
+            cursor = max(cursor, due + timedelta(days=1))
+            continue
+
+        if due < cursor:
+            candidate = cursor
+            next_checkpoint = next((point for point in checkpoints if point > due), None)
+            if next_checkpoint is not None and candidate >= next_checkpoint:
+                candidate = next_checkpoint - timedelta(days=1)
+            if candidate <= due:
+                cursor = max(cursor, due + timedelta(days=1))
+                continue
+
+            new_due_at = _iso(candidate)
+            updated = _execute(
+                conn,
+                "UPDATE action_tasks SET due_at=? "
+                "WHERE task_id=? AND user_id=? AND status='open' "
+                "AND due_at=? AND schedule_locked=0",
+                (new_due_at, row["task_id"], user_id, row["due_at"]),
+            )
+            if updated.rowcount == 1:
+                _execute(
+                    conn,
+                    "UPDATE task_reminders SET next_at=?,last_sent_at=NULL "
+                    "WHERE task_id=? AND user_id=? AND enabled=1",
+                    (new_due_at, row["task_id"], user_id),
+                )
+                changed += 1
+                due = candidate
+        cursor = max(cursor, due + timedelta(days=1))
+    return changed
+
+
+def rebalance_overdue_tasks(user_id: int) -> int:
+    """Adapt overdue unlocked actions; completed, manually moved and milestone dates stay fixed."""
+    now = utc_now()
+    with get_db() as conn:
+        changed = _rebalance_overdue_tasks_in_transaction(conn, user_id, now)
+        conn.commit()
+    return changed
+
+
 def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
     """Move one open task to a date 1–30 days from now using optimistic concurrency."""
     if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
@@ -1857,7 +1930,7 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
             return False
         updated = _execute(
             conn,
-            "UPDATE action_tasks SET due_at=? "
+            "UPDATE action_tasks SET due_at=?,schedule_locked=1 "
             "WHERE user_id=? AND task_id=? AND status='open' AND due_at=?",
             (new_due_at, user_id, task_id, current["due_at"]),
         )
