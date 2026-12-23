@@ -3204,3 +3204,33 @@ def test_plan_history_command_supports_legacy_rows_without_diagnostic_links(monk
     assert "2/4" in output
     assert "Исходная диагностика" not in output
     assert "Уровень риска" not in output
+
+
+def test_ops_status_is_admin_only_and_does_not_expose_queue_identifiers(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    calls = []
+    monkeypatch.setattr(
+        commercial,
+        "get_operational_queue_summary",
+        lambda: calls.append("read") or [
+            {"queue": "payment_events", "count": 2, "oldest_at": "2026-12-23T00:00:00+00:00"},
+            {"queue": "refunds_pending", "count": 0, "oldest_at": None},
+        ],
+    )
+    bot = FakeBot()
+    denied = FakeMessage("/ops_status", bot, user_id=9002)
+    asyncio.run(commercial.admin_ops_status(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    admin = FakeMessage("/ops_status", bot, user_id=9001)
+    asyncio.run(commercial.admin_ops_status(admin))
+    output = "\n".join(admin.answers)
+    assert calls == ["read"]
+    assert "ОПЕРАЦИОННЫЙ СТАТУС" in output
+    assert "События Telegram Payments: 2" in output
+    assert "Возвраты с неопределённым исходом: 0" in output
+    assert "Charge ID" not in output
+    assert "Telegram user ID" not in output
+    assert "ops-charge" not in output
+    assert bot.cancellations == [] and bot.refunds == []
