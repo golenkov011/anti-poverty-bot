@@ -163,19 +163,16 @@ def test_exact_subsequent_recurring_payment_can_be_processed(payment_db):
 
 
 def test_earlier_event_can_be_finalized_after_later_renewal_advances_chain(payment_db):
-    _seed_confirmed_first_payment(
+    _seed_confirmed_renewal(
         user_id=7005,
-        charge_id="charge-earlier-first",
+        first_charge_id="charge-earlier-first",
+        renewal_charge_id="charge-later-renewal",
         payload="payload-earlier",
     )
-    _seed_confirmed_renewal(
-        user_id=7006,
-        first_charge_id="charge-later-first",
-        renewal_charge_id="charge-later-renewal",
-        payload="payload-later",
-    )
-    # The first user's initial event is still pending; the second seed above
-    # independently verifies the normal renewal path without sharing ledgers.
+
+    # The first event remains received while the same subscription chain
+    # advances to the later paid renewal.
+    assert cs.get_telegram_payment_event_status("charge-earlier-first") == "received"
     assert cs.mark_telegram_payment_event_processed("charge-earlier-first") is True
     assert cs.get_telegram_payment_event_status("charge-earlier-first") == "processed"
 
