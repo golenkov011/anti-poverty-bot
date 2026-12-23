@@ -442,3 +442,8 @@ Added pure planner and 11 synthetic tests for manifest coverage, parent-first or
 ## G24 — table ownership coverage gaps
 
 Static G11/G19 comparison added as Markdown and JSON. It identifies 26 manifest tables, function-label overlap for task/reminder tables, mixed AI/subscription ownership labels, missing Generation Foundation tables and runtime paths outside the function manifest. Requires a separate authoritative table-level ownership manifest before DDL/backfill. No DB access or schema changes.
+
+
+## G25 — provisional table ownership manifest
+
+Added a 34-entry logical table-level proposal covering 26 current tables and 8 new Generation Foundation tables. Each has one proposed owner class, status, key strategy and migration action. AI tables remain MIXED_QUARANTINE; payment and consent boundaries stay separate. Not owner-approved and not executable. No DB/schema/tests.
