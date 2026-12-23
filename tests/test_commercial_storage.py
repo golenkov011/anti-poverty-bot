@@ -38,6 +38,7 @@ from commercial_storage import (
     settle_ai_request_by_id,
     fail_ai_request_by_id,
     list_pending_ai_requests,
+    get_operational_queue_summary,
     prepare_ai_request_reconciliation,
     claim_ai_request_reconciliation,
     reconcile_ai_request,
@@ -3543,3 +3544,41 @@ def test_repeated_reschedule_query_rejects_unsafe_limits(commercial_db):
         get_repeatedly_rescheduled_tasks(78206, min_count=1)
     with pytest.raises(ValueError, match="result limit"):
         get_repeatedly_rescheduled_tasks(78206, limit=0)
+
+
+def test_operational_queue_summary_counts_oldest_items_without_mutation(commercial_db):
+    old_time = (utc_now() - timedelta(hours=5)).isoformat()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,status,received_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("ops-charge", 123, "ops-payload", "XTR", 100, 0, 0, "needs_review", old_time),
+        )
+        conn.execute(
+            "INSERT INTO ai_requests (request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            ("ops-ai-request", 123, "2026-12", 50, "reserved", old_time),
+        )
+        conn.execute(
+            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            ("ops-refund", "ops-refund-payload", 123, "helper", "XTR", 100, "refund_pending", old_time),
+        )
+        conn.commit()
+
+    before = {
+        "event": get_telegram_payment_event_status("ops-charge"),
+        "payment": get_payment_by_charge_id("ops-refund")["status"],
+    }
+    summary = {item["queue"]: item for item in get_operational_queue_summary()}
+
+    assert summary["payment_events"]["count"] == 1
+    assert summary["payment_events"]["oldest_at"] == old_time
+    assert summary["ai_requests"]["count"] == 1
+    assert summary["refunds_pending"]["count"] == 1
+    assert summary["payment_reviews"]["count"] == 0
+    assert before == {
+        "event": "needs_review",
+        "payment": "refund_pending",
+    }
