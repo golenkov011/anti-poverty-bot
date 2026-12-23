@@ -199,7 +199,7 @@ def profile_postgres(
             (schema, name),
         ).fetchall()
         constraints = conn.execute(
-            "SELECT conname, contype FROM pg_constraint con "
+            "SELECT conname, contype, pg_get_constraintdef(con.oid, true) FROM pg_constraint con "
             "JOIN pg_class c ON c.oid=con.conrelid "
             "JOIN pg_namespace n ON n.oid=c.relnamespace "
             "WHERE n.nspname=%s AND c.relname=%s ORDER BY conname",
@@ -237,7 +237,7 @@ def profile_postgres(
                 }
                 for row in columns
             ],
-            "constraints": [{"name": row[0], "type": row[1]} for row in constraints],
+            "constraints": [{"name": row[0], "type": row[1], "definition": row[2]} for row in constraints],
             "indexes": [
                 {"name": row[0], "unique": bool(row[1]), "primary": bool(row[2]), "partial": bool(row[3])}
                 for row in indexes
