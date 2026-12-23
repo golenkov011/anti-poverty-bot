@@ -1294,6 +1294,14 @@ def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, 
         conn.execute(
             "INSERT INTO payments VALUES ('charge-old','payload-old',1,'helper','XTR',300,'2026-01-01')"
         )
+        conn.execute(
+            "CREATE TABLE action_tasks (task_id TEXT PRIMARY KEY,user_id BIGINT NOT NULL,"
+            "title TEXT NOT NULL,due_at TEXT NOT NULL,status TEXT NOT NULL,"
+            "created_at TEXT NOT NULL,completed_at TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO action_tasks VALUES ('legacy-task',1,'Legacy task','2027-01-01','open','2026-01-01',NULL)"
+        )
     init_commercial_db()
     with sqlite3.connect(db_path) as conn:
         subscription_columns = {
@@ -1302,6 +1310,11 @@ def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, 
         payment_columns = {row[1] for row in conn.execute("PRAGMA table_info(payments)")}
         assert "auto_renew" in subscription_columns
         assert "status" in payment_columns
+        task_columns = {row[1] for row in conn.execute("PRAGMA table_info(action_tasks)")}
+        assert "schedule_locked" in task_columns
+        assert conn.execute(
+            "SELECT schedule_locked FROM action_tasks WHERE task_id='legacy-task'"
+        ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT plan FROM subscriptions WHERE user_id=1"
         ).fetchone()[0] == "helper"
