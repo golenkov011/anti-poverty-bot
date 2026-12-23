@@ -2858,7 +2858,7 @@ async def carry_archived_task(message: Message):
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[2].isdigit():
         await message.answer(
-            "Формат: /carry_task ID_ЗАДАЧИ ДНЕЙ. Пример: /carry_task a1b2c3d4 7. "
+            "Формат: /carry_task ID_ЗАДАЧИ ДНЕЙ. Пример: /carry_task 0123456789abcdef0123456789abcdef 7. "
             "Срок задаётся от сегодняшнего дня, от 1 до 30 дней."
         )
         return
