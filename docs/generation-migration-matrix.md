@@ -402,3 +402,8 @@ Validator должен обнаруживать новые/удалённые ca
 ## G16 — persistence contracts for external operations
 
 Создан `external_operation_repository.py`: backend-neutral Repository/UoW protocols, immutable lease/audit/outbox DTOs and bounded scans. Добавлены 9 pure validation tests. `docs/generation-g16-external-operation-persistence-contract.md` defines atomic operation+audit, claim+audit, CAS+audit, expiry-to-UNKNOWN+audit, reconciliation+audit, completion+outbox; lock order; payment separation; privacy/HMAC references; SQLite/PostgreSQL parity requirements. No adapters, DDL, migrations or runtime integrations. Tests/Actions not run.
+
+
+## G17 — coordinator and operation lifecycle
+
+Добавлен pure coordinator с prepare/claim/mark-running/finish/expire/reconcile, scope fencing and audit-event handoff. PRODUCT and PAYMENT lock domains explicitly separated; scoped OPERATIONAL requires immutable context; close-saga CLOSING allowance is explicit. 9 synthetic tests added, not executed. No adapters, DDL, runtime integration or provider calls. Details: `docs/generation-g17-external-operation-coordinator.md`.
