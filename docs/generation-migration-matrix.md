@@ -427,3 +427,8 @@ Added `docs/generation-g20-dependency-ordered-implementation-register.md`: depen
 ## G21 — unified external-operation contract harness
 
 Added deterministic in-memory UoW fake and 6 synthetic tests for audit atomicity expectations, stale fencing, UNKNOWN queue exclusion, PAYMENT lock isolation and bounded deterministic scans. Fake is not DB concurrency proof; tests not executed. Details: `docs/generation-g21-unified-contract-harness.md`.
+
+
+## G22 — legacy mapping and quarantine
+
+Added pure conservative classifier and 9 synthetic tests. Product rows require explicit verified mapping; ambiguous/unapproved rows quarantine; payment/operational/consent evidence stay outside product-generation backfill. D-07 remains open; no real DB profiling/backfill. Details: `docs/generation-g22-legacy-mapping-quarantine.md`.
