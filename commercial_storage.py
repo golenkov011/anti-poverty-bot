@@ -89,6 +89,12 @@ def init_commercial_db() -> None:
             "due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, "
             "completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0, "
             "plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT)",
+            "CREATE TABLE IF NOT EXISTS task_schedule_events ("
+            "event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id BIGINT NOT NULL, "
+            "old_due_at TEXT NOT NULL, new_due_at TEXT NOT NULL, source TEXT NOT NULL, "
+            "created_at TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_task_schedule_events_user_task "
+            "ON task_schedule_events(user_id,task_id,created_at)",
             "CREATE TABLE IF NOT EXISTS action_plan_revisions ("
             "plan_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
             "previous_plan_id TEXT, source TEXT NOT NULL, created_at TEXT NOT NULL, "
@@ -1981,6 +1987,13 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
                     "WHERE task_id=? AND user_id=?",
                     (new_due_at, row["task_id"], user_id),
                 )
+                _execute(
+                    conn,
+                    "INSERT INTO task_schedule_events "
+                    "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+                    "VALUES (?,?,?,?,?,'adaptive',?)",
+                    (uuid.uuid4().hex, row["task_id"], user_id, row["due_at"], new_due_at, _iso(now)),
+                )
                 changed += 1
                 due = candidate
         cursor = max(cursor, due + timedelta(days=1))
@@ -2020,6 +2033,13 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
         if updated.rowcount == 1:
             _execute(
                 conn,
+                "INSERT INTO task_schedule_events "
+                "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+                "VALUES (?,?,?,?,?,'manual',?)",
+                (uuid.uuid4().hex, task_id, user_id, current["due_at"], new_due_at, _iso(now)),
+            )
+            _execute(
+                conn,
                 "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
                 "VALUES (?,?,1,?,NULL) ON CONFLICT(task_id) DO UPDATE SET "
                 "user_id=excluded.user_id,enabled=1,next_at=excluded.next_at,last_sent_at=NULL",
@@ -2027,6 +2047,28 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
             )
         conn.commit()
         return updated.rowcount == 1
+
+
+def get_task_schedule_history(user_id: int, task_id: str):
+    """Return one owned task and its chronological schedule-change audit trail."""
+    if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+        raise ValueError("Invalid task identifier")
+    with get_db() as conn:
+        task = _execute(
+            conn,
+            "SELECT task_id,title,status,due_at FROM action_tasks "
+            "WHERE user_id=? AND task_id=?",
+            (user_id, task_id),
+        ).fetchone()
+        if task is None:
+            return None
+        events = _execute(
+            conn,
+            "SELECT old_due_at,new_due_at,source,created_at FROM task_schedule_events "
+            "WHERE user_id=? AND task_id=? ORDER BY created_at,event_id",
+            (user_id, task_id),
+        ).fetchall()
+        return {"task": task, "events": events}
 
 
 def get_plan_adherence(user_id: int, now: datetime | None = None) -> dict[str, int | float]:
@@ -3084,7 +3126,7 @@ def revoke_privacy_consent(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
-            "financial_snapshots", "task_reminders", "action_tasks", "action_plan_revisions", "user_reminders",
+            "financial_snapshots", "task_reminders", "task_schedule_events", "action_tasks", "action_plan_revisions", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
