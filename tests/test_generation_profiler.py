@@ -508,3 +508,36 @@ def test_schema_comparator_marks_incomplete_profiles_for_review():
     result = compare_schema_profiles(sqlite_report, postgres_report)
     assert result["status"] == "REVIEW"
     assert result["findings"][0]["code"] == "PROFILE_INCOMPLETE"
+
+
+
+def test_schema_comparator_normalizes_type_modifiers_and_explicit_boolean_override():
+    sqlite_report, postgres_report = _logical_schema_pair()
+    sqlite_table = sqlite_report["tables"]["users"]
+    postgres_table = postgres_report["tables"]["users"]
+    sqlite_table["columns"][2]["declared_type"] = "VARCHAR(255)"
+    postgres_table["columns"][2]["declared_type"] = "character varying(255)"
+    sqlite_table["columns"].append({
+        "name": "is_active", "declared_type": "INTEGER", "not_null": True,
+        "primary_key_order": 0, "default_present": True,
+    })
+    postgres_table["columns"].append({
+        "name": "is_active", "declared_type": "boolean", "not_null": True,
+        "default_present": True,
+    })
+    result = compare_schema_profiles(
+        sqlite_report,
+        postgres_report,
+        logical_type_overrides={"users": {"is_active": "BOOLEAN"}},
+    )
+    assert result["status"] == "MATCH"
+
+
+def test_schema_comparator_rejects_empty_logical_type_override():
+    sqlite_report, postgres_report = _logical_schema_pair()
+    with pytest.raises(ProfilerSafetyError):
+        compare_schema_profiles(
+            sqlite_report,
+            postgres_report,
+            logical_type_overrides={"users": {"email": ""}},
+        )
