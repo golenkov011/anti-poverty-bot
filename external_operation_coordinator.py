@@ -82,12 +82,15 @@ class ExternalOperationCoordinator:
         )
 
     @staticmethod
-    def _lock_scope(uow, envelope: ExternalOperationEnvelope, context: UserDataContext | None) -> None:
+    def _lock_scope(
+        uow, envelope: ExternalOperationEnvelope,
+        context: UserDataContext | None, *, allow_closing: bool = False,
+    ) -> None:
         if envelope.domain is ExternalOperationDomain.PRODUCT:
             if context is None:
                 raise ValueError("PRODUCT operation requires immutable UserDataContext")
             validate_product_operation_context(envelope, context)
-            uow.lock_product_context(context)
+            uow.lock_product_context(context, allow_closing=allow_closing)
         elif envelope.domain is ExternalOperationDomain.PAYMENT:
             if context is not None:
                 raise ValueError("PAYMENT operation must not receive product generation context")
@@ -103,6 +106,7 @@ class ExternalOperationCoordinator:
         *,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
+        allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         now = self._now()
         if envelope.created_at > now:
@@ -118,7 +122,7 @@ class ExternalOperationCoordinator:
             created_at=now,
         )
         with self._repository.unit_of_work(write=True) as uow:
-            self._lock_scope(uow, envelope, context)
+            self._lock_scope(uow, envelope, context, allow_closing=allow_closing)
             return uow.insert_operation(record, audit_event=audit)
 
     def claim(
@@ -128,6 +132,7 @@ class ExternalOperationCoordinator:
         owner_id: str,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
+        allow_closing: bool = False,
     ):
         now = self._now()
         lease_token = self._id_factory()
@@ -136,7 +141,7 @@ class ExternalOperationCoordinator:
             current = uow.get_operation(operation_id)
             if current is None:
                 raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context)
+            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
             predicted = claim_external_operation(
                 current, now=now, lease_token=lease_token, lease_expires_at=expires
             )
@@ -166,13 +171,14 @@ class ExternalOperationCoordinator:
         fencing_version: int,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
+        allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         now = self._now()
         with self._repository.unit_of_work(write=True) as uow:
             current = uow.get_operation(operation_id)
             if current is None:
                 raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context)
+            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
             predicted = mark_external_operation_running(
                 current, now=now, lease_token=lease_token,
                 fencing_version=fencing_version,
@@ -199,13 +205,14 @@ class ExternalOperationCoordinator:
         fencing_version: int,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
+        allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         now = self._now()
         with self._repository.unit_of_work(write=True) as uow:
             current = uow.get_operation(operation_id)
             if current is None:
                 raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context)
+            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
             predicted = finish_external_operation(
                 current, target=target, now=now, lease_token=lease_token,
                 fencing_version=fencing_version,
@@ -229,13 +236,14 @@ class ExternalOperationCoordinator:
         *,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
+        allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         now = self._now()
         with self._repository.unit_of_work(write=True) as uow:
             current = uow.get_operation(operation_id)
             if current is None:
                 raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context)
+            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
             predicted = expire_external_operation_lease(current, now=now)
             audit = self._audit(
                 operation_id=operation_id, domain=current.envelope.domain,
@@ -256,13 +264,14 @@ class ExternalOperationCoordinator:
         evidence_ref_hash: str,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
+        allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         now = self._now()
         with self._repository.unit_of_work(write=True) as uow:
             current = uow.get_operation(operation_id)
             if current is None:
                 raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context)
+            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
             predicted = reconcile_external_operation(
                 current, target=target, now=now,
                 evidence_verified=evidence_verified,
