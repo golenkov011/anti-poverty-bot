@@ -50,6 +50,7 @@ def claim(record, *, now=NOW):
         now=now,
         lease_token=token,
         lease_expires_at=now + timedelta(minutes=2),
+        owner_id="test-worker",
     )
     return claimed, token
 
@@ -151,6 +152,7 @@ def test_unknown_requires_verified_reconciliation_before_retry():
     retryable = reconcile_external_operation(
         unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
         now=NOW + timedelta(seconds=4), evidence_verified=True,
+        expected_fencing_version=unknown.fencing_version,
     )
     assert retryable.status is ExternalOperationStatus.RETRYABLE_FAILURE
     next_attempt, _ = claim(retryable, now=NOW + timedelta(seconds=5))
@@ -196,6 +198,7 @@ def test_reconciliation_success_is_explicit_and_terminal():
     succeeded = reconcile_external_operation(
         unknown, target=ExternalOperationStatus.SUCCEEDED,
         now=NOW + timedelta(seconds=3), evidence_verified=True,
+        expected_fencing_version=unknown.fencing_version,
     )
     assert succeeded.status is ExternalOperationStatus.SUCCEEDED
     assert succeeded.completed_at == NOW + timedelta(seconds=3)
@@ -243,6 +246,7 @@ def test_record_rejects_partial_lease_fields():
             fencing_version=1,
             created_at=NOW,
             updated_at=NOW,
+            lease_owner="worker",
             lease_token=uuid4(),
             lease_expires_at=None,
         )
@@ -260,6 +264,7 @@ def test_record_rejects_lease_fields_after_operation_leaves_lease_state():
             fencing_version=0,
             created_at=NOW,
             updated_at=NOW,
+            lease_owner="worker",
             lease_token=uuid4(),
             lease_expires_at=NOW + timedelta(minutes=2),
         )
@@ -272,7 +277,9 @@ def test_expired_running_lease_becomes_unknown_not_retryable():
         fencing_version=record.fencing_version,
     )
     expired = expire_external_operation_lease(
-        running, now=NOW + timedelta(minutes=2)
+        running, now=NOW + timedelta(minutes=2),
+        expected_lease_token=token,
+        expected_fencing_version=running.fencing_version,
     )
     assert expired.status is ExternalOperationStatus.UNKNOWN
     assert expired.lease_token is None
@@ -280,11 +287,44 @@ def test_expired_running_lease_becomes_unknown_not_retryable():
         claim(expired, now=NOW + timedelta(minutes=2, seconds=1))
 
 
+def test_expiry_rejects_stale_token_or_fencing_version():
+    record, token = claim(new_external_operation(make_envelope()))
+    with pytest.raises(ExternalOperationLeaseError, match="stale"):
+        expire_external_operation_lease(
+            record, now=NOW + timedelta(minutes=3),
+            expected_lease_token=uuid4(),
+            expected_fencing_version=record.fencing_version,
+        )
+    with pytest.raises(ExternalOperationLeaseError, match="stale"):
+        expire_external_operation_lease(
+            record, now=NOW + timedelta(minutes=3),
+            expected_lease_token=token,
+            expected_fencing_version=record.fencing_version + 1,
+        )
+
+
+def test_reconciliation_rejects_stale_fencing_version():
+    record, token = claim(new_external_operation(make_envelope()))
+    unknown = expire_external_operation_lease(
+        record, now=NOW + timedelta(minutes=2),
+        expected_lease_token=token,
+        expected_fencing_version=record.fencing_version,
+    )
+    with pytest.raises(ExternalOperationLeaseError, match="stale"):
+        reconcile_external_operation(
+            unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
+            now=NOW + timedelta(minutes=3), evidence_verified=True,
+            expected_fencing_version=unknown.fencing_version + 1,
+        )
+
+
 def test_unexpired_lease_cannot_be_expired():
     record, _ = claim(new_external_operation(make_envelope()))
     with pytest.raises(ExternalOperationLeaseError, match="has not expired"):
         expire_external_operation_lease(
-            record, now=NOW + timedelta(minutes=1)
+            record, now=NOW + timedelta(minutes=1),
+            expected_lease_token=record.lease_token,
+            expected_fencing_version=record.fencing_version,
         )
 
 
