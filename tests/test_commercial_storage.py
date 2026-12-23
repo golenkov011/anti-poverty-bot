@@ -3350,7 +3350,7 @@ def test_plan_adherence_distinguishes_on_time_late_and_overdue_tasks(commercial_
     due_yesterday = (now - timedelta(days=1)).isoformat()
     due_tomorrow = (now + timedelta(days=1)).isoformat()
     on_time_due = (now - timedelta(days=2)).isoformat()
-    on_time_completed = (now - timedelta(days=2) + timedelta(hours=1)).isoformat()
+    on_time_completed = (now - timedelta(days=2) - timedelta(hours=1)).isoformat()
     late_completed = (now - timedelta(hours=12)).isoformat()
 
     with storage.get_db() as conn:
