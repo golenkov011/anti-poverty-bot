@@ -233,6 +233,87 @@ class TaskScheduleEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class PlanProgress:
+    total: int
+    open_count: int
+    done_count: int
+    archived_count: int = 0
+
+    def __post_init__(self) -> None:
+        values = (self.total, self.open_count, self.done_count, self.archived_count)
+        if any(type(value) is not int or value < 0 for value in values):
+            raise ValueError("plan progress counts must be non-negative integers")
+        if self.open_count + self.done_count + self.archived_count > self.total:
+            raise ValueError("plan progress categories cannot exceed total")
+
+
+@dataclass(frozen=True, slots=True)
+class RepeatedlyRescheduledTask:
+    task: ActionTask
+    change_count: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.task, ActionTask):
+            raise TypeError("task must be ActionTask")
+        if type(self.change_count) is not int or self.change_count < 0:
+            raise ValueError("change_count must be a non-negative integer")
+
+
+@dataclass(frozen=True, slots=True)
+class ExpenseBreakdown:
+    data_json: str
+    updated_at: datetime
+    expires_at: datetime
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.data_json, str) or not self.data_json.strip():
+            raise ValueError("data_json must be a non-empty serialized payload")
+        _require_aware(self.updated_at, "updated_at")
+        _require_aware(self.expires_at, "expires_at")
+        if self.expires_at <= self.updated_at:
+            raise ValueError("expires_at must be later than updated_at")
+
+
+@dataclass(frozen=True, slots=True)
+class ReminderSettings:
+    enabled: bool
+    next_at: datetime
+    updated_at: datetime
+    interval_hours: int
+    timezone_name: str
+    daily_time: str
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise TypeError("enabled must be bool")
+        _require_aware(self.next_at, "next_at")
+        _require_aware(self.updated_at, "updated_at")
+        if type(self.interval_hours) is not int or not 1 <= self.interval_hours <= 720:
+            raise ValueError("interval_hours must be between 1 and 720")
+        if not isinstance(self.timezone_name, str) or not self.timezone_name.strip():
+            raise ValueError("timezone_name must be non-empty")
+        if not isinstance(self.daily_time, str) or len(self.daily_time) != 5:
+            raise ValueError("daily_time must use HH:MM format")
+
+
+@dataclass(frozen=True, slots=True)
+class TaskReminder:
+    task_id: str
+    enabled: bool
+    next_at: datetime
+    last_sent_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.task_id, str) or not self.task_id.strip():
+            raise ValueError("task_id must be non-empty")
+        if type(self.enabled) is not bool:
+            raise TypeError("enabled must be bool")
+        _require_aware(self.next_at, "next_at")
+        if self.last_sent_at is not None:
+            _require_aware(self.last_sent_at, "last_sent_at")
+
+
+@dataclass(frozen=True, slots=True)
 class DiagnosticFinalizationCommand:
     """Atomic finalization input with a stable, generation-bound operation ID."""
 
@@ -427,6 +508,70 @@ class ProductUnitOfWork(Protocol):
         self, task_id: str
     ) -> tuple[TaskScheduleEvent, ...]:
         """List schedule events for this task and generation only."""
+        ...
+
+    def get_plan_calendar(self) -> tuple[ActionTask, ...]:
+        """Return calendar tasks for this generation only."""
+        ...
+
+    def get_plan_history(self, *, limit: int = 5) -> tuple[PlanRevision, ...]:
+        """Return plan revisions for this generation only."""
+        ...
+
+    def get_plan_progress(self) -> PlanProgress:
+        """Aggregate task progress within this generation only."""
+        ...
+
+    def get_repeatedly_rescheduled_tasks(
+        self, *, min_count: int = 2, limit: int = 5
+    ) -> tuple[RepeatedlyRescheduledTask, ...]:
+        """Aggregate schedule events joined by the exact generation/task owner."""
+        ...
+
+    def get_archived_open_tasks(self, *, limit: int = 30) -> tuple[ActionTask, ...]:
+        """Return archived tasks eligible for carry-forward in this generation."""
+        ...
+
+    def carry_forward_archived_task(
+        self, source_task_id: str, new_task: ActionTask
+    ) -> bool:
+        """Create a same-generation successor and reminder atomically."""
+        ...
+
+    def rebalance_overdue_tasks(self, *, now: datetime) -> int:
+        """Rebalance only this generation's unlocked overdue tasks atomically."""
+        ...
+
+    def get_reminder_settings(self) -> ReminderSettings | None:
+        """Read reminder preferences for this generation."""
+        ...
+
+    def save_reminder_settings(self, settings: ReminderSettings) -> None:
+        """Save reminder preferences for this generation."""
+        ...
+
+    def get_task_reminder(self, task_id: str) -> TaskReminder | None:
+        """Read a task reminder within this generation."""
+        ...
+
+    def save_task_reminder(self, reminder: TaskReminder) -> None:
+        """Save a task reminder within this generation."""
+        ...
+
+    def save_expense_breakdown(self, breakdown: ExpenseBreakdown) -> None:
+        """Save the current generation's expense report."""
+        ...
+
+    def get_expense_breakdown(self) -> ExpenseBreakdown | None:
+        """Read the current generation's expense report."""
+        ...
+
+    def delete_expense_breakdown(self) -> bool:
+        """Delete only the current generation's expense report."""
+        ...
+
+    def cleanup_expired_expense_breakdown(self, *, now: datetime) -> bool:
+        """Delete the expired report for this generation, if present."""
         ...
 
 
