@@ -288,12 +288,20 @@ class ReminderSettings:
             raise TypeError("enabled must be bool")
         _require_aware(self.next_at, "next_at")
         _require_aware(self.updated_at, "updated_at")
-        if type(self.interval_hours) is not int or not 1 <= self.interval_hours <= 720:
-            raise ValueError("interval_hours must be between 1 and 720")
+        if type(self.interval_hours) is not int or self.interval_hours not in {24, 48, 72, 168}:
+            raise ValueError("interval_hours must be one of 24, 48, 72 or 168")
         if not isinstance(self.timezone_name, str) or not self.timezone_name.strip():
             raise ValueError("timezone_name must be non-empty")
-        if not isinstance(self.daily_time, str) or len(self.daily_time) != 5:
-            raise ValueError("daily_time must use HH:MM format")
+        if (
+            not isinstance(self.daily_time, str)
+            or len(self.daily_time) != 5
+            or self.daily_time[2] != ":"
+            or not self.daily_time[:2].isdigit()
+            or not self.daily_time[3:].isdigit()
+            or not 0 <= int(self.daily_time[:2]) <= 23
+            or not 0 <= int(self.daily_time[3:]) <= 59
+        ):
+            raise ValueError("daily_time must use a valid HH:MM value")
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,8 +526,12 @@ class ProductUnitOfWork(Protocol):
         """Return plan revisions for this generation only."""
         ...
 
-    def get_plan_progress(self) -> PlanProgress:
-        """Aggregate task progress within this generation only."""
+    def get_plan_adherence(self, *, now: datetime) -> PlanProgress:
+        """Aggregate plan adherence within this generation only."""
+        ...
+
+    def get_task_progress(self) -> PlanProgress:
+        """Aggregate task completion within this generation only."""
         ...
 
     def get_repeatedly_rescheduled_tasks(
