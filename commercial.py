@@ -410,6 +410,7 @@ async def _scan_unrecorded_paid_invoices(
             if (
                 intent is None
                 or intent["currency"] != "XTR"
+                or intent["plan"] not in PLANS
                 or intent["amount"] != transaction.amount
                 or (user_id is not None and intent["user_id"] != user_id)
                 or intent["user_id"] != source_user.id
@@ -435,6 +436,43 @@ async def _scan_unrecorded_paid_invoices(
             complete = True
             break
     return candidates, complete
+
+
+async def _telegram_history_confirms_orphan_first_payment(bot, event) -> bool:
+    """Require a complete Telegram Stars scan and one exact unrecorded invoice match."""
+    if (
+        event is None
+        or event["currency"] != "XTR"
+        or event["is_recurring"] != 1
+        or event["is_first_recurring"] != 1
+        or not event["expires_at"]
+    ):
+        return False
+    try:
+        candidates, complete = await _scan_unrecorded_paid_invoices(
+            bot, user_id=event["user_id"]
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not verify orphan payment against Telegram history (exception_type=%s)",
+            type(exc).__name__,
+        )
+        return False
+    if not complete:
+        return False
+    exact = [
+        item for item in candidates
+        if item["charge_id"] == event["charge_id"]
+        and item["user_id"] == event["user_id"]
+        and item["payload"] == event["payload"]
+        and item["amount"] == event["amount"]
+    ]
+    same_payload = [
+        item for item in candidates
+        if item["user_id"] == event["user_id"]
+        and item["payload"] == event["payload"]
+    ]
+    return len(exact) == 1 and len(same_payload) == 1
 
 
 async def _scan_multiple_paid_invoice_payloads(
