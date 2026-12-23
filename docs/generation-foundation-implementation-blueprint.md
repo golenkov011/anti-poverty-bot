@@ -354,6 +354,13 @@ G9 — статический readiness audit. Он не подтверждае�
 
 Создана `docs/generation-g12-full-callsite-context-propagation-map.md` (commit `6a8e8447f7d82156313ebdeffd781dfa6b9f44fe`). Повторно сверены source SHA `storage.py`, `commercial_storage.py`, `bot.py`, `commercial.py`, `main.py`, `diagnostic.py`; сопоставлены прямые storage imports/calls, handler/FSM registrations и startup/worker wiring.
 
-На snapshot найдены 157 прямых вызовов импортированных storage API в вызывающих модулях: 20 `bot.py`, 135 `commercial.py`, 2 `main.py`. Карта связывает их с diagnostic/profile, consent/revoke/delete, expenses/debt/savings, plan/tasks, reminders/Telegram send, AI provider/settlement/delivery, payment bounded context и startup/recovery.
+На snapshot найдены 156 прямых вызовов импортированных storage API в вызывающих модулях: 19 `bot.py`, 135 `commercial.py`, 2 `main.py`. Карта связывает их с diagnostic/profile, consent/revoke/delete, expenses/debt/savings, plan/tasks, reminders/Telegram send, AI provider/settlement/delivery, payment bounded context и startup/recovery.
 
 G12 уточняет scenario capture points и immutable ctx propagation, exact storage fences, reminder/AI durable envelopes, close saga и отдельную payment boundary. Это статический callsite map, а не исчерпывающий transitive call graph: class methods, динамические вызовы и полный SQL graph не доказаны. Runtime fence не внедрён. Tests/Actions/DB/DDL/migrations не запускались; production, Infrlo, Neon, secrets и PR workflow не изменялись. Следующий безопасный пакет — machine-readable caller manifest/static coverage checker и затем pure core implementation, не меняющая внешние среды.
+
+
+## G13 status — machine-readable caller coverage
+
+Созданы `docs/generation-callsite-manifest.json` (140 caller/API rows; 156 direct calls), `tools/generation_callsite_manifest.py` (pure Python AST validator) и `tests/test_generation_callsite_manifest.py` (6 synthetic contract tests). Manifest covers direct calls to imported module-level functions from `storage.py` and `commercial_storage.py` in `bot.py`, `commercial.py`, `main.py`; it records source blob SHAs, caller function, API, and call count.
+
+Validator compares the exact caller/API/count inventory and catches new, stale or changed direct callsites. It parses source without importing application modules or connecting to DB. Baseline is structural only; it does not prove transitive calls, dynamic SQL, class-method coverage outside the selected caller files, or generation fences. Tests were not run. Next step: expand coverage to callback/middleware/worker side effects and then begin pure coordinator/core implementation under existing safety gates.
