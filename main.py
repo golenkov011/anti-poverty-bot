@@ -18,6 +18,26 @@ from commercial import router as commercial_router, reminder_worker
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
+
+async def run_workers(polling_coro, reminder_coro):
+    """Supervise polling and reminders as one process-level unit."""
+    polling_task = asyncio.create_task(polling_coro, name="telegram-polling")
+    reminder_task = asyncio.create_task(reminder_coro, name="reminder-worker")
+    try:
+        done, _ = await asyncio.wait(
+            {polling_task, reminder_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if reminder_task in done:
+            reminder_task.result()
+            raise RuntimeError("Reminder worker terminated unexpectedly")
+        await polling_task
+    finally:
+        for task in (polling_task, reminder_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(polling_task, reminder_task, return_exceptions=True)
+
 async def main():
     if not BOT_TOKEN:
         print("ERROR: BOT_TOKEN not found")
@@ -47,19 +67,16 @@ async def main():
     print("Bot started")
     # Serialize updates in this low-volume financial workflow to prevent FSM races
     # (e.g. a rapid second answer or /delete_me overlapping an answer handler).
-    reminder_task = asyncio.create_task(reminder_worker(bot))
     try:
-        await dp.start_polling(
-            bot,
-            handle_as_tasks=False,
-            allowed_updates=dp.resolve_used_update_types(),
+        await run_workers(
+            dp.start_polling(
+                bot,
+                handle_as_tasks=False,
+                allowed_updates=dp.resolve_used_update_types(),
+            ),
+            reminder_worker(bot),
         )
     finally:
-        reminder_task.cancel()
-        try:
-            await reminder_task
-        except asyncio.CancelledError:
-            pass
         await bot.session.close()
 
 if __name__ == "__main__":
