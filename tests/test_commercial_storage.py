@@ -1529,6 +1529,11 @@ def _seed_account_data():
             "VALUES (123,1,'2027-01-01','2026-01-01')"
         )
         conn.execute(
+            "INSERT INTO task_schedule_events "
+            "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+            "VALUES ('event-123','task-123',123,'2026-12-01','2027-01-01','manual','2026-12-01')"
+        )
+        conn.execute(
             "INSERT INTO ai_consents (user_id,consented_at) VALUES (123,'2026-01-01')"
         )
         conn.execute(
@@ -1562,7 +1567,7 @@ def test_account_deletion_is_atomic_and_retains_payment_ledger(commercial_db):
 
     with storage.get_db() as conn:
         for table in (
-            "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
+            "user_answers", "diagnostic_progress", "task_schedule_events", "action_tasks", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "privacy_acceptances", "payment_intents",
             "financial_snapshots",
         ):
@@ -1594,7 +1599,7 @@ def test_account_deletion_rolls_back_every_table_on_failure(commercial_db, monke
 
     with storage.get_db() as conn:
         for table in (
-            "user_answers", "diagnostic_progress", "action_tasks", "user_reminders",
+            "user_answers", "diagnostic_progress", "task_schedule_events", "action_tasks", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "terms_acceptances", "payment_intents",
             "financial_snapshots",
         ):
