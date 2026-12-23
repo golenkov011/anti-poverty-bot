@@ -419,3 +419,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G21 — unified external-operation contract harness
 
 Добавлен `external_operation_contract_fakes.py`: in-memory UoW с rollback snapshot, audit consistency, state transitions, lease/fencing, bounded scans and notification uniqueness. Добавлено 6 synthetic tests в `tests/test_external_operation_contract_harness.py`. Покрыты prepare/claim/run/finish audit chain, rollback при несовпадающем audit, stale fencing, исключение UNKNOWN из due queue, разделение PAYMENT lock и bounded deterministic scan. Fake не доказывает SQLite/PostgreSQL concurrency. Тесты не запускались. Спецификация: `docs/generation-g21-unified-contract-harness.md`.
+
+
+## G22 — conservative legacy mapping/quarantine classifier
+
+Добавлен pure module `legacy_generation_migration.py` и 9 synthetic test functions. PRODUCT rows map only with explicit verified owner→generation mapping, consent-evidence reference and approved table allowlist. Missing/unverified/mismatched mapping and unapproved/MIXED rows quarantine. PAYMENT/OPERATIONAL and CONSENT_EVIDENCE remain separate bounded contexts. No active-generation inference. Это safety guard, не закрытие D-07: owner policy remains open. No DB reads/writes, profiling, migration or tests executed. Details: `docs/generation-g22-legacy-mapping-quarantine.md`.
