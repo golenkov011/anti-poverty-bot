@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Iterator
+from typing import Iterator, Sequence
 
 from generation_models import UserDataContext
 from models import UserAnswers
@@ -237,7 +237,7 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
         self._record_write()
         self._state.links[key] = link
 
-    def insert_tasks(self, tasks) -> None:
+    def insert_tasks(self, tasks: Sequence[ActionTask]) -> None:
         self._check()
         batch = tuple(tasks)
         if any(not isinstance(task, ActionTask) for task in batch):
@@ -291,12 +291,14 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
         *,
         expected_due_at: datetime,
         new_due_at: datetime,
+        recorded_at: datetime,
         source: str,
         event_id: str,
     ) -> bool:
         self._check()
         _require_aware(expected_due_at, "expected_due_at")
         _require_aware(new_due_at, "new_due_at")
+        _require_aware(recorded_at, "recorded_at")
         key = (self._owner, task_id)
         task = self._state.tasks.get(key)
         if task is None or task.status != "open" or task.due_at != expected_due_at:
@@ -318,7 +320,7 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
             old_due_at=expected_due_at,
             new_due_at=new_due_at,
             source=source,
-            created_at=new_due_at,
+            created_at=recorded_at,
         )
         self._record_write()
         self._state.schedule_events[event_key] = event
