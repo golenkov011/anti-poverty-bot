@@ -424,3 +424,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G22 — conservative legacy mapping/quarantine classifier
 
 Добавлен pure module `legacy_generation_migration.py` и 9 synthetic test functions. PRODUCT rows map only with explicit verified owner→generation mapping, consent-evidence reference and approved table allowlist. Missing/unverified/mismatched mapping and unapproved/MIXED rows quarantine. PAYMENT/OPERATIONAL and CONSENT_EVIDENCE remain separate bounded contexts. No active-generation inference. Это safety guard, не закрытие D-07: owner policy remains open. No DB reads/writes, profiling, migration or tests executed. Details: `docs/generation-g22-legacy-mapping-quarantine.md`.
+
+
+## G23 — deterministic legacy migration batch planner
+
+Добавлен `legacy_migration_batch_planner.py` и 11 synthetic test functions. Planner проверяет полноту manifest coverage, отсутствующие/лишние таблицы, наличие parent profiles, циклы зависимостей, parent-first deterministic order, сверку mapped/quarantined/separate с row_count и включение orphan rows в quarantine. PAYMENT/OPERATIONAL/CONSENT_EVIDENCE остаются отдельными; MIXED quarantine. No DB profile/backfill; D-07/D-08 open. См. `docs/generation-g23-legacy-migration-batch-planner.md`.
