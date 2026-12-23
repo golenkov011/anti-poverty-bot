@@ -457,3 +457,8 @@ Added pure validator and 9 synthetic tests for function/table coverage, duplicat
 ## G27 — cross-manifest migration scope validator
 
 Added pure validator and 11 synthetic tests for owner-class parity, generation-parent dependency, explicit product table approval, payment/consent separation and mixed quarantine. Not executed; G25 remains provisional and D-07/D-08 remain open. Details: `docs/generation-g27-migration-scope-validator.md`.
+
+
+## G28 — release evidence checklist
+
+Added unified evidence-level and Go/No-Go checklist for adapters, journal, migration, privacy, AI/reminders, payments, backup/restore, legal and operations. D-01–D-10 remain open. No tests/Actions/DB/API/production operations.
