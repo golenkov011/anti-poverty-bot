@@ -404,3 +404,8 @@ G15 core дополнен `expire_external_operation_lease`: истёкшая le
 ## G18 status — AI and reminder integration map
 
 Статически повторно изучены `commercial.py`, `commercial_storage.py`, `ai_assistant.py`, `main.py` и G14 side-effect audit. Создан `docs/generation-g18-ai-reminder-integration-map.md`. Подтверждено: AI reservation request_id локален и не передаётся provider adapter; timeout сохраняет резерв для reconciliation; до provider/ответа нужны generation fences. Reminder queues возвращают user_id/task_id без generation identity; pre-send checks не атомарны с revoke/close; D-06 определяет политику уже авторизованного in-flight Telegram send. Документ описывает target contracts/tests, код не менялся, runtime/Actions/DB/API не запускались.
+
+
+## G19 status — diagnosis, plans and paid financial flow map
+
+Статически проверены storage.py, bot.py, diagnostic.py, commercial.py и commercial_storage.py. Создан `docs/generation-g19-product-data-integration-map.md`. Карта охватывает profile/progress, diagnostic finalization/snapshots, plans/tasks/calendar/history/adaptive rebalance, reminders, expense report (30-day retention), debt/savings FSM drafts, read paths and Telegram delivery fences. Подтверждена user_id-only ownership и отсутствие immutable context в FSM/storage API. Зафиксирован порядок composite-key migration, legacy mapping/quarantine, context propagation and final delivery fence. Runtime/Actions/DB не запускались.
