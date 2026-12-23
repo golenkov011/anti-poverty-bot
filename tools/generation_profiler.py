@@ -374,6 +374,15 @@ def _unique_keys(table: Mapping[str, Any], backend: str) -> set[tuple[str, ...]]
     return result
 
 
+def _postgres_fk_action(definition: str, action: str) -> str:
+    match = re.search(
+        rf"ON {action} (NO ACTION|RESTRICT|CASCADE|SET NULL|SET DEFAULT)",
+        definition,
+        flags=re.IGNORECASE,
+    )
+    return match.group(1).upper() if match else "NO ACTION"
+
+
 def _foreign_keys(table: Mapping[str, Any], backend: str) -> tuple[set[tuple[Any, ...]], bool]:
     result: set[tuple[Any, ...]] = set()
     complete = True
@@ -387,6 +396,8 @@ def _foreign_keys(table: Mapping[str, Any], backend: str) -> tuple[set[tuple[Any
                 tuple(item.get("from") for item in ordered),
                 ordered[0].get("to_table"),
                 tuple(item.get("to") for item in ordered),
+                ordered[0].get("on_update", "NO ACTION").upper(),
+                ordered[0].get("on_delete", "NO ACTION").upper(),
             ))
     else:
         for constraint in table.get("constraints", []):
@@ -407,7 +418,13 @@ def _foreign_keys(table: Mapping[str, Any], backend: str) -> tuple[set[tuple[Any
             if local is None or remote is None:
                 complete = False
                 continue
-            result.add((local, target, remote))
+            result.add((
+                local,
+                target,
+                remote,
+                _postgres_fk_action(definition, "UPDATE"),
+                _postgres_fk_action(definition, "DELETE"),
+            ))
     return result, complete
 
 
