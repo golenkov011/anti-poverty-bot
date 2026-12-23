@@ -518,73 +518,7 @@ class ProductUnitOfWork(Protocol):
         """List schedule events for this task and generation only."""
         ...
 
-    def get_plan_calendar(self) -> tuple[ActionTask, ...]:
-        """Return calendar tasks for this generation only."""
-        ...
 
-    def get_plan_history(self, *, limit: int = 5) -> tuple[PlanRevision, ...]:
-        """Return plan revisions for this generation only."""
-        ...
-
-    def get_plan_adherence(self, *, now: datetime) -> PlanProgress:
-        """Aggregate plan adherence within this generation only."""
-        ...
-
-    def get_task_progress(self) -> PlanProgress:
-        """Aggregate task completion within this generation only."""
-        ...
-
-    def get_repeatedly_rescheduled_tasks(
-        self, *, min_count: int = 2, limit: int = 5
-    ) -> tuple[RepeatedlyRescheduledTask, ...]:
-        """Aggregate schedule events joined by the exact generation/task owner."""
-        ...
-
-    def get_archived_open_tasks(self, *, limit: int = 30) -> tuple[ActionTask, ...]:
-        """Return archived tasks eligible for carry-forward in this generation."""
-        ...
-
-    def carry_forward_archived_task(
-        self, source_task_id: str, new_task: ActionTask
-    ) -> bool:
-        """Create a same-generation successor and reminder atomically."""
-        ...
-
-    def rebalance_overdue_tasks(self, *, now: datetime) -> int:
-        """Rebalance only this generation's unlocked overdue tasks atomically."""
-        ...
-
-    def get_reminder_settings(self) -> ReminderSettings | None:
-        """Read reminder preferences for this generation."""
-        ...
-
-    def save_reminder_settings(self, settings: ReminderSettings) -> None:
-        """Save reminder preferences for this generation."""
-        ...
-
-    def get_task_reminder(self, task_id: str) -> TaskReminder | None:
-        """Read a task reminder within this generation."""
-        ...
-
-    def save_task_reminder(self, reminder: TaskReminder) -> None:
-        """Save a task reminder within this generation."""
-        ...
-
-    def save_expense_breakdown(self, breakdown: ExpenseBreakdown) -> None:
-        """Save the current generation's expense report."""
-        ...
-
-    def get_expense_breakdown(self) -> ExpenseBreakdown | None:
-        """Read the current generation's expense report."""
-        ...
-
-    def delete_expense_breakdown(self) -> bool:
-        """Delete only the current generation's expense report."""
-        ...
-
-    def cleanup_expired_expense_breakdown(self, *, now: datetime) -> bool:
-        """Delete the expired report for this generation, if present."""
-        ...
 
 
 @runtime_checkable
@@ -603,4 +537,74 @@ class ProductRepository(Protocol):
         user_id, generation_id, generation_no or consent_version. It must not
         silently capture a replacement/current generation.
         """
+        ...
+
+
+@runtime_checkable
+class ProductPlanUnitOfWork(Protocol):
+    """Context-bound plan/query UoW; no bare user_id ownership methods."""
+
+    @property
+    def owner(self) -> ProductOwnerKey: ...
+
+    def get_plan_calendar(self) -> tuple[ActionTask, ...]: ...
+    def get_plan_history(self, *, limit: int = 5) -> tuple[PlanRevision, ...]: ...
+    def get_plan_adherence(self, *, now: datetime) -> PlanProgress: ...
+    def get_task_progress(self) -> PlanProgress: ...
+    def get_repeatedly_rescheduled_tasks(
+        self, *, min_count: int = 2, limit: int = 5
+    ) -> tuple[RepeatedlyRescheduledTask, ...]: ...
+    def get_archived_open_tasks(self, *, limit: int = 30) -> tuple[ActionTask, ...]: ...
+    def carry_forward_archived_task(
+        self, source_task_id: str, new_task: ActionTask
+    ) -> bool: ...
+    def rebalance_overdue_tasks(self, *, now: datetime) -> int: ...
+
+
+@runtime_checkable
+class ProductPlanRepository(Protocol):
+    def unit_of_work(
+        self, context: UserDataContext, *, write: bool = False
+    ) -> AbstractContextManager[ProductPlanUnitOfWork]:
+        """Open a plan UoW bound to one immutable UserDataContext."""
+        ...
+
+
+@runtime_checkable
+class ExpenseBreakdownUnitOfWork(Protocol):
+    @property
+    def owner(self) -> ProductOwnerKey: ...
+
+    def save_expense_breakdown(self, breakdown: ExpenseBreakdown) -> None: ...
+    def get_expense_breakdown(self) -> ExpenseBreakdown | None: ...
+    def delete_expense_breakdown(self) -> bool: ...
+    def cleanup_expired_expense_breakdown(self, *, now: datetime) -> bool: ...
+
+
+@runtime_checkable
+class ExpenseBreakdownRepository(Protocol):
+    def unit_of_work(
+        self, context: UserDataContext, *, write: bool = False
+    ) -> AbstractContextManager[ExpenseBreakdownUnitOfWork]:
+        """Open an expense-report UoW bound to one immutable generation."""
+        ...
+
+
+@runtime_checkable
+class ReminderSettingsUnitOfWork(Protocol):
+    @property
+    def owner(self) -> ProductOwnerKey: ...
+
+    def get_reminder_settings(self) -> ReminderSettings | None: ...
+    def save_reminder_settings(self, settings: ReminderSettings) -> None: ...
+    def get_task_reminder(self, task_id: str) -> TaskReminder | None: ...
+    def save_task_reminder(self, reminder: TaskReminder) -> None: ...
+
+
+@runtime_checkable
+class ReminderSettingsRepository(Protocol):
+    def unit_of_work(
+        self, context: UserDataContext, *, write: bool = False
+    ) -> AbstractContextManager[ReminderSettingsUnitOfWork]:
+        """Open reminder-settings UoW for one immutable generation."""
         ...
