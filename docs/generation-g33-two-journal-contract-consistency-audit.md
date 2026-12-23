@@ -89,12 +89,18 @@ Resolution:
 | B10 | Audit and outbox retention/access are unresolved | G31/G32 specify append-only intent; G36 decomposes access, retention, key and backup questions into R-01..R-06/R-10 but deliberately does not choose TTLs or legal exceptions | Remains OPEN pending owner/legal approval of G36 matrix, D-02/D-03/D-09/D-10 and role/retention evidence before DDL |
 | B11 | G25 remains provisional | G36 exact-branch readback confirms 37 rows: 20 confirmed proposal labels, 3 review, 3 blocked, 11 new; G36 assigns evidence/disposition requirements but is not approval | Remains OPEN pending owner-approved versioned manifest, dispositions for all review/blocked rows, D-01..D-10 as applicable and physical schema/callsite proof; no DDL/backfill from provisional classifications |
 | B12 | AI accounting and deletion share user-owned aggregates | G37 static audit: global monthly spend ceiling sums `ai_usage.cost_kopecks`, while privacy revoke/account deletion delete the same user rows; per-request `ai_requests` and admin reconciliation identity are also deleted. Paid `/ask` reserves before provider call, leaves uncertain outcome pending, does not carry immutable generation context, and has no post-provider consent/generation delivery fence. | Remains OPEN: split global provider budget accounting from generation quota and per-request reconciliation; propagate immutable context through reservation/provider/settlement/delivery; fence/reconcile in-flight provider calls before deleting linkage; preserve minimal global accounting without indefinite user-level retention. D-02/D-03/D-05/D-09/D-10 and complete caller inventory required. No source fix until approved transaction/deletion design. |
+| B13 | Two incompatible AI reservation API generations coexist | G38: live `commercial.py` imports request-ledger APIs (`begin_ai_request`, `settle_ai_request_by_id`, exact reconciliation); `commercial_storage.py` also retains aggregate-only `reserve_ai_request`, `settle_ai_request`, `consume_ai_quota`, `record_ai_cost` and non-atomic `can_spend_ai_budget`. Legacy APIs have no request identity/terminal CAS and are still used by tests. | Remains OPEN pending full repository caller inventory, compatibility decision, migration of required tests and one canonical API contract. Do not mix APIs or remove legacy functions before proving all callers and compatibility. |
+| B14 | AI consent revoke and in-flight request lifecycle are not serialized | G38: `/ai_revoke` deletes the AI-consent projection only; it does not fence an already-reserved/provider-in-flight request. `/ask` has no final same-generation/consent check before Telegram answer delivery; consent storage is a mutable user row, not append-only grant/revoke evidence. | Remains OPEN pending D-02/D-03/D-05/D-10 decisions, G34 lifecycle approval and tests for revoke/delete races, provider return, suppressed delivery, and evidence retention. Do not add a partial handler-only lock that is not shared with deletion, workers and storage writers. |
 
-## 4. G36 retention/access and ownership refinement
+## 4. G38 AI call graph and legacy API refinement
+
+G38 `docs/generation-g38-ai-callgraph-and-legacy-api-audit.md` records the current `/ask` and operator reconciliation call paths, provider adapter boundary, two incompatible storage API generations, consent commands, existing tests and untested lifecycle races. It confirms the current live handler imports the request-ledger API, while aggregate-only APIs remain in storage/tests. B13-B14 remain open; no source behavior changed.
+
+## 5. G36 retention/access and ownership refinement
 
 G36 `docs/generation-g36-retention-access-and-ownership-decision-register.md` was added and read back. It records least-privilege role proposals, per-class retention decisions without invented TTLs, deletion/backup boundaries, and exact dispositions/evidence for G25 review/blocked/new rows. G25 counts were parsed from the branch: 37 total (20 confirmed labels, 3 review, 3 blocked, 11 new). B10 and B11 remain open because G36 is a proposal and G28 still marks D-01..D-10 open. No DDL or owner approval is inferred.
 
-## 5. G35 source-contract resolution
+## 6. G35 source-contract resolution
 
 The following source contracts were updated and read back on the integration branch:
 - ExternalOperationRecord persists lease_owner while CLAIMED/RUNNING and clears it with token/expiry on terminal or uncertain transition.
@@ -106,7 +112,7 @@ The following source contracts were updated and read back on the integration bra
 
 These are source/protocol contracts only. SQLite/PostgreSQL adapters must implement and later prove the locking/CAS and rollback guarantees.
 
-## 6. Important boundary confirmations
+## 7. Important boundary confirmations
 
 - generation_operations is the lifecycle operation journal. It always belongs to a generation and is not the payment source of truth.
 - external_operations supports PRODUCT, PAYMENT and OPERATIONAL domains. PAYMENT has user_id but no generation_id and uses the independent payment mutex.
