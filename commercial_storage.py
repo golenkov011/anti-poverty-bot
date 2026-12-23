@@ -1992,7 +1992,7 @@ def get_plan_calendar(user_id: int):
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT task_id,title,due_at,status,completed_at,created_at "
+            "SELECT task_id,title,due_at,status,completed_at,created_at,plan_id "
             "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
             "ORDER BY due_at,created_at,task_id",
             (user_id,),
