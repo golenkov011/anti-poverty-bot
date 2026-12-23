@@ -661,6 +661,10 @@ def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
     }
     prepared, claimed, recovered = [], [], []
     monkeypatch.setattr(
+        commercial, "get_payment_by_charge_id",
+        lambda *args: {"charge_id": charge},
+    )
+    monkeypatch.setattr(
         commercial, "prepare_payment_recovery_confirmation",
         lambda *args: prepared.append(args) or candidate,
     )
@@ -717,6 +721,10 @@ def test_payment_recovery_requires_explicit_auto_renew_state(monkeypatch):
 def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "manual-recovery-failure"
+    monkeypatch.setattr(
+        commercial, "get_payment_by_charge_id",
+        lambda *args: {"charge_id": charge},
+    )
     monkeypatch.setattr(commercial, "claim_payment_recovery_confirmation", lambda *args: True)
     monkeypatch.setattr(
         commercial, "recover_confirmed_first_payment",
