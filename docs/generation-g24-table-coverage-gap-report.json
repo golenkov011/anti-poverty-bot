@@ -1,0 +1,83 @@
+{
+  "report_version": 1,
+  "source_manifest": "docs/generation-function-table-manifest.json",
+  "source_manifest_blob": "557acb4f11775682713730859655586932706a3d",
+  "source_scope": {
+    "modules": {
+      "storage.py": 17,
+      "commercial_storage.py": 102
+    },
+    "module_level_functions": 119,
+    "distinct_table_names": 26
+  },
+  "warning": "Function classifications are not authoritative table classifications. A table appearing under multiple function classes is a coverage ambiguity to resolve, not proof of shared ownership.",
+  "function_class_overlap_tables": [
+    "action_tasks",
+    "task_reminders",
+    "user_reminders",
+    "ai_usage",
+    "subscriptions"
+  ],
+  "product_only_function_class_tables": [
+    "action_plan_revisions",
+    "diagnostic_progress",
+    "expense_breakdowns",
+    "financial_snapshots",
+    "plan_diagnostic_links",
+    "task_schedule_events",
+    "user_answers",
+    "user_answers_v2"
+  ],
+  "consent_evidence_only_function_class_tables": [
+    "ai_consents",
+    "privacy_acceptances",
+    "terms_acceptances"
+  ],
+  "payment_only_function_class_tables": [
+    "confirmed_payment_reviews",
+    "payment_intents",
+    "payment_recovery_confirmations",
+    "payment_user_locks",
+    "payments",
+    "subscription_cancel_confirmations",
+    "telegram_payment_events",
+    "telegram_subscription_chains"
+  ],
+  "mixed_only_function_class_tables": [
+    "ai_request_reconciliation_confirmations",
+    "ai_requests"
+  ],
+  "unresolved_table_semantics": {
+    "action_tasks": "Appears under PAYMENT due to schema initializer classification and PRODUCT due to product CRUD; must classify by ownership/use, not initializer.",
+    "task_reminders": "Appears under PAYMENT due to schema initializer classification and PRODUCT due to reminder CRUD.",
+    "user_reminders": "Appears under PAYMENT due to schema initializer classification and PRODUCT due to reminder settings/worker CRUD.",
+    "ai_usage": "Appears under PAYMENT and MIXED function labels; must split global spend accounting from generation-scoped per-user quota if policy requires, without double counting.",
+    "subscriptions": "Appears under PAYMENT and MIXED; entitlement/renewal remains payment bounded context, while product feature gates must consume a verified entitlement projection without generation ownership."
+  },
+  "missing_generation_foundation_tables": [
+    "user_data_generations",
+    "generation_user_locks",
+    "generation_operations",
+    "generation_operation_steps",
+    "generation_operation_audit",
+    "generation_notification_outbox",
+    "external_deletion_ledger_or_tombstones",
+    "immutable_consent_evidence_ledger"
+  ],
+  "missing_from_storage_function_manifest_or_transitive_coverage": [
+    "FSM MemoryStorage state/draft ownership",
+    "Telegram message delivery/read paths",
+    "AI provider request/response boundary",
+    "background worker scheduling and queue payloads",
+    "database foreign keys/indexes/unique constraints",
+    "dynamic SQL and indirect helper call graph",
+    "backup/restore and deletion-ledger replay paths"
+  ],
+  "required_actions": [
+    "Create a separate authoritative table-level ownership manifest with one classification per table and explicit split rules for mixed tables.",
+    "Trace schema DDL independently from function-level SQL references.",
+    "Map every FK, unique key, index, JOIN, UPSERT, DELETE, worker queue and FSM scenario to an owner scope.",
+    "Resolve AI usage split and subscriptions projection without changing payment source of truth.",
+    "Do not backfill any ambiguous table until D-07 and D-08 are approved."
+  ]
+}
