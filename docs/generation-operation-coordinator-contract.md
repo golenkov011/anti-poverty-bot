@@ -102,16 +102,15 @@ Exact Telegram charge ID не попадает в общий operation журн�
 | Состояние | Значение | Допустимое следующее состояние |
 |---|---|---|
 | requested | durable intent создан, close fence фиксируется в той же транзакции | closing, needs_review |
-| closing | generation закрыт для новых product reads/writes; шаги выполняются | external_pending, ledger_pending, cleanup_pending, completed, needs_review |
+| closing | generation закрыт для новых product reads/writes; шаги выполняются | external_pending, ledger_pending, needs_review (cleanup_pending/completed только если отдельная версия процедуры явно разрешит их; privacy_revoke.v1 и account_delete.v1 требуют ledger receipt) |
 | external_pending | требуется Telegram cancellation или reconciliation | ledger_pending, needs_review |
 | ledger_pending | событие ledger ещё не подтверждено либо receipt сверяется | cleanup_pending, needs_review |
 | cleanup_pending | receipt подтверждён; выполняется локальная очистка и postcondition check | completed, needs_review |
 | needs_review | автоматическое продолжение небезопасно или неоднозначно | closing, external_pending, ledger_pending, cleanup_pending, failed_terminal |
-| failed_retryable | доказано, что конкретный шаг не состоялся и безопасно повторить | исходное рабочее состояние |
 | completed | все обязательные шаги и проверки завершены | терминальное |
 | failed_terminal | подтверждённая постоянная ошибка, требующая нового решения | терминальное для этой operation |
 
-Истечение lease или timeout не доказывает, что внешний вызов не состоялся. В таких случаях шаг получает unknown, а операция — reconciliation/needs_review. completed и failed_terminal неизменяемы.
+Безопасная повторная попытка не является отдельным aggregate state: операция остаётся в текущей фазе, а точный шаг получает retryable_failure + retry_after только при доказанном отсутствии side effect или подтверждённой идемпотентности. Истечение lease или timeout не доказывает, что внешний вызов не состоялся. В таких случаях шаг получает unknown, а операция — reconciliation/needs_review. completed и failed_terminal неизменяемы. См. G34 для полной transition matrix и procedure registry.
 
 ### Состояния отдельного шага
 
