@@ -3132,3 +3132,43 @@ def test_financial_snapshot_comparison_recommends_refresh_when_metrics_move_adve
     assert "уровень риска" in warning
     assert "/start" in warning
     assert "Действующий план автоматически не меняется." in warning
+
+
+
+def test_plan_history_displays_original_financial_snapshot(monkeypatch):
+    async def allow_paid(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(
+        commercial,
+        "get_plan_history",
+        lambda user_id, limit: [{
+            "plan_id": "plan-1",
+            "created_at": "2026-12-01T12:00:00+00:00",
+            "total": 3,
+            "completed": 1,
+            "next_revision_source": "diagnostic_refresh",
+            "revised_at": "2026-12-23T12:00:00+00:00",
+            "previous_open_count": 2,
+            "previous_done_count": 1,
+            "new_task_count": 4,
+            "diagnostic_recorded_at": "2026-12-01T12:00:00+00:00",
+            "diagnostic_snapshot_id": "snapshot-1",
+            "diagnostic_income_kopecks": 8_000_000,
+            "diagnostic_balance_kopecks": 1_500_000,
+            "diagnostic_debt_ratio": "0.25",
+            "diagnostic_reserve_months": "2.0",
+            "diagnostic_risk_level": "medium",
+        }],
+    )
+    message = FakeMessage("/plan_history", FakeBot())
+
+    asyncio.run(commercial.show_plan_history(message))
+
+    output = "\\n".join(message.answers)
+    assert "доход 80,000.00 ₽/мес." in output
+    assert "баланс 15,000.00 ₽/мес." in output
+    assert "Долговая нагрузка: 25.0%." in output
+    assert "Финансовый резерв: 2.0 мес." in output
+    assert "Уровень риска: medium." in output
