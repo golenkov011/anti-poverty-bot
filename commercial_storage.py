@@ -929,16 +929,18 @@ def _first_payment_recovery_mode(candidate):
             return "missing_payment_record"
         return None
 
-    if (
+    exact_paid_payment = (
         candidate["payment_status"] == "paid"
         and candidate["payment_user_id"] == candidate["user_id"]
         and candidate["payment_payload"] == candidate["payload"]
         and candidate["payment_currency"] == candidate["currency"]
         and candidate["payment_amount"] == candidate["amount"]
         and candidate["payment_plan"] == candidate["intent_plan"]
-        and candidate["intent_status"] == "paid"
-    ):
+    )
+    if exact_paid_payment and candidate["intent_status"] == "paid":
         return "existing_payment_record"
+    if exact_paid_payment and candidate["intent_status"] == "failed":
+        return "existing_payment_record_failed_intent"
     return None
 
 
@@ -1083,7 +1085,8 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             raise ValueError("Payment recovery was not confirmed by this administrator")
 
         candidate = _payment_recovery_candidate(conn, charge_id)
-        if _first_payment_recovery_mode(candidate) is None:
+        recovery_mode = _first_payment_recovery_mode(candidate)
+        if recovery_mode is None:
             raise ValueError("Payment review evidence is missing or inconsistent")
         user_id = candidate["user_id"]
         if confirmation["user_id"] != user_id:
@@ -1192,6 +1195,22 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             )
             if intent_update.rowcount != 1:
                 raise ValueError("Payment intent changed before recovery commit")
+        elif recovery_mode == "existing_payment_record_failed_intent":
+            intent_update = _execute(
+                conn,
+                "UPDATE payment_intents SET status='paid' "
+                "WHERE payload=? AND user_id=? AND plan=? AND currency=? "
+                "AND amount=? AND status='failed'",
+                (
+                    candidate["payload"],
+                    user_id,
+                    candidate["intent_plan"],
+                    candidate["currency"],
+                    candidate["amount"],
+                ),
+            )
+            if intent_update.rowcount != 1:
+                raise ValueError("Failed payment intent changed before recovery commit")
 
         subscription_insert = _execute(
             conn,
