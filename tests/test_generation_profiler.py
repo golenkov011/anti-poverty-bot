@@ -137,3 +137,99 @@ def test_identical_sqlite_schema_has_stable_digest(tmp_path):
     finally:
         conn_a.close()
         conn_b.close()
+
+
+
+def test_sqlite_aggregate_profiler_reports_counts_without_row_values(tmp_path):
+    db_path = tmp_path / "aggregate.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE customer_records (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER,
+            created_at TEXT,
+            private_payload TEXT
+        );
+        INSERT INTO customer_records VALUES
+            (1, 700001, '2026-01-01T10:00:00Z', 'secret alpha'),
+            (2, 700001, '2026-01-02T10:00:00Z', 'secret beta'),
+            (3, NULL, '2026-01-03T10:00:00Z', 'secret gamma');
+        """
+    )
+    conn.commit()
+    conn.close()
+    manifest = {
+        "customer_records": {
+            "classification": "PRODUCT",
+            "aggregates": {
+                "owner_column": "user_id",
+                "timestamp_columns": ["created_at"],
+                "candidate_key_columns": ["id"],
+            },
+        }
+    }
+    conn = open_sqlite_readonly(db_path, allowed_root=tmp_path)
+    try:
+        report = profile_sqlite_aggregates(conn, manifest=manifest)
+        serialized = json.dumps(report, ensure_ascii=False)
+        metrics = report["tables"]["customer_records"]
+        assert metrics["row_count"] == 3
+        assert metrics["owner_null_rows"] == 1
+        assert metrics["distinct_owners"] == 1
+        assert metrics["duplicate_candidate_key_groups"] == 0
+        assert metrics["timestamp_ranges"]["created_at"]["min"] == "2026-01-01T10:00:00Z"
+        assert "700001" not in serialized
+        assert "secret alpha" not in serialized
+        assert "private_payload" not in serialized
+    finally:
+        conn.close()
+
+
+def test_sqlite_aggregate_profiler_detects_duplicate_candidate_keys(tmp_path):
+    db_path = tmp_path / "duplicates.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE duplicate_rows (owner_id INTEGER, external_key TEXT, payload TEXT);
+        INSERT INTO duplicate_rows VALUES
+            (11, 'same', 'private one'),
+            (11, 'same', 'private two'),
+            (12, 'other', 'private three');
+        """
+    )
+    conn.commit()
+    conn.close()
+    manifest = {
+        "duplicate_rows": {
+            "aggregates": {
+                "owner_column": "owner_id",
+                "candidate_key_columns": ["owner_id", "external_key"],
+            }
+        }
+    }
+    conn = open_sqlite_readonly(db_path, allowed_root=tmp_path)
+    try:
+        report = profile_sqlite_aggregates(conn, manifest=manifest)
+        assert report["tables"]["duplicate_rows"]["duplicate_candidate_key_groups"] == 1
+        assert "private one" not in json.dumps(report)
+    finally:
+        conn.close()
+
+
+def test_sqlite_aggregate_profiler_fails_closed_on_unknown_manifest_column(tmp_path):
+    db_path = tmp_path / "schema_mismatch.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+    manifest = {
+        "sample": {"aggregates": {"owner_column": "telegram_user_id"}}
+    }
+    conn = open_sqlite_readonly(db_path, allowed_root=tmp_path)
+    try:
+        report = profile_sqlite_aggregates(conn, manifest=manifest)
+        assert report["tables"]["sample"]["status"] == "SCHEMA_MISMATCH"
+        assert "row_count" not in report["tables"]["sample"]
+    finally:
+        conn.close()
