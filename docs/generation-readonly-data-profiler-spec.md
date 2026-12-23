@@ -227,3 +227,8 @@ PostgreSQL aggregate-путь реализован симметрично и п�
 ### 16.1 PostgreSQL schema-only synthetic contract
 
 Добавлен fake catalog fixture для profile_postgres: тестовый ответ pg_catalog моделирует таблицу, view, типы колонок, PK/FK constraints, unique/ordinary indexes и trigger. Проверяются classification, expected columns, read-only gate и отсутствие row-value запросов. Отдельный сценарий подтверждает отказ для read-write transaction. Synthetic contract suite теперь содержит 14 тестовых функций. Fake catalog не доказывает совместимость SQL с реальным PostgreSQL. Runtime tests не запускались.
+
+
+### 16.2 Индексная семантика в schema inventory
+
+Schema-only inventory расширен: SQLite теперь читает index_xinfo и сохраняет упорядоченные индексные колонки (включая идентификатор выражения, если имя колонки отсутствует); PostgreSQL сохраняет pg_get_indexdef и partial predicate из pg_get_expr. Это необходимо для проверки уникальности и candidate-key mapping, а не только наличия имени индекса. Синтетические проверки обновлены. Реальная PostgreSQL SQL-совместимость по-прежнему не подтверждена.
