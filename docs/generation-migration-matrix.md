@@ -291,3 +291,10 @@ Blueprint — документ подготовки. Он не меняет runt
 - Это design-only. `generation_sqlite.py` ещё не создан; DDL не применялся; SQLite-файл не открывался; runtime tests не запускались.
 - Важное ограничение: G2 не может подменять текущий connection lifecycle и не должен автоматически брать `users_data.db`. Connection factory обязана передаваться явно.
 - G2 implementation остаётся за отдельным gate до согласования retention/deletion-ledger/key custody и разрешённого окна backend tests.
+
+
+### G2 static contract review update — 23.12.2026
+- Уточнены три обязательных инварианта: SQLite connection factory без создания файла; insert generation → operation в одной транзакции из-за FK; CAS state transition проверяет точный operation intent.
+- Проверено статически: текущие G0/G1 не импортируют DB-драйверы; `requirements.txt` и ранее установленный runtime Python 3.11 совместимы с использованием `StrEnum`.
+- `get_active_generation` в read UoW не является блокировкой: все create/activate/close сценарии обязаны входить через write UoW и брать `BEGIN IMMEDIATE` до чтения состояния.
+- Это уточнение контракта, не реализация. `generation_sqlite.py` отсутствует; DDL и миграции не применялись; тесты и Actions не запускались.
