@@ -648,6 +648,51 @@ def test_payment_recovery_pending_command_is_admin_only_and_read_only(monkeypatc
     assert bot.cancellations == [] and bot.refunds == []
 
 
+def test_orphan_payment_recovery_requires_complete_exact_telegram_history(monkeypatch):
+    event = {
+        "charge_id": "orphan-history-charge",
+        "user_id": 777,
+        "payload": "orphan-history-payload",
+        "currency": "XTR",
+        "amount": 300,
+        "is_recurring": 1,
+        "is_first_recurring": 1,
+        "expires_at": "2027-01-21T00:00:00+00:00",
+    }
+    candidate = {
+        "charge_id": event["charge_id"],
+        "user_id": event["user_id"],
+        "payload": event["payload"],
+        "plan": "helper",
+        "amount": event["amount"],
+    }
+
+    async def exact_scan(bot, *, user_id=None):
+        assert user_id == event["user_id"]
+        return [candidate], True
+
+    monkeypatch.setattr(commercial, "_scan_unrecorded_paid_invoices", exact_scan)
+    assert asyncio.run(
+        commercial._telegram_history_confirms_orphan_first_payment(FakeBot(), event)
+    ) is True
+
+    async def incomplete_scan(bot, *, user_id=None):
+        return [candidate], False
+
+    monkeypatch.setattr(commercial, "_scan_unrecorded_paid_invoices", incomplete_scan)
+    assert asyncio.run(
+        commercial._telegram_history_confirms_orphan_first_payment(FakeBot(), event)
+    ) is False
+
+    async def duplicate_payload_scan(bot, *, user_id=None):
+        return [candidate, {**candidate, "charge_id": "second-orphan-charge"}], True
+
+    monkeypatch.setattr(commercial, "_scan_unrecorded_paid_invoices", duplicate_payload_scan)
+    assert asyncio.run(
+        commercial._telegram_history_confirms_orphan_first_payment(FakeBot(), event)
+    ) is False
+
+
 def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "manual-recovery-charge"
