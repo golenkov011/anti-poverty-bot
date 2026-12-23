@@ -1082,8 +1082,8 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             raise ValueError("Payment recovery was not confirmed by this administrator")
 
         candidate = _payment_recovery_candidate(conn, charge_id)
-        if candidate is None or candidate["review_status"] != "needs_review":
-            raise ValueError("Payment review record is missing or already resolved")
+        if _first_payment_recovery_mode(candidate) is None:
+            raise ValueError("Payment review evidence is missing or inconsistent")
         user_id = candidate["user_id"]
         if confirmation["user_id"] != user_id:
             raise ValueError("Payment recovery confirmation user does not match the payment")
@@ -1120,32 +1120,10 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
 
         # Re-read every source under the user lock; preparation is not authority.
         candidate = _payment_recovery_candidate(conn, charge_id)
+        recovery_mode = _first_payment_recovery_mode(candidate)
         if (
-            candidate is None
-            or candidate["review_status"] != "needs_review"
-            or candidate["currency"] != "XTR"
-            or candidate["is_recurring"] != 1
-            or candidate["is_first_recurring"] != 1
-            or candidate["expires_at"] is None
-            or candidate["event_status"] not in {"received", "needs_review"}
+            recovery_mode is None
             or candidate["event_user_id"] != user_id
-            or candidate["event_payload"] != candidate["payload"]
-            or candidate["event_currency"] != candidate["currency"]
-            or candidate["event_amount"] != candidate["amount"]
-            or candidate["event_is_recurring"] != 1
-            or candidate["event_is_first_recurring"] != 1
-            or candidate["event_expires_at"] != candidate["expires_at"]
-            or candidate["payment_status"] != "paid"
-            or candidate["payment_user_id"] != user_id
-            or candidate["payment_payload"] != candidate["payload"]
-            or candidate["payment_currency"] != candidate["currency"]
-            or candidate["payment_amount"] != candidate["amount"]
-            or candidate["payment_plan"] != candidate["intent_plan"]
-            or candidate["intent_plan"] not in {"helper", "premium"}
-            or candidate["intent_status"] != "paid"
-            or candidate["intent_user_id"] != user_id
-            or candidate["intent_currency"] != candidate["currency"]
-            or candidate["intent_amount"] != candidate["amount"]
         ):
             raise ValueError("Payment evidence no longer meets recovery requirements")
 
@@ -1186,7 +1164,35 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             raise ValueError("Invoice payload maps to another or multiple subscription chains")
 
         now = _iso(utc_now())
-        _execute(
+        if recovery_mode == "missing_payment_record":
+            conflicting_payment = _execute(
+                conn,
+                "SELECT charge_id FROM payments WHERE user_id=? AND payload=? LIMIT 1",
+                (user_id, candidate["payload"]),
+            ).fetchone()
+            if conflicting_payment is not None:
+                raise ValueError("Another payment already exists for this invoice payload")
+            payment_insert = _execute(
+                conn,
+                "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    charge_id,candidate["payload"],user_id,candidate["intent_plan"],
+                    candidate["currency"],candidate["amount"],now,
+                ),
+            )
+            if payment_insert.rowcount != 1:
+                raise ValueError("Payment ledger row was not created")
+            intent_update = _execute(
+                conn,
+                "UPDATE payment_intents SET status='paid' "
+                "WHERE payload=? AND user_id=? AND status IN ('pending','checkout','expired')",
+                (candidate["payload"],user_id),
+            )
+            if intent_update.rowcount != 1:
+                raise ValueError("Payment intent changed before recovery commit")
+
+        subscription_insert = _execute(
             conn,
             "INSERT INTO subscriptions "
             "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
@@ -1200,6 +1206,8 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
                 charge_id,auto_renew,charge_id,now,
             ),
         )
+        if subscription_insert.rowcount != 1:
+            raise ValueError("Recovered subscription entitlement was not written")
         chain_update = _execute(
             conn,
             "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
@@ -1208,7 +1216,7 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             (charge_id,candidate["expires_at"],"enabled" if auto_renew else "disabled",now,charge_id,user_id,candidate["payload"]),
         )
         if chain_update.rowcount == 0:
-            _execute(
+            chain_insert = _execute(
                 conn,
                 "INSERT INTO telegram_subscription_chains "
                 "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
@@ -1220,6 +1228,8 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
                     candidate["expires_at"],"enabled" if auto_renew else "disabled",now,now,
                 ),
             )
+            if chain_insert.rowcount != 1:
+                raise ValueError("Recovered subscription chain was not created")
         review = _execute(
             conn,
             "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
