@@ -238,6 +238,7 @@ class DiagnosticFinalizationCommand:
 
     operation_id: UUID
     fingerprint: str
+    fingerprint_key_version: str
     expected_progress: DiagnosticProgress
     answers: UserAnswers
     snapshot: FinancialSnapshot
@@ -253,7 +254,12 @@ class DiagnosticFinalizationCommand:
             or len(self.fingerprint) != 64
             or any(ch not in "0123456789abcdef" for ch in self.fingerprint)
         ):
-            raise ValueError("fingerprint must be a lowercase SHA-256 hex digest")
+            raise ValueError("fingerprint must be a lowercase HMAC-SHA-256 hex digest")
+        if (
+            not isinstance(self.fingerprint_key_version, str)
+            or not self.fingerprint_key_version.strip()
+        ):
+            raise ValueError("fingerprint_key_version must be non-empty")
         if not isinstance(self.expected_progress, DiagnosticProgress):
             raise TypeError("expected_progress must be DiagnosticProgress")
         if not isinstance(self.answers, UserAnswers):
@@ -274,6 +280,14 @@ class DiagnosticFinalizationCommand:
             or self.revision.plan_id != self.link.plan_id
             or self.snapshot.snapshot_id != self.link.snapshot_id
             or any(task.plan_id != self.revision.plan_id for task in self.tasks)
+            or self.revision.new_task_count != len(self.tasks)
+            or self.snapshot.income_kopecks != self.answers.income_kopecks
+            or self.link.income_kopecks != self.snapshot.income_kopecks
+            or self.link.balance_kopecks != self.snapshot.balance_kopecks
+            or self.link.debt_ratio != self.snapshot.debt_ratio
+            or self.link.reserve_months != self.snapshot.reserve_months
+            or self.link.risk_level != self.snapshot.risk_level
+            or self.link.recorded_at != self.snapshot.recorded_at
         ):
             raise ValueError("finalization DTO ownership/link identities do not match")
         if self.answers.current_step != "complete":
@@ -375,8 +389,8 @@ class ProductUnitOfWork(Protocol):
     ) -> DiagnosticFinalizationResult:
         """Atomically persist profile, snapshot, plan, tasks, reminders and progress.
 
-        Repeated operation_id + identical fingerprint returns the prior result.
-        Reusing the operation_id with a different fingerprint must conflict.
+        Repeated operation_id + identical key version/fingerprint returns the prior result.
+        Reusing the operation_id with a different digest or key version must conflict.
         """
         ...
 
