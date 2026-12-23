@@ -1892,7 +1892,7 @@ def _rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime) -
             next_checkpoint = next((point for point in checkpoints if point > now), None)
             if next_checkpoint is not None and candidate >= next_checkpoint:
                 candidate = next_checkpoint - timedelta(days=1)
-            if candidate <= due:
+            if candidate <= due or candidate <= now:
                 cursor = max(cursor, due + timedelta(days=1))
                 continue
 
