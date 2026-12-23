@@ -148,6 +148,7 @@ def test_unknown_requires_verified_reconciliation_before_retry():
         reconcile_external_operation(
             unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
             now=NOW + timedelta(seconds=3), evidence_verified=False,
+            expected_fencing_version=unknown.fencing_version,
         )
     retryable = reconcile_external_operation(
         unknown, target=ExternalOperationStatus.RETRYABLE_FAILURE,
@@ -238,7 +239,7 @@ def test_record_rejects_partial_lease_fields():
     from external_operation import ExternalOperationRecord
 
     envelope = make_envelope()
-    with pytest.raises(ValueError, match="complete lease"):
+    with pytest.raises(ValueError, match="owner, token and expiry"):
         ExternalOperationRecord(
             envelope=envelope,
             status=ExternalOperationStatus.CLAIMED,
