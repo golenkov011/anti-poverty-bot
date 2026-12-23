@@ -250,7 +250,7 @@ Schema-only inventory расширен: SQLite теперь читает index_x
 ### Явные исключения и review
 - SQLite BOOLEAN affinity неотличима от NUMERIC без контракта; для таких полей предусмотрен явный logical_type_overrides mapping table -> column -> canonical family.
 - Partial/expression indexes, нестандартные/quoted expression keys и неразбираемые FK definitions дают REVIEW warning, а не ложное MATCH.
-- Сравнение FK пока не доказывает совпадение ON DELETE/ON UPDATE semantics; это отдельный review пункт до миграции.
+- Сравнение FK включает ON DELETE/ON UPDATE (при отсутствии явного действия применяется NO ACTION); deferrability и MATCH semantics пока не нормализуются и требуют отдельного review.
 - Массивы, enum, domains, generated columns, collations, deferrability и точная семантика DEFAULT expressions не нормализуются этим первым контрактом.
 - Сравнение не доказывает бизнес-уникальность; оно показывает только catalog-level constraints/indexes.
 - Любой неполный исходный profile добавляет PROFILE_INCOMPLETE warning; missing table/column или несовпадающий PK/тип/nullability/unique/FK — ERROR.
@@ -260,3 +260,6 @@ Schema-only inventory расширен: SQLite теперь читает index_x
 - В test file сейчас 20 test functions; они не запускались.
 - Реальные SQLite/PostgreSQL профили не создавались; runtime compatibility не подтверждена.
 - Backfill/DDL/production/Neon не затрагивались.
+
+
+В последующем уточнении comparator включает действия ON DELETE и ON UPDATE в canonical FK signature; добавлен тест, который выявляет несовпадение CASCADE vs NO ACTION. Deferrability/MATCH options остаются за пределами автоматического сравнения.
