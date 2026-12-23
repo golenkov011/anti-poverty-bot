@@ -9,7 +9,7 @@
   },
   "counts": {
     "persistent_tables": 25,
-    "commercial_indexes": 8,
+    "commercial_indexes": 9,
     "proposed_generation_objects": 11
   },
   "semantics": {
@@ -29,7 +29,8 @@
       "SQLite non-INTEGER PRIMARY KEY nullability semantics may differ from PostgreSQL; require explicit NOT NULL parity decision",
       "SQLite declared BIGINT uses INTEGER affinity but is not identical to PostgreSQL BIGINT metadata",
       "init_commercial_db combines create, alter, backfill and commit",
-      "no live database metadata inspected"
+      "no live database metadata inspected",
+      "Partial unique index predicates are included in the draft; live catalog normalization is still required."
     ]
   },
   "tables": [
@@ -1449,17 +1450,24 @@
   ],
   "indexes": [
     {
-      "name": "idx_subscription_chains_user_state",
-      "table": "telegram_subscription_chains",
-      "unique": false,
-      "definition": "user_id,state",
+      "name": "idx_action_plan_revisions_previous",
+      "table": "action_plan_revisions",
+      "unique": true,
+      "definition": "previous_plan_id WHERE previous_plan_id IS NOT NULL",
       "source": "commercial_storage.py:init_commercial_db"
     },
     {
-      "name": "idx_subscription_chains_user_payload",
-      "table": "telegram_subscription_chains",
+      "name": "idx_action_tasks_supersedes",
+      "table": "action_tasks",
+      "unique": true,
+      "definition": "supersedes_task_id WHERE supersedes_task_id IS NOT NULL",
+      "source": "commercial_storage.py:init_commercial_db additive migration"
+    },
+    {
+      "name": "idx_plan_diagnostic_links_user",
+      "table": "plan_diagnostic_links",
       "unique": false,
-      "definition": "user_id,invoice_payload",
+      "definition": "user_id,recorded_at",
       "source": "commercial_storage.py:init_commercial_db"
     },
     {
@@ -1470,24 +1478,17 @@
       "source": "commercial_storage.py:init_commercial_db"
     },
     {
-      "name": "idx_telegram_payment_events_status_received",
-      "table": "telegram_payment_events",
+      "name": "idx_subscription_chains_user_payload",
+      "table": "telegram_subscription_chains",
       "unique": false,
-      "definition": "status,received_at",
+      "definition": "user_id,invoice_payload",
       "source": "commercial_storage.py:init_commercial_db"
     },
     {
-      "name": "idx_task_schedule_events_user_task",
-      "table": "task_schedule_events",
+      "name": "idx_subscription_chains_user_state",
+      "table": "telegram_subscription_chains",
       "unique": false,
-      "definition": "user_id,task_id,created_at",
-      "source": "commercial_storage.py:init_commercial_db"
-    },
-    {
-      "name": "idx_plan_diagnostic_links_user",
-      "table": "plan_diagnostic_links",
-      "unique": false,
-      "definition": "user_id,recorded_at",
+      "definition": "user_id,state",
       "source": "commercial_storage.py:init_commercial_db"
     },
     {
@@ -1498,11 +1499,18 @@
       "source": "commercial_storage.py:init_commercial_db"
     },
     {
-      "name": "idx_action_tasks_supersedes",
-      "table": "action_tasks",
-      "unique": true,
-      "definition": "supersedes_task_id WHERE supersedes_task_id IS NOT NULL",
-      "source": "commercial_storage.py:init_commercial_db additive migration"
+      "name": "idx_task_schedule_events_user_task",
+      "table": "task_schedule_events",
+      "unique": false,
+      "definition": "user_id,task_id,created_at",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_telegram_payment_events_status_received",
+      "table": "telegram_payment_events",
+      "unique": false,
+      "definition": "status,received_at",
+      "source": "commercial_storage.py:init_commercial_db"
     }
   ]
 }
