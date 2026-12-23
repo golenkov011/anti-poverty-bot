@@ -257,9 +257,14 @@ Schema-only inventory расширен: SQLite теперь читает index_x
 
 ### Статус
 - Добавлены synthetic tests на INTEGER↔BIGINT, составные PK/FK key mapping, unique key parity, тип/nullability/unique mismatch, incomplete profile, VARCHAR modifiers, явный BOOLEAN override, invalid override и partial-index warning.
-- В test file сейчас 20 test functions; они не запускались.
+- В test file сейчас 21 test functions; они не запускались.
 - Реальные SQLite/PostgreSQL профили не создавались; runtime compatibility не подтверждена.
 - Backfill/DDL/production/Neon не затрагивались.
 
 
 В последующем уточнении comparator включает действия ON DELETE и ON UPDATE в canonical FK signature; добавлен тест, который выявляет несовпадение CASCADE vs NO ACTION. Deferrability/MATCH options остаются за пределами автоматического сравнения.
+
+
+### 17.1 Foreign-key action parity
+
+Canonical FK signature дополнена действиями ON UPDATE и ON DELETE. SQLite values берутся из foreign_key_list; PostgreSQL — из pg_get_constraintdef. Если действие не указано, обе стороны нормализуются к NO ACTION. Добавлен отдельный тест CASCADE vs NO ACTION. Deferrability и MATCH options не входят в автоматическую проверку.
