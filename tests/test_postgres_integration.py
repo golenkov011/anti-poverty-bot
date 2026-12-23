@@ -62,6 +62,8 @@ from commercial_storage import (
     add_plan_tasks,
     get_plan_calendar,
     get_plan_history,
+    get_archived_open_tasks,
+    carry_forward_archived_task,
     reschedule_task,
     rebalance_overdue_tasks,
     complete_task,
@@ -1959,6 +1961,50 @@ def test_postgres_plan_calendar_and_history_preserve_completed_tasks_when_replan
     assert len(history) == 1
     assert history[0]["total"] == 2
     assert history[0]["completed"] == 1
+
+
+def test_postgres_user_confirmed_archived_task_carry_forward(
+    postgres_user_id, monkeypatch
+):
+    from datetime import datetime, timezone, timedelta
+    import commercial_storage
+
+    base = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    user_id = postgres_user_id
+
+    assert add_plan_tasks(user_id, ["Сверить расходы", "Проверить долги"], 30) == 2
+    old_tasks = get_plan_calendar(user_id)
+    carried_source = old_tasks[0]
+    completed_source = old_tasks[1]
+    assert complete_task(user_id, completed_source["task_id"]) is True
+
+    assert add_plan_tasks(user_id, ["Новый приоритет"], 30) == 1
+    archived = get_archived_open_tasks(user_id)
+    assert [task["task_id"] for task in archived] == [carried_source["task_id"]]
+
+    new_task_id = carry_forward_archived_task(user_id, carried_source["task_id"], 7)
+    assert new_task_id
+    current = get_plan_calendar(user_id)
+    carried = next(task for task in current if task["task_id"] == new_task_id)
+    assert carried["title"] == carried_source["title"]
+    assert carried["status"] == "open"
+    assert carried["due_at"] == (base + timedelta(days=7)).isoformat()
+    with storage.get_db() as conn:
+        row = storage._execute(
+            conn,
+            "SELECT schedule_locked,supersedes_task_id FROM action_tasks WHERE task_id=?",
+            (new_task_id,),
+        ).fetchone()
+        old_row = storage._execute(
+            conn, "SELECT status FROM action_tasks WHERE task_id=?",
+            (carried_source["task_id"],),
+        ).fetchone()
+    assert row["schedule_locked"] == 1
+    assert row["supersedes_task_id"] == carried_source["task_id"]
+    assert old_row["status"] == "archived"
+    assert get_archived_open_tasks(user_id) == []
+    assert carry_forward_archived_task(user_id, carried_source["task_id"], 7) is None
 
 
 def test_postgres_plan_revision_records_previous_and_new_task_counts(
