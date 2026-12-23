@@ -3154,12 +3154,6 @@ async def show_progress(message: Message):
         )
         if len(snapshots) > 1:
             previous = snapshots[1]
-            delta = (Decimal(latest["balance_kopecks"]) - Decimal(previous["balance_kopecks"])) / Decimal(100)
-            direction = "увеличился" if delta > 0 else "уменьшился" if delta < 0 else "не изменился"
-            lines.append(
-                f"Изменение баланса относительно предыдущей диагностики: "
-                f"{direction} на {abs(delta):,.2f} ₽/мес."
-            )
             lines.extend(_format_financial_snapshot_comparison(latest, previous))
         else:
             lines.append("Для сравнения динамики пройди повторную диагностику позже.")
