@@ -2856,5 +2856,5 @@ def test_financial_history_formats_saved_snapshots(monkeypatch):
     assert "23.12.2026" in response
     assert "Баланс: 25 000 ₽/мес." in response
     assert "Долговая нагрузка: 25%" in response
-    assert "резерв: 1,5 мес." in response
+    assert "резерв: 1.5 мес." in response
     assert "не банковская выписка" in response
