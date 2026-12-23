@@ -573,7 +573,7 @@ async def cmd_info(message: Message):
         "Платный расчёт приоритетов долгов: /debt_plan, завершить ввод: /debt_done, отменить: /debt_plan_cancel. Платное планирование накоплений: /savings_plan, отменить: /savings_plan_cancel. "
         "Уведомление: /privacy; показать уведомление и кнопку согласия: "
         "/accept_privacy; результат: /last_result; "
-        "отзыв согласия: /revoke_privacy; сохранённые расходы: /expenses_view, удалить их: /expenses_delete; удаление аккаунта: /delete_me."
+        "история финансовых показателей: /financial_history; отзыв согласия: /revoke_privacy; сохранённые расходы: /expenses_view, удалить их: /expenses_delete; удаление аккаунта: /delete_me."
     )
 
 @router.message(Command("last_result"))
@@ -611,6 +611,62 @@ async def cmd_last_result(message: Message):
             "Не удалось безопасно восстановить результат из сохранённого профиля. "
             "Данные не изменены; обратись в поддержку."
         )
+
+
+@router.message(Command("financial_history"))
+async def cmd_financial_history(message: Message):
+    """Show up to twelve saved diagnostic snapshots for the current Telegram user."""
+    try:
+        if not has_privacy_consent(message.from_user.id):
+            await message.answer(
+                "Для просмотра финансовой истории необходимо действующее согласие. "
+                "Открой /privacy и при необходимости подтверди согласие."
+            )
+            return
+        snapshots = get_financial_snapshots(message.from_user.id, limit=12)
+    except Exception as exc:
+        logging.error(
+            "Financial history read failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer(
+            "Не удалось загрузить финансовую историю. Данные не изменены; попробуй позже."
+        )
+        return
+
+    if not snapshots:
+        await message.answer(
+            "Сохранённой финансовой истории пока нет. Пройди диагностику, "
+            "чтобы создать первую запись."
+        )
+        return
+
+    lines = ["ИСТОРИЯ ФИНАНСОВЫХ ПОКАЗАТЕЛЕЙ"]
+    for index, snapshot in enumerate(snapshots, 1):
+        recorded_at = datetime.fromisoformat(snapshot["recorded_at"])
+        if recorded_at.tzinfo is None:
+            recorded_at = recorded_at.replace(tzinfo=timezone.utc)
+        debt = (
+            format_percent(Decimal(str(snapshot["debt_ratio"])))
+            if snapshot["debt_ratio"] is not None else "нет данных"
+        )
+        reserve = (
+            f"{format_months(Decimal(str(snapshot['reserve_months'])))} мес."
+            if snapshot["reserve_months"] is not None else "не рассчитан"
+        )
+        risk = RISK_LEVEL_LABELS.get(
+            str(snapshot["risk_level"]).casefold(), str(snapshot["risk_level"])
+        )
+        lines.append(
+            f"{index}. {recorded_at:%d.%m.%Y %H:%M} UTC\n"
+            f"   Баланс: {format_kopecks(int(snapshot['balance_kopecks']))} ₽/мес.\n"
+            f"   Долговая нагрузка: {debt} · резерв: {reserve}\n"
+            f"   Уровень риска: {risk}."
+        )
+    lines.append(
+        "Это сохранённые ответы диагностики, а не банковская выписка. "
+        "Сравнение двух последних записей показывается после повторной диагностики."
+    )
+    await message.answer("\\n\\n".join(lines))
 
 
 @router.message(Command("delete_me"))
