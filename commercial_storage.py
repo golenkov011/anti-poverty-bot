@@ -3176,7 +3176,7 @@ def revoke_privacy_consent(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
-            "financial_snapshots", "task_reminders", "task_schedule_events", "action_tasks", "action_plan_revisions", "user_reminders",
+            "financial_snapshots", "plan_diagnostic_links", "task_reminders", "task_schedule_events", "action_tasks", "action_plan_revisions", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
