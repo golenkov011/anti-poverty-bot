@@ -1,7 +1,7 @@
-"""Deterministic in-memory fake for external-operation contract tests.
+"""Deterministic in-memory fake for the current ExternalOperation Protocol.
 
-This fake validates application-level semantics only. It is not evidence of
-SQLite/PostgreSQL transaction isolation or multi-connection concurrency.
+This fake validates pure/application contracts only. It does not establish
+SQLite/PostgreSQL isolation, durable proof issuance, or multi-connection safety.
 """
 from __future__ import annotations
 
@@ -10,37 +10,34 @@ from datetime import datetime
 from uuid import UUID
 
 from external_operation import (
-    ExternalOperationLeaseError,
-    ExternalOperationDomain,
-    ExternalOperationRecord,
-    ExternalOperationStatus,
-    claim_external_operation,
-    expire_external_operation_lease,
-    finish_external_operation,
-    mark_external_operation_running,
-    reconcile_external_operation,
+    ExternalOperationIdentityConflict, ExternalOperationLeaseError,
+    ExternalOperationRecord, ExternalOperationStatus, ExternalOperationIdentity,
+    ClaimNotStartedProof, VerifiedExternalOperationEvidence,
+    claim_external_operation, expire_running_external_operation,
+    finish_external_operation, mark_external_operation_running,
+    reconcile_external_operation, release_expired_claimed_external_operation,
 )
 from external_operation_repository import (
-    ExternalOperationAuditEvent,
-    ExternalOperationLease,
-    ExternalOperationNotification,
+    ExternalOperationAuditEvent, ExternalOperationLease,
+    ExternalOperationNotification, ExternalOperationPrepareResult,
     validate_scan_limit,
 )
 
 
 class InMemoryExternalOperationUnitOfWork:
     def __init__(self):
-        self.operations: dict[UUID, ExternalOperationRecord] = {}
-        self.audit_events: dict[UUID, ExternalOperationAuditEvent] = {}
-        self.notifications: dict[UUID, ExternalOperationNotification] = {}
-        self.notification_keys: set[tuple[UUID, str]] = set()
-        self.lock_events: list[tuple] = []
+        self.operations = {}
+        self.audit_events = {}
+        self.notifications = {}
+        self.notification_keys = set()
+        self.identity_aliases = {}
+        self.lock_events = []
         self._snapshot = None
 
     def __enter__(self):
         self._snapshot = deepcopy((
             self.operations, self.audit_events, self.notifications,
-            self.notification_keys, self.lock_events,
+            self.notification_keys, self.identity_aliases, self.lock_events,
         ))
         return self
 
@@ -48,7 +45,7 @@ class InMemoryExternalOperationUnitOfWork:
         if exc_type is not None and self._snapshot is not None:
             (
                 self.operations, self.audit_events, self.notifications,
-                self.notification_keys, self.lock_events,
+                self.notification_keys, self.identity_aliases, self.lock_events,
             ) = self._snapshot
         self._snapshot = None
         return False
@@ -62,24 +59,19 @@ class InMemoryExternalOperationUnitOfWork:
     def get_operation(self, operation_id: UUID):
         return self.operations.get(operation_id)
 
+    def get_operation_by_identity(self, identity: ExternalOperationIdentity):
+        operation_id = self.identity_aliases.get(identity)
+        return self.operations.get(operation_id) if operation_id else None
+
     @staticmethod
-    def _check_audit(
-        event: ExternalOperationAuditEvent,
-        *,
-        operation_id: UUID,
-        domain: ExternalOperationDomain,
-        prior: ExternalOperationStatus | None,
-        resulting: ExternalOperationStatus,
-    ) -> None:
+    def _check_audit(event, *, operation_id, domain, prior, resulting):
         if (
-            event.operation_id != operation_id
-            or event.domain is not domain
-            or event.prior_status is not prior
-            or event.resulting_status is not resulting
+            event.operation_id != operation_id or event.domain is not domain
+            or event.prior_status is not prior or event.resulting_status is not resulting
         ):
             raise ValueError("audit event does not match operation transition")
 
-    def _append_audit(self, event: ExternalOperationAuditEvent):
+    def _append_audit(self, event):
         existing = self.audit_events.get(event.event_id)
         if existing is not None and existing != event:
             raise ValueError("audit event ID collision")
@@ -91,40 +83,81 @@ class InMemoryExternalOperationUnitOfWork:
             audit_event, operation_id=record.envelope.operation_id,
             domain=record.envelope.domain, prior=None, resulting=record.status,
         )
-        existing = self.operations.get(record.envelope.operation_id)
+        operation_id = record.envelope.operation_id
+        existing = self.operations.get(operation_id)
         if existing is not None:
             if existing.envelope != record.envelope:
-                raise ValueError("operation identity conflict")
-            self._append_audit(audit_event)
+                raise ExternalOperationIdentityConflict("operation ID collision")
             return existing
-        self.operations[record.envelope.operation_id] = record
+        self.operations[operation_id] = record
         self._append_audit(audit_event)
         return record
 
+    def insert_operation_if_absent(self, record, *, aliases, audit_event):
+        existing_ids = {self.identity_aliases[a] for a in aliases if a in self.identity_aliases}
+        if len(existing_ids) > 1:
+            raise ExternalOperationIdentityConflict("aliases resolve to multiple operations")
+        if existing_ids:
+            existing = self.operations[next(iter(existing_ids))]
+            if existing.envelope.fingerprint != record.envelope.fingerprint:
+                raise ExternalOperationIdentityConflict("same identity has different fingerprint")
+            old_workflow = existing.envelope.workflow_id
+            new_workflow = record.envelope.workflow_id
+            if new_workflow is not None and old_workflow != new_workflow:
+                raise ExternalOperationIdentityConflict("workflow_id correlation mismatch")
+            for alias in aliases:
+                owner = self.identity_aliases.get(alias)
+                if owner is not None and owner != existing.envelope.operation_id:
+                    raise ExternalOperationIdentityConflict("identity alias collision")
+                self.identity_aliases[alias] = existing.envelope.operation_id
+            return ExternalOperationPrepareResult(existing, False)
+        for alias in aliases:
+            if alias in self.identity_aliases:
+                raise ExternalOperationIdentityConflict("identity alias already belongs to another operation")
+        self._check_audit(
+            audit_event, operation_id=record.envelope.operation_id,
+            domain=record.envelope.domain, prior=None, resulting=record.status,
+        )
+        self.operations[record.envelope.operation_id] = record
+        for alias in aliases:
+            self.identity_aliases[alias] = record.envelope.operation_id
+        self._append_audit(audit_event)
+        return ExternalOperationPrepareResult(record, True)
+
+    def register_identity_aliases(self, *, operation_id, aliases, audit_event):
+        current = self.operations.get(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        for alias in aliases:
+            owner = self.identity_aliases.get(alias)
+            if owner is not None and owner != operation_id:
+                raise ExternalOperationIdentityConflict("identity alias cannot be remapped")
+        self._check_audit(
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=current.status,
+        )
+        for alias in aliases:
+            self.identity_aliases[alias] = operation_id
+        self._append_audit(audit_event)
+
     def claim_operation(
         self, *, operation_id, expected_status, expected_fencing_version,
-        now, owner_id, lease_token, lease_expires_at, audit_event
+        now, owner_id, lease_token, lease_expires_at, audit_event,
     ):
         current = self.operations[operation_id]
-        if current.status is not expected_status:
-            raise ExternalOperationLeaseError("operation status CAS conflict")
-        if current.fencing_version != expected_fencing_version:
-            raise ExternalOperationLeaseError("operation fencing version CAS conflict")
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise ExternalOperationLeaseError("operation status/fencing CAS conflict")
         claimed = claim_external_operation(
             current, now=now, lease_token=lease_token,
             lease_expires_at=lease_expires_at, owner_id=owner_id,
         )
-        if claimed.lease_owner != owner_id:
-            raise ValueError("persisted lease owner mismatch")
         self._check_audit(
-            audit_event, operation_id=operation_id,
-            domain=current.envelope.domain, prior=current.status,
-            resulting=claimed.status,
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=claimed.status,
         )
         lease = ExternalOperationLease(
-            operation_id=operation_id, owner_id=owner_id,
-            lease_token=lease_token, fencing_version=claimed.fencing_version,
-            expires_at=lease_expires_at,
+            operation_id=operation_id, owner_id=owner_id, lease_token=lease_token,
+            fencing_version=claimed.fencing_version, expires_at=lease_expires_at,
         )
         self.operations[operation_id] = claimed
         self._append_audit(audit_event)
@@ -135,8 +168,10 @@ class InMemoryExternalOperationUnitOfWork:
         expected_fencing_version, target, now, audit_event,
     ):
         current = self.operations[operation_id]
-        if current.status is not expected_status:
-            raise ExternalOperationLeaseError("operation status CAS conflict")
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise ExternalOperationLeaseError("operation status/fencing CAS conflict")
+        if current.lease_token != expected_lease_token:
+            raise ExternalOperationLeaseError("operation lease token CAS conflict")
         if target is ExternalOperationStatus.RUNNING:
             updated = mark_external_operation_running(
                 current, now=now, lease_token=expected_lease_token,
@@ -149,54 +184,65 @@ class InMemoryExternalOperationUnitOfWork:
                 fencing_version=expected_fencing_version,
             )
         self._check_audit(
-            audit_event, operation_id=operation_id,
-            domain=current.envelope.domain, prior=current.status,
-            resulting=updated.status,
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=updated.status,
         )
         self.operations[operation_id] = updated
         self._append_audit(audit_event)
         return updated
 
-    def expire_operation_lease(
-        self, *, operation_id, expected_status, expected_lease_token,
-        expected_fencing_version, now, audit_event,
+    def release_expired_claimed_operation(
+        self, *, operation_id, expected_lease_token, expected_fencing_version,
+        proof: ClaimNotStartedProof, now, audit_event,
     ):
         current = self.operations[operation_id]
-        if current.status is not expected_status:
-            raise ExternalOperationLeaseError("operation status CAS conflict")
-        updated = expire_external_operation_lease(
+        if current.lease_token != expected_lease_token or current.fencing_version != expected_fencing_version:
+            raise ExternalOperationLeaseError("claim release CAS conflict")
+        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        self._check_audit(
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=updated.status,
+        )
+        self.operations[operation_id] = updated
+        self._append_audit(audit_event)
+        return updated
+
+    def expire_running_operation(
+        self, *, operation_id, expected_lease_token, expected_fencing_version,
+        now, audit_event,
+    ):
+        current = self.operations[operation_id]
+        updated = expire_running_external_operation(
             current, now=now, expected_lease_token=expected_lease_token,
             expected_fencing_version=expected_fencing_version,
         )
         self._check_audit(
-            audit_event, operation_id=operation_id,
-            domain=current.envelope.domain, prior=current.status,
-            resulting=updated.status,
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=updated.status,
         )
         self.operations[operation_id] = updated
         self._append_audit(audit_event)
         return updated
 
     def reconcile_unknown(
-        self, *, operation_id, expected_status, target,
-        evidence_ref_hash, expected_fencing_version, now, audit_event,
+        self, *, operation_id, expected_status, expected_fencing_version,
+        target, evidence: VerifiedExternalOperationEvidence, now, audit_event,
     ):
         current = self.operations[operation_id]
-        if current.status is not expected_status:
-            raise ExternalOperationLeaseError("operation status CAS conflict")
-        if current.fencing_version != expected_fencing_version:
-            raise ExternalOperationLeaseError("operation fencing version CAS conflict")
-        if audit_event.evidence_ref_hash != evidence_ref_hash:
-            raise ValueError("audit evidence reference mismatch")
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise ExternalOperationLeaseError("reconciliation status/fencing CAS conflict")
         updated = reconcile_external_operation(
-            current, target=target, now=now, evidence_verified=True,
+            current, evidence=evidence, now=now,
             expected_fencing_version=expected_fencing_version,
         )
+        if updated.status is not target:
+            raise ValueError("requested target does not match verified evidence")
         self._check_audit(
-            audit_event, operation_id=operation_id,
-            domain=current.envelope.domain, prior=current.status,
-            resulting=updated.status,
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=updated.status,
         )
+        if audit_event.evidence_ref_hash != evidence.evidence_ref_hash:
+            raise ValueError("audit evidence reference mismatch")
         self.operations[operation_id] = updated
         self._append_audit(audit_event)
         return updated
@@ -227,25 +273,30 @@ class InMemoryExternalOperationUnitOfWork:
                 ExternalOperationStatus.RETRYABLE_FAILURE,
             } and record.updated_at <= now
         ]
-        return tuple(sorted(due, key=lambda item: (item.created_at, str(item.envelope.operation_id)))[:limit])
+        return tuple(sorted(due, key=lambda item: (
+            item.created_at, str(item.envelope.operation_id)
+        ))[:limit])
 
     def list_unresolved_operations(self, *, domain=None, limit: int = 100):
         validate_scan_limit(limit)
         unresolved = [
             record for record in self.operations.values()
             if record.status not in {
-                ExternalOperationStatus.SUCCEEDED,
-                ExternalOperationStatus.CANCELLED,
+                ExternalOperationStatus.SUCCEEDED, ExternalOperationStatus.CANCELLED,
             } and (domain is None or record.envelope.domain is domain)
         ]
-        return tuple(sorted(unresolved, key=lambda item: (item.created_at, str(item.envelope.operation_id)))[:limit])
+        return tuple(sorted(unresolved, key=lambda item: (
+            item.created_at, str(item.envelope.operation_id)
+        ))[:limit])
 
 
 class InMemoryExternalOperationRepository:
     def __init__(self):
         self.uow = InMemoryExternalOperationUnitOfWork()
+        self.uow_open_count = 0
 
     def unit_of_work(self, *, write=False):
+        self.uow_open_count += 1
         return self.uow
 
     def schema_ready(self):
