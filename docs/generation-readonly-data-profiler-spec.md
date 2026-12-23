@@ -220,5 +220,10 @@ PostgreSQL aggregate-путь реализован симметрично и п�
 - Значения timestamp из PostgreSQL driver нормализуются через ISO 8601 isoformat() до построения digest. Неизвестный тип timestamp блокирует построение отчёта, а не сериализуется произвольным str().
 - SQL identifier guard теперь действительно отклоняет NUL-байт; ранее проверялось буквальное сочетание символов \\x00, а не нулевой байт.
 - Manifest aggregate spec отклоняет пустую owner-колонку и повторяющиеся timestamp/candidate-key колонки.
-- Добавлены два дополнительных тестовых сценария (всего 12): NUL-байт в identifier; дублирующиеся поля и пустой owner. В PostgreSQL fake-connection contract проверяются версия/тип отчёта и наличие digest.
+- Добавлены дополнительные тестовые сценарии (всего 14): NUL-байт в identifier; дублирующиеся поля и пустой owner. В PostgreSQL fake-connection contract проверяются версия/тип отчёта и наличие digest.
 - Все тесты остаются НЕ запущенными в рамках запрета до 01.01.2027. Fake PostgreSQL contract не является проверкой SQL на реальном PostgreSQL.
+
+
+### 16.1 PostgreSQL schema-only synthetic contract
+
+Добавлен fake catalog fixture для profile_postgres: тестовый ответ pg_catalog моделирует таблицу, view, типы колонок, PK/FK constraints, unique/ordinary indexes и trigger. Проверяются classification, expected columns, read-only gate и отсутствие row-value запросов. Отдельный сценарий подтверждает отказ для read-write transaction. Synthetic contract suite теперь содержит 14 тестовых функций. Fake catalog не доказывает совместимость SQL с реальным PostgreSQL. Runtime tests не запускались.
