@@ -8,11 +8,14 @@ from generation_models import UserDataContext
 from models import UserAnswers
 from product_repository import (
     ActionTask,
+    DiagnosticFinalizationCommand,
+    DiagnosticProgress,
     FinancialSnapshot,
     PlanDiagnosticLink,
     PlanRevision,
     ProductContextMismatch,
     ProductOwnerKey,
+    ProductWriteConflict,
 )
 from product_repository_contract_fakes import (
     FakeProductRepository,
@@ -52,6 +55,63 @@ def make_snapshot(snapshot_id="snapshot-1"):
         risk_level="low",
     )
 
+
+
+def make_finalization_command(context, *, operation_id=None, fingerprint="a" * 64):
+    now = datetime.now(timezone.utc)
+    progress_answers = UserAnswers(
+        user_id=context.user_id,
+        income_kopecks=100_000_00,
+        current_step="stability",
+    )
+    final_answers = UserAnswers(
+        user_id=context.user_id,
+        income_kopecks=100_000_00,
+        current_step="complete",
+    )
+    progress = DiagnosticProgress(
+        answers=progress_answers,
+        current_step="stability",
+        last_message_id=9001,
+    )
+    snapshot = make_snapshot()
+    plan = PlanRevision(
+        plan_id="plan-final",
+        previous_plan_id=None,
+        source="diagnostic",
+        created_at=now,
+        previous_open_count=0,
+        previous_done_count=0,
+        new_task_count=1,
+    )
+    task = ActionTask(
+        task_id="task-final",
+        title="Проверить бюджет",
+        due_at=now + timedelta(days=1),
+        status="open",
+        created_at=now,
+        plan_id=plan.plan_id,
+    )
+    link = PlanDiagnosticLink(
+        plan_id=plan.plan_id,
+        snapshot_id=snapshot.snapshot_id,
+        recorded_at=snapshot.recorded_at,
+        income_kopecks=snapshot.income_kopecks,
+        balance_kopecks=snapshot.balance_kopecks,
+        debt_ratio=snapshot.debt_ratio,
+        reserve_months=snapshot.reserve_months,
+        risk_level=snapshot.risk_level,
+    )
+    return progress, DiagnosticFinalizationCommand(
+        operation_id=operation_id or uuid4(),
+        fingerprint=fingerprint,
+        expected_progress=progress,
+        answers=final_answers,
+        snapshot=snapshot,
+        revision=plan,
+        link=link,
+        tasks=(task,),
+    )
 
 def test_owner_key_requires_exact_user_and_generation():
     context = make_context()
@@ -190,3 +250,65 @@ def test_reschedule_failure_rolls_back_task_reminder_and_event():
         assert uow.list_tasks()[0].due_at == task.due_at
         assert uow.list_task_schedule_events(task.task_id) == ()
     assert repo.reminder_due_at(context, task.task_id) == task.due_at
+
+
+def test_diagnostic_finalization_is_idempotent_for_same_operation_and_fingerprint():
+    repo = FakeProductRepository()
+    context = make_context()
+    repo.register_active_context(context)
+    progress, command = make_finalization_command(context)
+    with repo.unit_of_work(context, write=True) as uow:
+        uow.save_progress(progress)
+
+    with repo.unit_of_work(context, write=True) as uow:
+        first = uow.finalize_diagnostic(command)
+    with repo.unit_of_work(context, write=True) as uow:
+        retry = uow.finalize_diagnostic(command)
+
+    assert first.already_committed is False
+    assert retry.already_committed is True
+    assert retry.operation_id == first.operation_id
+    assert retry.snapshot_id == first.snapshot_id
+    with repo.unit_of_work(context) as uow:
+        assert len(uow.list_snapshots()) == 1
+        assert len(uow.list_tasks()) == 1
+        assert uow.get_progress() is None
+
+
+def test_diagnostic_finalization_rejects_operation_id_fingerprint_reuse():
+    repo = FakeProductRepository()
+    context = make_context()
+    repo.register_active_context(context)
+    progress, command = make_finalization_command(context)
+    with repo.unit_of_work(context, write=True) as uow:
+        uow.save_progress(progress)
+    with repo.unit_of_work(context, write=True) as uow:
+        uow.finalize_diagnostic(command)
+
+    conflicting = make_finalization_command(
+        context,
+        operation_id=command.operation_id,
+        fingerprint="b" * 64,
+    )[1]
+    with pytest.raises(ProductWriteConflict):
+        with repo.unit_of_work(context, write=True) as uow:
+            uow.finalize_diagnostic(conflicting)
+
+
+def test_diagnostic_finalization_failure_rolls_back_every_write_and_keeps_progress():
+    repo = FakeProductRepository(fail_after_write=5)
+    context = make_context()
+    repo.register_active_context(context)
+    progress, command = make_finalization_command(context)
+    with repo.unit_of_work(context, write=True) as uow:
+        uow.save_progress(progress)
+
+    with pytest.raises(InjectedProductFailure):
+        with repo.unit_of_work(context, write=True) as uow:
+            uow.finalize_diagnostic(command)
+
+    with repo.unit_of_work(context) as uow:
+        assert uow.get_user() is None
+        assert uow.get_progress() == progress
+        assert uow.list_snapshots() == ()
+        assert uow.list_tasks() == ()
