@@ -71,6 +71,7 @@ from commercial_storage import (
     mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_pending_ai_requests,
+    get_operational_queue_summary,
     prepare_ai_request_reconciliation,
     claim_ai_request_reconciliation,
     reconcile_ai_request,
@@ -1445,6 +1446,73 @@ async def admin_refund(message: Message):
         "Возврат Stars подтверждён Telegram и записан в журнал. "
         "Текущая подписка затронута только если возвращён её последний оплаченный платёж."
     )
+
+
+@router.message(Command("ops_status"))
+async def admin_ops_status(message: Message):
+    """Read-only summary of operational queues; never mutates business records."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        rows = get_operational_queue_summary()
+    except Exception as exc:
+        logging.error(
+            "Could not read operational queue summary (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось прочитать операционные очереди. Данные не изменены.")
+        return
+
+    now = utc_now()
+    labels = {
+        "payment_events": "События Telegram Payments",
+        "payment_reviews": "Платежи на ручной проверке",
+        "refunds_pending": "Возвраты с неопределённым исходом",
+        "payment_recovery": "Восстановление платежей",
+        "subscription_cancellation": "Отмена подписочных цепочек",
+        "ai_requests": "AI-запросы с удержанным резервом",
+        "ai_reconciliation": "Подтверждения сверки AI",
+        "subscription_chains_review": "Подписочные цепочки на проверке",
+        "payment_intents": "Незавершённые checkout intents",
+    }
+    lines = [
+        "ОПЕРАЦИОННЫЙ СТАТУС — ТОЛЬКО ЧТЕНИЕ",
+        "Команда не вызывает Telegram/AI API, не выдаёт доступ и не меняет статусы.",
+    ]
+    total = 0
+    attention = 0
+    for row in rows:
+        count = int(row["count"])
+        total += count
+        oldest = row["oldest_at"]
+        if count and oldest:
+            try:
+                created = datetime.fromisoformat(str(oldest).replace("Z", "+00:00"))
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                age_seconds = max(0, int((now - created.astimezone(timezone.utc)).total_seconds()))
+                if age_seconds >= 86400:
+                    age_text = f"{age_seconds // 86400} дн. {age_seconds % 86400 // 3600} ч."
+                elif age_seconds >= 3600:
+                    age_text = f"{age_seconds // 3600} ч. {age_seconds % 3600 // 60} мин."
+                else:
+                    age_text = f"{age_seconds // 60} мин."
+                lines.append(f"{labels[row['queue']]}: {count}; старейшая запись — {age_text}")
+                attention += 1
+            except (TypeError, ValueError, KeyError):
+                lines.append(f"{labels.get(row['queue'], row['queue'])}: {count}; возраст не удалось определить")
+                attention += 1
+        else:
+            lines.append(f"{labels.get(row['queue'], row['queue'])}: {count}")
+    lines.append(f"Всего записей во всех контрольных очередях: {total}.")
+    lines.append(
+        f"Очередей с записями: {attention}. Это сигнал для проверки, а не доказательство ошибки: "
+        "некоторые статусы требуют ручного подтверждения по данным Telegram или провайдера."
+    )
+    lines.append("Для детализации используй профильные команды: /payment_events, /payment_review, /payment_recovery_pending, /chain_cancel_pending, /ai_requests_pending.")
+    await message.answer("\n".join(lines)[:3900])
 
 @router.message(Command("ai_requests_pending"))
 async def admin_ai_requests_pending(message: Message):
