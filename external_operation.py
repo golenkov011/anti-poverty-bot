@@ -6,6 +6,7 @@ Unknown outcomes are terminal for automatic retry and require reconciliation.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -113,6 +114,59 @@ def _validate_digest(value: str, field_name: str) -> None:
         or any(char not in "0123456789abcdef" for char in value)
     ):
         raise ValueError(f"{field_name} must be lowercase 64-character hex")
+
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalReferenceDigest:
+    """Versioned HMAC alias; contains no raw provider reference or key material."""
+
+    value: str
+    algorithm_version: str
+    key_version: str
+
+    def __post_init__(self) -> None:
+        _validate_digest(self.value, "external reference digest")
+        if not isinstance(self.algorithm_version, str) or not self.algorithm_version.strip():
+            raise ValueError("algorithm_version must be non-empty")
+        if not isinstance(self.key_version, str) or not self.key_version.strip():
+            raise ValueError("key_version must be non-empty")
+
+
+def build_external_reference_digest(
+    *,
+    key: bytes,
+    key_version: str,
+    provider: str,
+    reference_kind: str,
+    provider_reference: str,
+) -> ExternalReferenceDigest:
+    """Create a typed HMAC-SHA-256 alias; never persist or log key/reference values."""
+    if not isinstance(key, bytes) or len(key) < 32:
+        raise ValueError("HMAC key must contain at least 32 bytes")
+    if not isinstance(key_version, str) or not key_version.strip() or len(key_version) > 80:
+        raise ValueError("key_version must be non-empty and bounded")
+    if not isinstance(provider, str) or not provider.strip() or provider != provider.strip() or len(provider) > 80:
+        raise ValueError("provider must be canonical, non-empty and bounded")
+    if not isinstance(reference_kind, str) or not reference_kind.strip() or reference_kind != reference_kind.strip() or len(reference_kind) > 64:
+        raise ValueError("reference_kind must be canonical, non-empty and bounded")
+    if not isinstance(provider_reference, str) or not provider_reference or len(provider_reference) > 512:
+        raise ValueError("provider_reference must be non-empty and bounded")
+    canonical = {
+        "algorithm_version": "hmac-sha256-v1",
+        "provider": provider,
+        "reference_kind": reference_kind,
+        "provider_reference": provider_reference,
+    }
+    encoded = json.dumps(
+        canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    digest = hmac.new(key, encoded, hashlib.sha256).hexdigest()
+    return ExternalReferenceDigest(
+        value=digest,
+        algorithm_version="hmac-sha256-v1",
+        key_version=key_version,
+    )
 
 
 @dataclass(frozen=True, slots=True)
