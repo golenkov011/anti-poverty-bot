@@ -391,6 +391,21 @@ def test_checkout_claim_is_atomic_and_idempotent(commercial_db):
     assert get_payment_intent("checkout-claim")["status"] == "checkout"
 
 
+def test_checkout_claim_rejects_future_created_intent(commercial_db):
+    assert create_payment_intent(8115, "helper", 300, "checkout-future")
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET created_at=? WHERE payload='checkout-future'",
+            ((utc_now() + timedelta(minutes=2)).isoformat(),),
+        )
+        conn.commit()
+
+    assert not claim_payment_intent_for_checkout(
+        "checkout-future", 8115, "XTR", 300, "future-query"
+    )
+    assert get_payment_intent("checkout-future")["status"] == "pending"
+
+
 def test_parallel_checkout_claims_allow_only_one_query(commercial_db):
     assert create_payment_intent(8111, "helper", 300, "checkout-parallel")
     with ThreadPoolExecutor(max_workers=2) as pool:
