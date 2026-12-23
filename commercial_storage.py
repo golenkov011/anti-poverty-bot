@@ -3035,7 +3035,7 @@ def revoke_privacy_consent(user_id: int) -> None:
     with get_db() as conn:
         for table in (
             "privacy_acceptances", "user_answers", "diagnostic_progress",
-            "financial_snapshots", "task_reminders", "action_tasks", "user_reminders",
+            "financial_snapshots", "task_reminders", "action_tasks", "action_plan_revisions", "user_reminders",
             "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations",
         ):
@@ -3047,7 +3047,7 @@ def delete_account_data(user_id: int) -> None:
     """Delete user profile and product data in one transaction; retain payment ledger."""
     with get_db() as conn:
         for table in (
-            "task_reminders", "action_tasks", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
+            "task_reminders", "action_tasks", "action_plan_revisions", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
             "terms_acceptances", "privacy_acceptances", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations", "financial_snapshots",
             "diagnostic_progress", "user_answers",
