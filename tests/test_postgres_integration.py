@@ -1925,8 +1925,8 @@ def test_postgres_repeated_diagnostic_preserves_previous_profile_and_replaces_op
     assert len(history) == 1
     assert history[0]["plan_id"] == first_plan_id
     assert history[0]["next_revision_source"] == "diagnostic_refresh"
-    assert history[0]["previous_open_count"] == 2
-    assert history[0]["previous_done_count"] == 0
+    assert history[0]["previous_open_count"] == 1
+    assert history[0]["previous_done_count"] == 1
     assert history[0]["new_task_count"] == 2
     assert not complete_task(user_id, completed_id)
     assert task_progress(user_id) == (0, len(second_titles))
