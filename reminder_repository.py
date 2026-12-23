@@ -93,16 +93,21 @@ class ReminderDeliveryReceipt:
 @dataclass(frozen=True, slots=True)
 class ReminderDeliveryAuthorization:
     occurrence_id: UUID
+    lease_id: UUID
     context: UserDataContext
     authorized_at: datetime
+    authorization_expires_at: datetime
     fence_version: int
 
     def __post_init__(self) -> None:
-        if not isinstance(self.occurrence_id, UUID):
-            raise TypeError("occurrence_id must be a UUID")
+        if not isinstance(self.occurrence_id, UUID) or not isinstance(self.lease_id, UUID):
+            raise TypeError("occurrence_id and lease_id must be UUID values")
         if not isinstance(self.context, UserDataContext):
             raise TypeError("context must be a UserDataContext")
         _require_aware(self.authorized_at, "authorized_at")
+        _require_aware(self.authorization_expires_at, "authorization_expires_at")
+        if self.authorization_expires_at <= self.authorized_at:
+            raise ValueError("authorization expiry must follow authorization time")
         if type(self.fence_version) is not int or self.fence_version <= 0:
             raise ValueError("fence_version must be a positive integer")
 
@@ -130,7 +135,12 @@ class ReminderQueueRepository(Protocol):
     def authorize_delivery(
         self, lease: ReminderLease, *, now: datetime
     ) -> ReminderDeliveryAuthorization:
-        """Revalidate lease, active generation, consent and reminder eligibility."""
+        """Issue a short-lived authorization bound to this exact lease and fence.
+
+        Generation close/revoke must serialize against this authorization. The
+        caller must send immediately; an expired or stale authorization is not
+        reusable. An ambiguous Telegram result must become UNKNOWN.
+        """
         ...
 
     def mark_delivered(
