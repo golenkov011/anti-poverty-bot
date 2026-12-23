@@ -2246,8 +2246,10 @@ def test_plan_history_keeps_distinct_generations_with_identical_created_at(comme
     monkeypatch.setattr(commercial_storage, "utc_now", lambda: same_moment)
     user_id = 55211
 
-    assert add_plan_tasks(user_id, ["Первый план — бюджет"], 30) == 1
-    first_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
+    assert add_plan_tasks(user_id, ["Первый план — бюджет", "Первый план — расходы"], 30) == 2
+    first_tasks = get_plan_calendar(user_id)
+    first_plan_id = first_tasks[0]["plan_id"]
+    assert {task["plan_id"] for task in first_tasks} == {first_plan_id}
     assert add_plan_tasks(user_id, ["Второй план — долги"], 30) == 1
     second_plan_id = get_plan_calendar(user_id)[0]["plan_id"]
 
@@ -2255,7 +2257,7 @@ def test_plan_history_keeps_distinct_generations_with_identical_created_at(comme
     assert first_plan_id != second_plan_id
     assert len(history) == 1
     assert history[0]["plan_id"] == first_plan_id
-    assert history[0]["total"] == 1
+    assert history[0]["total"] == 2
     assert history[0]["completed"] == 0
 
     assert add_plan_tasks(user_id, ["Третий план — резерв"], 30) == 1
