@@ -3289,8 +3289,8 @@ def test_adaptive_calendar_does_not_collide_with_manual_locked_date(commercial_d
     tasks = {task["title"]: task for task in get_plan_calendar(user_id)}
     overdue_id = tasks["Просроченная задача"]["task_id"]
     locked_id = tasks["Задача с ручным сроком"]["task_id"]
-    overdue_at = _iso(base - timedelta(days=2))
-    locked_at = _iso(base + timedelta(days=1))
+    overdue_at = (base - timedelta(days=2)).isoformat()
+    locked_at = (base + timedelta(days=1)).isoformat()
     with storage.get_db() as conn:
         conn.execute(
             "UPDATE action_tasks SET due_at=? WHERE user_id=? AND task_id=?",
