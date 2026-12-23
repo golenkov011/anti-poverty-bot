@@ -422,3 +422,8 @@ Added `docs/generation-g19-product-data-integration-map.md`, based on static rev
 ## G20 — consolidated dependency register
 
 Added `docs/generation-g20-dependency-ordered-implementation-register.md`: dependency-ordered Phases A–F, safe offline work, forbidden live operations pending gates, unchanged D-01–D-10 decisions, release blockers and branch state. No runtime tests/Actions/DB/API/production changes.
+
+
+## G21 — unified external-operation contract harness
+
+Added deterministic in-memory UoW fake and 6 synthetic tests for audit atomicity expectations, stale fencing, UNKNOWN queue exclusion, PAYMENT lock isolation and bounded deterministic scans. Fake is not DB concurrency proof; tests not executed. Details: `docs/generation-g21-unified-contract-harness.md`.
