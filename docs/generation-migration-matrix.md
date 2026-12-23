@@ -298,3 +298,5 @@ Blueprint — документ подготовки. Он не меняет runt
 - Проверено статически: текущие G0/G1 не импортируют DB-драйверы; `requirements.txt` и ранее установленный runtime Python 3.11 совместимы с использованием `StrEnum`.
 - `get_active_generation` в read UoW не является блокировкой: все create/activate/close сценарии обязаны входить через write UoW и брать `BEGIN IMMEDIATE` до чтения состояния.
 - Это уточнение контракта, не реализация. `generation_sqlite.py` отсутствует; DDL и миграции не применялись; тесты и Actions не запускались.
+
+- Дополнительно закреплена DB-level ownership integrity: operation intent использует составной FK `(user_id, generation_id)` на generation, а parent содержит соответствующий UNIQUE key. Одной ссылки по UUID недостаточно для защиты от несоответствия владельца.
