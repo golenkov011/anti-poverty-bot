@@ -88,6 +88,7 @@ Resolution:
 | B9 | SQLite/PostgreSQL adapters do not exist | G2/G3 are designs only; no generation SQLite/Postgres adapter module | Implement only after lifecycle blockers B1-B4 and owner/legal decisions; adapters must implement exact status/token/fencing CAS for claims, transitions, expiry and reconciliation, with rowcount=1 and audit rollback; no implicit DDL |
 | B10 | Audit and outbox retention/access are unresolved | G31/G32 specify append-only intent; G36 decomposes access, retention, key and backup questions into R-01..R-06/R-10 but deliberately does not choose TTLs or legal exceptions | Remains OPEN pending owner/legal approval of G36 matrix, D-02/D-03/D-09/D-10 and role/retention evidence before DDL |
 | B11 | G25 remains provisional | G36 exact-branch readback confirms 37 rows: 20 confirmed proposal labels, 3 review, 3 blocked, 11 new; G36 assigns evidence/disposition requirements but is not approval | Remains OPEN pending owner-approved versioned manifest, dispositions for all review/blocked rows, D-01..D-10 as applicable and physical schema/callsite proof; no DDL/backfill from provisional classifications |
+| B12 | AI accounting and deletion share user-owned aggregates | G37 static audit: global monthly spend ceiling sums `ai_usage.cost_kopecks`, while privacy revoke/account deletion delete the same user rows; per-request `ai_requests` and admin reconciliation identity are also deleted. Paid handler reserves before provider call and leaves pending on uncertain outcome. | Remains OPEN: split global provider budget accounting from generation quota and per-request reconciliation; fence/reconcile in-flight provider calls before deleting linkage; preserve minimal global accounting without indefinite user-level retention. D-02/D-03/D-05/D-09/D-10 and caller inventory required. No source fix until approved transaction/deletion design. |
 
 ## 4. G36 retention/access and ownership refinement
 
@@ -124,7 +125,7 @@ The following current branch files were updated and read back:
 
 G25 was inspected as JSON: 37 logical table entries. Its table names already cover the lifecycle and external journal tables. G25 remains provisional; this audit does not approve it.
 
-## 8. G35 implementation order
+## 9. G35 implementation order
 
 Do not start database adapters yet. External-operation source contracts B5-B8 have been strengthened, with synthetic coverage authored but not executed. Remaining lifecycle work is dependency-ordered:
 
@@ -134,7 +135,7 @@ Do not start database adapters yet. External-operation source contracts B5-B8 ha
 4. Add synthetic unit/contract tests for lifecycle contracts and adapter fakes. Do not execute tests until the existing permission/date gate is met.
 5. Only after B1-B4 and owner/legal decisions, derive executable SQLite/PostgreSQL DDL and adapter parity suites.
 
-## 9. Verification and safety
+## 10. Verification and safety
 
 - Static GitHub read/write/readback only.
 - No Python runtime tests or pytest executed.
