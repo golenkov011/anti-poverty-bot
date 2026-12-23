@@ -81,3 +81,20 @@ Still unimplemented as test cases from the original G136 gap list: missing lates
 
 No test execution, compile, GitHub Actions, database access, schema change, Telegram API call, production operation, deployment, merge, or PR workflow change was performed.
 
+## G136 follow-up — negative evidence cases prepared (2026-12-23)
+
+The focused test file now also contains negative-path coverage for:
+- non-XTR event currency;
+- non-recurring event metadata;
+- unknown/missing first-recurring flag;
+- missing event expiry;
+- event expiry later than the subscription chain;
+- missing latest paid payment referenced by the chain;
+- payment plan mismatch against the paid intent/subscription evidence.
+
+The invalid metadata checks are parameterized, producing four separate test cases. Together with the previously documented renewal/refund additions, the focused file now contains 17 test cases by authored scenario count (including parameterized variants). This is a source-level count only; no test has been executed.
+
+The remaining gaps are primarily PostgreSQL parity/locking, concurrent finalization, transaction failure/rollback injection, duplicate or inactive chain variants, and more exhaustive chain/subscription expiry and plan mismatch permutations. A future test review should also verify fixture assumptions and schema constraints before execution.
+
+No source production module was changed in this follow-up. No tests, compile, GitHub Actions, database access, schema changes, Telegram API calls, production operations, deployment, merge, or PR workflow changes were performed.
+
