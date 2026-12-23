@@ -253,3 +253,24 @@ No payment flow acquires product generation locks.
 - Production/payment readiness: NOT ESTABLISHED.
 
 This document is a migration map and acceptance packet only; it does not authorize implementation or execution.
+
+
+## 9. G162 official Bot API clarification (2026-12-23)
+
+The current official Bot API documentation establishes:
+- getStarTransactions uses integer offset and limit 1–100, and documents chronological order; it does not document a total count, next_offset or snapshot-consistency guarantee.
+- StarTransaction.id for refund transactions coincides with the original transaction identifier. Therefore matching this ID alone cannot distinguish the refund from the original incoming payment.
+- Bot API StarTransaction has no documented refund flag, and its amount field has no documented refund-specific sign convention.
+- RefundedPayment carries the original telegram_payment_charge_id, XTR currency and total_amount described as the total refunded price.
+- editUserStarSubscription accepts the Telegram payment identifier for the subscription, but the Bot API method description does not explicitly require the first recurring charge ID.
+
+The MTProto API separately documents a refund flag, cursor pagination and a first-payment charge_id rule for its own bot-cancellation method. These are not silently applicable to the Bot API methods used by the current project.
+
+P1 consequence:
+- A Bot API history scan that fails to find a refund must not be treated as proof of non-refund without a defensible completeness/retry-safety method.
+- Refund history matching requires more than the matching transaction ID; use a durably received RefundedPayment event or other exact provider evidence where available.
+- The amount sign convention for StarTransaction refunds remains unresolved.
+- The canonical reference for editUserStarSubscription remains conditional until the exact Bot API chain reference behavior is verified.
+- No live API experiment or production payment was performed.
+
+Official sources: https://core.telegram.org/bots/api and https://core.telegram.org/api/subscriptions and https://core.telegram.org/api/payments.
