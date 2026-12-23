@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
 from aiogram.filters import Command
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -680,16 +681,32 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             prices=[LabeledPrice(label=PLANS[plan]["title"], amount=amount)],
             subscription_period=SUBSCRIPTION_PERIOD_SECONDS,
         )
-    except Exception:
+    except Exception as exc:
+        # A Telegram Bad Request response is an explicit API rejection.
+        # Transport failures, timeouts, server errors and unknown exceptions
+        # have an uncertain remote outcome: keep the intent pending.
+        definitive_rejection = isinstance(exc, TelegramBadRequest)
+        if definitive_rejection:
+            try:
+                mark_payment_intent_failed(payload)
+            except Exception as storage_exc:
+                logging.error(
+                    "Could not close rejected payment intent (exception_type=%s)",
+                    type(storage_exc).__name__,
+                )
+            log_exception_safely("Telegram rejected Stars subscription link creation")
+            await message.answer("Telegram отклонил создание счёта. Попробуй позже.")
+            return
+
+        log_exception_safely("Uncertain outcome creating Telegram Stars subscription link")
         try:
-            mark_payment_intent_failed(payload)
-        except Exception as exc:
-            logging.error(
-                "Could not close failed payment intent (exception_type=%s)",
-                type(exc).__name__,
+            await message.answer(
+                "Не удалось получить подтверждение создания счёта. Возможно, Telegram "
+                "уже создал его. Не запрашивай и не оплачивай новый счёт повторно. "
+                "Если счёт не появился, обратись в /paysupport."
             )
-        log_exception_safely("Could not create Telegram Stars subscription link")
-        await message.answer("Не удалось создать счёт. Попробуй позже.")
+        except Exception:
+            log_exception_safely("Could not send invoice creation uncertainty notice")
         return
 
     try:
