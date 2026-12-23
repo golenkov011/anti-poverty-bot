@@ -800,6 +800,53 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
+def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(commercial_db):
+    user_id = 8820
+    payload = "orphan-recovery-payload"
+    charge = "orphan-recovery-charge"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert mark_telegram_payment_event_review(charge, "interrupted before payment ledger write")
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at,reason,status,created_at) "
+            "VALUES (?,?,?,?,?,1,1,?,'orphan event recovery','needs_review',?)",
+            (charge,user_id,payload,"XTR",300,expiry.isoformat(),utc_now().isoformat()),
+        )
+        conn.commit()
+
+    assert get_payment_by_charge_id(charge) is None
+    candidate = prepare_payment_recovery_confirmation(charge, 9001)
+    assert candidate is not None
+    assert candidate["recovery_mode"] == "missing_payment_record"
+    assert claim_payment_recovery_confirmation(charge, 9001, False)
+    assert recover_confirmed_first_payment(charge, 9001) is True
+
+    payment = get_payment_by_charge_id(charge)
+    assert payment["status"] == "paid"
+    assert get_payment_intent(payload)["status"] == "paid"
+    subscription = get_subscription(user_id)
+    assert subscription["telegram_charge_id"] == charge
+    assert subscription["auto_renew"] == 0
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert list_confirmed_payment_reviews(user_id) == []
+    chain = get_telegram_subscription_chain(charge)
+    assert chain["state"] == "active"
+    assert chain["auto_renew"] == "disabled"
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+
+
 def test_payment_recovery_confirmation_lease_can_be_reclaimed_only_when_stale(commercial_db):
     user_id = 8815
     charge = "recovery-lease-charge"
