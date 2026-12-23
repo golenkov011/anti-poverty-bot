@@ -2049,6 +2049,26 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
         return updated.rowcount == 1
 
 
+def get_repeatedly_rescheduled_tasks(user_id: int, min_count: int = 2, limit: int = 5):
+    """List active tasks with repeated user-requested date changes."""
+    if type(min_count) is not int or not 2 <= min_count <= 20:
+        raise ValueError("Repeated reschedule threshold must be between 2 and 20")
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("Repeated reschedule result limit must be between 1 and 20")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT tasks.task_id,tasks.title,tasks.due_at,COUNT(events.event_id) AS change_count "
+            "FROM action_tasks AS tasks JOIN task_schedule_events AS events "
+            "ON events.task_id=tasks.task_id AND events.user_id=tasks.user_id "
+            "WHERE tasks.user_id=? AND tasks.status='open' AND events.source='manual' "
+            "GROUP BY tasks.task_id,tasks.title,tasks.due_at "
+            "HAVING COUNT(events.event_id)>=? "
+            "ORDER BY change_count DESC,tasks.due_at,tasks.task_id LIMIT ?",
+            (user_id, min_count, limit),
+        ).fetchall()
+
+
 def get_task_schedule_history(user_id: int, task_id: str):
     """Return one owned task and its chronological schedule-change audit trail."""
     if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
