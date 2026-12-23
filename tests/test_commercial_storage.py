@@ -3137,6 +3137,7 @@ def test_adaptive_calendar_moves_overdue_actions_but_preserves_milestones_and_ma
 
     changed = rebalance_overdue_tasks(user_id)
     assert changed >= 2
+    assert rebalance_overdue_tasks(user_id) == 0
     updated = {task["title"]: task for task in get_plan_calendar(user_id)}
     assert datetime.fromisoformat(updated["Составить бюджет"]["due_at"]) >= clock[0]
     assert datetime.fromisoformat(updated["Проверить расходы"]["due_at"]) > datetime.fromisoformat(updated["Составить бюджет"]["due_at"])
