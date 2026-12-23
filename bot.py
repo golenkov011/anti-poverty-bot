@@ -1050,7 +1050,8 @@ async def p_stability(message: Message, state: FSMContext):
         )
 
     await message.answer(
-        result_text + "\n\n" + comparison_text,
+        result_text,
         reply_markup=get_kb("Начать диагностику"),
     )
+    await message.answer(comparison_text)
     await state.clear()
