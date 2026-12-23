@@ -385,6 +385,7 @@ def test_concurrent_finalization_is_idempotent_across_connections(payment_db):
     assert results == [True, True]
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
 
+
 def test_inactive_subscription_chain_prevents_finalization(payment_db):
     _seed_confirmed_first_payment()
     with storage.get_db() as conn:
