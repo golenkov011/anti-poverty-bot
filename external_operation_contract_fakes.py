@@ -106,8 +106,10 @@ class InMemoryExternalOperationUnitOfWork:
         current = self.operations[operation_id]
         claimed = claim_external_operation(
             current, now=now, lease_token=lease_token,
-            lease_expires_at=lease_expires_at,
+            lease_expires_at=lease_expires_at, owner_id=owner_id,
         )
+        if claimed.lease_owner != owner_id:
+            raise ValueError("persisted lease owner mismatch")
         self._check_audit(
             audit_event, operation_id=operation_id,
             domain=current.envelope.domain, prior=current.status,
@@ -149,9 +151,17 @@ class InMemoryExternalOperationUnitOfWork:
         self._append_audit(audit_event)
         return updated
 
-    def expire_operation_lease(self, *, operation_id, now, audit_event):
+    def expire_operation_lease(
+        self, *, operation_id, expected_status, expected_lease_token,
+        expected_fencing_version, now, audit_event,
+    ):
         current = self.operations[operation_id]
-        updated = expire_external_operation_lease(current, now=now)
+        if current.status is not expected_status:
+            raise ValueError("operation status CAS conflict")
+        updated = expire_external_operation_lease(
+            current, now=now, expected_lease_token=expected_lease_token,
+            expected_fencing_version=expected_fencing_version,
+        )
         self._check_audit(
             audit_event, operation_id=operation_id,
             domain=current.envelope.domain, prior=current.status,
@@ -163,15 +173,18 @@ class InMemoryExternalOperationUnitOfWork:
 
     def reconcile_unknown(
         self, *, operation_id, expected_status, target,
-        evidence_ref_hash, now, audit_event,
+        evidence_ref_hash, expected_fencing_version, now, audit_event,
     ):
         current = self.operations[operation_id]
         if current.status is not expected_status:
             raise ValueError("operation status CAS conflict")
+        if current.fencing_version != expected_fencing_version:
+            raise ValueError("operation fencing version CAS conflict")
         if audit_event.evidence_ref_hash != evidence_ref_hash:
             raise ValueError("audit evidence reference mismatch")
         updated = reconcile_external_operation(
             current, target=target, now=now, evidence_verified=True,
+            expected_fencing_version=expected_fencing_version,
         )
         self._check_audit(
             audit_event, operation_id=operation_id,
