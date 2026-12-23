@@ -1,155 +1,186 @@
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
-from external_operation import ExternalOperationDomain, ExternalOperationStatus
-from generation_models import GenerationContextMismatch
+from external_operation import (
+    ExternalOperationDomain, ExternalOperationEnvelope, ExternalOperationStatus,
+    build_external_reference_digest, _issue_claim_not_started_proof,
+)
 from external_operation_coordinator import ExternalOperationCoordinator
+from external_operation_contract_fakes import InMemoryExternalOperationRepository
+from generation_models import GenerationContextMismatch, GenerationOperationFingerprint, UserDataContext
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+KEY = b"coordinator-test-key-material-at-least-32-bytes"
 
 
-class _Uow:
-    def __init__(self):
-        self.calls = []
-        self.record = None
-
-    def __enter__(self):
-        self.calls.append(("enter",))
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self.calls.append(("exit", exc_type))
-        return False
-
-    def lock_product_context(self, context, *, allow_closing=False):
-        self.calls.append(("product_lock", context, allow_closing))
-
-    def lock_payment_scope(self, user_id):
-        self.calls.append(("payment_lock", user_id))
-
-    def get_operation(self, operation_id):
-        self.calls.append(("get", operation_id))
-        return self.record
-
-    def insert_operation(self, record, *, audit_event):
-        self.calls.append(("insert", record, audit_event))
-        self.record = record
-        return record
+def _envelope(domain=ExternalOperationDomain.PRODUCT):
+    values = dict(
+        operation_id=uuid4(), domain=domain, operation_type="coordinator_test",
+        provider="test_provider", fingerprint=GenerationOperationFingerprint("a" * 64),
+        created_at=NOW, user_id=42,
+        generation_id=uuid4() if domain is ExternalOperationDomain.PRODUCT else None,
+    )
+    if domain is ExternalOperationDomain.PAYMENT:
+        digest = build_external_reference_digest(
+            key=KEY, key_version="k1", provider="test_provider",
+            reference_kind="test_charge", provider_reference="synthetic-payment-01",
+        )
+        values.update(
+            external_reference_hash=digest.value,
+            reference_algorithm_version=digest.algorithm_version,
+            reference_key_version=digest.key_version,
+        )
+    return ExternalOperationEnvelope(**values)
 
 
-class _Repo:
-    def __init__(self):
-        self.uow = _Uow()
-
-    def unit_of_work(self, *, write=False):
-        assert write is True
-        return self.uow
+def _context(envelope):
+    return UserDataContext(
+        user_id=envelope.user_id, generation_id=envelope.generation_id,
+        generation_no=1, consent_version="test-v1", captured_at=NOW,
+    )
 
 
-def _envelope(domain=ExternalOperationDomain.PRODUCT, user_id=42, generation_id=None):
-    from external_operation import ExternalOperationEnvelope
-    from generation_models import GenerationOperationFingerprint
-    return ExternalOperationEnvelope(
-        operation_id=uuid4(), domain=domain, operation_type="test_action",
-        provider="telegram", fingerprint=GenerationOperationFingerprint("a" * 64),
-        created_at=NOW, user_id=user_id,
-        generation_id=(generation_id or uuid4()) if domain is ExternalOperationDomain.PRODUCT else None,
+def _coordinator(repo, *, clock=lambda: NOW, lease=timedelta(seconds=30)):
+    return ExternalOperationCoordinator(
+        repo, clock=clock,
+        lease_policy=lambda domain, operation_type: lease,
     )
 
 
 def test_coordinator_requires_aware_clock():
-    coordinator = ExternalOperationCoordinator(_Repo(), clock=lambda: datetime(2026, 12, 23))
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo, clock=lambda: datetime(2026, 12, 23, 12, 0))
     with pytest.raises(ValueError, match="timezone-aware"):
-        coordinator.prepare(_envelope(), actor_ref_hash=None)
+        coordinator.prepare(_envelope(ExternalOperationDomain.OPERATIONAL), actor_ref_hash=None)
+
+
+def test_coordinator_requires_explicit_lease_policy():
+    with pytest.raises(TypeError, match="lease_policy"):
+        ExternalOperationCoordinator(InMemoryExternalOperationRepository(), clock=lambda: NOW)
 
 
 def test_product_prepare_requires_immutable_context():
-    repo = _Repo()
-    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
+    repo = InMemoryExternalOperationRepository()
     with pytest.raises(ValueError, match="UserDataContext"):
-        coordinator.prepare(_envelope(), actor_ref_hash=None)
+        _coordinator(repo).prepare(_envelope(), actor_ref_hash=None)
 
 
 def test_product_prepare_rejects_mismatched_context_before_write():
-    from generation_models import UserDataContext
+    repo = InMemoryExternalOperationRepository()
     envelope = _envelope()
-    context = UserDataContext(
-        user_id=42, generation_id=uuid4(), generation_no=1,
-        consent_version="v1", captured_at=NOW,
+    wrong = UserDataContext(
+        user_id=42, generation_id=uuid4(), generation_no=2,
+        consent_version="test-v1", captured_at=NOW,
     )
-    repo = _Repo()
-    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
     with pytest.raises(GenerationContextMismatch):
-        coordinator.prepare(envelope, actor_ref_hash=None, context=context)
-    assert not any(call[0] == "insert" for call in repo.uow.calls)
+        _coordinator(repo).prepare(envelope, actor_ref_hash=None, context=wrong)
+    assert not repo.uow.operations
 
 
-def test_payment_prepare_uses_only_payment_lock():
-    envelope = _envelope(domain=ExternalOperationDomain.PAYMENT)
-    repo = _Repo()
-    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
+def test_product_prepare_uses_exact_generation_context():
+    repo = InMemoryExternalOperationRepository()
+    envelope = _envelope()
+    prepared = _coordinator(repo).prepare(
+        envelope, actor_ref_hash=None, context=_context(envelope), allow_closing=True,
+    )
+    assert prepared.status is ExternalOperationStatus.PREPARED
+    assert repo.uow.lock_events == [("product", 42, envelope.generation_id, True)]
+
+
+def test_payment_prepare_requires_aliases_and_uses_only_payment_lock():
+    repo = InMemoryExternalOperationRepository()
+    envelope = _envelope(ExternalOperationDomain.PAYMENT)
+    coordinator = _coordinator(repo)
+    with pytest.raises(ValueError, match="dual-read alias"):
+        coordinator.prepare(envelope, actor_ref_hash=None)
+    prepared = coordinator.prepare(
+        envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,),
+    )
+    assert prepared.envelope.generation_id is None
+    assert repo.uow.lock_events == [("payment", 42), ("payment", 42)]
+
+
+def test_prepare_in_uses_caller_owned_uow_without_opening_nested_scope():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    with repo.unit_of_work(write=True) as uow:
+        opened = repo.uow_open_count
+        result = coordinator.prepare_in(uow, envelope, actor_ref_hash=None)
+        assert repo.uow_open_count == opened
+    assert result.status is ExternalOperationStatus.PREPARED
+
+
+def test_lease_policy_must_return_positive_timedelta():
+    repo = InMemoryExternalOperationRepository()
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator = _coordinator(repo, lease=timedelta(0))
     coordinator.prepare(envelope, actor_ref_hash=None)
-    names = [call[0] for call in repo.uow.calls]
-    assert "payment_lock" in names
-    assert "product_lock" not in names
-    assert repo.uow.record.envelope.generation_id is None
-
-
-def test_prepare_inserts_operation_and_audit_in_same_uow():
-    envelope = _envelope(domain=ExternalOperationDomain.OPERATIONAL, user_id=None)
-    repo = _Repo()
-    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
-    record = coordinator.prepare(envelope, actor_ref_hash=None)
-    insert = next(call for call in repo.uow.calls if call[0] == "insert")
-    assert record.status is ExternalOperationStatus.PREPARED
-    assert insert[2].resulting_status is ExternalOperationStatus.PREPARED
-    assert repo.uow.calls[0][0] == "enter"
-    assert repo.uow.calls[-1][0] == "exit"
-
-
-def test_lease_duration_must_be_positive():
-    with pytest.raises(ValueError, match="positive"):
-        ExternalOperationCoordinator(
-            _Repo(), clock=lambda: NOW, lease_duration=timedelta(0)
+    with pytest.raises(ValueError, match="positive timedelta"):
+        coordinator.claim(
+            envelope.operation_id, owner_id="worker", actor_ref_hash=None,
         )
 
 
-def test_coordinator_uses_injected_id_factory():
-    fixed = UUID("00000000-0000-0000-0000-000000000123")
-    coordinator = ExternalOperationCoordinator(
-        _Repo(), clock=lambda: NOW, id_factory=lambda: fixed
+def test_prepare_claim_run_finish_are_audited():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    claimed, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker", actor_ref_hash=None,
     )
-    event = coordinator._audit(
-        operation_id=uuid4(), domain=ExternalOperationDomain.OPERATIONAL,
-        action_code="test", prior=None, resulting=ExternalOperationStatus.PREPARED,
-        actor_ref_hash=None, created_at=NOW,
+    running = coordinator.mark_running(
+        envelope.operation_id, lease_token=lease.lease_token,
+        fencing_version=lease.fencing_version, actor_ref_hash=None,
     )
-    assert event.event_id == fixed
-
-
-
-def test_scoped_operational_prepare_requires_context():
-    envelope = _envelope(domain=ExternalOperationDomain.OPERATIONAL, user_id=42)
-    repo = _Repo()
-    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
-    with pytest.raises(ValueError, match="requires immutable"):
-        coordinator.prepare(envelope, actor_ref_hash=None)
-    assert not any(call[0] == "insert" for call in repo.uow.calls)
-
-
-def test_close_saga_can_explicitly_allow_closing_generation():
-    from generation_models import UserDataContext
-    envelope = _envelope()
-    context = UserDataContext(
-        user_id=42, generation_id=envelope.generation_id,
-        generation_no=1, consent_version="v1", captured_at=NOW,
+    finished = coordinator.finish(
+        envelope.operation_id, target=ExternalOperationStatus.SUCCEEDED,
+        lease_token=lease.lease_token, fencing_version=lease.fencing_version,
+        actor_ref_hash=None,
     )
-    repo = _Repo()
-    coordinator = ExternalOperationCoordinator(repo, clock=lambda: NOW)
-    coordinator.prepare(
-        envelope, actor_ref_hash=None, context=context, allow_closing=True
+    assert claimed.status is ExternalOperationStatus.CLAIMED
+    assert running.status is ExternalOperationStatus.RUNNING
+    assert finished.status is ExternalOperationStatus.SUCCEEDED
+    assert len(repo.uow.audit_events) == 4
+
+
+def test_expired_claimed_requires_proof_and_releases_only_with_proof():
+    repo = InMemoryExternalOperationRepository()
+    now = [NOW]
+    coordinator = _coordinator(repo, clock=lambda: now[0], lease=timedelta(seconds=1))
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    claimed, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker", actor_ref_hash=None,
     )
-    lock = next(call for call in repo.uow.calls if call[0] == "product_lock")
-    assert lock[2] is True
+    now[0] = NOW + timedelta(seconds=2)
+    proof = _issue_claim_not_started_proof(
+        operation_id=envelope.operation_id, lease_token=lease.lease_token,
+        fencing_version=lease.fencing_version, proof_ref_hash="f" * 64,
+        issued_at=now[0],
+    )
+    released = coordinator.expire_claimed_in(
+        repo.uow, envelope.operation_id, proof=proof, actor_ref_hash=None,
+    )
+    assert released.status is ExternalOperationStatus.RETRYABLE_FAILURE
+    assert released.fencing_version == claimed.fencing_version + 1
+
+
+def test_expired_running_becomes_unknown():
+    repo = InMemoryExternalOperationRepository()
+    now = [NOW]
+    coordinator = _coordinator(repo, clock=lambda: now[0], lease=timedelta(seconds=1))
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(envelope.operation_id, owner_id="worker", actor_ref_hash=None)
+    coordinator.mark_running(
+        envelope.operation_id, lease_token=lease.lease_token,
+        fencing_version=lease.fencing_version, actor_ref_hash=None,
+    )
+    now[0] = NOW + timedelta(seconds=2)
+    unknown = coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
+    assert unknown.status is ExternalOperationStatus.UNKNOWN
+    assert not repo.uow.list_due_operations(now=now[0])
