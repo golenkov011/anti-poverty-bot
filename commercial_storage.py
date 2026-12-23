@@ -103,6 +103,13 @@ def init_commercial_db() -> None:
             "new_task_count BIGINT NOT NULL DEFAULT 0)",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_action_plan_revisions_previous "
             "ON action_plan_revisions(previous_plan_id) WHERE previous_plan_id IS NOT NULL",
+            "CREATE TABLE IF NOT EXISTS plan_diagnostic_links ("
+            "plan_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, snapshot_id TEXT NOT NULL, "
+            "recorded_at TEXT NOT NULL, income_kopecks BIGINT NOT NULL, "
+            "balance_kopecks BIGINT NOT NULL, debt_ratio TEXT, reserve_months TEXT, "
+            "risk_level TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_plan_diagnostic_links_user "
+            "ON plan_diagnostic_links(user_id,recorded_at)",
             "CREATE TABLE IF NOT EXISTS user_reminders ("
             "user_id BIGINT PRIMARY KEY, enabled INTEGER NOT NULL, "
             "next_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
@@ -1705,13 +1712,14 @@ def finalize_diagnostic(
         if deleted.rowcount != 1:
             raise StorageError("Diagnostic progress changed during finalization")
 
+        snapshot_id = uuid.uuid4().hex
         _execute(
             conn,
             "INSERT INTO financial_snapshots "
             "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,"
             "debt_ratio,reserve_months,risk_level) VALUES (?,?,?,?,?,?,?,?)",
             (
-                uuid.uuid4().hex,
+                snapshot_id,
                 user_id,
                 now_iso,
                 answers.income_kopecks,
@@ -1776,6 +1784,19 @@ def finalize_diagnostic(
             (
                 plan_id, user_id, previous_plan_id, "diagnostic_refresh", now_iso,
                 previous_open_count, previous_done_count, len(selected_titles),
+            ),
+        )
+        _execute(
+            conn,
+            "INSERT INTO plan_diagnostic_links "
+            "(plan_id,user_id,snapshot_id,recorded_at,income_kopecks,balance_kopecks,"
+            "debt_ratio,reserve_months,risk_level) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                plan_id, user_id, snapshot_id, now_iso, answers.income_kopecks,
+                result.balance_kopecks,
+                str(result.debt_ratio) if result.debt_ratio is not None else None,
+                str(result.reserve_months) if result.reserve_months is not None else None,
+                str(result.level),
             ),
         )
         conn.commit()
@@ -2181,9 +2202,17 @@ def get_plan_history(user_id: int, limit: int = 5):
             "SUM(CASE WHEN tasks.status='archived_done' THEN 1 ELSE 0 END) AS completed, "
             "MIN(tasks.due_at) AS first_due_at,MAX(tasks.due_at) AS last_due_at, "
             "revision.source AS next_revision_source,revision.created_at AS revised_at, "
-            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count "
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count, "
+            "MAX(link.recorded_at) AS diagnostic_recorded_at, "
+            "MAX(link.income_kopecks) AS diagnostic_income_kopecks, "
+            "MAX(link.balance_kopecks) AS diagnostic_balance_kopecks, "
+            "MAX(link.debt_ratio) AS diagnostic_debt_ratio, "
+            "MAX(link.reserve_months) AS diagnostic_reserve_months, "
+            "MAX(link.risk_level) AS diagnostic_risk_level "
             "FROM action_tasks AS tasks LEFT JOIN action_plan_revisions AS revision "
             "ON revision.previous_plan_id=tasks.plan_id "
+            "LEFT JOIN plan_diagnostic_links AS link "
+            "ON link.plan_id=tasks.plan_id AND link.user_id=tasks.user_id "
             "WHERE tasks.user_id=? AND tasks.status IN ('archived','archived_done') "
             "GROUP BY tasks.plan_id,revision.source,revision.created_at,"
             "revision.previous_open_count,revision.previous_done_count,revision.new_task_count "
@@ -3158,7 +3187,7 @@ def delete_account_data(user_id: int) -> None:
     """Delete user profile and product data in one transaction; retain payment ledger."""
     with get_db() as conn:
         for table in (
-            "task_reminders", "task_schedule_events", "action_tasks", "action_plan_revisions", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
+            "task_reminders", "task_schedule_events", "action_tasks", "plan_diagnostic_links", "action_plan_revisions", "user_reminders", "ai_consents", "ai_usage", "ai_requests",
             "terms_acceptances", "privacy_acceptances", "expense_breakdowns", "payment_intents",
             "payment_recovery_confirmations", "financial_snapshots",
             "diagnostic_progress", "user_answers",
