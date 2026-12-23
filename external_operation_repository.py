@@ -17,6 +17,7 @@ from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationDomain,
     ExternalOperationIdentity,
+    ExternalOperationIdentityConflict,
     ExternalOperationRecord,
     ExternalOperationStatus,
     VerifiedExternalOperationEvidence,
