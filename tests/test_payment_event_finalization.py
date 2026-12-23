@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 
 import pytest
 
@@ -366,4 +368,19 @@ def test_finalization_database_failure_rolls_back_event_status(payment_db, monke
 
     monkeypatch.setattr(cs, "_execute", original_execute)
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
+def test_concurrent_finalization_is_idempotent_across_connections(payment_db):
+    _seed_confirmed_first_payment()
+    start = Barrier(2)
+
+    def finalize():
+        start.wait(timeout=5)
+        return cs.mark_telegram_payment_event_processed("charge-exact-1")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(finalize) for _ in range(2)]
+        results = [future.result(timeout=15) for future in futures]
+
+    assert results == [True, True]
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "processed"
 
