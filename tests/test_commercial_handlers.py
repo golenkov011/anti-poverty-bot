@@ -2809,3 +2809,52 @@ def test_repeat_diagnostic_comparison_marks_missing_metrics_as_unavailable():
     text = bot_module.format_diagnostic_comparison([current, previous])
     assert text.count("недостаточно сопоставимых данных") == 2
     assert "без изменений" in text
+
+
+def test_financial_history_requires_current_privacy_consent(monkeypatch):
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(
+        bot_module, "get_financial_snapshots",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("history must not be read")),
+    )
+    message = FakeMessage("/financial_history", FakeBot(), user_id=9001)
+
+    asyncio.run(bot_module.cmd_financial_history(message))
+
+    assert "действующее согласие" in message.answers[-1].lower()
+
+
+def test_financial_history_formats_saved_snapshots(monkeypatch):
+    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: True)
+    monkeypatch.setattr(
+        bot_module, "get_financial_snapshots",
+        lambda user_id, limit: [
+            {
+                "recorded_at": "2026-12-23T09:00:00+00:00",
+                "income_kopecks": 10000000,
+                "balance_kopecks": 2500000,
+                "debt_ratio": "0.25",
+                "reserve_months": "1.5",
+                "risk_level": "low",
+            },
+            {
+                "recorded_at": "2026-12-01T09:00:00+00:00",
+                "income_kopecks": 9000000,
+                "balance_kopecks": -1000000,
+                "debt_ratio": None,
+                "reserve_months": None,
+                "risk_level": "high",
+            },
+        ],
+    )
+    message = FakeMessage("/financial_history", FakeBot(), user_id=9001)
+
+    asyncio.run(bot_module.cmd_financial_history(message))
+
+    response = message.answers[-1]
+    assert "ИСТОРИЯ ФИНАНСОВЫХ ПОКАЗАТЕЛЕЙ" in response
+    assert "23.12.2026" in response
+    assert "Баланс: 25 000 ₽/мес." in response
+    assert "Долговая нагрузка: 25%" in response
+    assert "резерв: 1,5 мес." in response
+    assert "не банковская выписка" in response
