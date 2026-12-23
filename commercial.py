@@ -56,6 +56,8 @@ from commercial_storage import (
     list_tasks,
     get_plan_calendar,
     get_plan_history,
+    get_archived_open_tasks,
+    carry_forward_archived_task,
     reschedule_task,
     rebalance_overdue_tasks,
     mark_payment_refund_pending,
@@ -2813,6 +2815,82 @@ async def show_plan_history(message: Message):
                 )
     lines.append("Повторная диагностика создаёт новый план, а предыдущий сохраняется в истории.")
     await message.answer("\n".join(lines))
+
+
+@router.message(Command("plan_archive"))
+async def show_archived_plan_tasks(message: Message):
+    if not await _require_paid_followup(message, "Архив незавершённых задач"):
+        return
+    try:
+        tasks = get_archived_open_tasks(message.from_user.id, limit=30)
+    except Exception as exc:
+        logging.error(
+            "Archived plan tasks read failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer("Не удалось загрузить архив задач. Данные не изменены; попробуй позже.")
+        return
+    if not tasks:
+        await message.answer(
+            "Незавершённых задач для переноса нет. Выполненные задачи доступны в /plan_history."
+        )
+        return
+    blocks = [
+        "АРХИВ НЕЗАВЕРШЁННЫХ ЗАДАЧ",
+        "Выбери только те задачи, которые всё ещё актуальны. Перенос выполняется "
+        "в текущий план с новым сроком от сегодняшнего дня.",
+    ]
+    for index, task in enumerate(tasks, 1):
+        due = datetime.fromisoformat(task["due_at"])
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        blocks.append(
+            f"{index}. {task['title']}\\n"
+            f"Старый срок: {due:%d.%m.%Y} · ID: {task['task_id']}\\n"
+            f"Перенос: /carry_task {task['task_id']} 7"
+        )
+    await _answer_telegram_blocks(message, blocks)
+
+
+@router.message(Command("carry_task"))
+async def carry_archived_task(message: Message):
+    if not await _require_paid_followup(message, "Перенос незавершённой задачи"):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[2].isdigit():
+        await message.answer(
+            "Формат: /carry_task ID_ЗАДАЧИ ДНЕЙ. Пример: /carry_task a1b2c3d4 7. "
+            "Срок задаётся от сегодняшнего дня, от 1 до 30 дней."
+        )
+        return
+    days = int(parts[2])
+    if not 1 <= days <= 30:
+        await message.answer("Новый срок должен быть от 1 до 30 дней.")
+        return
+    try:
+        new_task_id = carry_forward_archived_task(
+            message.from_user.id, parts[1], days
+        )
+    except Exception as exc:
+        logging.error(
+            "Archived task carry-forward failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer(
+            "Не удалось перенести задачу. Данные не изменены; попробуй позже."
+        )
+        return
+    if new_task_id is None:
+        await message.answer(
+            "Задача не перенесена: проверь ID в /plan_archive, наличие активного плана "
+            "и отсутствие такой же задачи в текущем плане. Повторный перенос одной задачи запрещён."
+        )
+        return
+    due_at = utc_now() + timedelta(days=days)
+    await message.answer(
+        "Задача добавлена в текущий план. Старую запись сохранил в архиве; "
+        "новый срок зафиксирован и не будет автоматически сдвигаться.\\n"
+        f"Новый ID: {new_task_id} · срок: {due_at:%d.%m.%Y}.\\n"
+        "Проверить: /plan или /calendar."
+    )
 
 
 @router.message(Command("done"))
