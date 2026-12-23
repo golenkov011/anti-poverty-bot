@@ -1,7 +1,8 @@
 """Application coordinator for durable external operations.
 
-The coordinator owns transaction boundaries and domain fences only. It never
-performs network I/O; providers/workers must call them after UoW exit.
+The coordinator owns domain fences and state transitions, but accepts a
+caller-owned UoW through *_in methods so payment and operation rows can share
+one transaction. It never performs network I/O.
 """
 from __future__ import annotations
 
@@ -10,27 +11,34 @@ from typing import Callable
 from uuid import UUID, uuid4
 
 from external_operation import (
+    ClaimNotStartedProof,
     ExternalOperationDomain,
     ExternalOperationEnvelope,
+    ExternalOperationIdentity,
     ExternalOperationRecord,
     ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
     claim_external_operation,
-    expire_external_operation_lease,
+    expire_running_external_operation,
     finish_external_operation,
     mark_external_operation_running,
     new_external_operation,
     reconcile_external_operation,
+    release_expired_claimed_external_operation,
     validate_product_operation_context,
 )
 from external_operation_repository import (
     ExternalOperationAuditEvent,
+    ExternalOperationLease,
     ExternalOperationRepository,
+    ExternalOperationUnitOfWork,
 )
 from generation_models import UserDataContext
 
 
 Clock = Callable[[], datetime]
 IdFactory = Callable[[], UUID]
+LeasePolicy = Callable[[ExternalOperationDomain, str], timedelta]
 
 
 class ExternalOperationCoordinator:
@@ -41,15 +49,15 @@ class ExternalOperationCoordinator:
         repository: ExternalOperationRepository,
         *,
         clock: Clock,
+        lease_policy: LeasePolicy,
         id_factory: IdFactory = uuid4,
-        lease_duration: timedelta = timedelta(minutes=2),
     ) -> None:
-        if lease_duration <= timedelta(0):
-            raise ValueError("lease_duration must be positive")
+        if not callable(lease_policy):
+            raise TypeError("lease_policy must be callable and explicitly configured")
         self._repository = repository
         self._clock = clock
         self._id_factory = id_factory
-        self._lease_duration = lease_duration
+        self._lease_policy = lease_policy
 
     def _now(self) -> datetime:
         value = self._clock()
@@ -83,8 +91,11 @@ class ExternalOperationCoordinator:
 
     @staticmethod
     def _lock_scope(
-        uow, envelope: ExternalOperationEnvelope,
-        context: UserDataContext | None, *, allow_closing: bool = False,
+        uow: ExternalOperationUnitOfWork,
+        envelope: ExternalOperationEnvelope,
+        context: UserDataContext | None,
+        *,
+        allow_closing: bool = False,
     ) -> None:
         if envelope.domain is ExternalOperationDomain.PRODUCT:
             if context is None:
@@ -94,6 +105,8 @@ class ExternalOperationCoordinator:
         elif envelope.domain is ExternalOperationDomain.PAYMENT:
             if context is not None:
                 raise ValueError("PAYMENT operation must not receive product generation context")
+            if envelope.user_id is None:
+                raise ValueError("PAYMENT operation requires user_id")
             uow.lock_payment_scope(envelope.user_id)
         elif envelope.user_id is not None:
             if context is None:
@@ -104,17 +117,51 @@ class ExternalOperationCoordinator:
         elif context is not None:
             raise ValueError("global OPERATIONAL operation must not receive product context")
 
-    def prepare(
+    @staticmethod
+    def _validate_aliases(
+        envelope: ExternalOperationEnvelope,
+        aliases: tuple[ExternalOperationIdentity, ...],
+    ) -> tuple[ExternalOperationIdentity, ...]:
+        if not isinstance(aliases, tuple) or not aliases:
+            raise ValueError("identity aliases must be a non-empty immutable tuple")
+        expected = (
+            envelope.domain,
+            envelope.user_id,
+            envelope.provider,
+            envelope.operation_type,
+        )
+        seen: set[tuple[str, str, str]] = set()
+        for alias in aliases:
+            if not isinstance(alias, ExternalOperationIdentity):
+                raise TypeError("identity aliases must contain ExternalOperationIdentity values")
+            actual = (alias.domain, alias.user_id, alias.provider, alias.operation_type)
+            if actual != expected:
+                raise ValueError("identity alias does not match operation domain/user/provider/type")
+            alias_key = (
+                alias.external_reference_hash,
+                alias.reference_algorithm_version,
+                alias.reference_key_version,
+            )
+            if alias_key in seen:
+                raise ValueError("duplicate external operation identity alias")
+            seen.add(alias_key)
+        return aliases
+
+    def prepare_in(
         self,
+        uow: ExternalOperationUnitOfWork,
         envelope: ExternalOperationEnvelope,
         *,
         actor_ref_hash: str | None,
+        identity_aliases: tuple[ExternalOperationIdentity, ...] | None = None,
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
+        """Prepare within a caller-owned transaction; never opens a nested UoW."""
         now = self._now()
         if envelope.created_at > now:
             raise ValueError("operation created_at cannot be in the future")
+        self._lock_scope(uow, envelope, context, allow_closing=allow_closing)
         record = new_external_operation(envelope)
         audit = self._audit(
             operation_id=envelope.operation_id,
@@ -125,9 +172,69 @@ class ExternalOperationCoordinator:
             actor_ref_hash=actor_ref_hash,
             created_at=now,
         )
+        aliases = identity_aliases
+        if aliases is None and envelope.canonical_identity is not None:
+            aliases = (envelope.canonical_identity,)
+        if aliases is not None:
+            checked_aliases = self._validate_aliases(envelope, aliases)
+            return uow.insert_operation_if_absent(
+                record, aliases=checked_aliases, audit_event=audit
+            ).record
+        return uow.insert_operation(record, audit_event=audit)
+
+    def prepare(
+        self,
+        envelope: ExternalOperationEnvelope,
+        *,
+        actor_ref_hash: str | None,
+        identity_aliases: tuple[ExternalOperationIdentity, ...] | None = None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> ExternalOperationRecord:
         with self._repository.unit_of_work(write=True) as uow:
-            self._lock_scope(uow, envelope, context, allow_closing=allow_closing)
-            return uow.insert_operation(record, audit_event=audit)
+            return self.prepare_in(
+                uow, envelope, actor_ref_hash=actor_ref_hash,
+                identity_aliases=identity_aliases, context=context,
+                allow_closing=allow_closing,
+            )
+
+    def claim_in(
+        self,
+        uow: ExternalOperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        owner_id: str,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        """Claim within a caller-owned transaction using explicit per-operation lease policy."""
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        duration = self._lease_policy(current.envelope.domain, current.envelope.operation_type)
+        if not isinstance(duration, timedelta) or duration <= timedelta(0):
+            raise ValueError("lease policy must return a positive timedelta")
+        lease_token = self._id_factory()
+        expires = now + duration
+        predicted = claim_external_operation(
+            current, now=now, lease_token=lease_token,
+            lease_expires_at=expires, owner_id=owner_id,
+        )
+        audit = self._audit(
+            operation_id=operation_id, domain=current.envelope.domain,
+            action_code="operation_claimed", prior=current.status,
+            resulting=predicted.status, actor_ref_hash=actor_ref_hash,
+            created_at=now,
+        )
+        return uow.claim_operation(
+            operation_id=operation_id, expected_status=current.status,
+            expected_fencing_version=current.fencing_version, now=now,
+            owner_id=owner_id, lease_token=lease_token,
+            lease_expires_at=expires, audit_event=audit,
+        )
 
     def claim(
         self,
@@ -137,40 +244,46 @@ class ExternalOperationCoordinator:
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
         allow_closing: bool = False,
-    ):
-        now = self._now()
-        lease_token = self._id_factory()
-        expires = now + self._lease_duration
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
         with self._repository.unit_of_work(write=True) as uow:
-            current = uow.get_operation(operation_id)
-            if current is None:
-                raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
-            expected_status = current.status
-            expected_fencing_version = current.fencing_version
-            predicted = claim_external_operation(
-                current, now=now, lease_token=lease_token, lease_expires_at=expires,
-                owner_id=owner_id,
+            return self.claim_in(
+                uow, operation_id, owner_id=owner_id,
+                actor_ref_hash=actor_ref_hash, context=context,
+                allow_closing=allow_closing,
             )
-            audit = self._audit(
-                operation_id=operation_id,
-                domain=current.envelope.domain,
-                action_code="operation_claimed",
-                prior=current.status,
-                resulting=predicted.status,
-                actor_ref_hash=actor_ref_hash,
-                created_at=now,
-            )
-            return uow.claim_operation(
-                operation_id=operation_id,
-                expected_status=expected_status,
-                expected_fencing_version=expected_fencing_version,
-                now=now,
-                owner_id=owner_id,
-                lease_token=lease_token,
-                lease_expires_at=expires,
-                audit_event=audit,
-            )
+
+    def mark_running_in(
+        self,
+        uow: ExternalOperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        lease_token: UUID,
+        fencing_version: int,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> ExternalOperationRecord:
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        predicted = mark_external_operation_running(
+            current, now=now, lease_token=lease_token,
+            fencing_version=fencing_version,
+        )
+        audit = self._audit(
+            operation_id=operation_id, domain=current.envelope.domain,
+            action_code="operation_running", prior=current.status,
+            resulting=predicted.status, actor_ref_hash=actor_ref_hash,
+            created_at=now,
+        )
+        return uow.transition_operation(
+            operation_id=operation_id, expected_status=current.status,
+            expected_lease_token=lease_token,
+            expected_fencing_version=fencing_version,
+            target=predicted.status, now=now, audit_event=audit,
+        )
 
     def mark_running(
         self,
@@ -182,28 +295,46 @@ class ExternalOperationCoordinator:
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
-        now = self._now()
         with self._repository.unit_of_work(write=True) as uow:
-            current = uow.get_operation(operation_id)
-            if current is None:
-                raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
-            predicted = mark_external_operation_running(
-                current, now=now, lease_token=lease_token,
-                fencing_version=fencing_version,
+            return self.mark_running_in(
+                uow, operation_id, lease_token=lease_token,
+                fencing_version=fencing_version, actor_ref_hash=actor_ref_hash,
+                context=context, allow_closing=allow_closing,
             )
-            audit = self._audit(
-                operation_id=operation_id, domain=current.envelope.domain,
-                action_code="operation_running", prior=current.status,
-                resulting=predicted.status, actor_ref_hash=actor_ref_hash,
-                created_at=now,
-            )
-            return uow.transition_operation(
-                operation_id=operation_id, expected_status=current.status,
-                expected_lease_token=lease_token,
-                expected_fencing_version=fencing_version,
-                target=predicted.status, now=now, audit_event=audit,
-            )
+
+    def finish_in(
+        self,
+        uow: ExternalOperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        target: ExternalOperationStatus,
+        lease_token: UUID,
+        fencing_version: int,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> ExternalOperationRecord:
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        predicted = finish_external_operation(
+            current, target=target, now=now, lease_token=lease_token,
+            fencing_version=fencing_version,
+        )
+        audit = self._audit(
+            operation_id=operation_id, domain=current.envelope.domain,
+            action_code=f"operation_{target.value}", prior=current.status,
+            resulting=predicted.status, actor_ref_hash=actor_ref_hash,
+            created_at=now,
+        )
+        return uow.transition_operation(
+            operation_id=operation_id, expected_status=current.status,
+            expected_lease_token=lease_token,
+            expected_fencing_version=fencing_version,
+            target=predicted.status, now=now, audit_event=audit,
+        )
 
     def finish(
         self,
@@ -216,28 +347,76 @@ class ExternalOperationCoordinator:
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
-        now = self._now()
         with self._repository.unit_of_work(write=True) as uow:
-            current = uow.get_operation(operation_id)
-            if current is None:
-                raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
-            predicted = finish_external_operation(
-                current, target=target, now=now, lease_token=lease_token,
-                fencing_version=fencing_version,
+            return self.finish_in(
+                uow, operation_id, target=target, lease_token=lease_token,
+                fencing_version=fencing_version, actor_ref_hash=actor_ref_hash,
+                context=context, allow_closing=allow_closing,
             )
-            audit = self._audit(
-                operation_id=operation_id, domain=current.envelope.domain,
-                action_code=f"operation_{target.value}", prior=current.status,
-                resulting=predicted.status, actor_ref_hash=actor_ref_hash,
-                created_at=now,
-            )
-            return uow.transition_operation(
-                operation_id=operation_id, expected_status=current.status,
-                expected_lease_token=lease_token,
-                expected_fencing_version=fencing_version,
-                target=predicted.status, now=now, audit_event=audit,
-            )
+
+    def expire_claimed_in(
+        self,
+        uow: ExternalOperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        proof: ClaimNotStartedProof,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> ExternalOperationRecord:
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        predicted = release_expired_claimed_external_operation(
+            current, now=now, proof=proof
+        )
+        audit = self._audit(
+            operation_id=operation_id, domain=current.envelope.domain,
+            action_code="operation_claim_released_not_started",
+            prior=current.status, resulting=predicted.status,
+            actor_ref_hash=actor_ref_hash, created_at=now,
+        )
+        return uow.release_expired_claimed_operation(
+            operation_id=operation_id,
+            expected_lease_token=proof.lease_token,
+            expected_fencing_version=proof.fencing_version,
+            proof=proof, now=now, audit_event=audit,
+        )
+
+    def expire_running_in(
+        self,
+        uow: ExternalOperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> ExternalOperationRecord:
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        if current.lease_token is None:
+            raise ValueError("RUNNING operation has no active lease token")
+        token = current.lease_token
+        fence = current.fencing_version
+        predicted = expire_running_external_operation(
+            current, now=now, expected_lease_token=token,
+            expected_fencing_version=fence,
+        )
+        audit = self._audit(
+            operation_id=operation_id, domain=current.envelope.domain,
+            action_code="operation_running_lease_expired_unknown",
+            prior=current.status, resulting=predicted.status,
+            actor_ref_hash=actor_ref_hash, created_at=now,
+        )
+        return uow.expire_running_operation(
+            operation_id=operation_id, expected_lease_token=token,
+            expected_fencing_version=fence, now=now, audit_event=audit,
+        )
 
     def expire_lease(
         self,
@@ -247,67 +426,62 @@ class ExternalOperationCoordinator:
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
-        now = self._now()
+        """Compatibility wrapper: only RUNNING expires here; CLAIMED requires proof."""
         with self._repository.unit_of_work(write=True) as uow:
             current = uow.get_operation(operation_id)
             if current is None:
                 raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
-            if current.lease_token is None:
-                raise ValueError("operation has no active lease token")
-            expected_status = current.status
-            expected_token = current.lease_token
-            expected_fencing_version = current.fencing_version
-            predicted = expire_external_operation_lease(
-                current, now=now, expected_lease_token=expected_token,
-                expected_fencing_version=expected_fencing_version,
-            )
-            audit = self._audit(
-                operation_id=operation_id, domain=current.envelope.domain,
-                action_code="operation_lease_expired_unknown",
-                prior=current.status, resulting=predicted.status,
-                actor_ref_hash=actor_ref_hash, created_at=now,
-            )
-            return uow.expire_operation_lease(
-                operation_id=operation_id, expected_status=expected_status,
-                expected_lease_token=expected_token,
-                expected_fencing_version=expected_fencing_version,
-                now=now, audit_event=audit,
+            if current.status is ExternalOperationStatus.CLAIMED:
+                raise ValueError("expired CLAIMED requires durable ClaimNotStartedProof")
+            return self.expire_running_in(
+                uow, operation_id, actor_ref_hash=actor_ref_hash,
+                context=context, allow_closing=allow_closing,
             )
 
-    def reconcile(
+    def reconcile_in(
         self,
+        uow: ExternalOperationUnitOfWork,
         operation_id: UUID,
         *,
-        target: ExternalOperationStatus,
-        evidence_verified: bool,
-        evidence_ref_hash: str,
+        evidence: VerifiedExternalOperationEvidence,
         actor_ref_hash: str | None,
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
+        predicted = reconcile_external_operation(
+            current, evidence=evidence, now=now,
+            expected_fencing_version=current.fencing_version,
+        )
+        audit = self._audit(
+            operation_id=operation_id, domain=current.envelope.domain,
+            action_code="operation_reconciled", prior=current.status,
+            resulting=predicted.status, actor_ref_hash=actor_ref_hash,
+            evidence_ref_hash=evidence.evidence_ref_hash, created_at=now,
+        )
+        return uow.reconcile_unknown(
+            operation_id=operation_id, expected_status=current.status,
+            expected_fencing_version=current.fencing_version,
+            target=predicted.status, evidence=evidence,
+            now=now, audit_event=audit,
+        )
+
+    def reconcile(
+        self,
+        operation_id: UUID,
+        *,
+        evidence: VerifiedExternalOperationEvidence,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+        allow_closing: bool = False,
+    ) -> ExternalOperationRecord:
         with self._repository.unit_of_work(write=True) as uow:
-            current = uow.get_operation(operation_id)
-            if current is None:
-                raise LookupError("external operation not found")
-            self._lock_scope(uow, current.envelope, context, allow_closing=allow_closing)
-            expected_status = current.status
-            expected_fencing_version = current.fencing_version
-            predicted = reconcile_external_operation(
-                current, target=target, now=now,
-                evidence_verified=evidence_verified,
-                expected_fencing_version=expected_fencing_version,
-            )
-            audit = self._audit(
-                operation_id=operation_id, domain=current.envelope.domain,
-                action_code="operation_reconciled", prior=current.status,
-                resulting=predicted.status, actor_ref_hash=actor_ref_hash,
-                evidence_ref_hash=evidence_ref_hash, created_at=now,
-            )
-            return uow.reconcile_unknown(
-                operation_id=operation_id, expected_status=expected_status,
-                expected_fencing_version=expected_fencing_version,
-                target=predicted.status, evidence_ref_hash=evidence_ref_hash,
-                now=now, audit_event=audit,
+            return self.reconcile_in(
+                uow, operation_id, evidence=evidence,
+                actor_ref_hash=actor_ref_hash, context=context,
+                allow_closing=allow_closing,
             )
