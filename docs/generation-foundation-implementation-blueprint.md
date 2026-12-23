@@ -439,3 +439,8 @@ Created `docs/generation-g20-dependency-ordered-implementation-register.md`, con
 ## G25 — provisional table-level ownership manifest
 
 Создано `docs/generation-g25-table-ownership-manifest.json/.md`: 34 logical table entries (26 current manifest tables + 8 proposed Generation Foundation tables), each with one proposed owner class, approval status, key strategy and migration action. PRODUCT task/reminder tables separated from PAYMENT despite initializer function labels; subscriptions remains PAYMENT source; AI request/usage tables remain MIXED_QUARANTINE; consent projections remain separate evidence scope. Это provisional proposal, не owner-approved DDL. D-01–D-10 gates remain. No schema/DB/tests/Actions.
+
+
+## G26 — table ownership manifest validator
+
+Добавлен pure validator `tools/generation_table_ownership_validator.py` и 9 synthetic tests. Он проверяет полноту покрытия function→table refs, дубли/пропуски, количество source functions, допустимые новые foundation tables, предупреждает о пересекающихся function labels и запрещает включать MIXED_QUARANTINE/PAYMENT в product backfill. Validator и тесты не запускались; физическая схема и ownership не подтверждены. Документ: `docs/generation-g26-table-ownership-validator.md`.
