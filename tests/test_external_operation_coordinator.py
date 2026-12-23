@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from external_operation import ExternalOperationDomain, ExternalOperationStatus
+from generation_models import GenerationContextMismatch
 from external_operation_coordinator import ExternalOperationCoordinator
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
@@ -49,7 +50,7 @@ class _Repo:
 
 def _envelope(domain=ExternalOperationDomain.PRODUCT, user_id=42, generation_id=None):
     from external_operation import ExternalOperationEnvelope
-    from generation_models import GenerationOperationFingerprint, GenerationContextMismatch
+    from generation_models import GenerationOperationFingerprint
     return ExternalOperationEnvelope(
         operation_id=uuid4(), domain=domain, operation_type="test_action",
         provider="telegram", fingerprint=GenerationOperationFingerprint("a" * 64),
