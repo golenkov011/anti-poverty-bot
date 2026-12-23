@@ -2508,5 +2508,6 @@ def test_postgres_operational_queue_summary_reads_all_queue_tables(postgres_user
         "ai_reconciliation",
         "subscription_chains_review",
         "payment_intents",
+        "expired_payment_intents",
     }
     assert all(type(row["count"]) is int and row["count"] >= 0 for row in summary)
