@@ -397,3 +397,8 @@ Validator должен обнаруживать новые/удалённые ca
 ### G15 hardening addendum
 
 Добавлен перевод истёкшей CLAIMED/RUNNING lease в UNKNOWN без автоматического retry; verified reconciliation обязателен. Запрещена отмена in-flight/unknown операций; cancellation возможна только до запуска либо после подтверждённой retryable failure. Lease token/expiry должны быть согласованы со статусом. Финальный source SHA `1802e26b59802a3f02729f3166a5a8fcf625c2e8`, test SHA `a9f95f5c5a89eb74a88e0fe55c1102e3fee179d4`, 17 тестовых функций; не запускались.
+
+
+## G16 — persistence contracts for external operations
+
+Создан `external_operation_repository.py`: backend-neutral Repository/UoW protocols, immutable lease/audit/outbox DTOs and bounded scans. Добавлены 9 pure validation tests. `docs/generation-g16-external-operation-persistence-contract.md` defines atomic operation+audit, claim+audit, CAS+audit, expiry-to-UNKNOWN+audit, reconciliation+audit, completion+outbox; lock order; payment separation; privacy/HMAC references; SQLite/PostgreSQL parity requirements. No adapters, DDL, migrations or runtime integrations. Tests/Actions not run.
