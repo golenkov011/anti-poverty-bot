@@ -58,9 +58,6 @@ _ALLOWED = {
     }),
     ExternalOperationStatus.CLAIMED: frozenset({
         ExternalOperationStatus.RUNNING,
-        ExternalOperationStatus.RETRYABLE_FAILURE,
-        ExternalOperationStatus.UNKNOWN,
-        ExternalOperationStatus.NEEDS_REVIEW,
     }),
     ExternalOperationStatus.RUNNING: frozenset({
         ExternalOperationStatus.SUCCEEDED,
@@ -213,8 +210,8 @@ class PaymentFingerprintSchema:
     allowed_fields: frozenset[str]
 
     def __post_init__(self) -> None:
-        if not isinstance(self.operation_type, str) or not self.operation_type.strip():
-            raise ValueError("operation_type must be non-empty")
+        if not isinstance(self.operation_type, str) or not self.operation_type.strip() or len(self.operation_type) > 100:
+            raise ValueError("operation_type must be non-empty and bounded")
         if type(self.version) is not int or self.version < 1:
             raise ValueError("fingerprint schema version must be positive")
         if not isinstance(self.allowed_fields, frozenset):
@@ -417,6 +414,8 @@ class ExternalOperationEnvelope:
         elif (self.user_id is None) != (self.generation_id is None):
             raise ValueError("OPERATIONAL user_id and generation_id must be supplied together")
         if self.external_reference_hash is not None:
+            if self.user_id is None:
+                raise ValueError("external reference digest requires a user-scoped operation")
             _validate_digest(self.external_reference_hash, "external_reference_hash")
             for value, field_name, maximum in (
                 (self.reference_algorithm_version, "reference_algorithm_version", 40),
@@ -585,6 +584,8 @@ def finish_external_operation(
     _validate_lease(
         record, now=now, lease_token=lease_token, fencing_version=fencing_version
     )
+    if record.status is not ExternalOperationStatus.RUNNING:
+        raise GenerationConflict("only RUNNING operations can be finalized after provider invocation")
     if target not in {
         ExternalOperationStatus.SUCCEEDED,
         ExternalOperationStatus.RETRYABLE_FAILURE,
