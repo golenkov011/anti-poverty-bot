@@ -470,7 +470,8 @@ def claim_payment_intent_for_checkout(
         created_at = datetime.fromisoformat(intent["created_at"])
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
-        if created_at <= now - timedelta(minutes=30):
+        invoice_age = now - created_at.astimezone(timezone.utc)
+        if not timedelta(0) <= invoice_age <= timedelta(minutes=30):
             conn.commit()
             return False
 
