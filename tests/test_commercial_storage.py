@@ -3411,13 +3411,15 @@ def test_plan_adherence_ignores_malformed_legacy_timestamps(commercial_db):
 
 def test_task_schedule_history_records_repeated_manual_reschedules(commercial_db, monkeypatch):
     base = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
-    monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
+    clock = [base]
+    monkeypatch.setattr(commercial_storage, "utc_now", lambda: clock[0])
     user_id = 78203
     assert add_plan_tasks(user_id, ["Проверить бюджет"], 30) == 1
     task = get_plan_calendar(user_id)[0]
 
     assert reschedule_task(user_id, task["task_id"], 7) is True
     first_due = (base + timedelta(days=7)).isoformat()
+    clock[0] += timedelta(seconds=1)
     assert reschedule_task(user_id, task["task_id"], 14) is True
 
     history = get_task_schedule_history(user_id, task["task_id"])
