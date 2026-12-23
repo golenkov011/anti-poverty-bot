@@ -57,6 +57,7 @@ from commercial_storage import (
     get_plan_calendar,
     get_plan_history,
     reschedule_task,
+    rebalance_overdue_tasks,
     mark_payment_refund_pending,
     mark_payment_refunded,
     record_confirmed_payment_for_review,
@@ -2701,12 +2702,13 @@ async def show_plan_calendar(message: Message):
     if not await _require_paid_followup(message, "Календарь сопровождения"):
         return
     try:
+        adjusted = rebalance_overdue_tasks(message.from_user.id)
         tasks = get_plan_calendar(message.from_user.id)
     except Exception as exc:
         logging.error(
-            "Plan calendar read failed (exception_type=%s)", type(exc).__name__
+            "Plan calendar read/adaptation failed (exception_type=%s)", type(exc).__name__
         )
-        await message.answer("Не удалось загрузить календарь. Данные не изменены; попробуй позже.")
+        await message.answer("Не удалось обновить календарь. Данные не изменены; попробуй позже.")
         return
     if not tasks:
         await message.answer("Активного календаря пока нет. Сначала пройди диагностику и открой /plan.")
@@ -2811,6 +2813,14 @@ async def mark_task_done(message: Message):
         if task is None or not complete_task(message.from_user.id, task_id):
             await message.answer("Открытая задача с таким ID не найдена. Проверь /plan.")
             return
+        try:
+            adjusted = rebalance_overdue_tasks(message.from_user.id)
+        except Exception as adapt_exc:
+            adjusted = 0
+            logging.error(
+                "Plan adaptation failed after task completion (exception_type=%s)",
+                type(adapt_exc).__name__,
+            )
         done, total = task_progress(message.from_user.id)
     except Exception as exc:
         logging.error("Task completion failed (exception_type=%s)", type(exc).__name__)
@@ -2838,7 +2848,8 @@ async def mark_task_done(message: Message):
             "Если финансовая ситуация существенно изменилась, пройди диагностику повторно."
         )
     else:
-        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
+        extra = f" Календарь адаптирован: скорректировано сроков — {adjusted}." if adjusted else ""
+        await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.{extra}")
 
 
 @router.message(Command("reschedule"))
