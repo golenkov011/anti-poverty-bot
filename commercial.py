@@ -3054,6 +3054,7 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
             return None
 
     lines = []
+    adverse_changes = []
     money_fields = (
         ("income_kopecks", "Доход"),
         ("balance_kopecks", "Месячный баланс"),
@@ -3074,6 +3075,8 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
             continue
         direction = "увеличился" if delta > 0 else "уменьшился"
         lines.append(f"{label}: {direction} на {abs(delta):,.2f} ₽/мес.")
+        if field == "balance_kopecks" and delta < 0:
+            adverse_changes.append("месячный баланс")
 
     current_ratio = value(latest, "debt_ratio")
     prior_ratio = value(previous, "debt_ratio")
@@ -3088,6 +3091,8 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
             else:
                 direction = "увеличилась" if delta_pp > 0 else "снизилась"
                 lines.append(f"Долговая нагрузка {direction} на {abs(delta_pp):.1f} п.п.")
+                if delta_pp > 0:
+                    adverse_changes.append("долговая нагрузка")
 
     current_reserve = value(latest, "reserve_months")
     prior_reserve = value(previous, "reserve_months")
@@ -3102,11 +3107,22 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
             else:
                 direction = "увеличился" if delta_reserve > 0 else "сократился"
                 lines.append(f"Финансовый резерв {direction} на {abs(delta_reserve):.1f} мес.")
+                if delta_reserve < 0:
+                    adverse_changes.append("финансовый резерв")
 
     current_risk = value(latest, "risk_level")
     prior_risk = value(previous, "risk_level")
     if current_risk and prior_risk and current_risk != prior_risk:
         lines.append(f"Уровень риска по диагностике изменился: {prior_risk} → {current_risk}.")
+        risk_order = {"low": 0, "medium": 1, "high": 2}
+        if current_risk in risk_order and prior_risk in risk_order and risk_order[current_risk] > risk_order[prior_risk]:
+            adverse_changes.append("уровень риска")
+    if adverse_changes:
+        lines.append(
+            "В неблагоприятную сторону изменились: " + ", ".join(adverse_changes) + ". "
+            "Если введённые данные актуальны, пройди повторную диагностику через /start. "
+            "Действующий план автоматически не меняется."
+        )
     lines.append("Сравнение основано на ответах пользователя и само по себе не устанавливает причины изменений.")
     return lines
 
