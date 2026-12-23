@@ -234,3 +234,8 @@ G90 не требует разрешения владельца: это стат
 G90 связывает все 140 G54 caller rows / 156 calls с целевыми contracts и показывает, что основная незакрытая масса сосредоточена в отдельных PAYMENT и CONSENT/AI contexts, а не только в ProductRepository. Следующий технический этап — определить shared transaction composition contract и точные DTO/UoW boundaries для OPS1-F, PAY1 и AI1 до написания DB adapters.
 
 **Release remains NO-GO.** G90 не изменяет runtime и не подтверждает закрытие ни одной caller row.
+
+
+## 10. Уточнение полноты G54 API mapping
+
+При автоматической сверке всех уникальных пар (classification, api) обнаружен один пропущенный API в первой версии таблицы: `has_ai_consent` (CONSENT_EVIDENCE). Он относится к `AIConsentRepository.get_current_ai_consent` / consent evidence projection. Отдельный AI consent evidence contract пока отсутствует, поэтому статус **MISSING**. Этот API входит в исходные 18 CONSENT_EVIDENCE rows / 19 calls и не меняет контрольные итоги G54. Полный набор G54 API теперь представлен в матрице: 90 уникальных API names; повторяющиеся APIs в разных caller rows агрегированы с сохранением общего count и списка callers.
