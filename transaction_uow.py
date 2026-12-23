@@ -86,7 +86,8 @@ class PaymentExternalOperationCapability(Protocol):
         ...
 
     def register_identity_aliases(
-        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...]
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
     ) -> None:
         ...
 
