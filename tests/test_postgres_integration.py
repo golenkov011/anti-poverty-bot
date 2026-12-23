@@ -2523,6 +2523,84 @@ def test_postgres_account_deletion_retains_payment_audit_records(postgres_user_i
 
     with storage.get_db() as conn:
         conn.execute(
+            "INSERT INTO financial_snapshots "
+            "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
+            "VALUES (%s,%s,'2026-12-23',6100000,1000000,'medium')",
+            (f"delete-account-snapshot:{user_id}",user_id),
+        )
+        conn.execute(
+            "INSERT INTO action_plan_revisions (plan_id,user_id,source,created_at,new_task_count) "
+            "VALUES (%s,%s,'diagnostic','2026-12-23',1)",
+            (f"delete-account-plan:{user_id}",user_id),
+        )
+        conn.execute(
+            "INSERT INTO plan_diagnostic_links "
+            "(plan_id,user_id,snapshot_id,recorded_at,income_kopecks,balance_kopecks,risk_level) "
+            "VALUES (%s,%s,%s,'2026-12-23',6100000,1000000,'medium')",
+            (f"delete-account-plan:{user_id}",user_id,f"delete-account-snapshot:{user_id}"),
+        )
+        conn.execute(
+            "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
+            "VALUES (%s,%s,'Delete test','2027-01-01','open','2026-12-23')",
+            (f"delete-account-task:{user_id}",user_id),
+        )
+        conn.execute(
+            "INSERT INTO task_schedule_events "
+            "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+            "VALUES (%s,%s,%s,'2026-12-30','2027-01-01','manual','2026-12-23')",
+            (f"delete-account-event:{user_id}",f"delete-account-task:{user_id}",user_id),
+        )
+        conn.execute(
+            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at) "
+            "VALUES (%s,1,'2027-01-01','2026-12-23')",
+            (user_id,),
+        )
+        conn.execute(
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at) "
+            "VALUES (%s,%s,1,'2027-01-01')",
+            (f"delete-account-task:{user_id}",user_id),
+        )
+        conn.execute("INSERT INTO ai_consents (user_id,consented_at) VALUES (%s,'2026-12-23')",(user_id,))
+        conn.execute(
+            "INSERT INTO ai_usage (user_id,period,request_count) VALUES (%s,'2026-12',1)",
+            (user_id,),
+        )
+        ai_request_id = f"delete-account-ai:{user_id}"
+        conn.execute(
+            "INSERT INTO ai_requests (request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES (%s,%s,'2026-12',100,'reserved','2026-12-23')",
+            (ai_request_id,user_id),
+        )
+        conn.execute(
+            "INSERT INTO ai_request_reconciliation_confirmations "
+            "(request_id,admin_id,created_at,status) VALUES (%s,9001,'2026-12-23','pending')",
+            (ai_request_id,),
+        )
+        conn.execute(
+            "INSERT INTO expense_breakdowns (user_id,data_json,updated_at,expires_at) "
+            "VALUES (%s,'{}','2026-12-23','2027-01-22')",
+            (user_id,),
+        )
+        conn.execute(
+            "INSERT INTO payment_intents (payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (%s,%s,'helper','XTR',300,'pending','2026-12-23')",
+            (f"delete-account-intent:{user_id}",user_id),
+        )
+        conn.execute(
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,auto_renew,created_at,status) "
+            "VALUES (%s,%s,9001,1,'2026-12-23','pending')",
+            (f"delete-account-recovery:{user_id}",user_id),
+        )
+        conn.execute(
+            "INSERT INTO terms_acceptances (user_id,accepted_at,version) VALUES (%s,'2026-12-23','test-v1')",
+            (user_id,),
+        )
+        conn.execute(
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) VALUES (%s,'2026-12-23','test-v1')",
+            (user_id,),
+        )
+        conn.execute(
             "INSERT INTO payments "
             "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
             "VALUES (%s,%s,%s,'helper','XTR',300,'paid','2026-12-23')",
@@ -2569,11 +2647,24 @@ def test_postgres_account_deletion_retains_payment_audit_records(postgres_user_i
     delete_account_data(user_id)
 
     with storage.get_db() as conn:
-        for table in ("user_answers", "diagnostic_progress"):
-            assert conn.execute(
-                f"SELECT COUNT(*) FROM {table} WHERE user_id=%s",
-                (user_id,),
-            ).fetchone()["count"] == 0
+        for table in (
+            "user_answers", "diagnostic_progress", "financial_snapshots",
+            "action_plan_revisions", "plan_diagnostic_links", "action_tasks",
+            "task_schedule_events", "user_reminders", "task_reminders",
+            "ai_consents", "ai_usage", "ai_requests", "ai_request_reconciliation_confirmations",
+            "expense_breakdowns", "payment_intents", "payment_recovery_confirmations",
+            "terms_acceptances", "privacy_acceptances",
+        ):
+            if table == "ai_request_reconciliation_confirmations":
+                assert conn.execute(
+                    "SELECT COUNT(*) FROM ai_request_reconciliation_confirmations WHERE request_id=%s",
+                    (f"delete-account-ai:{user_id}",),
+                ).fetchone()["count"] == 0
+            else:
+                assert conn.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE user_id=%s",
+                    (user_id,),
+                ).fetchone()["count"] == 0
         subscription = conn.execute(
             "SELECT status,auto_renew FROM subscriptions WHERE user_id=%s",
             (user_id,),
