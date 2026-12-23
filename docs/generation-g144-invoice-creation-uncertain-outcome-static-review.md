@@ -105,3 +105,17 @@ This review does not change the existing production sales gates. Real sales must
 ## 8. Owner approval
 
 No implementation approval is implied by this review. A separate explicit approval is required for the exact source/test patch described in section 6.
+
+## 9. Dependency evidence
+
+The branch's `requirements.txt` declares:
+
+```text
+aiogram>=3.30,<4
+```
+
+This is a compatibility range, not an exact installed-version pin. The repository does not establish from this declaration alone which concrete aiogram release is running in the deployed environment or which exact exception classes it exposes at runtime.
+
+Therefore this review deliberately does not prescribe specific exception class names. Before implementation, establish the resolved aiogram version from the actual deployment lock/install metadata or a safe non-production environment, then inspect that version's exception hierarchy. Do not query or change production merely to obtain this evidence.
+
+**Dependency file snapshot:** `requirements.txt`, blob `60842bd69634423677b4516fc6a3909af859ce7a`.
