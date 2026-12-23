@@ -2695,7 +2695,7 @@ async def show_plan(message: Message):
         marker = "✅" if task["status"] == "done" else "▫️"
         blocks.append(
             f"{marker} {index}. {task['title']}\n"
-            f"ID: {task['task_id']} · срок: {task['due_at'][:10]}"
+            f"ID: {task['task_id']} · срок: {datetime.fromisoformat(task['due_at']).strftime('%d.%m.%Y')}"
         )
     blocks.append("Чтобы отметить задачу: /done ID_ЗАДАЧИ")
     await _answer_telegram_blocks(message, blocks)
@@ -2930,7 +2930,7 @@ async def show_task_schedule_history(message: Message):
     events = history["events"]
     lines = [
         f"История сроков: {task['title']}",
-        f"Текущий статус: {task['status']}; текущий срок: {task['due_at'][:10]}.",
+        f"Текущий статус: {task['status']}; текущий срок: {datetime.fromisoformat(task['due_at']).strftime('%d.%m.%Y')}.",
     ]
     if not events:
         lines.append("Переносов срока ещё не было.")
@@ -2942,8 +2942,8 @@ async def show_task_schedule_history(message: Message):
                 "adaptive": "автоматическая адаптация календаря",
             }.get(event["source"], "изменение срока")
             lines.append(
-                f"• {event['created_at'][:10]} — {source}: "
-                f"{event['old_due_at'][:10]} → {event['new_due_at'][:10]}."
+                f"• {datetime.fromisoformat(event['created_at']).strftime('%d.%m.%Y')} — {source}: "
+                f"{datetime.fromisoformat(event['old_due_at']).strftime('%d.%m.%Y')} → {datetime.fromisoformat(event['new_due_at']).strftime('%d.%m.%Y')}."
             )
     await _answer_telegram_blocks(message, ["\n".join(lines)])
 
