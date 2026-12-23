@@ -228,3 +228,37 @@ def test_only_prepared_work_can_be_cancelled():
     claimed, _ = claim(new_external_operation(make_envelope()))
     with pytest.raises(GenerationConflict):
         cancel_prepared_external_operation(claimed, now=NOW + timedelta(seconds=1))
+
+
+def test_record_rejects_partial_lease_fields():
+    from external_operation import ExternalOperationRecord
+
+    envelope = make_envelope()
+    with pytest.raises(ValueError, match="complete lease"):
+        ExternalOperationRecord(
+            envelope=envelope,
+            status=ExternalOperationStatus.CLAIMED,
+            attempt_count=1,
+            fencing_version=1,
+            created_at=NOW,
+            updated_at=NOW,
+            lease_token=uuid4(),
+            lease_expires_at=None,
+        )
+
+
+def test_record_rejects_lease_fields_after_operation_leaves_lease_state():
+    from external_operation import ExternalOperationRecord
+
+    envelope = make_envelope()
+    with pytest.raises(ValueError, match="must clear lease fields"):
+        ExternalOperationRecord(
+            envelope=envelope,
+            status=ExternalOperationStatus.PREPARED,
+            attempt_count=0,
+            fencing_version=0,
+            created_at=NOW,
+            updated_at=NOW,
+            lease_token=uuid4(),
+            lease_expires_at=NOW + timedelta(minutes=2),
+        )
