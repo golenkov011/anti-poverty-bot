@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -38,7 +38,7 @@ def _payment_envelope(*, key_version="k1", key=KEY, fingerprint="a" * 64, workfl
 def _coordinator(repo):
     return ExternalOperationCoordinator(
         repo, clock=lambda: NOW,
-        lease_policy=lambda domain, operation_type: __import__("datetime").timedelta(seconds=30),
+        lease_policy=lambda domain, operation_type: timedelta(seconds=30),
     )
 
 
