@@ -2791,6 +2791,26 @@ async def show_plan_history(message: Message):
             f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\n"
             f"   Выполнено до пересмотра: {completed}/{total}."
         )
+        revision_source = plan["next_revision_source"]
+        if revision_source:
+            reason = (
+                "новая финансовая диагностика"
+                if revision_source == "diagnostic_refresh"
+                else "ручное обновление плана"
+            )
+            open_before = int(plan["previous_open_count"] or 0)
+            done_before = int(plan["previous_done_count"] or 0)
+            new_count = int(plan["new_task_count"] or 0)
+            lines.append(
+                f"   Пересмотрен: {reason}. На момент пересмотра: "
+                f"{open_before} открытых, {done_before} выполненных задач; "
+                f"в новой версии создано {new_count} задач."
+            )
+            if open_before:
+                lines.append(
+                    "   Незавершённые задачи сохранены в архиве предыдущей версии; "
+                    "они не перенесены автоматически без проверки актуальности."
+                )
     lines.append("Повторная диагностика создаёт новый план, а предыдущий сохраняется в истории.")
     await message.answer("\n".join(lines))
 
