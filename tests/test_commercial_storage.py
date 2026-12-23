@@ -2460,8 +2460,13 @@ def test_task_reminders_backfill_and_privacy_erasure(commercial_db):
             conn, "SELECT COUNT(*) AS count FROM action_plan_revisions WHERE user_id=?",
             (user_id,),
         ).fetchone()
+        remaining_plan_diagnostics = storage._execute(
+            conn, "SELECT COUNT(*) AS count FROM plan_diagnostic_links WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
     assert remaining["count"] == 0
     assert remaining_revisions["count"] == 0
+    assert remaining_plan_diagnostics["count"] == 0
 
 
 def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(commercial_db, monkeypatch):
@@ -2512,6 +2517,10 @@ def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(comm
     assert history[0]["previous_open_count"] == 1
     assert history[0]["previous_done_count"] == 1
     assert history[0]["new_task_count"] == 1
+    assert history[0]["diagnostic_income_kopecks"] == 7_000_000
+    assert history[0]["diagnostic_recorded_at"] == base.isoformat()
+    assert history[0]["diagnostic_risk_level"] == str(diagnose(first).level)
+    assert history[0]["diagnostic_snapshot_id"]
     assert [task["title"] for task in list_tasks(user_id)] == ["Новый приоритет"]
 
 
