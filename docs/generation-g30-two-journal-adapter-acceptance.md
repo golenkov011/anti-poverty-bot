@@ -115,3 +115,18 @@ G31-G34 refine the contract after this original G30 draft. Before implementation
 - G34 aggregate state machine and versioned procedure registry.
 
 G30's original statement that the operation/step/audit/outbox protocols are simply "not fully converted" is now refined: G31/G32 specify the target shape, but current Python lifecycle DTOs/UoW still do not implement it. G33 records the exact source gaps. G34 is a proposal awaiting owner review. Therefore no executable adapter/DDL work is authorized by this acceptance document yet.
+
+
+## 9. G35 external lease fencing acceptance updates
+
+Before either external-operation adapter is accepted, it must additionally prove:
+
+- CLAIMED/RUNNING rows persist lease_owner (opaque worker reference, max 128 chars) together with lease_token and lease_expires_at; all three are cleared atomically when the operation leaves an in-flight state.
+- Claim returns a lease whose owner/token/fencing version/expiry exactly match the persisted operation row.
+- Lease expiry requires exact operation_id + expected status + expected lease_token + expected fencing_version; stale expiry is a conflict and cannot append an audit event.
+- UNKNOWN/NEEDS_REVIEW reconciliation requires exact operation_id + expected status + expected_fencing_version plus verified evidence; stale reconciliation is rejected.
+- Every mutation locks the exact external_operations row or performs one atomic UPDATE CAS with every expected predicate and rowcount=1; failed CAS aborts the UoW and rolls back its audit append.
+- SQLite and PostgreSQL independent-connection tests prove expiry/reconciliation races, stale worker rejection and atomic audit rollback.
+- G35 pure-model and fake-repository regressions are authored but not executed; they do not count as isolated DB evidence.
+
+G35 closes the source-contract decisions B5-B8. It does not create an adapter, authorize DDL, or satisfy database-level acceptance evidence.
