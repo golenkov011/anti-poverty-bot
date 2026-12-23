@@ -140,6 +140,8 @@ def profile_sqlite(
                 {
                     "id": int(row["id"]),
                     "sequence": int(row["seq"]),
+                    "id": int(row["id"]),
+                    "sequence": int(row["seq"]),
                     "from": row["from"],
                     "to_table": row["table"],
                     "to": row["to"],
