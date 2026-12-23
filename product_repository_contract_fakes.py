@@ -275,7 +275,7 @@ class FakeProductUnitOfWork(ProductUnitOfWork):
                 raise ProductWriteConflict(
                     "operation_id was already used with a different fingerprint"
                 )
-            return replace(existing[1], already_committed=True)
+            return replace(existing[2], already_committed=True)
 
         progress = self._state.progress.get(self._owner)
         if progress is None or progress != command.expected_progress:
