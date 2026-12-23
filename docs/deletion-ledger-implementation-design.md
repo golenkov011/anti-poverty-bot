@@ -494,3 +494,120 @@ class DeletionLedger(Protocol):
 6. Только после проверки региона, стоимости, ключей, backup/restore и отдельного разрешения подключать адаптер к пользовательским командам.
 
 До выбора и проверки реального внешнего хранилища fake adapter может проверять бизнес-логику, но не закрывает release gate независимого ledger.
+
+
+## 20. Полная карта миграции Generation Fence по текущему коду (статический аудит 23.12.2026)
+
+Карта построена по текущим версиям `storage.py`, `commercial_storage.py`, `bot.py`, `commercial.py` и `main.py` в указанной ветке. Это карта требуемых изменений, а не утверждение, что generation fence уже существует. Все перечисленные функции необходимо повторно сверить с кодом непосредственно перед реализацией.
+
+### 20.1. Базовые диагностические хранилища
+
+| Область | Функции/точки доступа | Обязательное изменение |
+|---|---|---|
+| Профиль | `storage.get_user`, `_save_user_record`, `save_user`, `complete_diagnostic` | Принимать ожидаемый `generation_id`; чтение и UPSERT ограничивать парой user + generation; PK/UPSERT больше не должны перезаписывать профиль другого поколения |
+| Прогресс диагностики | `save_progress`, `get_progress`, `delete_progress`, `complete_diagnostic` | Привязать progress к generation; запретить перенос незавершённого шага между поколениями; удалять только прогресс закрываемого поколения |
+| Начало и продолжение диагностики | `bot.start_diag`, `process_number`, `p_overdue`, `p_tracking`, `p_budget`, `p_impulse`, `p_stability` | Получить request-scoped generation при начале; перед каждым шагом сверить ожидаемое поколение; не продолжать старый FSM после закрытия |
+| Дедупликация сообщений | `reject_duplicate_progress_message` | Дедупликация должна включать generation, иначе старый message marker может повлиять на новую диагностику |
+| Завершение диагностики | `commercial_storage.finalize_diagnostic` | Единая транзакция с fence на generation; профиль, snapshot, план, задачи, reminders и очистка progress принадлежат одному и тому же поколению |
+
+### 20.2. Финансовые снимки, планы и задачи
+
+| Таблицы | Функции чтения/записи | Обязательное изменение |
+|---|---|---|
+| `financial_snapshots` | `record_financial_snapshot`, `get_financial_snapshots`, `finalize_diagnostic` | Фильтр по generation; trim истории не должен удалять снимки нового поколения |
+| `plan_diagnostic_links`, `action_plan_revisions` | `finalize_diagnostic`, `add_plan_tasks`, `get_plan_history` | Каждая ревизия и связь с диагностикой получает generation; история не смешивает поколения |
+| `action_tasks` | `add_plan_tasks`, `list_tasks`, `complete_task`, `_rebalance_overdue_tasks_in_transaction`, `rebalance_overdue_tasks`, `reschedule_task`, `get_repeatedly_rescheduled_tasks`, `get_task_schedule_history`, `get_plan_adherence`, `task_progress`, `get_plan_calendar`, `get_plan_history`, `get_archived_open_tasks`, `carry_forward_archived_task` | Каждая операция получает generation; перенос/архивация/завершение проверяют принадлежность задачи; ID задачи сам по себе не даёт права доступа |
+| `task_schedule_events` | rebalance, reschedule, schedule history | Событие расписания наследует generation задачи; нельзя создавать событие для закрытого поколения |
+| `task_reminders` | создание/перенос/завершение задач; `get_due_task_reminders`, `is_task_reminder_due`, `advance_task_reminder` | Worker перед отправкой повторно проверяет generation и статус задачи; старое напоминание не отправляется после закрытия |
+| `user_reminders` | `get_reminder_settings`, `_upsert_reminder_settings`, setters, `set_reminders`, `get_due_reminders`, `is_reminder_due`, `advance_reminder` | Настройки относятся к generation; новые поколения получают безопасные значения по умолчанию, старые интервалы/таймзона не переносятся автоматически |
+
+### 20.3. Согласия, AI и платные финансовые функции
+
+| Таблицы | Функции/обработчики | Обязательное изменение |
+|---|---|---|
+| `privacy_acceptances` | `accept_privacy_consent`, `has_privacy_consent`, `revoke_privacy_consent`; `bot.cmd_accept_privacy`, `confirm_privacy_revoke` | Явное согласие открывает новое поколение только после успешной проверки ledger; отзыв закрывает только текущее; consent lookup обязан принимать generation |
+| `terms_acceptances` | `accept_terms`, `has_accepted_terms` | Не смешивать с privacy consent; отдельно реализовать generation binding и утверждённую политику хранения доказательств |
+| `ai_consents` | `set_ai_consent`, `has_ai_consent`, `revoke_ai_consent`; AI consent/revoke handlers | AI-согласие строго scoped к generation и не наследуется после повторного согласия на обработку данных |
+| `ai_usage`, `ai_requests` | `can_spend_ai_budget`, `record_ai_cost`, `begin_ai_request`, `_finish_ai_request`, `settle_ai_request_by_id`, `fail_ai_request_by_id`, `reserve_ai_request`, `settle_ai_request`, `consume_ai_quota` | Резерв, запрос, settlement и лимит принадлежат одному generation; асинхронный ответ старого запроса не списывает бюджет нового |
+| `ai_request_reconciliation_confirmations` | `prepare_ai_request_reconciliation`, `claim_ai_request_reconciliation`, `reconcile_ai_request` | Подтверждение сверки связано с исходным generation; старый admin confirmation не может изменить новый AI request |
+| AI runtime | `commercial.ask_ai`, `ai_assistant` provider call | Перед внешним запросом проверить generation; после ответа — повторно проверить перед settlement/доставкой; закрытый generation блокирует выдачу ответа |
+| `expense_breakdowns` | `save_expense_breakdown`, `get_expense_breakdown`, `cleanup_expired_expense_breakdowns`, `delete_expense_breakdown`; expense wizard handlers | Draft и сохранённый отчёт scoped к generation; cleanup ограничен generation; просмотр после закрытия невозможен |
+| Долг/накопления | Debt/Savings FSM handlers в `commercial.py` | Временные FSM-данные должны нести generation token; каждый шаг проверяет его; завершение/отмена не должны менять данные нового поколения |
+
+### 20.4. Платёжный bounded context — отдельная миграция, не механический DELETE
+
+| Таблицы | Текущие функции/обработчики | Требуемая политика до реализации |
+|---|---|---|
+| `payment_intents` | checkout: `create_payment_intent`, `get_payment_intent`, `claim_payment_intent_for_checkout`, `mark_payment_intent_failed`; recovery functions | Pending/checkout intent закрытого поколения не должен завершиться выдачей доступа; правила expiry/cancel/review должны сохранять точный платёжный аудит |
+| `payment_recovery_confirmations` | prepare/claim/release/recover first/renewal payment | Подтверждение привязать к точному intent/charge и исходному generation; старое подтверждение не открывает entitlement новому поколению |
+| `payments`, `telegram_payment_events`, `confirmed_payment_reviews` | payment activation, inbox, review, refund, reconciliation | Сохранение/минимизация и сроки хранения утверждаются отдельно; не удалять автоматически вместе с продуктовым поколением |
+| `subscriptions`, `telegram_subscription_chains` | `activate_subscription`, `get_subscription`, cancellation/renewal/recovery/refund flows | Entitlement проверяется независимо от product generation по точной цепочке; закрытие product generation само по себе не является отменой подписки |
+| `subscription_cancel_confirmations` | prepare/claim/finish chain cancellation | Операционные подтверждения требуют отдельного retention и access policy; replay не вызывает Telegram API |
+| `payment_user_locks` | payment mutations, refund, renewal, cancellation | Это координационная запись, а не продуктовый профиль; не удалять в обычном generation purge без анализа гонок. Отдельно решить минимизацию user ID и срок хранения |
+
+### 20.5. Telegram handlers и фоновые процессы
+
+| Точка | Риск при отсутствии fence | Требуемый барьер |
+|---|---|---|
+| `/start` и явное принятие privacy notice | Автоматическое создание нового поколения без согласия или наследование старого состояния | `/start` не открывает generation; только явный consent handler после проверки ledger |
+| `/revoke_privacy` | Частичное удаление без durable intent; повторное открытие данных | Сначала durable intent и close fence, затем локальное удаление и ledger receipt |
+| `/delete_me` | Telegram cancellation и локальное удаление могут разойтись | Durable intent до внешнего API; точный charge evidence; неизвестный API результат требует reconciliation, не слепого повтора |
+| `/last_result`, `/calendar`, `/plan_history`, `/progress`, `/expenses_view` | Чтение данных закрытого поколения по одному user_id | Перед чтением получить request context и фильтровать каждую выборку по generation |
+| Reminder worker | Отправка просроченного сообщения после удаления/отзыва | Повторный fence непосредственно перед Telegram send; старые reminders остаются неотправляемыми |
+| AI call/settlement | Ответ или списание бюджета после закрытия поколения | Fence перед provider call и перед каждым DB settlement/ответом |
+| Payment handlers | Старое invoice intent может активировать доступ после закрытия поколения | Точный intent/charge reconciliation; product generation не меняется автоматически; entitlement policy проверяется отдельно |
+| Startup/recovery | Worker стартует до replay после восстановления backup | Жёсткий startup gate: DB не обслуживает запросы и workers до полного успешного replay и ручного подтверждения |
+
+### 20.6. Единый request context
+
+Рекомендуемый контракт контекста запроса:
+
+```python
+@dataclass(frozen=True)
+class UserDataContext:
+    user_id: int
+    generation_id: str
+    generation_no: int
+    consent_version: str
+```
+
+- Создаётся один раз на входе пользовательского сценария после проверки актуального consent и статуса generation.
+- Передаётся явно во все функции product storage; запрещён скрытый поздний вызов `get_active_generation(user_id)` внутри каждой отдельной операции.
+- Для многошагового FSM generation ID хранится в FSM context вместе с состоянием и сверяется с активным generation при каждом шаге.
+- Для фоновых задач generation ID сохраняется вместе с task/reminder/request; перед отправкой или изменением проверяется актуальность.
+- В логах допустимы только безопасные технические маркеры и тип ошибки; не логировать Telegram ID, subject token, финансовые ответы, тексты AI-запросов или секреты.
+
+### 20.7. Порядок реализации по пакетам
+
+1. **Foundation:** локальная таблица generation, контекст, интерфейс ledger, fake adapter для тестов, единый lock/fence helper. Без изменения пользовательского поведения.
+2. **Profile/diagnostic:** backfill поколения, profile/progress APIs, FSM и finalize transaction.
+3. **Plans/reminders:** snapshots, plans, tasks, scheduling, reminder worker и pre-send fence.
+4. **Consent/privacy:** явное открытие нового поколения, durable revoke/delete intents, закрытие поколения и согласованные сообщения пользователю.
+5. **Paid product/AI:** expenses, debt/savings FSM, AI consent, usage, requests, settlement/reconciliation.
+6. **Payments boundary:** точное разделение product generation и subscription entitlement; payment intent isolation; сохранение аудита согласно утверждённой retention policy.
+7. **Restore/replay:** независимый ledger, key recovery, replay gate до startup.
+8. **Parity and release:** SQLite/PostgreSQL contract tests, concurrency/fault injection, backup restore, account deletion, full regression.
+
+Каждый пакет должен включать тесты на старый generation, новый generation, закрытый generation, параллельный запрос и повторную доставку события. Пакеты интегрируются без удаления ранее согласованных функций.
+
+### 20.8. Обязательные миграционные инварианты
+
+- Нельзя сделать только `ALTER TABLE ADD generation_id`: все SELECT, UPDATE, DELETE, UPSERT, unique constraints и worker queries должны быть scoped.
+- Нельзя брать generation заново в середине одного сценария или после внешнего API-вызова.
+- Нельзя считать Telegram user ID доказательством принадлежности платёжной записи к generation.
+- Нельзя автоматически наследовать AI consent, лимиты, напоминания, черновики или финансовые данные.
+- Нельзя отправлять reminder/AI response, если generation закрыт или его статус неизвестен.
+- Нельзя запускать восстановленную БД до replay; неизвестный ledger event, пропуск sequence, потерянный ключ или неоднозначное сопоставление означают блокировку.
+- Backfill должен быть проверен агрегатами до включения NOT NULL и новых уникальных ограничений.
+- SQLite и PostgreSQL должны проходить одинаковые контрактные сценарии, включая частичные миграции и повторный запуск migration.
+- Пока ledger provider и key recovery не утверждены, допускается проектирование и тестирование Generation Core с fake adapter, но нельзя включать новый destructive workflow в production.
+
+## 21. Выводы и статус после карты
+
+1. Объём Generation Fence значительно шире добавления одной колонки: он охватывает все чтения/записи product storage, FSM, AI, напоминания, фоновые workers и startup/recovery.
+2. Самые рискованные точки — `finalize_diagnostic`, multi-step AI settlement, reminder pre-send, consent reopen, account deletion saga и платежные события, пришедшие после закрытия product generation.
+3. Платёжный контур должен остаться отдельным bounded context; доступ к оплаченной функции и право хранить продуктовые данные — разные проверки.
+4. Сначала необходимо ввести request-scoped context и storage contracts, затем мигрировать группы функций; добавление DDL без fencing создаст ложное ощущение изоляции.
+5. Статический аудит не доказывает runtime корректность. Тесты, миграции, backup/restore и fault injection остаются обязательными и должны быть выполнены в разрешённое окно.
+
+Статус: карта добавлена в проектную документацию; runtime-код не изменён; тесты и GitHub Actions не запускались; production, Infrlo, Neon production и secrets не затронуты.
