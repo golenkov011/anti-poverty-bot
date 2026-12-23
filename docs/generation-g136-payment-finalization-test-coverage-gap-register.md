@@ -152,3 +152,16 @@ Two additional negative cases were authored:
 
 The focused suite now has 19 test functions, including one parameterized function with four metadata cases (22 individual test outcomes when expanded). This remains an authored-source count only. No tests have been run.
 
+## G136 follow-up — latest-renewal evidence strengthened (2026-12-23)
+
+A static review found one narrow gap in the "earlier inbox event after a later renewal" path: the finalizer checked that the latest charge had a paid row for the same user and payload, and that its timestamp was later, but did not re-check the latest row's plan, currency, and amount against the verified payment and chain.
+
+Within the previously approved payment-finalization patch scope, this was tightened:
+- the latest payment row is now fetched by exact `last_charge_id`;
+- user, payload, plan, currency, amount, and paid status must all match the event's verified entitlement before an older event can be finalized;
+- a focused regression case corrupts the later renewal amount and expects the earlier event to remain `received`.
+
+Files changed: `commercial_storage.py` and `tests/test_payment_event_finalization.py` only. Both were fetched back from the target branch after writing. The focused suite now has 20 test functions, including one parameterized function with four metadata cases (23 individual outcomes when expanded). This is an authored-source count only.
+
+No test, compile, Actions, database service, schema, Telegram API, production, deployment, merge, or PR workflow operation was performed. The new source guard is implemented but remains unverified until the separately authorized test stage.
+
