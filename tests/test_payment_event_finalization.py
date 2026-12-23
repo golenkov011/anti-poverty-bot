@@ -306,3 +306,64 @@ def test_payment_plan_mismatch_prevents_finalization(payment_db):
     assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
 
+
+def test_duplicate_subscription_chain_prevents_finalization(payment_db):
+    _seed_confirmed_first_payment(
+        user_id=7010,
+        charge_id="charge-duplicate-chain",
+        payload="payload-duplicate-chain",
+    )
+    with storage.get_db() as conn:
+        original = conn.execute(
+            "SELECT user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at "
+            "FROM telegram_subscription_chains WHERE initial_charge_id=?",
+            ("charge-duplicate-chain",),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "charge-duplicate-chain-shadow",
+                original["user_id"],
+                original["invoice_payload"],
+                original["plan"],
+                original["currency"],
+                original["amount"],
+                original["last_charge_id"],
+                original["starts_at"],
+                original["expires_at"],
+                original["auto_renew"],
+                original["state"],
+                original["review_reason"],
+                original["created_at"],
+                original["updated_at"],
+            ),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-duplicate-chain") is False
+    assert cs.get_telegram_payment_event_status("charge-duplicate-chain") == "received"
+
+
+def test_finalization_database_failure_rolls_back_event_status(payment_db, monkeypatch):
+    _seed_confirmed_first_payment()
+    original_execute = cs._execute
+
+    def fail_before_finalization_update(conn, query, params=()):
+        if (
+            "UPDATE telegram_payment_events SET status='processed'" in query
+            and "WHERE charge_id=?" in query
+        ):
+            raise RuntimeError("injected finalization write failure")
+        return original_execute(conn, query, params)
+
+    monkeypatch.setattr(cs, "_execute", fail_before_finalization_update)
+    with pytest.raises(RuntimeError, match="injected finalization write failure"):
+        cs.mark_telegram_payment_event_processed("charge-exact-1")
+
+    monkeypatch.setattr(cs, "_execute", original_execute)
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
+
