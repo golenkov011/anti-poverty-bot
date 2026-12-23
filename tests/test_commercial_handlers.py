@@ -3073,3 +3073,34 @@ def test_progress_repeated_reschedule_warning_includes_actionable_task_id(monkey
     assert "переносов: 2" in output
     assert "ID: " + "a" * 32 in output
     assert "/task_history ID" in output
+
+
+
+def test_financial_snapshot_comparison_accepts_sqlite_style_rows():
+    class Row:
+        def __init__(self, values):
+            self.values = values
+
+        def __getitem__(self, key):
+            return self.values[key]
+
+    latest = Row({
+        "income_kopecks": 11_000_000,
+        "balance_kopecks": 1_000_000,
+        "debt_ratio": "0.25",
+        "reserve_months": "2",
+        "risk_level": "medium",
+    })
+    previous = Row({
+        "income_kopecks": 10_000_000,
+        "balance_kopecks": 500_000,
+        "debt_ratio": "0.30",
+        "reserve_months": "1",
+        "risk_level": "high",
+    })
+
+    lines = commercial._format_financial_snapshot_comparison(latest, previous)
+
+    assert "Доход: увеличился на 10,000.00 ₽/мес." in lines
+    assert "Долговая нагрузка снизилась на 5.0 п.п." in lines
+    assert "Финансовый резерв увеличился на 1.0 мес." in lines
