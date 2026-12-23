@@ -138,6 +138,8 @@ def profile_sqlite(
             ],
             "foreign_keys": [
                 {
+                    "id": int(row["id"]),
+                    "sequence": int(row["seq"]),
                     "from": row["from"],
                     "to_table": row["table"],
                     "to": row["to"],
@@ -365,8 +367,16 @@ def _foreign_keys(table: Mapping[str, Any], backend: str) -> tuple[set[tuple[Any
     result: set[tuple[Any, ...]] = set()
     complete = True
     if backend == "sqlite":
+        grouped: dict[int, list[Mapping[str, Any]]] = {}
         for fk in table.get("foreign_keys", []):
-            result.add(((fk.get("from"),), fk.get("to_table"), (fk.get("to"),)))
+            grouped.setdefault(int(fk.get("id", 0)), []).append(fk)
+        for rows in grouped.values():
+            ordered = sorted(rows, key=lambda item: int(item.get("sequence", 0)))
+            result.add((
+                tuple(item.get("from") for item in ordered),
+                ordered[0].get("to_table"),
+                tuple(item.get("to") for item in ordered),
+            ))
     else:
         for constraint in table.get("constraints", []):
             if constraint.get("type") != "f":
@@ -410,6 +420,13 @@ def compare_schema_profiles(
     postgres_tables = postgres_report.get("tables", {})
     selected = sorted(set(table_names) if table_names is not None else set(sqlite_tables) | set(postgres_tables))
     findings: list[dict[str, Any]] = []
+    if sqlite_report.get("status") != "COMPLETE" or postgres_report.get("status") != "COMPLETE":
+        findings.append({
+            "table": "*",
+            "code": "PROFILE_INCOMPLETE",
+            "severity": "WARNING",
+            "detail": "At least one source profile is incomplete; absence findings may be caused by incomplete inventory",
+        })
 
     def add(table: str, code: str, severity: str, detail: str) -> None:
         findings.append({"table": table, "code": code, "severity": severity, "detail": detail})
@@ -432,8 +449,12 @@ def compare_schema_profiles(
             bt = _logical_type("postgres", b.get("declared_type"))
             if at != bt:
                 add(name, "COLUMN_TYPE_MISMATCH", "ERROR", f"Column {col}: SQLite {at}, PostgreSQL {bt}")
-            if bool(a.get("not_null")) != bool(b.get("not_null")):
-                add(name, "NULLABILITY_MISMATCH", "ERROR", f"Column {col} has different NOT NULL semantics")
+            a_not_null = bool(a.get("not_null") or a.get("primary_key_order"))
+            b_not_null = bool(b.get("not_null"))
+            if bool(a.get("not_null")) is False and col in right.get("primary_key", []):
+                b_not_null = True
+            if a_not_null != b_not_null:
+                add(name, "NULLABILITY_MISMATCH", "ERROR", f"Column {col} has different effective NOT NULL semantics")
             if bool(a.get("default_present")) != bool(b.get("default_present")):
                 add(name, "DEFAULT_PRESENCE_MISMATCH", "WARNING", f"Column {col} differs in default presence; expressions need review")
         left_pk = tuple(left.get("primary_key", []))
