@@ -13,7 +13,7 @@ Updated product_repository.py with:
 
 Command requires:
 - stable operation_id UUID;
-- 64-character lowercase SHA-256 fingerprint;
+- 64-character lowercase HMAC-SHA-256 fingerprint digest plus fingerprint key version;
 - exact expected diagnostic progress at the stability step;
 - completed UserAnswers;
 - snapshot, plan revision, plan-to-snapshot link and task batch with matching local IDs.
@@ -41,7 +41,7 @@ The fake is not a production schema or adapter. It does not decide the durable p
 
 ## 3. Test source inventory
 
-tests/test_product_repository_contract.py now contains 10 test functions. Three new cases cover:
+tests/test_product_repository_contract.py now contains 11 test functions. Three new cases cover:
 - idempotent retry with the same operation ID/fingerprint;
 - conflict when an operation ID is reused with a different fingerprint;
 - injected failure during finalization rolls back all writes and preserves progress.
