@@ -877,7 +877,11 @@ def test_buy_invoice_creation_failure_marks_intent_failed(monkeypatch):
     monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
 
     async def fail_invoice(**kwargs):
-        raise RuntimeError("invoice link creation failed")
+        import commercial
+        raise commercial.TelegramBadRequest(
+            method=SimpleNamespace(),
+            message="invoice link rejected",
+        )
     message = SimpleNamespace(
         from_user=SimpleNamespace(id=7022),
         bot=SimpleNamespace(create_invoice_link=fail_invoice),
@@ -886,6 +890,60 @@ def test_buy_invoice_creation_failure_marks_intent_failed(monkeypatch):
     asyncio.run(commercial._buy(message, "helper"))
     assert len(failed) == 1
     assert failed[0].startswith("ab:helper:7022:")
+
+
+@pytest.mark.parametrize(
+    "invoice_error",
+    [
+        asyncio.TimeoutError("invoice request timed out"),
+        ConnectionError("connection reset during invoice request"),
+        RuntimeError("unclassified invoice creation failure"),
+    ],
+)
+def test_buy_uncertain_invoice_creation_keeps_intent_pending(
+    monkeypatch, invoice_error
+):
+    import commercial
+
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "support@example.test")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda user_id: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda user_id, version: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda user_id: False)
+
+    async def no_orphan(bot, user_id):
+        return False
+
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
+    monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
+    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
+    failed = []
+    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    calls = []
+
+    async def fail_invoice(**kwargs):
+        calls.append(kwargs["payload"])
+        raise invoice_error
+
+    answers = []
+
+    async def answer(*args, **kwargs):
+        answers.append((args, kwargs))
+
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=7025),
+        bot=SimpleNamespace(create_invoice_link=fail_invoice),
+        answer=answer,
+    )
+    asyncio.run(commercial._buy(message, "helper"))
+
+    assert len(calls) == 1
+    assert failed == []
+    assert len(answers) == 1
+    assert "/paysupport" in answers[0][0][0]
 
 
 def test_buy_message_delivery_failure_keeps_intent_pending(monkeypatch):
