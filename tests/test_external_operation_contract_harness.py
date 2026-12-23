@@ -121,6 +121,39 @@ def test_expiry_and_reconciliation_use_exact_fencing_contract():
     assert len(repository.uow.audit_events) == 4
 
 
+def test_stale_expiry_cas_rolls_back_without_audit_append():
+    repository = InMemoryExternalOperationRepository()
+    coordinator = ExternalOperationCoordinator(repository, clock=lambda: NOW)
+    envelope = _envelope()
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker-stale", actor_ref_hash=None,
+    )
+    from external_operation_repository import ExternalOperationAuditEvent
+    event = ExternalOperationAuditEvent(
+        event_id=uuid4(), operation_id=envelope.operation_id,
+        domain=envelope.domain, action_code="operation_lease_expired_unknown",
+        prior_status=ExternalOperationStatus.CLAIMED,
+        resulting_status=ExternalOperationStatus.UNKNOWN,
+        actor_ref_hash=None, evidence_ref_hash=None,
+        created_at=NOW + timedelta(seconds=3),
+    )
+    with pytest.raises(ExternalOperationLeaseError):
+        with repository.unit_of_work(write=True) as uow:
+            uow.expire_operation_lease(
+                operation_id=envelope.operation_id,
+                expected_status=ExternalOperationStatus.CLAIMED,
+                expected_lease_token=lease.lease_token,
+                expected_fencing_version=lease.fencing_version + 1,
+                now=NOW + timedelta(seconds=3),
+                audit_event=event,
+            )
+    current = repository.uow.operations[envelope.operation_id]
+    assert current.status is ExternalOperationStatus.CLAIMED
+    assert current.lease_token == lease.lease_token
+    assert len(repository.uow.audit_events) == 2
+
+
 def test_unknown_operation_is_not_in_due_queue():
     repository = InMemoryExternalOperationRepository()
     coordinator = ExternalOperationCoordinator(
