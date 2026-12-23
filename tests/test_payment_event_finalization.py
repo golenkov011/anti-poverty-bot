@@ -415,3 +415,20 @@ def test_subscription_chain_expiry_mismatch_prevents_finalization(payment_db):
     assert cs.mark_telegram_payment_event_processed("charge-exact-1") is False
     assert cs.get_telegram_payment_event_status("charge-exact-1") == "received"
 
+def test_earlier_event_rejects_mismatched_latest_payment_evidence(payment_db):
+    _seed_confirmed_renewal(
+        user_id=7011,
+        first_charge_id="charge-earlier-valid",
+        renewal_charge_id="charge-latest-corrupt",
+        payload="payload-latest-corrupt",
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payments SET amount=301 WHERE charge_id=?",
+            ("charge-latest-corrupt",),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed("charge-earlier-valid") is False
+    assert cs.get_telegram_payment_event_status("charge-earlier-valid") == "received"
+
