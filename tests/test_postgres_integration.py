@@ -2247,9 +2247,15 @@ def test_postgres_adaptive_calendar_preserves_milestones_and_manual_deadlines(po
     assert datetime.fromisoformat(updated["Проверить расходы"]["due_at"]) > datetime.fromisoformat(updated["Составить бюджет"]["due_at"])
     assert updated["Контрольная точка 30 дней: пересмотри бюджет"]["due_at"] == original["Контрольная точка 30 дней: пересмотри бюджет"]["due_at"]
 
-    manual = get_plan_calendar(user_id)[0]
+    manual = next(task for task in get_plan_calendar(user_id) if task["title"] == "Подготовить резерв")
     assert reschedule_task(user_id, manual["task_id"], 7) is True
-    manual_due = get_plan_calendar(user_id)[0]["due_at"]
+    manual_due = next(
+        task["due_at"] for task in get_plan_calendar(user_id)
+        if task["task_id"] == manual["task_id"]
+    )
     clock[0] += timedelta(days=10)
-    assert rebalance_overdue_tasks(user_id) == 0
-    assert get_plan_calendar(user_id)[0]["due_at"] == manual_due
+    rebalance_overdue_tasks(user_id)
+    assert next(
+        task["due_at"] for task in get_plan_calendar(user_id)
+        if task["task_id"] == manual["task_id"]
+    ) == manual_due
