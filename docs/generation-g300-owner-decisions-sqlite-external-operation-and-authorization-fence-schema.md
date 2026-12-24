@@ -158,3 +158,22 @@ The owner may approve all recommended decisions together or identify individual 
 - All source details must be re-fetched and fingerprinted before any future implementation package.
 
 No code, tests, schema, DB/Neon, provider, Telegram, Actions, production, deployment, merge or PR workflow actions were performed for this packet.
+
+
+## 8. Owner approval record — 2026-12-24
+
+The project owner explicitly approved **all recommended decisions O300-01 through O300-08**, without requested amendments, in the recommended wording presented in this document.
+
+Approval scope is limited to the logical SQLite schema contract and architectural representation described above:
+- five logical tables: ExternalOperation, identity aliases, audit events, notification outbox, and UserAuthorizationFence;
+- canonical versioned identity uniqueness;
+- one ExternalOperation-owned lease/fencing authority;
+- append-only audit subject to separately approved retention rules;
+- idempotent notification outbox identity;
+- fail-closed authorization-fence bootstrap and monotonic compare-and-swap transitions;
+- explicit migration/readiness gate separate from routine startup;
+- one logical SQLite/PostgreSQL contract, with SQLite-first implementation and no implied PostgreSQL support.
+
+**This approval does not authorize** DDL, schema or migration code, database/Neon access or changes, adapter/repository/capability implementation, application/runtime wiring, payment workflow migration, test authoring or execution, compilation, GitHub Actions, Telegram/provider calls, Infrlo or production changes, deployment, merge, or PR workflow changes. Each such activity remains subject to a separate explicit approval with exact scope.
+
+All unresolved legal, retention, HMAC key lifecycle, backup/RPO/RTO, provider semantics, lease-duration, quota and production-rollout decisions remain OPEN.
