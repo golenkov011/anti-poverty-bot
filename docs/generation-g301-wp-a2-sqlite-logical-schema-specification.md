@@ -15,6 +15,8 @@ Authoritative inputs:
 - \`user_authorization_fence.py\` (fence model and transition rules);
 - \`transaction_uow.py\` and \`sqlite_transaction_session.py\` (transaction and capability boundaries).
 
+`generation_models.py` fingerprint for `GenerationOperationFingerprint`: `d81ae490e2e7f8b9386bd45042cf7b33520f96e4`.
+
 Current source fingerprints:
 - G300: \`9a552f66835cfd448c3f31e75d74d78f20dc09e8\`
 - \`external_operation.py\`: \`d7afd92a65e29467398a275a87151cdcceb94f18\`
