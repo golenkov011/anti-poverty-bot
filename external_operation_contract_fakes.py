@@ -53,9 +53,6 @@ class InMemoryExternalOperationUnitOfWork:
     def lock_product_context(self, context, *, allow_closing=False):
         self.lock_events.append(("product", context.user_id, context.generation_id, allow_closing))
 
-    def lock_payment_scope(self, user_id: int):
-        self.lock_events.append(("payment", user_id))
-
     def get_operation(self, operation_id: UUID):
         return self.operations.get(operation_id)
 
