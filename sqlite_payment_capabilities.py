@@ -7,7 +7,6 @@ authorization fence before the payment lock; ExternalOperation has no lock API.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -15,7 +14,6 @@ from uuid import UUID
 from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationDomain,
-    ExternalOperationEvidenceOutcome,
     ExternalOperationIdentity,
     ExternalOperationIdentityConflict,
     ExternalOperationRecord,
@@ -300,7 +298,7 @@ class SQLiteExternalOperationRepository:
         if alias.domain is not ExternalOperationDomain.PAYMENT:
             raise ValueError("payment operation aliases must have PAYMENT domain")
         self._connection.execute(
-            "INSERT INTO external_operation_identity_aliases "
+            "INSERT OR IGNORE INTO external_operation_identity_aliases "
             "(domain,user_id,provider,operation_type,external_reference_hash,"
             "reference_algorithm_version,reference_key_version,operation_id,created_at) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -347,7 +345,16 @@ class SQLiteExternalOperationRepository:
             ),
         )
         row = cursor.fetchone()
-        return self._read(UUID(row[0])) if row else None
+        if row is None:
+            return None
+        record = self._read(UUID(row[0]))
+        if record is None or (
+            record.envelope.user_id != identity.user_id
+            or record.envelope.provider != identity.provider
+            or record.envelope.operation_type != identity.operation_type
+        ):
+            raise ExternalOperationIdentityConflict("identity alias points to an inconsistent payment operation")
+        return record
 
     def register_identity_aliases(
         self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
@@ -409,6 +416,12 @@ class SQLiteExternalOperationRepository:
             existing = self._read(UUID(next(iter(existing_ids))))
             if existing is None:
                 raise ExternalOperationIdentityConflict("identity alias points to a missing operation")
+            if (
+                existing.envelope.user_id != envelope.user_id
+                or existing.envelope.provider != envelope.provider
+                or existing.envelope.operation_type != envelope.operation_type
+            ):
+                raise ExternalOperationIdentityConflict("identity alias points to a different payment scope")
             if existing.envelope.fingerprint != envelope.fingerprint:
                 raise ExternalOperationIdentityConflict("same identity has a different fingerprint")
             if envelope.workflow_id is not None and existing.envelope.workflow_id != envelope.workflow_id:
