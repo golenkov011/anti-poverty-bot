@@ -93,9 +93,6 @@ class PaymentExternalOperationCapability(Protocol):
     outboxes, broad queue scans and schema mutation/readiness methods.
     """
 
-    def lock_payment_scope(self, user_id: int) -> None:
-        ...
-
     def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
         ...
 
