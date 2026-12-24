@@ -16,11 +16,10 @@ from transaction_uow import (
     ReadinessQueryCapability,
     TransactionBackendSession,
     TransactionPurpose,
-    _PAYMENT_WRITE_PURPOSES,
 )
 
 
-CapabilityBuilder = Callable[
+_PAYMENT_WRITE_PURPOSES = frozenset({\n    TransactionPurpose.PREPARE,\n    TransactionPurpose.CLAIM,\n    TransactionPurpose.FINALIZE,\n    TransactionPurpose.RECONCILE,\n})\n\n\nCapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
     PaymentCapabilitySet | ReadinessQueryCapability,
 ]
@@ -47,6 +46,7 @@ class SQLiteTransactionSession:
     _active: bool = False
     _read_only: bool | None = None
     _closed: bool = False
+    _close_attempted: bool = False
     _capabilities_built: bool = False
 
     def _require_open(self) -> None:
@@ -108,12 +108,12 @@ class SQLiteTransactionSession:
                 except BaseException as rollback_error:
                     _add_cleanup_note(exc, "SQLite begin cleanup rollback", rollback_error)
                     # Closing is the final containment measure if rollback failed.
+                    self._close_attempted = True
+                    self._closed = True
                     try:
                         self._connection.close()
                     except BaseException as close_error:
                         _add_cleanup_note(exc, "SQLite begin cleanup close", close_error)
-                    else:
-                        self._closed = True
             raise
 
     def payment_capabilities(self, *, purpose: TransactionPurpose) -> PaymentCapabilitySet:
@@ -143,9 +143,7 @@ class SQLiteTransactionSession:
         capability = self._capability_builder(
             self._connection, TransactionPurpose.READINESS
         )
-        from transaction_uow import ReadinessQueryCapability as _ReadinessQueryCapability
-
-        if not isinstance(capability, _ReadinessQueryCapability):
+        if not isinstance(capability, ReadinessQueryCapability):
             raise TypeError("SQLite capability builder returned an invalid readiness capability")
         self._capabilities_built = True
         return capability
@@ -171,14 +169,15 @@ class SQLiteTransactionSession:
 
     def close(self) -> None:
         """Close the private connection once; repeated close is rejected."""
-        if self._closed:
+        if self._close_attempted:
             raise RuntimeError("SQLite transaction session close called more than once")
+        self._close_attempted = True
+        self._closed = True
+        self._active = False
         try:
             self._connection.close()
         except BaseException:
             raise RuntimeError("SQLite transaction connection close failed") from None
-        self._closed = True
-        self._active = False
 
 
 @dataclass(frozen=True, slots=True)
