@@ -90,6 +90,8 @@ class AuthorizationFenceSnapshot:
         _validate_version(self.authorization_version, "authorization_version")
         if type(self.dispatch_blocked) is not bool:
             raise TypeError("dispatch_blocked must be bool")
+        if self.authorization_version == 0 and not self.dispatch_blocked:
+            raise ValueError("version-zero snapshot must remain blocked")
 
 
 @dataclass(frozen=True, slots=True)
