@@ -44,7 +44,9 @@ The G54 propagation matrix repeats the same source fingerprints and points to th
 1. The 140/156 totals are verified as contents of the stored manifest, not as counts for current branch source.
 2. The 65-row/74-call PAYMENT classification and G132's row-level payment mapping are still valid as historical documentation of the source snapshot used to build G54. They must not be presented as a current, fully verified caller inventory.
 3. The 133 commercial_storage calls and 2 storage calls assigned to `commercial.py` are specifically affected by source-fingerprint drift. Their caller names/counts may have changed since the manifest snapshot.
-4. The G219/G220 line-level traces are based on current `commercial.py` SHA and therefore provide more current evidence for the specific runtime paths they inspect, but they do not regenerate or validate all 135 manifest occurrences.
+4. The 119 manifest rows are distributed as 19 for `bot.py`, 119 for `commercial.py`, and 2 for `main.py`. The stale `commercial.py` fingerprint therefore affects 119/140 rows and 135/156 direct calls (133 commercial_storage + 2 storage calls).
+5. G54 classification places 61 of 65 PAYMENT rows in `commercial.py`; those 61 rows are tied to the stale source snapshot. The remaining PAYMENT rows are 3 in `bot.py` and 1 in `main.py`. Thus the historical 65-row/74-call PAYMENT classification is not current-source-certified, and most of its row-level mapping requires regeneration.
+6. The G219/G220 line-level traces are based on current `commercial.py` SHA and therefore provide more current evidence for the specific runtime paths they inspect, but they do not regenerate or validate all 135 manifest occurrences.
 5. The manifest's own description and AST tool explicitly limit its scope to direct calls to imported module-level storage functions. It is not a full call graph, does not capture transitive helper calls or arbitrary direct SQL, and does not prove runtime authorization/fencing.
 
 ## 4. Validator design review (not executed)
