@@ -25,6 +25,7 @@ def _payment_capabilities(connection):
         VALUES (1, 0, 1, NULL, '2026-12-24T00:00:00.000000Z')
         """
     )
+    connection.commit()
     connection.execute("BEGIN IMMEDIATE")
     return sqlite_caps.sqlite_capability_builder(
         connection, TransactionPurpose.PREPARE
