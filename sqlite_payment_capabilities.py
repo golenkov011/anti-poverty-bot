@@ -113,6 +113,11 @@ _REQUIRED_TRIGGERS = (
 )
 
 
+def _require_active_transaction(connection: sqlite3.Connection) -> None:
+    if not connection.in_transaction:
+        raise RuntimeError("SQLite capability cannot be used outside its owning transaction")
+
+
 def _dump_dt(value: datetime) -> str:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("timestamp must be timezone-aware")
@@ -198,6 +203,7 @@ class SQLiteAuthorizationFenceCapability:
         self._order = order
 
     def _read(self, user_id: int) -> UserAuthorizationFenceRecord:
+        _require_active_transaction(self._connection)
         cursor = self._connection.execute(
             "SELECT user_id,authorization_version,dispatch_blocked,reason,updated_at "
             "FROM user_authorization_fences WHERE user_id=?",
@@ -257,6 +263,7 @@ class SQLitePaymentTransactionCapability:
         self._order = order
 
     def lock_payment_scope(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
         if type(user_id) is not int or user_id <= 0:
             raise ValueError("user_id must be a positive integer")
         if self._order.fence_user_id != user_id:
@@ -283,10 +290,12 @@ class SQLiteExternalOperationRepository:
         self._order = order
 
     def _require_payment_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
         if self._order.payment_user_id != user_id:
             raise RuntimeError("PaymentTransactionCapability must lock this user first")
 
     def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        _require_active_transaction(self._connection)
         if not isinstance(operation_id, UUID):
             raise TypeError("operation_id must be a UUID")
         cursor = self._connection.execute(
@@ -376,6 +385,7 @@ class SQLiteExternalOperationRepository:
     def get_operation_by_identity(
         self, identity: ExternalOperationIdentity
     ) -> ExternalOperationRecord | None:
+        _require_active_transaction(self._connection)
         if not isinstance(identity, ExternalOperationIdentity):
             raise TypeError("identity must be an ExternalOperationIdentity")
         if identity.domain is not ExternalOperationDomain.PAYMENT:
@@ -675,6 +685,9 @@ class SQLiteExternalOperationReadinessCapability:
     def get_external_operation_readiness(
         self, context: MigrationContextRef
     ) -> ExternalOperationSchemaReadiness:
+        _require_active_transaction(self._connection)
+        if self._connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+            raise RuntimeError("readiness capability requires a query-only SQLite transaction")
         checked_at = datetime.now(timezone.utc)
         if context.context_key != "external_operation":
             return ExternalOperationSchemaReadiness(
