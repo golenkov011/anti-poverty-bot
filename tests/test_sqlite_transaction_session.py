@@ -80,6 +80,7 @@ class _TrackedConnection(sqlite3.Connection):
         self.fail_begin_after_start = False
         self.fail_rollback = False
         self.fail_commit = False
+        self.fail_close = False
 
     def execute(self, sql, parameters=()):
         if self.fail_begin_after_start and sql == "BEGIN IMMEDIATE":
@@ -101,6 +102,8 @@ class _TrackedConnection(sqlite3.Connection):
 
     def close(self):
         self.close_calls += 1
+        if self.fail_close:
+            raise OSError("injected close failure")
         return super().close()
 
 
@@ -336,21 +339,13 @@ def test_manager_rollback_failure_does_not_retry_and_still_closes():
 
 def test_close_failure_is_secondary_to_primary_body_exception():
     connection = _connection()
-    def builder(conn, purpose):
-        return _payment_capabilities()
-
-    manager = DefaultTransactionManager(_factory(connection, builder=builder))
-    # A connection subclass whose physical close fails after recording the attempt.
-    original_close = connection.close
-    def fail_close():
-        connection.close_calls += 1
-        raise OSError("injected close failure")
-    connection.close = fail_close
+    connection.fail_close = True
+    manager = DefaultTransactionManager(_factory(connection))
     with pytest.raises(KeyError) as caught:
         with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
             raise KeyError("primary")
+    assert connection.close_calls == 1
     assert any("Session close also failed" in note for note in caught.value.__notes__)
-    connection.close = original_close
 
 
 def test_session_rejects_repeated_close_and_operations_after_close():
