@@ -163,10 +163,6 @@ class ExternalOperationUnitOfWork(Protocol):
         """Lock exact generation; normally require ACTIVE, allow CLOSING only for close-saga steps."""
         ...
 
-    def lock_payment_scope(self, user_id: int) -> None:
-        """Acquire the independent payment mutex; never acquire a generation lock."""
-        ...
-
     def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
         """Read inside the UoW; mutation methods must re-lock or exact-CAS the row."""
         ...
