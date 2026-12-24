@@ -89,17 +89,36 @@ def test_product_prepare_uses_exact_generation_context():
     assert repo.uow.lock_events == [("product", 42, envelope.generation_id, True)]
 
 
-def test_payment_prepare_requires_aliases_and_uses_only_payment_lock():
+def test_payment_prepare_requires_caller_owned_payment_capability_and_aliases():
     repo = InMemoryExternalOperationRepository()
     envelope = _envelope(ExternalOperationDomain.PAYMENT)
     coordinator = _coordinator(repo)
-    with pytest.raises(ValueError, match="dual-read alias"):
+
+    class PaymentLockOwner:
+        def __init__(self):
+            self.locked_users = []
+
+        def lock_payment_scope(self, user_id):
+            self.locked_users.append(user_id)
+
+    payment_owner = PaymentLockOwner()
+    with pytest.raises(RuntimeError, match="caller-owned composed UoW"):
         coordinator.prepare(envelope, actor_ref_hash=None)
-    prepared = coordinator.prepare(
-        envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,),
-    )
+
+    with repo.unit_of_work(write=True) as uow:
+        payment_owner.lock_payment_scope(envelope.user_id)
+        with pytest.raises(ValueError, match="dual-read alias"):
+            coordinator.prepare_in(uow, envelope, actor_ref_hash=None)
+        prepared = coordinator.prepare_in(
+            uow, envelope, actor_ref_hash=None,
+            identity_aliases=(envelope.canonical_identity,),
+        )
+
     assert prepared.envelope.generation_id is None
-    assert repo.uow.lock_events == [("payment", 42)]
+    assert payment_owner.locked_users == [42]
+    assert repo.uow.lock_events == []
+    with pytest.raises(RuntimeError, match="caller-owned composed UoW"):
+        coordinator.claim(envelope.operation_id, owner_id="worker", actor_ref_hash=None)
 
 
 def test_prepare_in_uses_caller_owned_uow_without_opening_nested_scope():
