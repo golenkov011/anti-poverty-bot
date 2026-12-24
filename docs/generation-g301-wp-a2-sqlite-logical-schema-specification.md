@@ -77,7 +77,7 @@ Required CHECK invariants:
 - \`user_id\` is NULL or positive. PRODUCT and PAYMENT require a positive \`user_id\`.
 - PRODUCT requires \`generation_id\`; PAYMENT forbids \`generation_id\`; OPERATIONAL requires \`user_id\` and \`generation_id\` to be either both present or both absent.
 - External-reference digest and its two version fields are either all NULL or all non-NULL. PAYMENT requires all three.
-- \`fingerprint_schema_version >= 1\`; \`attempt_count >= 0\`; \`fencing_version >= 0\`.
+- \`fingerprint_schema_version >= 1\`; \`attempt_count is within SQLite signed 64-bit range 0..9223372036854775807\`; \`fencing_version >= 0\`.
 - CLAIMED and RUNNING require all three lease fields; all other statuses require all three lease fields NULL.
 - \`lease_owner\` when present is non-empty and at most 128 characters.
 - SUCCEEDED requires \`completed_at\`; every other status requires \`completed_at IS NULL\`.
@@ -109,7 +109,7 @@ Primary key / uniqueness:
 - index on \`operation_id\` for reverse lookup;
 - optional uniqueness of exact alias row is already provided by the composite primary key.
 
-The same alias can never map to another operation. Alias insertion, rotation and operation creation are in the same transaction. On uniqueness conflict, the repository must load the existing mapping and compare immutable fingerprint and workflow correlation; it must never remap the alias or silently update an operation. A different fingerprint raises \`ExternalOperationIdentityConflict\`.
+The same alias can never map to another operation. Alias insertion, rotation and operation creation are in the same transaction. For every alias, the repository verifies exact equality of domain, user_id, provider and operation_type with the owning operation envelope. If the envelope has an initial external-reference digest, its matching versioned alias must be present in the alias table in that same transaction. On uniqueness conflict, the repository must load the existing mapping and compare immutable fingerprint and workflow correlation; it must never remap the alias or silently update an operation. A different fingerprint raises \`ExternalOperationIdentityConflict\`.
 
 The digest algorithm version is currently the supported HMAC-SHA-256 version in the domain contract. The key version is explicit and bounded. Raw provider reference and reference-kind input are never persisted.
 
@@ -195,7 +195,7 @@ Required indexes, in addition to primary/composite unique keys:
 
 | Table | Index | Purpose |
 |---|---|---|
-| external_operations | \`(status, updated_at, operation_id)\` | deterministic bounded due/recovery scan |
+| external_operations | \`(status, lease_expires_at, updated_at, operation_id) for expired-lease recovery, plus (status, updated_at, operation_id) for due-operation scans\` | deterministic bounded due/recovery scan |
 | external_operations | \`(domain, status, updated_at, operation_id)\` | domain-filtered unresolved scan |
 | external_operations | \`(user_id, domain, created_at)\` | per-user operation history/lookup |
 | external_operations | \`(workflow_id)\` where non-NULL | correlation lookup; not identity |
