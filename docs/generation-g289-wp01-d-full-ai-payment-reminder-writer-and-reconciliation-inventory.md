@@ -26,7 +26,7 @@ G289 расширяет G288 от пользовательских callsites к 
 | `commercial.py` | `7b5fdc0f84917926f5acb73321ba3a35fba60907` | Telegram handlers, admin reconciliation, AI provider call и reminder worker |
 | `bot.py` | `e1e035661546697cdfb589c70104fbf21d64ebe9` | privacy revoke/account deletion handlers, diagnostic finalization caller |
 | `main.py` | `64856fc238d3542f00304d78e63886ea6d90741c` | application entrypoint |
-| `app/polling.py` | `7d5a01fedcbc110ea26598781260886ea6d90741c` | polling lifecycle |
+| `app/polling.py` | `7d5a01fedcbc110ea265987812608f8cdf103ac7` | polling lifecycle |
 | `storage.py` | `c09a051b452123071991cea517d53b124185d91b` | base diagnostic/account storage |
 | `ai_assistant.py` | `09dde00bc9ecdabc917d8b17958996670fce72e0` | provider adapter surface |
 
