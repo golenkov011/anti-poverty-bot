@@ -113,7 +113,9 @@ class ExternalOperationCoordinator:
                 raise ValueError("PAYMENT operation must not receive product generation context")
             if envelope.user_id is None:
                 raise ValueError("PAYMENT operation requires user_id")
-            uow.lock_payment_scope(envelope.user_id)
+            # The caller must acquire PaymentTransactionCapability.lock_payment_scope
+            # before invoking this coordinator inside the same composed UoW.
+            # ExternalOperation deliberately has no payment-lock authority.
         elif envelope.user_id is not None:
             if not isinstance(uow, ExternalOperationUnitOfWork):
                 raise TypeError("scoped OPERATIONAL operations require the full operation UoW")
@@ -229,6 +231,19 @@ class ExternalOperationCoordinator:
             raise TypeError("operations without a canonical identity require the full operation UoW")
         return uow.insert_operation(record, audit_event=audit)
 
+    @staticmethod
+    def _require_caller_owned_payment_uow(envelope: ExternalOperationEnvelope) -> None:
+        """Standalone repository wrappers cannot safely own a payment transaction."""
+        if envelope.domain is ExternalOperationDomain.PAYMENT:
+            raise RuntimeError(
+                "PAYMENT operations require a caller-owned composed UoW; "
+                "acquire PaymentTransactionCapability.lock_payment_scope first"
+            )
+
+    @staticmethod
+    def _require_non_payment_standalone(envelope: ExternalOperationEnvelope) -> None:
+        ExternalOperationCoordinator._require_caller_owned_payment_uow(envelope)
+
     def prepare(
         self,
         envelope: ExternalOperationEnvelope,
@@ -238,6 +253,7 @@ class ExternalOperationCoordinator:
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
+        self._require_caller_owned_payment_uow(envelope)
         with self._repository.unit_of_work(write=True) as uow:
             return self.prepare_in(
                 uow, envelope, actor_ref_hash=actor_ref_hash,
@@ -293,6 +309,10 @@ class ExternalOperationCoordinator:
         allow_closing: bool = False,
     ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
         with self._repository.unit_of_work(write=True) as uow:
+            current = uow.get_operation(operation_id)
+            if current is None:
+                raise LookupError("external operation not found")
+            self._require_non_payment_standalone(current.envelope)
             return self.claim_in(
                 uow, operation_id, owner_id=owner_id,
                 actor_ref_hash=actor_ref_hash, context=context,
@@ -343,6 +363,10 @@ class ExternalOperationCoordinator:
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         with self._repository.unit_of_work(write=True) as uow:
+            current = uow.get_operation(operation_id)
+            if current is None:
+                raise LookupError("external operation not found")
+            self._require_non_payment_standalone(current.envelope)
             return self.mark_running_in(
                 uow, operation_id, lease_token=lease_token,
                 fencing_version=fencing_version, actor_ref_hash=actor_ref_hash,
@@ -395,6 +419,10 @@ class ExternalOperationCoordinator:
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         with self._repository.unit_of_work(write=True) as uow:
+            current = uow.get_operation(operation_id)
+            if current is None:
+                raise LookupError("external operation not found")
+            self._require_non_payment_standalone(current.envelope)
             return self.finish_in(
                 uow, operation_id, target=target, lease_token=lease_token,
                 fencing_version=fencing_version, actor_ref_hash=actor_ref_hash,
@@ -482,6 +510,7 @@ class ExternalOperationCoordinator:
                 raise LookupError("external operation not found")
             if current.status is ExternalOperationStatus.CLAIMED:
                 raise ValueError("expired CLAIMED requires durable ClaimNotStartedProof")
+            self._require_non_payment_standalone(current.envelope)
             return self.expire_running_in(
                 uow, operation_id, actor_ref_hash=actor_ref_hash,
                 context=context, allow_closing=allow_closing,
@@ -529,6 +558,10 @@ class ExternalOperationCoordinator:
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
         with self._repository.unit_of_work(write=True) as uow:
+            current = uow.get_operation(operation_id)
+            if current is None:
+                raise LookupError("external operation not found")
+            self._require_non_payment_standalone(current.envelope)
             return self.reconcile_in(
                 uow, operation_id, evidence=evidence,
                 actor_ref_hash=actor_ref_hash, context=context,
