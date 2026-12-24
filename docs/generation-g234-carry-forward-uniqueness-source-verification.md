@@ -6,7 +6,7 @@ Type: read-only source/DDL verification.
 
 ## Source baseline
 
-- `commercial_storage.py`: `9dccc2ba2efa911d08fe3a1a1e7cd9cc39275f17` (verify against GitHub blob SHA; canonical fetched SHA is `9dccc2ba2efa911d08fe3a1fae7cd9cc39275f17`).
+- `commercial_storage.py`: `9dccc2ba2efa911d08fe3a1fae7cd9cc39275f17`.
 
 ## Verified source facts
 
