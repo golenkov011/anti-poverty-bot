@@ -270,15 +270,8 @@ class SQLitePaymentTransactionCapability:
             raise RuntimeError("lock the same user's authorization fence before payment scope")
         if self._order.payment_user_id not in (None, user_id):
             raise RuntimeError("one transaction cannot lock payment scopes for multiple users")
-        self._connection.execute(
-            "INSERT OR IGNORE INTO payment_user_locks (user_id) VALUES (?)",
-            (user_id,),
-        )
-        cursor = self._connection.execute(
-            "SELECT user_id FROM payment_user_locks WHERE user_id=?", (user_id,)
-        )
-        if cursor.fetchone() is None:
-            raise RuntimeError("payment scope lock could not be verified")
+        # ponytail: BEGIN IMMEDIATE serializes SQLite writers globally; a per-user
+        # lock table adds no safety here. Revisit if this backend gains row locks.
         self._order.payment_user_id = user_id
 
 
