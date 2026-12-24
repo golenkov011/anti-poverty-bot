@@ -2,7 +2,8 @@ import pytest
 
 from transaction_uow import (
     PaymentExternalOperationCapability, PaymentComposedUnitOfWork,
-    ReadinessComposedUnitOfWork, ReadinessQueryCapability, TransactionPurpose,
+    PaymentTransactionCapability, ReadinessComposedUnitOfWork,
+    ReadinessQueryCapability, TransactionPurpose,
     validate_payment_transaction_purpose, validate_transaction_request,
 )
 
@@ -35,12 +36,24 @@ def test_readiness_capability_is_structurally_read_only():
     assert methods == {"get_external_operation_readiness"}
 
 
+def test_payment_lock_authority_exists_only_on_payment_capability():
+    payment_methods = {
+        name for name in dir(PaymentTransactionCapability)
+        if not name.startswith("_")
+    }
+    operation_methods = {
+        name for name in dir(PaymentExternalOperationCapability)
+        if not name.startswith("_")
+    }
+    assert payment_methods == {"lock_payment_scope"}
+    assert "lock_payment_scope" not in operation_methods
+
+
 def test_payment_external_operation_surface_has_no_product_or_general_queue_api():
     names = {
         name for name in dir(PaymentExternalOperationCapability)
         if not name.startswith("_")
     }
-    assert "lock_payment_scope" in names
     assert "lock_product_context" not in names
     assert "list_due_operations" not in names
     assert "enqueue_notification" not in names
