@@ -728,19 +728,23 @@ class SQLiteExternalOperationReadinessCapability:
             row = cursor.fetchone()
             observed = str(row[0]) if row else "0"
         status = (
-            SchemaReadinessStatus.READY
-            if not missing and observed == "1"
+            SchemaReadinessStatus.NOT_READY
+            if missing
             else SchemaReadinessStatus.MIGRATION_REQUIRED
-            if not missing
-            else SchemaReadinessStatus.NOT_READY
+            if observed != "1"
+            else SchemaReadinessStatus.UNKNOWN
         )
         if context.schema_version is not None and context.schema_version != "1":
             status = SchemaReadinessStatus.NOT_READY
+        reason = (
+            "schema_components_missing" if missing
+            else "schema_version_not_applied" if observed != "1"
+            else "schema_fingerprint_not_verified"
+        )
         return ExternalOperationSchemaReadiness(
             context=context, status=status, checked_at=checked_at,
             expected_schema_version="1", observed_schema_version=observed,
-            missing_components=missing,
-            reason_code=None if status is SchemaReadinessStatus.READY else "schema_not_verified",
+            missing_components=missing, reason_code=reason,
         )
 
 
