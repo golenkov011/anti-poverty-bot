@@ -27,6 +27,11 @@ from readiness_contracts import (
     ExternalOperationSchemaReadiness,
     MigrationContextRef,
 )
+from user_authorization_fence import (
+    AuthorizationFenceSnapshot,
+    AuthorizationFenceTransition,
+    UserAuthorizationFenceRecord,
+)
 
 
 class TransactionPurpose(StrEnum):
@@ -61,6 +66,13 @@ def validate_payment_transaction_purpose(purpose: TransactionPurpose) -> None:
     """Payment UoWs accept only the four explicitly authorized write purposes."""
     if purpose not in _PAYMENT_WRITE_PURPOSES:
         raise ValueError("payment UoW does not accept READINESS or unknown purposes")
+
+
+def validate_payment_authorization_fence_purpose(
+    purpose: TransactionPurpose,
+) -> None:
+    """Fence mutation is exposed only within an authorized write-capable Payment UoW."""
+    validate_payment_transaction_purpose(purpose)
 
 
 @runtime_checkable
@@ -146,6 +158,33 @@ class PaymentExternalOperationCapability(Protocol):
 
 
 @runtime_checkable
+class AuthorizationFenceCapability(Protocol):
+    """Per-user fence access scoped to the caller-owned transaction.
+
+    Implementations must fail closed when a fence row is absent. The caller must
+    acquire this fence before any domain lock, then perform the expected-version
+    transition in the same transaction. No raw connection or general user-data
+    mutation surface is exposed here.
+    """
+
+    def lock_authorization_fence(self, user_id: int) -> UserAuthorizationFenceRecord:
+        """Lock and return the existing fence row; never create an unblocked row."""
+        ...
+
+    def read_authorization_fence_snapshot(
+        self, user_id: int
+    ) -> AuthorizationFenceSnapshot:
+        """Read the fence version/state within the current transaction."""
+        ...
+
+    def transition_authorization_fence(
+        self, transition: AuthorizationFenceTransition
+    ) -> UserAuthorizationFenceRecord:
+        """Apply an expected-version transition; stale versions must fail closed."""
+        ...
+
+
+@runtime_checkable
 class ComposedUnitOfWork(Protocol):
     """Base transaction context; implementation owns one connection and one commit."""
 
@@ -158,6 +197,13 @@ class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
     payment: PaymentTransactionCapability
     external_operations: PaymentExternalOperationCapability
+
+
+@runtime_checkable
+class FencedPaymentComposedUnitOfWork(PaymentComposedUnitOfWork, Protocol):
+    """Payment UoW with the user fence acquired before payment-domain locks."""
+
+    authorization_fence: AuthorizationFenceCapability
 
 
 @runtime_checkable
@@ -183,7 +229,7 @@ class TransactionManager(Protocol):
 
     def payment_unit_of_work(
         self, *, purpose: TransactionPurpose
-    ) -> AbstractContextManager[PaymentComposedUnitOfWork]:
+    ) -> AbstractContextManager[FencedPaymentComposedUnitOfWork]:
         """Accept PREPARE/CLAIM/FINALIZE/RECONCILE only; commit or rollback once."""
         ...
 
