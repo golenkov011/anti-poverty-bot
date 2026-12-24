@@ -90,7 +90,8 @@ class PaymentExternalOperationCapability(Protocol):
     """Restricted ExternalOperation surface available inside a Payment UoW.
 
     It intentionally excludes PRODUCT generation locks, operational notification
-    outboxes, broad queue scans and schema mutation/readiness methods.
+    outboxes, broad queue scans and schema mutation/readiness methods. Payment
+    lock acquisition belongs exclusively to the sibling PaymentTransactionCapability.
     """
 
     def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
