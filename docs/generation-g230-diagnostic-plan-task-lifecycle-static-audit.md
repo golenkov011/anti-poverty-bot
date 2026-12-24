@@ -46,10 +46,11 @@ Observed in `bot.py`:
 
 ## 4. Action-plan and task storage
 
-Observed in the inspected `storage.py` section:
+Observed in `commercial_storage.py` (the runtime import used by `bot.py`):
 
-- Diagnostic finalization writes the completed user record, removes diagnostic progress, inserts a financial snapshot, trims snapshot history to the latest 12, archives previous open/done tasks, disables their reminders, creates the new action tasks and task-reminder rows, writes an action-plan revision, and writes a plan-to-diagnostic link before committing.
-- The separate `add_plan_tasks` path also archives previous open/done tasks, disables prior reminders, creates new tasks and reminder rows, writes an action-plan revision, and commits.
+- `finalize_diagnostic` in `commercial_storage.py` writes the completed user record, removes diagnostic progress, inserts a financial snapshot, trims snapshot history to the latest 12, archives previous open/done tasks, disables their reminders, creates the new action tasks and task-reminder rows, writes an action-plan revision, and writes a plan-to-diagnostic link before committing.
+- The separate `add_plan_tasks` path in `commercial_storage.py` also archives previous open/done tasks, disables prior reminders, creates new tasks and reminder rows, writes an action-plan revision, and commits.
+- `storage.py` additionally contains a separate `complete_diagnostic` function and the `save_progress`, `get_progress` and `delete_progress` functions. The bounded runtime caller scan found the progress functions called from `bot.py`; it did not find a caller for `complete_diagnostic` in the inspected runtime modules. This function must not be conflated with the runtime `commercial_storage.finalize_diagnostic` path.
 - `complete_task` changes an open task to done and disables its reminder in the same storage transaction.
 - `reschedule_task` reads the current due date, conditionally updates only the matching still-open task, locks the schedule, records a schedule event, and upserts the reminder schedule.
 - Adaptive overdue-task rebalance uses conditional updates and writes both reminder schedule changes and a schedule event when it moves a task.
