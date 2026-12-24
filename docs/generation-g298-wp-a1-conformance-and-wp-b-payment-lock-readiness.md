@@ -158,7 +158,7 @@ Test authoring and test execution are separate permissions. No tests were run fo
 ## 10. Verification record
 
 - Branch: `integration/final-diagnostic-polling-postgres-2026-12-21`
-- Compared G296 baseline `e652980348c801857783d19d5afdffa7e3118e1e` to branch: 13 commits ahead, 0 behind.
-- The compare result includes the G297 audit plus exactly the seven WP-A1 approved source/test files in addition to that audit; no unrelated files were reported in that comparison.
+- Immediately before the G298 documentation commit, comparison from G296 baseline `e652980348c801857783d19d5afdffa7e3118e1e` showed 13 commits ahead, 0 behind. G298 is the subsequent documentation-only commit.
+- That pre-G298 comparison included the G297 audit plus exactly the seven WP-A1 approved source/test files; no unrelated files were reported in that comparison.
 - Current source readback fingerprints are listed at the top of this document.
 - No tests, compile, Actions, DB/Neon, Telegram/provider, production, deployment, merge or PR workflow were performed.
