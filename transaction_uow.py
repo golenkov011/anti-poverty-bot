@@ -6,6 +6,7 @@ factory, migration, commit implementation, or network/provider behavior.
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
@@ -221,6 +222,59 @@ class ReadinessComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """Read-only transaction surface with no payment or mutation capability."""
 
     readiness: ReadinessQueryCapability
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentCapabilitySet:
+    """Exact capabilities exposed by a backend for one payment UoW."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+
+
+@runtime_checkable
+class TransactionBackendSession(Protocol):
+    """One private backend session; the physical connection is never exposed.
+
+    A failed begin() must leave no active transaction. A failed commit() has an
+    unknown outcome and must never be retried by the manager. rollback() is
+    attempted at most once after a successful begin().
+    """
+
+    def begin(self, *, read_only: bool) -> None:
+        """Begin exactly one transaction with the requested access mode."""
+        ...
+
+    def payment_capabilities(
+        self, *, purpose: TransactionPurpose
+    ) -> PaymentCapabilitySet:
+        """Return only the capabilities allowed for this payment purpose."""
+        ...
+
+    def readiness_capability(self) -> ReadinessQueryCapability:
+        """Return a strictly read-only readiness projection."""
+        ...
+
+    def commit(self) -> None:
+        """Commit the active transaction exactly once."""
+        ...
+
+    def rollback(self) -> None:
+        """Roll back the active transaction; the manager calls this at most once."""
+        ...
+
+    def close(self) -> None:
+        """Close the session and its private connection."""
+        ...
+
+
+@runtime_checkable
+class TransactionBackendSessionFactory(Protocol):
+    """Create one private backend session per requested unit of work."""
+
+    def __call__(self) -> TransactionBackendSession:
+        ...
 
 
 @runtime_checkable
