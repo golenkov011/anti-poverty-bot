@@ -3130,16 +3130,16 @@ def reconcile_ai_request(
         raise ValueError("A confirmed unbilled failure cannot contain usage or cost")
     with get_db() as conn:
         if _backend() == "postgres":
-            confirmation = _execute(
-                conn,
-                "SELECT admin_id,status,outcome,input_tokens,output_tokens,actual_cost_kopecks "
-                "FROM ai_request_reconciliation_confirmations WHERE request_id=? FOR UPDATE",
-                (request_id,),
-            ).fetchone()
             request = _execute(
                 conn,
                 "SELECT user_id,period,reserve_kopecks,status FROM ai_requests "
                 "WHERE request_id=? FOR UPDATE",
+                (request_id,),
+            ).fetchone()
+            confirmation = _execute(
+                conn,
+                "SELECT admin_id,status,outcome,input_tokens,output_tokens,actual_cost_kopecks "
+                "FROM ai_request_reconciliation_confirmations WHERE request_id=? FOR UPDATE",
                 (request_id,),
             ).fetchone()
         else:
