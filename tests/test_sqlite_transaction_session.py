@@ -1,0 +1,363 @@
+import sqlite3
+
+import pytest
+
+from sqlite_transaction_session import (
+    SQLiteTransactionSession,
+    SQLiteTransactionSessionFactory,
+)
+from transaction_manager import DefaultTransactionManager
+from transaction_uow import PaymentCapabilitySet, TransactionPurpose
+
+
+class _Fence:
+    def lock_authorization_fence(self, user_id):
+        return None
+
+    def read_authorization_fence_snapshot(self, user_id):
+        return None
+
+    def transition_authorization_fence(self, transition):
+        return None
+
+
+class _Payment:
+    def lock_payment_scope(self, user_id):
+        return None
+
+
+class _ExternalOperations:
+    def lock_payment_scope(self, user_id):
+        return None
+
+    def get_operation(self, operation_id):
+        return None
+
+    def get_operation_by_identity(self, identity):
+        return None
+
+    def register_identity_aliases(self, **kwargs):
+        return None
+
+    def insert_operation_if_absent(self, *args, **kwargs):
+        return None
+
+    def claim_operation(self, *args, **kwargs):
+        return None
+
+    def transition_operation(self, *args, **kwargs):
+        return None
+
+    def release_expired_claimed_operation(self, *args, **kwargs):
+        return None
+
+    def expire_running_operation(self, *args, **kwargs):
+        return None
+
+    def reconcile_unknown(self, *args, **kwargs):
+        return None
+
+
+class _Readiness:
+    def get_external_operation_readiness(self, context):
+        return None
+
+
+def _payment_capabilities():
+    return PaymentCapabilitySet(
+        authorization_fence=_Fence(),
+        payment=_Payment(),
+        external_operations=_ExternalOperations(),
+    )
+
+
+class _TrackedConnection(sqlite3.Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.commit_calls = 0
+        self.rollback_calls = 0
+        self.close_calls = 0
+        self.fail_begin_after_start = False
+        self.fail_rollback = False
+        self.fail_commit = False
+
+    def execute(self, sql, parameters=()):
+        if self.fail_begin_after_start and sql == "BEGIN IMMEDIATE":
+            super().execute(sql, parameters)
+            raise ValueError("injected begin failure")
+        return super().execute(sql, parameters)
+
+    def commit(self):
+        self.commit_calls += 1
+        if self.fail_commit:
+            raise OSError("injected commit failure")
+        return super().commit()
+
+    def rollback(self):
+        self.rollback_calls += 1
+        if self.fail_rollback:
+            raise OSError("injected rollback failure")
+        return super().rollback()
+
+    def close(self):
+        self.close_calls += 1
+        return super().close()
+
+
+def _connection():
+    return sqlite3.connect(":memory:", factory=_TrackedConnection)
+
+
+def _builder(connection, purpose):
+    if purpose is TransactionPurpose.READINESS:
+        return _Readiness()
+    return _payment_capabilities()
+
+
+def _factory(connection=None, *, builder=_builder):
+    return SQLiteTransactionSessionFactory(
+        _connection_factory=(lambda: connection) if connection is not None else _connection,
+        _capability_builder=builder,
+    )
+
+
+def test_factory_rejects_non_callable_dependencies():
+    with pytest.raises(TypeError, match="connection_factory"):
+        SQLiteTransactionSessionFactory(None, _builder)
+    with pytest.raises(TypeError, match="capability_builder"):
+        SQLiteTransactionSessionFactory(_connection, None)
+
+
+def test_factory_creates_one_session_per_connection_request():
+    calls = []
+    def connect():
+        calls.append(True)
+        return _connection()
+
+    factory = SQLiteTransactionSessionFactory(connect, _builder)
+    first = factory()
+    second = factory()
+    assert len(calls) == 2
+    assert first is not second
+    first.close()
+    second.close()
+
+
+def test_factory_rejects_non_sqlite_connection():
+    factory = SQLiteTransactionSessionFactory(lambda: object(), _builder)
+    with pytest.raises(TypeError, match="sqlite3.Connection"):
+        factory()
+
+
+def test_factory_closes_and_rejects_non_idle_connection():
+    connection = _connection()
+    connection.execute("BEGIN")
+    factory = _factory(connection)
+    with pytest.raises(RuntimeError, match="fresh idle"):
+        factory()
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
+
+
+def test_write_begin_enables_foreign_keys_and_uses_begin_immediate():
+    connection = _connection()
+    session = SQLiteTransactionSession(connection, _builder)
+    session.begin(read_only=False)
+    assert connection.in_transaction
+    assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert connection.execute("PRAGMA query_only").fetchone()[0] == 0
+    session.rollback()
+    session.close()
+
+
+def test_readiness_begin_is_explicit_and_query_only():
+    connection = _connection()
+    session = SQLiteTransactionSession(connection, _builder)
+    session.begin(read_only=True)
+    assert connection.in_transaction
+    assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert connection.execute("PRAGMA query_only").fetchone()[0] == 1
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        connection.execute("CREATE TABLE forbidden (id INTEGER)")
+    session.rollback()
+    session.close()
+
+
+def test_begin_rejects_already_active_connection_without_stealing_transaction():
+    connection = _connection()
+    connection.execute("BEGIN")
+    session = SQLiteTransactionSession(connection, _builder)
+    with pytest.raises(RuntimeError, match="idle"):
+        session.begin(read_only=False)
+    assert connection.in_transaction
+    connection.rollback()
+    session.close()
+
+
+def test_begin_rejects_invalid_read_only_type():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    with pytest.raises(TypeError, match="read_only"):
+        session.begin(read_only=1)
+    session.close()
+
+
+def test_begin_cannot_be_called_twice():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    session.begin(read_only=False)
+    session.rollback()
+    with pytest.raises(RuntimeError, match="more than once"):
+        session.begin(read_only=False)
+    session.close()
+
+
+@pytest.mark.parametrize("purpose", [
+    TransactionPurpose.PREPARE,
+    TransactionPurpose.CLAIM,
+    TransactionPurpose.FINALIZE,
+    TransactionPurpose.RECONCILE,
+])
+def test_payment_capabilities_are_limited_to_payment_write_purposes(purpose):
+    seen = []
+    def builder(connection, requested):
+        seen.append(requested)
+        return _payment_capabilities()
+
+    session = SQLiteTransactionSession(_connection(), builder)
+    session.begin(read_only=False)
+    assert isinstance(session.payment_capabilities(purpose=purpose), PaymentCapabilitySet)
+    assert seen == [purpose]
+    session.rollback()
+    session.close()
+
+
+def test_payment_capabilities_rejected_in_read_only_session():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    session.begin(read_only=True)
+    with pytest.raises(RuntimeError, match="write transaction"):
+        session.payment_capabilities(purpose=TransactionPurpose.PREPARE)
+    session.rollback()
+    session.close()
+
+
+def test_readiness_capability_only_available_in_read_only_session():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    session.begin(read_only=True)
+    assert isinstance(session.readiness_capability(), _Readiness)
+    session.rollback()
+    session.close()
+
+
+def test_readiness_capability_rejected_in_write_session():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    session.begin(read_only=False)
+    with pytest.raises(RuntimeError, match="read-only"):
+        session.readiness_capability()
+    session.rollback()
+    session.close()
+
+
+def test_wrong_capability_type_is_rejected():
+    session = SQLiteTransactionSession(_connection(), lambda connection, purpose: object())
+    session.begin(read_only=False)
+    with pytest.raises(TypeError, match="invalid payment"):
+        session.payment_capabilities(purpose=TransactionPurpose.PREPARE)
+    session.rollback()
+    session.close()
+
+
+def test_capabilities_can_only_be_built_once():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    session.begin(read_only=False)
+    session.payment_capabilities(purpose=TransactionPurpose.PREPARE)
+    with pytest.raises(RuntimeError, match="already built"):
+        session.payment_capabilities(purpose=TransactionPurpose.PREPARE)
+    session.rollback()
+    session.close()
+
+
+def test_manager_clean_exit_commits_once_and_closes_once():
+    connection = _connection()
+    manager = DefaultTransactionManager(_factory(connection))
+    with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE) as uow:
+        assert uow.purpose is TransactionPurpose.PREPARE
+        assert uow.authorization_fence is not None
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert connection.close_calls == 1
+
+
+def test_manager_body_exception_rolls_back_once_and_closes_once():
+    connection = _connection()
+    manager = DefaultTransactionManager(_factory(connection))
+    with pytest.raises(ZeroDivisionError):
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.CLAIM):
+            raise ZeroDivisionError("body failure")
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+
+
+def test_manager_begin_failure_preserves_primary_error_and_closes_once_after_rollback_failure():
+    connection = _connection()
+    connection.fail_begin_after_start = True
+    connection.fail_rollback = True
+    manager = DefaultTransactionManager(_factory(connection))
+    with pytest.raises(ValueError, match="injected begin failure") as caught:
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            pytest.fail("body must not be entered")
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+    assert any("SQLite begin cleanup rollback also failed" in note for note in caught.value.__notes__)
+
+
+def test_manager_commit_failure_is_not_retried_and_cleanup_rolls_back_once():
+    connection = _connection()
+    connection.fail_commit = True
+    manager = DefaultTransactionManager(_factory(connection))
+    with pytest.raises(RuntimeError, match="commit failed; outcome may be unknown"):
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.FINALIZE):
+            pass
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+
+
+def test_manager_rollback_failure_does_not_retry_and_still_closes():
+    connection = _connection()
+    connection.fail_rollback = True
+    manager = DefaultTransactionManager(_factory(connection))
+    with pytest.raises(ArithmeticError) as caught:
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.RECONCILE):
+            raise ArithmeticError("primary body failure")
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+    assert any("Rollback also failed" in note for note in caught.value.__notes__)
+
+
+def test_close_failure_is_secondary_to_primary_body_exception():
+    connection = _connection()
+    def builder(conn, purpose):
+        return _payment_capabilities()
+
+    manager = DefaultTransactionManager(_factory(connection, builder=builder))
+    # A connection subclass whose physical close fails after recording the attempt.
+    original_close = connection.close
+    def fail_close():
+        connection.close_calls += 1
+        raise OSError("injected close failure")
+    connection.close = fail_close
+    with pytest.raises(KeyError) as caught:
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            raise KeyError("primary")
+    assert any("Session close also failed" in note for note in caught.value.__notes__)
+    connection.close = original_close
+
+
+def test_session_rejects_repeated_close_and_operations_after_close():
+    session = SQLiteTransactionSession(_connection(), _builder)
+    session.begin(read_only=False)
+    session.close()
+    with pytest.raises(RuntimeError, match="more than once"):
+        session.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        session.commit()
