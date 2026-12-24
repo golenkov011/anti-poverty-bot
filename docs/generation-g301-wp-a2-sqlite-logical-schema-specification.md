@@ -60,11 +60,11 @@ One durable row per logical provider-side effect.
 | reference_algorithm_version | TEXT | nullable iff digest absent; length 1..40 | envelope.reference_algorithm_version |
 | reference_key_version | TEXT | nullable iff digest absent; length 1..80 | envelope.reference_key_version |
 | fingerprint_hash | TEXT | NOT NULL; lowercase SHA-256 hex | envelope.fingerprint.value |
-| fingerprint_schema_version | INTEGER | NOT NULL; >= 1 | envelope.fingerprint_schema_version |
+| fingerprint_schema_version | INTEGER | NOT NULL; 1..9223372036854775807 | envelope.fingerprint_schema_version |
 | workflow_id | TEXT | nullable; canonical UUID; correlation only | envelope.workflow_id |
 | status | TEXT | NOT NULL; exact ExternalOperationStatus | record.status |
-| attempt_count | INTEGER | NOT NULL; >= 0 | record.attempt_count |
-| fencing_version | INTEGER | NOT NULL; 0..2^63-1 | record.fencing_version |
+| attempt_count | INTEGER | NOT NULL; 0..9223372036854775807 | record.attempt_count |
+| fencing_version | INTEGER | NOT NULL; 0..9223372036854775807 | record.fencing_version |
 | lease_owner | TEXT | nullable; 1..128 chars | record.lease_owner |
 | lease_token | TEXT | nullable; canonical UUID | record.lease_token |
 | lease_expires_at | TEXT | nullable; canonical UTC timestamp | record.lease_expires_at |
