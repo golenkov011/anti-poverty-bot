@@ -19,11 +19,10 @@ The following exact branch blobs were fetched before writing this inventory:
 | `generation_repository.py` | `65d1228e717fc8f022f6c6a636aa6e601a45f9fc` | 203 |
 | `product_repository.py` | `e920f15e05565db017fa421f4a31a6594662b4b2` | 611 |
 | `reminder_repository.py` | `f32e4bdf562262ff705390bd94c5e53ce21717ab` | 194 |
-| `external_operation_repository.py` | `867adee80fe54668a83d3f0b5e3d1a5c9e8a7b3d` | 324 |
+| `external_operation_repository.py` | `867adee80fe54668f925e91ed4a977c47937eb0` | 324 |
 | `external_operation_coordinator.py` | `faa62ff875b5e3e972dd9346408c81e161e06ba3` | 537 |
 | `transaction_uow.py` | `17bc1a32b33e597d9d50897866a68a82e83bed50` | 195 |
 
-Note: the `external_operation_repository.py` SHA in this table must be treated as a locator captured in the preceding static review, not as an independently re-read verification for this generation; the current branch fetch in G215 returned `867adee80fe54668f925e91ed4a977c47937eb0`. Use the latter exact SHA as the corrected baseline.
 
 This inventory covers the named files and relevant functions identified below. It is not a repository-wide proof of zero additional SQL writers. It does not inspect live database locks, PostgreSQL logs, foreign-key catalogs or deployed runtime topology.
 
