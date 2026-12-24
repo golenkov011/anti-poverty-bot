@@ -2,18 +2,18 @@
 
 Date: 2026-12-24
 Branch: integration/final-diagnostic-polling-postgres-2026-12-21
-Status: design decisions requested; documentation only.
+Status: both recommended design decisions approved; documentation only.
 
 ## 1. Context
 
 G301 now stores both distinct ExternalOperation creation timestamps:
-- \`created_at\` = \`ExternalOperationRecord.created_at\`;
-- \`envelope_created_at\` = \`ExternalOperationEnvelope.created_at\`.
+- `created_at` = `ExternalOperationRecord.created_at`;
+- `envelope_created_at` = `ExternalOperationEnvelope.created_at`.
 
 G307 found that the current Python models do not enforce chronological ordering between:
-- record \`updated_at\` and record \`created_at\`;
-- record \`completed_at\` and record \`created_at\`;
-- notification \`delivered_at\` and notification \`created_at\`.
+- record `updated_at` and record `created_at`;
+- record `completed_at` and record `created_at`;
+- notification `delivered_at` and notification `created_at`.
 
 G301 currently lists these chronological CHECK constraints as unresolved proposals. Enforcing them only in SQL would reject some values accepted by the current Python domain model.
 
@@ -23,26 +23,23 @@ No source, test, SQL, database or environment changes are authorized by this pac
 
 ## 2. O308-01 — Chronological timestamp invariants
 
-**Recommended: Option A — preserve the current domain contract; do not enforce chronological ordering in DDL yet.**
+**Owner decision: Option A approved — preserve the current domain contract; do not enforce chronological ordering in DDL yet.**
 
-Option A:
+Approved direction:
 - keep canonical UTC timestamp type/format validation;
-- do not add CHECK constraints for \`updated_at >= created_at\`, \`completed_at >= created_at\`, or \`delivered_at >= created_at\`;
+- do not add CHECK constraints for `updated_at >= created_at`, `completed_at >= created_at`, or `delivered_at >= created_at`;
 - retain state/lease consistency checks;
 - if stricter chronology is later desired, first approve a separate domain-model and adapter-validation change, then align tests and DDL.
 
-Option B:
-- make chronology a normative invariant;
-- separately approve source changes to validate these relationships in \`ExternalOperationRecord\` and \`ExternalOperationNotification\`;
-- after that, add matching DDL CHECK constraints and tests.
+Option B (making chronology normative and changing models, adapters, tests and DDL) was not selected.
 
-Reason for recommendation: the database must not silently impose stronger acceptance rules than the current typed model without a deliberate contract change. Option A preserves exact round-trip compatibility and avoids a hidden source/schema split.
+Reason: the database must not silently impose stronger acceptance rules than the current typed model without a deliberate contract change. Option A preserves exact round-trip compatibility and avoids a hidden source/schema split.
 
 ## 3. O308-02 — Migration metadata mechanism
 
-**Recommended: Option A — a dedicated \`schema_migrations\` metadata table, separate from the five O300 domain tables.**
+**Owner decision: Option A approved — a dedicated `schema_migrations` metadata table, separate from the five O300 domain tables.**
 
-Option A — metadata table:
+Approved design direction:
 - one row per immutable migration key;
 - columns: migration_key, checksum, applied_at, schema_version;
 - unique migration_key;
@@ -50,16 +47,21 @@ Option A — metadata table:
 - runner verifies checksum and refuses altered/reused migration keys;
 - this is infrastructure bookkeeping, not a sixth domain table.
 
-Option B — SQLite \`PRAGMA user_version\`:
-- a single monotonically managed integer version;
-- no per-migration checksum/history record;
-- smaller footprint, but weaker auditability and less direct cross-backend parity.
+Option B (`PRAGMA user_version` as the sole migration record) was not selected.
 
-Reason for recommendation: G300 calls for a versioned migration artifact and G302 calls for migration identity/checksum evidence. A small metadata table supports both and has a straightforward PostgreSQL analogue. Its exact DDL remains part of a separately approved migration artifact.
+Reason: G300 calls for a versioned migration artifact and G302 calls for migration identity/checksum evidence. A small metadata table supports both and has a straightforward PostgreSQL analogue. Its exact DDL remains part of a separately approved migration artifact.
 
-## 4. O308-03 — Scope and non-permissions
+## 4. Owner approval record
 
-Approval of either decision above means design direction only. It does not authorize:
+On 2026-12-24 the owner explicitly approved both recommended options:
+- O308-01 Option A;
+- O308-02 Option A.
+
+This closes the two owner design questions in G308. It does not close the G304 offline-database inspection gate, establish live database facts, or authorize implementation.
+
+## 5. Scope and non-permissions
+
+Approval means design direction only. It does not authorize:
 - SQL/DDL or migration implementation;
 - test authoring or execution, compilation or GitHub Actions;
 - database/Neon/Infrlo access, reads or writes;
@@ -70,17 +72,12 @@ Approval of either decision above means design direction only. It does not autho
 
 G304 remains blocked because no offline SQLite copy is available. The live production DB is not a substitute.
 
-## 5. Owner response format
-
-The owner may approve the recommendations:
-- \`O308-01 Option A\` and \`O308-02 Option A\`;
-
-or choose another option by explicitly naming it. Partial approval is acceptable.
-
 ## 6. Current status
 
 - O300-01..08: approved (logical five-table model only).
-- G301: updated for full model round-trip fields; timestamp chronology remains unresolved.
+- O308-01 Option A: approved; chronology CHECK constraints deferred unless a separate domain-contract change is approved.
+- O308-02 Option A: approved; dedicated `schema_migrations` metadata table selected as design direction.
+- G301: updated for full model round-trip fields; timestamp chronology remains intentionally unenforced.
 - G302/G305/G306: source-derived migration/bootstrap design; actual DB facts remain unknown.
 - G307: conformance review completed.
 - G304: blocked; no offline database copy.
