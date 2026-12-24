@@ -155,6 +155,8 @@ class ExternalOperationUnitOfWork(Protocol):
 
     Implementations commit on clean exit and rollback on exception. They must
     never perform network I/O or commit independently inside these methods.
+    Payment-scope locking is intentionally absent: the caller must acquire it
+    through PaymentTransactionCapability in the same composed transaction.
     """
 
     def lock_product_context(
