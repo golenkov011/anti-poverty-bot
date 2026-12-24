@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from typing import Iterator
+from typing import Callable, Iterator, TypeVar
 
 from transaction_uow import (
     AuthorizationFenceCapability,
@@ -24,6 +24,9 @@ from transaction_uow import (
     validate_payment_authorization_fence_purpose,
     validate_transaction_request,
 )
+
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,8 +67,8 @@ class DefaultTransactionManager:
         self,
         *,
         read_only: bool,
-        build,
-    ) -> Iterator[object]:
+        build: Callable[[TransactionBackendSession], _T],
+    ) -> Iterator[_T]:
         """Run one transaction; never retry commit or rollback."""
         session: TransactionBackendSession = self._session_factory()
         transaction_started = False
