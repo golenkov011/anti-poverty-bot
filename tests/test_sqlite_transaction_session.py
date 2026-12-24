@@ -78,11 +78,14 @@ class _TrackedConnection(sqlite3.Connection):
         self.rollback_calls = 0
         self.close_calls = 0
         self.fail_begin_after_start = False
+        self.fail_foreign_keys_setup = False
         self.fail_rollback = False
         self.fail_commit = False
         self.fail_close = False
 
     def execute(self, sql, parameters=()):
+        if self.fail_foreign_keys_setup and sql == "PRAGMA foreign_keys = ON":
+            raise OSError("injected foreign-key setup failure")
         if self.fail_begin_after_start and sql == "BEGIN IMMEDIATE":
             super().execute(sql, parameters)
             raise ValueError("injected begin failure")
@@ -356,3 +359,113 @@ def test_session_rejects_repeated_close_and_operations_after_close():
         session.close()
     with pytest.raises(RuntimeError, match="closed"):
         session.commit()
+
+
+
+def test_manager_readiness_uow_is_end_to_end_read_only_and_commits_once():
+    connection = _connection()
+    manager = DefaultTransactionManager(_factory(connection))
+
+    with manager.readiness_unit_of_work() as uow:
+        assert uow.purpose is TransactionPurpose.READINESS
+        assert isinstance(uow.readiness, _Readiness)
+        assert connection.execute("PRAGMA query_only").fetchone()[0] == 1
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            connection.execute("CREATE TABLE readiness_write_forbidden (id INTEGER)")
+
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert connection.close_calls == 1
+
+
+def test_manager_capability_builder_exception_rolls_back_and_closes_before_body():
+    connection = _connection()
+    sentinel = LookupError("capability construction failed")
+
+    def failing_builder(connection, purpose):
+        assert purpose is TransactionPurpose.PREPARE
+        raise sentinel
+
+    manager = DefaultTransactionManager(_factory(connection, builder=failing_builder))
+    with pytest.raises(LookupError) as caught:
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            pytest.fail("body must not be entered")
+
+    assert caught.value is sentinel
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+
+
+def test_manager_rejects_wrong_capability_composition_and_cleans_up():
+    connection = _connection()
+
+    def wrong_composition_builder(connection, purpose):
+        assert purpose is TransactionPurpose.PREPARE
+        return PaymentCapabilitySet(
+            authorization_fence=object(),
+            payment=_Payment(),
+            external_operations=_ExternalOperations(),
+        )
+
+    manager = DefaultTransactionManager(
+        _factory(connection, builder=wrong_composition_builder)
+    )
+    with pytest.raises(TypeError, match="authorization-fence capability"):
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            pytest.fail("body must not be entered")
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+
+
+def test_manager_surfaces_close_failure_after_successful_commit():
+    connection = _connection()
+    connection.fail_close = True
+    manager = DefaultTransactionManager(_factory(connection))
+
+    with pytest.raises(RuntimeError, match="connection close failed"):
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            pass
+
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert connection.close_calls == 1
+
+
+def test_manager_setup_failure_before_begin_preserves_error_without_rollback():
+    connection = _connection()
+    connection.fail_foreign_keys_setup = True
+    manager = DefaultTransactionManager(_factory(connection))
+
+    with pytest.raises(OSError, match="foreign-key setup failure") as caught:
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            pytest.fail("body must not be entered")
+
+    assert type(caught.value) is OSError
+    assert connection.in_transaction is False
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+    assert connection.close_calls == 1
+
+
+def test_manager_failed_begin_rollback_failure_closes_connection_as_final_boundary():
+    connection = _connection()
+    connection.fail_begin_after_start = True
+    connection.fail_rollback = True
+    manager = DefaultTransactionManager(_factory(connection))
+
+    with pytest.raises(ValueError, match="injected begin failure") as caught:
+        with manager.payment_unit_of_work(purpose=TransactionPurpose.PREPARE):
+            pytest.fail("body must not be entered")
+
+    assert type(caught.value) is ValueError
+    assert connection.rollback_calls == 1
+    assert connection.close_calls == 1
+    assert any(
+        "SQLite begin cleanup rollback also failed" in note
+        for note in caught.value.__notes__
+    )
+    with pytest.raises(sqlite3.ProgrammingError):
+        connection.execute("SELECT 1")
