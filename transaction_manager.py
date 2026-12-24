@@ -7,7 +7,7 @@ belongs here.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import Iterator
 
@@ -100,7 +100,7 @@ class DefaultTransactionManager:
 
     def payment_unit_of_work(
         self, *, purpose: TransactionPurpose
-    ) -> Iterator[FencedPaymentComposedUnitOfWork]:
+    ) -> AbstractContextManager[FencedPaymentComposedUnitOfWork]:
         """Open a fenced payment transaction for an explicitly allowed purpose."""
         validate_payment_authorization_fence_purpose(purpose)
         validate_transaction_request(purpose=purpose, write=True)
@@ -126,7 +126,7 @@ class DefaultTransactionManager:
 
     def readiness_unit_of_work(
         self,
-    ) -> Iterator[ReadinessComposedUnitOfWork]:
+    ) -> AbstractContextManager[ReadinessComposedUnitOfWork]:
         """Open a read-only readiness transaction without mutation capabilities."""
         purpose = TransactionPurpose.READINESS
         validate_transaction_request(purpose=purpose, write=False)
