@@ -208,7 +208,7 @@ Required indexes, in addition to primary/composite unique keys:
 | external_operation_notifications | \`(delivered_at, delivery_unknown, created_at)\` | pending/unknown outbox review |
 | user_authorization_fences | PRIMARY KEY \`(user_id)\` | exact user fence lock/read/CAS |
 
-All list methods remain bounded to 1..500 as the current repository contract requires. Indexes do not authorize unbounded scans or automatic retry of UNKNOWN/NEEDS_REVIEW.
+All list methods remain bounded to 1..500 as the current repository contract requires. SQLite signed-64-bit bounds apply to every persisted integer counter/version even when the Python domain model only expresses a non-negative integer. Indexes do not authorize unbounded scans or automatic retry of UNKNOWN/NEEDS_REVIEW.
 
 Before final DDL, query plans must be reviewed against the actual SQLite version and expected cardinalities. Indexes should be adjusted only with documented query evidence; no live DB inspection was performed here.
 
