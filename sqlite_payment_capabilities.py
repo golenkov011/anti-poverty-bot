@@ -243,6 +243,8 @@ class SQLiteExternalOperationRepository:
             raise RuntimeError("PaymentTransactionCapability must lock this user first")
 
     def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        if not isinstance(operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
         cursor = self._connection.execute(
             "SELECT * FROM external_operations WHERE operation_id=?", (str(operation_id),)
         )
