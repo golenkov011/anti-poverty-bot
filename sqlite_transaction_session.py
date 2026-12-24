@@ -19,7 +19,15 @@ from transaction_uow import (
 )
 
 
-_PAYMENT_WRITE_PURPOSES = frozenset({\n    TransactionPurpose.PREPARE,\n    TransactionPurpose.CLAIM,\n    TransactionPurpose.FINALIZE,\n    TransactionPurpose.RECONCILE,\n})\n\n\nCapabilityBuilder = Callable[
+_PAYMENT_WRITE_PURPOSES = frozenset({
+    TransactionPurpose.PREPARE,
+    TransactionPurpose.CLAIM,
+    TransactionPurpose.FINALIZE,
+    TransactionPurpose.RECONCILE,
+})
+
+
+CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
     PaymentCapabilitySet | ReadinessQueryCapability,
 ]
