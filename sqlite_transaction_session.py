@@ -76,9 +76,10 @@ class SQLiteTransactionSession:
     def begin(self, *, read_only: bool) -> None:
         """Configure and begin one explicit transaction.
 
-        If setup fails, any partial transaction is rolled back before the
-        original failure is re-raised. The manager can therefore safely close
-        the session without inheriting an active transaction.
+        If setup fails, any partial transaction is rolled back when possible,
+        then the original failure is re-raised. If rollback also fails, this
+        session retains connection-close ownership with the manager; the
+        manager's final close is the containment boundary.
         """
         self._require_open()
         if self._begin_attempted:
@@ -114,14 +115,9 @@ class SQLiteTransactionSession:
                 try:
                     self._connection.rollback()
                 except BaseException as rollback_error:
+                    # Preserve the begin failure and leave final connection
+                    # cleanup to the manager, which owns session.close().
                     _add_cleanup_note(exc, "SQLite begin cleanup rollback", rollback_error)
-                    # Closing is the final containment measure if rollback failed.
-                    self._close_attempted = True
-                    self._closed = True
-                    try:
-                        self._connection.close()
-                    except BaseException as close_error:
-                        _add_cleanup_note(exc, "SQLite begin cleanup close", close_error)
             raise
 
     def payment_capabilities(self, *, purpose: TransactionPurpose) -> PaymentCapabilitySet:
