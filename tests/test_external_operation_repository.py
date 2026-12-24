@@ -51,6 +51,7 @@ class _PaymentLockOwner:
 
 def _prepare_payment(repo, coordinator, envelope, **kwargs):
     payment_owner: PaymentTransactionCapability = _PaymentLockOwner()
+    assert isinstance(payment_owner, PaymentTransactionCapability)
     payment_owner.lock_payment_scope(envelope.user_id)
     with repo.unit_of_work(write=True) as uow:
         return coordinator.prepare_in(uow, envelope, **kwargs)
