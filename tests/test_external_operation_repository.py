@@ -53,9 +53,7 @@ def _prepare_payment(repo, coordinator, envelope, **kwargs):
     payment_owner: PaymentTransactionCapability = _PaymentLockOwner()
     payment_owner.lock_payment_scope(envelope.user_id)
     with repo.unit_of_work(write=True) as uow:
-        return coordinator.prepare_in(
-            uow, envelope, actor_ref_hash=None, **kwargs,
-        )
+        return coordinator.prepare_in(uow, envelope, **kwargs)
 
 
 def test_scan_limit_is_bounded():
