@@ -11,7 +11,8 @@ from external_operation import (
 )
 from external_operation_repository import (
     ExternalOperationAuditEvent, ExternalOperationLease,
-    ExternalOperationNotification, validate_scan_limit,
+    ExternalOperationNotification, ExternalOperationUnitOfWork,
+    validate_scan_limit,
 )
 from external_operation_contract_fakes import InMemoryExternalOperationRepository
 from external_operation_coordinator import ExternalOperationCoordinator
@@ -47,6 +48,14 @@ def test_scan_limit_is_bounded():
     for invalid in (0, 501, True):
         with pytest.raises(ValueError):
             validate_scan_limit(invalid)
+
+
+def test_repository_uow_does_not_expose_payment_lock_authority():
+    methods = {
+        name for name in dir(ExternalOperationUnitOfWork)
+        if not name.startswith("_")
+    }
+    assert "lock_payment_scope" not in methods
 
 
 def test_lease_requires_exact_identity_and_positive_fence():
