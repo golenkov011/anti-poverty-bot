@@ -69,6 +69,7 @@ One durable row per logical provider-side effect.
 | lease_token | TEXT | nullable; canonical UUID | record.lease_token |
 | lease_expires_at | TEXT | nullable; canonical UTC timestamp | record.lease_expires_at |
 | created_at | TEXT | NOT NULL; canonical UTC timestamp | record.created_at |
+| envelope_created_at | TEXT | NOT NULL; canonical UTC timestamp | envelope.created_at |
 | updated_at | TEXT | NOT NULL; canonical UTC timestamp | record.updated_at |
 | completed_at | TEXT | nullable; canonical UTC timestamp | record.completed_at |
 
@@ -83,7 +84,7 @@ Required CHECK invariants:
 - CLAIMED and RUNNING require all three lease fields; all other statuses require all three lease fields NULL.
 - \`lease_owner\` when present is non-empty and at most 128 characters.
 - SUCCEEDED requires \`completed_at\`; every other status requires \`completed_at IS NULL\`.
-- All timestamp text is canonical UTC; \`updated_at >= created_at\`; when completed, \`completed_at >= created_at\`.
+- All timestamp text is canonical UTC. The proposed chronological checks \`updated_at >= created_at\` and, when completed, \`completed_at >= created_at\` are stricter than the current Python model and remain unresolved until model/adapter validation is separately approved. The schema must store \`record.created_at\` and \`envelope.created_at\` independently; no equality between them is assumed.
 - Digest columns are 64 lowercase hex characters; UUID columns use canonical UUID text.
 
 The database can enforce length, nullability, enumerations, basic hex shape and state/lease consistency. Canonical UUID syntax and full timestamp parsing must also be validated by the adapter; SQLite CHECK expressions alone are not the sole validation boundary.
@@ -135,7 +136,7 @@ Rules:
 - Insert only; repository Protocol exposes append, not update/delete.
 - Duplicate event_id with identical content may be treated idempotently; same event_id with different content is a hard conflict.
 - Every state mutation and its audit event commit or roll back together.
-- Audit rows are not deleted by ordinary operation cancellation or account deletion. Legal retention, deletion, hold and access policy remain a separate unresolved gate; append-only is not indefinite retention.
+- Audit rows are not deleted by ordinary operation cancellation or account deletion. Repository validation must require event.domain to equal the parent operation envelope domain and validate prior/resulting status against the exact transition. Legal retention, deletion, hold and access policy remain a separate unresolved gate; append-only is not indefinite retention.
 - No raw evidence, user text, charge ID, prompt or financial answer is stored.
 
 ### 3.4 external_operation_notifications
@@ -158,7 +159,7 @@ Required uniqueness: UNIQUE \`(operation_id, notification_kind)\`.
 Checks:
 - \`delivery_unknown IN (0,1)\`;
 - \`delivered_at IS NULL OR delivery_unknown = 0\`;
-- \`delivered_at >= created_at\` when delivered.
+- The proposed \`delivered_at >= created_at\` check is stricter than the current Python notification model and remains unresolved until model/adapter validation is separately approved.
 
 The current typed contract has no notification lease, retry count, next-attempt timestamp or raw recipient ID. This schema must not invent a second delivery lease. A Telegram/provider side effect remains governed by ExternalOperation and the approved dispatch marker/fencing model. If a later worker design requires durable scheduling fields, that is a separately reviewed contract change, not an adapter-only addition.
 
@@ -190,6 +191,13 @@ The transition is a compare-and-swap update:
 - version exhaustion fails closed.
 
 A missing row is not authorized. \`lock_authorization_fence\` must not create a row. Existing users require an explicit blocked version-zero bootstrap before any protected dispatch can be enabled. The exhaustive population source for existing users is not yet proven; see section 8.
+
+## 3.6 Timestamp and repository round-trip requirements
+
+- Persist \`ExternalOperationEnvelope.created_at\` as \`envelope_created_at\` separately from \`ExternalOperationRecord.created_at\` as \`created_at\`; both are required for exact model reconstruction.
+- Audit event \`domain\` must match the parent operation domain. Audit prior/resulting status must match the recorded transition; foreign keys alone do not prove this.
+- Notification rows must reference the exact parent operation. The repository enforces parent-scope consistency inside the same transaction.
+- Chronological ordering checks for operation and notification timestamps are stricter than the current Python model; they are proposals, not established domain invariants, pending separate approval of model/adapter validation.
 
 ## 4. Index plan
 
