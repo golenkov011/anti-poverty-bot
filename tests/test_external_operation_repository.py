@@ -16,6 +16,7 @@ from external_operation_repository import (
 )
 from external_operation_contract_fakes import InMemoryExternalOperationRepository
 from external_operation_coordinator import ExternalOperationCoordinator
+from transaction_uow import PaymentTransactionCapability
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 KEY = b"repository-test-key-material-at-least-32-bytes"
@@ -41,6 +42,20 @@ def _coordinator(repo):
         repo, clock=lambda: NOW,
         lease_policy=lambda domain, operation_type: timedelta(seconds=30),
     )
+
+
+class _PaymentLockOwner:
+    def lock_payment_scope(self, user_id: int) -> None:
+        self.locked_user_id = user_id
+
+
+def _prepare_payment(repo, coordinator, envelope, **kwargs):
+    payment_owner: PaymentTransactionCapability = _PaymentLockOwner()
+    payment_owner.lock_payment_scope(envelope.user_id)
+    with repo.unit_of_work(write=True) as uow:
+        return coordinator.prepare_in(
+            uow, envelope, actor_ref_hash=None, **kwargs,
+        )
 
 
 def test_scan_limit_is_bounded():
@@ -154,11 +169,11 @@ def test_prepare_or_get_is_idempotent_for_same_identity_and_fingerprint():
     repo = InMemoryExternalOperationRepository()
     coordinator = _coordinator(repo)
     first = _payment_envelope()
-    created = coordinator.prepare(
+    created = _prepare_payment(repo, coordinator, 
         first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,),
     )
     second = _payment_envelope()
-    existing = coordinator.prepare(
+    existing = _prepare_payment(repo, coordinator, 
         second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,),
     )
     assert created.envelope.operation_id == existing.envelope.operation_id
@@ -170,10 +185,10 @@ def test_same_identity_with_different_fingerprint_conflicts():
     repo = InMemoryExternalOperationRepository()
     coordinator = _coordinator(repo)
     first = _payment_envelope()
-    coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
+    _prepare_payment(repo, coordinator, first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
     different = _payment_envelope(fingerprint="b" * 64)
     with pytest.raises(ExternalOperationIdentityConflict):
-        coordinator.prepare(
+        _prepare_payment(repo, coordinator, 
             different, actor_ref_hash=None,
             identity_aliases=(different.canonical_identity,),
         )
@@ -185,7 +200,7 @@ def test_dual_read_aliases_resolve_to_one_logical_operation():
     old = _payment_envelope(key_version="k1", key=KEY)
     new = _payment_envelope(key_version="k2", key=b"rotated-key-material-also-at-least-32-bytes")
     # Same logical provider reference but different HMAC key versions.
-    created = coordinator.prepare(
+    created = _prepare_payment(repo, coordinator, 
         new, actor_ref_hash=None,
         identity_aliases=(old.canonical_identity, new.canonical_identity),
     )
@@ -202,9 +217,11 @@ def test_alias_cannot_be_remapped_to_another_operation():
     second = _payment_envelope(
         key_version="k2", key=b"rotated-key-material-also-at-least-32-bytes",
     )
-    coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
-    coordinator.prepare(second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,))
+    _prepare_payment(repo, coordinator, first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
+    _prepare_payment(repo, coordinator, second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,))
     from external_operation_repository import ExternalOperationAuditEvent
+    payment_owner: PaymentTransactionCapability = _PaymentLockOwner()
+    payment_owner.lock_payment_scope(second.user_id)
     with pytest.raises(ExternalOperationIdentityConflict):
         repo.uow.register_identity_aliases(
             operation_id=second.operation_id,
@@ -225,9 +242,9 @@ def test_workflow_correlation_is_not_rewritten():
     coordinator = _coordinator(repo)
     workflow = uuid4()
     first = _payment_envelope(workflow_id=workflow)
-    coordinator.prepare(first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
+    _prepare_payment(repo, coordinator, first, actor_ref_hash=None, identity_aliases=(first.canonical_identity,))
     second = _payment_envelope(workflow_id=uuid4())
     with pytest.raises(ExternalOperationIdentityConflict):
-        coordinator.prepare(
+        _prepare_payment(repo, coordinator, 
             second, actor_ref_hash=None, identity_aliases=(second.canonical_identity,),
         )
