@@ -67,6 +67,50 @@ _REQUIRED_TABLES = (
     "external_operation_notifications",
     "user_authorization_fences",
 )
+_REQUIRED_COLUMNS = {
+    "schema_migrations": {"migration_key", "checksum", "applied_at", "schema_version"},
+    "external_operations": {
+        "operation_id", "domain", "operation_type", "provider", "user_id",
+        "generation_id", "external_reference_hash", "reference_algorithm_version",
+        "reference_key_version", "fingerprint_hash", "fingerprint_schema_version",
+        "workflow_id", "status", "attempt_count", "fencing_version", "lease_owner",
+        "lease_token", "lease_expires_at", "created_at", "envelope_created_at",
+        "updated_at", "completed_at",
+    },
+    "external_operation_identity_aliases": {
+        "domain", "user_id", "provider", "operation_type", "external_reference_hash",
+        "reference_algorithm_version", "reference_key_version", "operation_id", "created_at",
+    },
+    "external_operation_audit_events": {
+        "event_id", "operation_id", "domain", "action_code", "prior_status",
+        "resulting_status", "actor_ref_hash", "evidence_ref_hash", "created_at",
+    },
+    "external_operation_notifications": {
+        "notification_id", "operation_id", "notification_kind", "recipient_ref_hash",
+        "template_key", "created_at", "delivered_at", "delivery_unknown",
+    },
+    "user_authorization_fences": {
+        "user_id", "authorization_version", "dispatch_blocked", "reason", "updated_at",
+    },
+}
+_REQUIRED_INDEXES = (
+    "idx_external_operations_status_lease_expires_at_updated_at_operation_id",
+    "idx_external_operations_status_updated_at_operation_id",
+    "idx_external_operations_domain_status_updated_at_operation_id",
+    "idx_external_operations_user_id_domain_created_at",
+    "idx_external_operations_workflow_id_where_workflow_id_not_null",
+    "idx_external_operations_generation_id_domain_status_where_generation_id_not_null",
+    "idx_external_operation_identity_aliases_operation_id",
+    "idx_external_operation_audit_events_operation_id_created_at_event_id",
+    "idx_external_operation_audit_events_created_at_event_id",
+    "idx_external_operation_notifications_delivered_at_delivery_unknown_created_at",
+)
+_REQUIRED_TRIGGERS = (
+    "trg_schema_migrations_immutable_before_update",
+    "trg_schema_migrations_immutable_before_delete",
+    "trg_external_operation_audit_events_immutable_before_update",
+    "trg_external_operation_audit_events_immutable_before_delete",
+)
 
 
 def _dump_dt(value: datetime) -> str:
@@ -639,12 +683,32 @@ class SQLiteExternalOperationReadinessCapability:
                 observed_schema_version=None, reason_code="unsupported_context",
             )
         cursor = self._connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
+            "SELECT type,name FROM sqlite_master WHERE type IN ('table','index','trigger')"
         )
-        existing = {row[0] for row in cursor.fetchall()}
-        missing = tuple(name for name in _REQUIRED_TABLES if name not in existing)
+        objects = {(row[0], row[1]) for row in cursor.fetchall()}
+        missing_items = [
+            name for name in _REQUIRED_TABLES
+            if ("table", name) not in objects
+        ]
+        for table, required_columns in _REQUIRED_COLUMNS.items():
+            if ("table", table) not in objects:
+                continue
+            columns = {
+                row[1] for row in self._connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            missing_items.extend(
+                f"{table}.{column}" for column in sorted(required_columns - columns)
+            )
+        missing_items.extend(
+            name for name in _REQUIRED_INDEXES if ("index", name) not in objects
+        )
+        missing_items.extend(
+            name for name in _REQUIRED_TRIGGERS if ("trigger", name) not in objects
+        )
+        missing = tuple(missing_items)
+        existing_tables = {name for kind, name in objects if kind == "table"}
         observed = None
-        if "schema_migrations" in existing:
+        if "schema_migrations" in existing_tables:
             cursor = self._connection.execute(
                 "SELECT schema_version FROM schema_migrations ORDER BY schema_version DESC LIMIT 1"
             )
