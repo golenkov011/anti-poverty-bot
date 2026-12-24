@@ -47,9 +47,9 @@ Line numbers are navigation references for this exact blob only. Import referenc
 | Account deletion command | `bot.py`, line 735 | `delete_account_data`, line 3459 | subscription/payment handoff then user-data cleanup |
 | AI consent command | `commercial.py::ai_consent`, line 3460 | `set_ai_consent` / `revoke_ai_consent` | consent change must fence in-flight dispatch and answer delivery |
 | AI request command | `commercial.py::ask_ai`, line 3486 | `begin_ai_request`, line 2848; `settle_ai_request_by_id` imported API; `fail_ai_request_by_id` imported API | reservation, provider invocation, settlement and delivery are separate phases |
-| Diagnostic answer persistence | `bot.py`, progress handler around line 364 | `storage.save_progress`, line 451 | progress write must not race with account close |
-| Diagnostic completion | `storage.py` callsites via bot flow; `save_user`/completion | `save_user`, line 433; `complete_diagnostic`, line 439 | profile and progress transition is currently a direct storage transaction |
-| Diagnostic cancellation/cleanup | `bot.py` around line 785 | `delete_progress`, line 511 | direct progress deletion must be included in close-fence inventory |
+| Diagnostic answer persistence | `bot.py::persist_progress`, line 360; callers at lines 857, 929, 998, 1017, 1036, 1055 | `storage.save_progress`, line 451 | progress write must not race with account close |
+| Diagnostic completion | Not found in the bounded `bot.py` symbol scan | `complete_diagnostic`, line 439 (storage API) | writer exists, but its runtime caller must be located in the wider repository before assigning an entry point |
+| Diagnostic cancellation/cleanup | `bot.py::cmd_cancel`, line 756; diagnostic path calls at line 785 | `delete_progress`, line 511 | direct progress deletion must be included in close-fence inventory |
 
 ### Important scope note
 
