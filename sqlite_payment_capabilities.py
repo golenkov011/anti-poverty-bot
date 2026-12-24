@@ -1,0 +1,659 @@
+"""SQLite payment capabilities for one caller-owned transaction.
+
+This adapter never opens, commits, rolls back, migrates, or closes a connection.
+The SQLiteTransactionSession owns that lifecycle. The caller must acquire the
+authorization fence before the payment lock; ExternalOperation has no lock API.
+"""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+from external_operation import (
+    ClaimNotStartedProof,
+    ExternalOperationDomain,
+    ExternalOperationEvidenceOutcome,
+    ExternalOperationIdentity,
+    ExternalOperationIdentityConflict,
+    ExternalOperationRecord,
+    ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
+    claim_external_operation,
+    expire_running_external_operation,
+    finish_external_operation,
+    mark_external_operation_running,
+    reconcile_external_operation,
+    release_expired_claimed_external_operation,
+)
+from external_operation_repository import (
+    ExternalOperationAuditEvent,
+    ExternalOperationLease,
+    ExternalOperationPrepareResult,
+)
+from generation_models import GenerationConflict, GenerationOperationFingerprint
+from readiness_contracts import (
+    ExternalOperationSchemaReadiness,
+    MigrationContextRef,
+    SchemaReadinessStatus,
+)
+from transaction_uow import (
+    PaymentCapabilitySet,
+    TransactionPurpose,
+)
+from user_authorization_fence import (
+    AuthorizationFenceConflict,
+    AuthorizationFenceSnapshot,
+    AuthorizationFenceTransition,
+    UserAuthorizationFenceRecord,
+    AuthorizationFenceReason,
+    apply_authorization_fence_transition,
+    snapshot_authorization_fence,
+)
+
+_PAYMENT_PURPOSES = frozenset({
+    TransactionPurpose.PREPARE,
+    TransactionPurpose.CLAIM,
+    TransactionPurpose.FINALIZE,
+    TransactionPurpose.RECONCILE,
+})
+_REQUIRED_TABLES = (
+    "schema_migrations",
+    "external_operations",
+    "external_operation_identity_aliases",
+    "external_operation_audit_events",
+    "external_operation_notifications",
+    "user_authorization_fences",
+)
+
+
+def _dump_dt(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _load_dt(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _row_dict(cursor: sqlite3.Cursor, row: Any) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    if isinstance(row, sqlite3.Row):
+        return dict(row)
+    return dict(zip((item[0] for item in cursor.description or ()), row))
+
+
+def _record_from_row(row: dict[str, Any]) -> ExternalOperationRecord:
+    from external_operation import ExternalOperationEnvelope
+
+    envelope = ExternalOperationEnvelope(
+        operation_id=UUID(row["operation_id"]),
+        domain=ExternalOperationDomain(row["domain"]),
+        operation_type=row["operation_type"],
+        provider=row["provider"],
+        fingerprint=GenerationOperationFingerprint(row["fingerprint_hash"]),
+        created_at=_load_dt(row["envelope_created_at"]),
+        user_id=row["user_id"],
+        generation_id=UUID(row["generation_id"]) if row["generation_id"] else None,
+        external_reference_hash=row["external_reference_hash"],
+        reference_algorithm_version=row["reference_algorithm_version"],
+        reference_key_version=row["reference_key_version"],
+        fingerprint_schema_version=row["fingerprint_schema_version"],
+        workflow_id=UUID(row["workflow_id"]) if row["workflow_id"] else None,
+    )
+    return ExternalOperationRecord(
+        envelope=envelope,
+        status=ExternalOperationStatus(row["status"]),
+        attempt_count=row["attempt_count"],
+        fencing_version=row["fencing_version"],
+        created_at=_load_dt(row["created_at"]),
+        updated_at=_load_dt(row["updated_at"]),
+        lease_owner=row["lease_owner"],
+        lease_token=UUID(row["lease_token"]) if row["lease_token"] else None,
+        lease_expires_at=_load_dt(row["lease_expires_at"]),
+        completed_at=_load_dt(row["completed_at"]),
+    )
+
+
+def _operation_values(record: ExternalOperationRecord) -> tuple[Any, ...]:
+    envelope = record.envelope
+    return (
+        str(envelope.operation_id), envelope.domain.value, envelope.operation_type,
+        envelope.provider, envelope.user_id,
+        str(envelope.generation_id) if envelope.generation_id else None,
+        envelope.external_reference_hash, envelope.reference_algorithm_version,
+        envelope.reference_key_version, envelope.fingerprint.value,
+        envelope.fingerprint_schema_version,
+        str(envelope.workflow_id) if envelope.workflow_id else None,
+        record.status.value, record.attempt_count, record.fencing_version,
+        record.lease_owner, str(record.lease_token) if record.lease_token else None,
+        _dump_dt(record.lease_expires_at) if record.lease_expires_at else None,
+        _dump_dt(record.created_at), _dump_dt(envelope.created_at),
+        _dump_dt(record.updated_at),
+        _dump_dt(record.completed_at) if record.completed_at else None,
+    )
+
+
+class _SQLiteLockOrder:
+    """Shared per-UoW state; prevents payment locking before the user fence."""
+
+    def __init__(self) -> None:
+        self.fence_user_id: int | None = None
+        self.payment_user_id: int | None = None
+
+
+class SQLiteAuthorizationFenceCapability:
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _read(self, user_id: int) -> UserAuthorizationFenceRecord:
+        cursor = self._connection.execute(
+            "SELECT user_id,authorization_version,dispatch_blocked,reason,updated_at "
+            "FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            raise AuthorizationFenceConflict("authorization fence is missing; dispatch is blocked")
+        return UserAuthorizationFenceRecord(
+            user_id=row["user_id"],
+            authorization_version=row["authorization_version"],
+            dispatch_blocked=bool(row["dispatch_blocked"]),
+            reason=AuthorizationFenceReason(row["reason"]) if row["reason"] else None,
+            updated_at=_load_dt(row["updated_at"]),
+        )
+
+    def lock_authorization_fence(self, user_id: int) -> UserAuthorizationFenceRecord:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.payment_user_id is not None:
+            raise RuntimeError("authorization fence must be acquired before payment scope")
+        if self._order.fence_user_id not in (None, user_id):
+            raise RuntimeError("one transaction cannot lock authorization fences for multiple users")
+        record = self._read(user_id)
+        self._order.fence_user_id = user_id
+        return record
+
+    def read_authorization_fence_snapshot(self, user_id: int) -> AuthorizationFenceSnapshot:
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked before reading its snapshot")
+        return snapshot_authorization_fence(self._read(user_id))
+
+    def transition_authorization_fence(
+        self, transition: AuthorizationFenceTransition
+    ) -> UserAuthorizationFenceRecord:
+        if self._order.fence_user_id != transition.user_id:
+            raise RuntimeError("authorization fence must be locked before transition")
+        current = self._read(transition.user_id)
+        updated = apply_authorization_fence_transition(current, transition)
+        cursor = self._connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=?,dispatch_blocked=?,"
+            "reason=?,updated_at=? WHERE user_id=? AND authorization_version=?",
+            (
+                updated.authorization_version, int(updated.dispatch_blocked),
+                updated.reason.value if updated.reason else None,
+                _dump_dt(updated.updated_at), updated.user_id, transition.expected_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise AuthorizationFenceConflict("authorization fence compare-and-swap failed")
+        return updated
+
+
+class SQLitePaymentTransactionCapability:
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def lock_payment_scope(self, user_id: int) -> None:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("lock the same user's authorization fence before payment scope")
+        if self._order.payment_user_id not in (None, user_id):
+            raise RuntimeError("one transaction cannot lock payment scopes for multiple users")
+        self._connection.execute(
+            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
+            "ON CONFLICT(user_id) DO NOTHING",
+            (user_id,),
+        )
+        cursor = self._connection.execute(
+            "SELECT user_id FROM payment_user_locks WHERE user_id=?", (user_id,)
+        )
+        if cursor.fetchone() is None:
+            raise RuntimeError("payment scope lock could not be verified")
+        self._order.payment_user_id = user_id
+
+
+class SQLiteExternalOperationRepository:
+    """Payment-only ExternalOperation capability bound to the caller's connection."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(self, user_id: int) -> None:
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+
+    def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        cursor = self._connection.execute(
+            "SELECT * FROM external_operations WHERE operation_id=?", (str(operation_id),)
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            return None
+        record = _record_from_row(row)
+        if record.envelope.domain is not ExternalOperationDomain.PAYMENT:
+            raise ValueError("payment capability cannot access a non-PAYMENT operation")
+        return record
+
+    @staticmethod
+    def _check_audit(
+        event: ExternalOperationAuditEvent,
+        record: ExternalOperationRecord,
+        *,
+        prior: ExternalOperationStatus | None,
+        resulting: ExternalOperationStatus,
+    ) -> None:
+        if (
+            event.operation_id != record.envelope.operation_id
+            or event.domain is not ExternalOperationDomain.PAYMENT
+            or event.prior_status is not prior
+            or event.resulting_status is not resulting
+        ):
+            raise ValueError("audit event does not match the payment operation transition")
+
+    def _append_audit(self, event: ExternalOperationAuditEvent) -> None:
+        values = (
+            str(event.event_id), str(event.operation_id), event.domain.value,
+            event.action_code, event.prior_status.value if event.prior_status else None,
+            event.resulting_status.value, event.actor_ref_hash, event.evidence_ref_hash,
+            _dump_dt(event.created_at),
+        )
+        self._connection.execute(
+            "INSERT INTO external_operation_audit_events "
+            "(event_id,operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            values,
+        )
+
+    def _insert_alias(self, alias: ExternalOperationIdentity, operation_id: UUID) -> None:
+        if alias.domain is not ExternalOperationDomain.PAYMENT:
+            raise ValueError("payment operation aliases must have PAYMENT domain")
+        self._connection.execute(
+            "INSERT INTO external_operation_identity_aliases "
+            "(domain,user_id,provider,operation_type,external_reference_hash,"
+            "reference_algorithm_version,reference_key_version,operation_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+            (
+                alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                alias.external_reference_hash, alias.reference_algorithm_version,
+                alias.reference_key_version, str(operation_id), _dump_dt(datetime.now(timezone.utc)),
+            ),
+        )
+        cursor = self._connection.execute(
+            "SELECT operation_id FROM external_operation_identity_aliases WHERE "
+            "domain=? AND user_id=? AND provider=? AND operation_type=? "
+            "AND external_reference_hash=? AND reference_algorithm_version=? AND reference_key_version=?",
+            (
+                alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                alias.external_reference_hash, alias.reference_algorithm_version,
+                alias.reference_key_version,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None or row[0] != str(operation_id):
+            raise ExternalOperationIdentityConflict("identity alias already belongs to another operation")
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        if not isinstance(operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        return self._read(operation_id)
+
+    def get_operation_by_identity(
+        self, identity: ExternalOperationIdentity
+    ) -> ExternalOperationRecord | None:
+        if not isinstance(identity, ExternalOperationIdentity):
+            raise TypeError("identity must be an ExternalOperationIdentity")
+        if identity.domain is not ExternalOperationDomain.PAYMENT:
+            raise ValueError("payment capability accepts PAYMENT identities only")
+        cursor = self._connection.execute(
+            "SELECT operation_id FROM external_operation_identity_aliases WHERE "
+            "domain=? AND user_id=? AND provider=? AND operation_type=? "
+            "AND external_reference_hash=? AND reference_algorithm_version=? AND reference_key_version=?",
+            (
+                identity.domain.value, identity.user_id, identity.provider,
+                identity.operation_type, identity.external_reference_hash,
+                identity.reference_algorithm_version, identity.reference_key_version,
+            ),
+        )
+        row = cursor.fetchone()
+        return self._read(UUID(row[0])) if row else None
+
+    def register_identity_aliases(
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> None:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        self._check_audit(audit_event, current, prior=current.status, resulting=current.status)
+        for alias in aliases:
+            if (
+                alias.user_id != current.envelope.user_id
+                or alias.provider != current.envelope.provider
+                or alias.operation_type != current.envelope.operation_type
+            ):
+                raise ValueError("identity alias does not match the payment operation")
+            self._insert_alias(alias, operation_id)
+        self._append_audit(audit_event)
+
+    def insert_operation_if_absent(
+        self, record: ExternalOperationRecord, *,
+        aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationPrepareResult:
+        envelope = record.envelope
+        if envelope.domain is not ExternalOperationDomain.PAYMENT or envelope.user_id is None:
+            raise ValueError("SQLite payment repository accepts PAYMENT records only")
+        self._require_payment_lock(envelope.user_id)
+        self._check_audit(audit_event, record, prior=None, resulting=record.status)
+        if not aliases:
+            raise ValueError("payment operation requires at least one identity alias")
+
+        existing_ids: set[str] = set()
+        for alias in aliases:
+            if (
+                alias.domain is not ExternalOperationDomain.PAYMENT
+                or alias.user_id != envelope.user_id
+                or alias.provider != envelope.provider
+                or alias.operation_type != envelope.operation_type
+            ):
+                raise ValueError("identity alias does not match the payment operation")
+            cursor = self._connection.execute(
+                "SELECT operation_id FROM external_operation_identity_aliases WHERE "
+                "domain=? AND user_id=? AND provider=? AND operation_type=? "
+                "AND external_reference_hash=? AND reference_algorithm_version=? AND reference_key_version=?",
+                (
+                    alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                    alias.external_reference_hash, alias.reference_algorithm_version,
+                    alias.reference_key_version,
+                ),
+            )
+            row = cursor.fetchone()
+            if row:
+                existing_ids.add(row[0])
+        if len(existing_ids) > 1:
+            raise ExternalOperationIdentityConflict("identity aliases resolve to multiple operations")
+        if existing_ids:
+            existing = self._read(UUID(next(iter(existing_ids))))
+            if existing is None:
+                raise ExternalOperationIdentityConflict("identity alias points to a missing operation")
+            if existing.envelope.fingerprint != envelope.fingerprint:
+                raise ExternalOperationIdentityConflict("same identity has a different fingerprint")
+            if envelope.workflow_id is not None and existing.envelope.workflow_id != envelope.workflow_id:
+                raise ExternalOperationIdentityConflict("workflow correlation does not match")
+            for alias in aliases:
+                self._insert_alias(alias, existing.envelope.operation_id)
+            return ExternalOperationPrepareResult(existing, False)
+
+        if self._read(envelope.operation_id) is not None:
+            raise ExternalOperationIdentityConflict("operation ID already exists")
+        self._connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            _operation_values(record),
+        )
+        for alias in aliases:
+            self._insert_alias(alias, envelope.operation_id)
+        self._append_audit(audit_event)
+        return ExternalOperationPrepareResult(record, True)
+
+    def claim_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime, owner_id: str,
+        lease_token: UUID, lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise GenerationConflict("external operation status/fencing compare-and-swap failed")
+        updated = claim_external_operation(
+            current, now=now, owner_id=owner_id,
+            lease_token=lease_token, lease_expires_at=lease_expires_at,
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        values = _operation_values(updated)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET domain=?,operation_type=?,provider=?,user_id=?,"
+            "generation_id=?,external_reference_hash=?,reference_algorithm_version=?,"
+            "reference_key_version=?,fingerprint_hash=?,fingerprint_schema_version=?,"
+            "workflow_id=?,status=?,attempt_count=?,fencing_version=?,lease_owner=?,"
+            "lease_token=?,lease_expires_at=?,created_at=?,envelope_created_at=?,updated_at=?,"
+            "completed_at=? WHERE operation_id=? AND status=? AND fencing_version=?",
+            values[1:] + (str(operation_id), expected_status.value, expected_fencing_version),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation claim compare-and-swap failed")
+        self._append_audit(audit_event)
+        lease = ExternalOperationLease(
+            operation_id=operation_id, owner_id=owner_id, lease_token=lease_token,
+            fencing_version=updated.fencing_version, expires_at=lease_expires_at,
+        )
+        return updated, lease
+
+    def transition_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        target: ExternalOperationStatus, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if (
+            current.status is not expected_status
+            or current.lease_token != expected_lease_token
+            or current.fencing_version != expected_fencing_version
+        ):
+            raise GenerationConflict("external operation lease compare-and-swap failed")
+        updated = (
+            mark_external_operation_running(
+                current, now=now, lease_token=expected_lease_token,
+                fencing_version=expected_fencing_version,
+            )
+            if target is ExternalOperationStatus.RUNNING
+            else finish_external_operation(
+                current, target=target, now=now,
+                lease_token=expected_lease_token, fencing_version=expected_fencing_version,
+            )
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        values = _operation_values(updated)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET domain=?,operation_type=?,provider=?,user_id=?,"
+            "generation_id=?,external_reference_hash=?,reference_algorithm_version=?,"
+            "reference_key_version=?,fingerprint_hash=?,fingerprint_schema_version=?,"
+            "workflow_id=?,status=?,attempt_count=?,fencing_version=?,lease_owner=?,"
+            "lease_token=?,lease_expires_at=?,created_at=?,envelope_created_at=?,updated_at=?,"
+            "completed_at=? WHERE operation_id=? AND status=? AND lease_token=? AND fencing_version=?",
+            values[1:] + (
+                str(operation_id), expected_status.value, str(expected_lease_token),
+                expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation transition compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if (
+            current.status is not ExternalOperationStatus.CLAIMED
+            or current.lease_token != expected_lease_token
+            or current.fencing_version != expected_fencing_version
+        ):
+            raise GenerationConflict("claimed operation lease compare-and-swap failed")
+        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status=?,attempt_count=?,fencing_version=?,"
+            "lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=?,completed_at=NULL "
+            "WHERE operation_id=? AND status='claimed' AND lease_token=? AND fencing_version=?",
+            (
+                updated.status.value, updated.attempt_count, updated.fencing_version,
+                _dump_dt(updated.updated_at), str(operation_id), str(expected_lease_token),
+                expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("claimed operation release compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        updated = expire_running_external_operation(
+            current, now=now, expected_lease_token=expected_lease_token,
+            expected_fencing_version=expected_fencing_version,
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status='unknown',lease_owner=NULL,lease_token=NULL,"
+            "lease_expires_at=NULL,updated_at=?,completed_at=NULL WHERE operation_id=? "
+            "AND status='running' AND lease_token=? AND fencing_version=?",
+            (
+                _dump_dt(updated.updated_at), str(operation_id),
+                str(expected_lease_token), expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("running operation expiry compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def reconcile_unknown(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, target: ExternalOperationStatus,
+        evidence: VerifiedExternalOperationEvidence, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        updated = reconcile_external_operation(
+            current, evidence=evidence, now=now,
+            expected_fencing_version=expected_fencing_version,
+        )
+        if current.status is not expected_status or updated.status is not target:
+            raise GenerationConflict("external operation reconciliation target or state mismatch")
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status=?,updated_at=?,completed_at=? "
+            "WHERE operation_id=? AND status=? AND fencing_version=?",
+            (
+                updated.status.value, _dump_dt(updated.updated_at),
+                _dump_dt(updated.completed_at) if updated.completed_at else None,
+                str(operation_id), expected_status.value, expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation reconciliation compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+
+class SQLiteExternalOperationReadinessCapability:
+    """Read-only schema inspection; never applies DDL or changes migration state."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get_external_operation_readiness(
+        self, context: MigrationContextRef
+    ) -> ExternalOperationSchemaReadiness:
+        checked_at = datetime.now(timezone.utc)
+        if context.context_key != "external_operation":
+            return ExternalOperationSchemaReadiness(
+                context=context, status=SchemaReadinessStatus.NOT_READY,
+                checked_at=checked_at, expected_schema_version="1",
+                observed_schema_version=None, reason_code="unsupported_context",
+            )
+        cursor = self._connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+        existing = {row[0] for row in cursor.fetchall()}
+        missing = tuple(name for name in _REQUIRED_TABLES if name not in existing)
+        observed = None
+        if "schema_migrations" in existing:
+            cursor = self._connection.execute(
+                "SELECT schema_version FROM schema_migrations ORDER BY schema_version DESC LIMIT 1"
+            )
+            row = cursor.fetchone()
+            observed = str(row[0]) if row else "0"
+        status = (
+            SchemaReadinessStatus.READY
+            if not missing and observed == "1"
+            else SchemaReadinessStatus.MIGRATION_REQUIRED
+            if not missing
+            else SchemaReadinessStatus.NOT_READY
+        )
+        if context.schema_version is not None and context.schema_version != "1":
+            status = SchemaReadinessStatus.NOT_READY
+        return ExternalOperationSchemaReadiness(
+            context=context, status=status, checked_at=checked_at,
+            expected_schema_version="1", observed_schema_version=observed,
+            missing_components=missing,
+            reason_code=None if status is SchemaReadinessStatus.READY else "schema_not_verified",
+        )
+
+
+def sqlite_capability_builder(
+    connection: sqlite3.Connection, purpose: TransactionPurpose
+) -> PaymentCapabilitySet | SQLiteExternalOperationReadinessCapability:
+    """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
+    if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+        raise RuntimeError("capabilities require an active SQLite transaction")
+    if purpose is TransactionPurpose.READINESS:
+        return SQLiteExternalOperationReadinessCapability(connection)
+    if purpose not in _PAYMENT_PURPOSES:
+        raise ValueError("unsupported SQLite transaction purpose")
+    order = _SQLiteLockOrder()
+    return PaymentCapabilitySet(
+        authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
+        payment=SQLitePaymentTransactionCapability(connection, order),
+        external_operations=SQLiteExternalOperationRepository(connection, order),
+    )
