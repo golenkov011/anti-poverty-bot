@@ -3792,3 +3792,94 @@ def test_privacy_revoke_retains_payment_audit_records_and_subscription(commercia
             (user_id,),
         ).fetchone() is None
 
+
+
+@pytest.mark.parametrize(
+    ("outcome", "input_tokens", "output_tokens", "actual_cost_kopecks"),
+    [
+        ("settled", 120, 45, 37),
+        ("failed", 0, 0, 0),
+    ],
+)
+def test_ai_request_manual_reconciliation_postgres_locks_request_before_confirmation(
+    monkeypatch, outcome, input_tokens, output_tokens, actual_cost_kopecks
+):
+    class FakeCursor:
+        def __init__(self, row=None, rowcount=-1):
+            self.row = row
+            self.rowcount = rowcount
+
+        def fetchone(self):
+            return self.row
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = []
+            self.committed = False
+
+        def execute(self, query, params=()):
+            normalized = " ".join(query.split())
+            self.statements.append(normalized)
+            if normalized.startswith(
+                "SELECT user_id,period,reserve_kopecks,status FROM ai_requests"
+            ):
+                return FakeCursor({
+                    "user_id": 9905,
+                    "period": "2026-12",
+                    "reserve_kopecks": 80,
+                    "status": "reserved",
+                })
+            if normalized.startswith(
+                "SELECT admin_id,status,outcome,input_tokens,output_tokens,actual_cost_kopecks "
+                "FROM ai_request_reconciliation_confirmations"
+            ):
+                return FakeCursor({
+                    "admin_id": 9001,
+                    "status": "processing",
+                    "outcome": outcome,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "actual_cost_kopecks": actual_cost_kopecks,
+                })
+            if normalized.startswith("SELECT cost_kopecks FROM ai_usage"):
+                return FakeCursor({"cost_kopecks": 80})
+            if normalized.startswith("UPDATE "):
+                return FakeCursor(rowcount=1)
+            raise AssertionError(f"Unexpected SQL in fake PostgreSQL test: {normalized}")
+
+        def commit(self):
+            self.committed = True
+
+    class FakeConnectionContext:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            return self.connection
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    connection = FakeConnection()
+    monkeypatch.setattr(commercial_storage, "_backend", lambda: "postgres")
+    monkeypatch.setattr(
+        commercial_storage, "get_db", lambda: FakeConnectionContext(connection)
+    )
+
+    assert reconcile_ai_request(
+        "ai-reconcile-postgres-order",
+        9001,
+        outcome,
+        input_tokens,
+        output_tokens,
+        actual_cost_kopecks,
+    )
+
+    selects = [statement for statement in connection.statements if statement.startswith("SELECT ")]
+    assert "FROM ai_requests WHERE request_id=%s FOR UPDATE" in selects[0]
+    assert (
+        "FROM ai_request_reconciliation_confirmations WHERE request_id=%s FOR UPDATE"
+        in selects[1]
+    )
+    assert "FROM ai_usage WHERE user_id=%s AND period=%s FOR UPDATE" in selects[2]
+    assert connection.committed
