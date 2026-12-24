@@ -39,6 +39,8 @@ from readiness_contracts import (
     MigrationContextRef,
     SchemaReadinessStatus,
 )
+from transaction_manager import DefaultTransactionManager
+from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
     TransactionPurpose,
@@ -220,8 +222,7 @@ class SQLitePaymentTransactionCapability:
         if self._order.payment_user_id not in (None, user_id):
             raise RuntimeError("one transaction cannot lock payment scopes for multiple users")
         self._connection.execute(
-            "INSERT INTO payment_user_locks (user_id) VALUES (?) "
-            "ON CONFLICT(user_id) DO NOTHING",
+            "INSERT OR IGNORE INTO payment_user_locks (user_id) VALUES (?)",
             (user_id,),
         )
         cursor = self._connection.execute(
@@ -278,6 +279,16 @@ class SQLiteExternalOperationRepository:
             event.resulting_status.value, event.actor_ref_hash, event.evidence_ref_hash,
             _dump_dt(event.created_at),
         )
+        cursor = self._connection.execute(
+            "SELECT operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at FROM external_operation_audit_events WHERE event_id=?",
+            (str(event.event_id),),
+        )
+        existing = cursor.fetchone()
+        if existing is not None:
+            if tuple(existing) != values[1:]:
+                raise ExternalOperationIdentityConflict("audit event ID already has different content")
+            return
         self._connection.execute(
             "INSERT INTO external_operation_audit_events "
             "(event_id,operation_id,domain,action_code,prior_status,resulting_status,"
@@ -292,7 +303,7 @@ class SQLiteExternalOperationRepository:
             "INSERT INTO external_operation_identity_aliases "
             "(domain,user_id,provider,operation_type,external_reference_hash,"
             "reference_algorithm_version,reference_key_version,operation_id,created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+            "VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
                 alias.external_reference_hash, alias.reference_algorithm_version,
@@ -657,3 +668,20 @@ def sqlite_capability_builder(
         payment=SQLitePaymentTransactionCapability(connection, order),
         external_operations=SQLiteExternalOperationRepository(connection, order),
     )
+
+
+def create_sqlite_transaction_manager(
+    connection_factory,
+) -> DefaultTransactionManager:
+    """Compose the shared transaction manager with injected SQLite connections.
+
+    The caller retains responsibility for selecting the database and configuring
+    each connection. This function performs no connection or database I/O.
+    """
+    if not callable(connection_factory):
+        raise TypeError("connection_factory must be callable")
+    session_factory = SQLiteTransactionSessionFactory(
+        _connection_factory=connection_factory,
+        _capability_builder=sqlite_capability_builder,
+    )
+    return DefaultTransactionManager(session_factory)
