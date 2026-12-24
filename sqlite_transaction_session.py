@@ -50,7 +50,7 @@ class SQLiteTransactionSession:
 
     _connection: sqlite3.Connection
     _capability_builder: CapabilityBuilder
-    _begun: bool = False
+    _begin_attempted: bool = False
     _active: bool = False
     _read_only: bool | None = None
     _closed: bool = False
@@ -81,12 +81,13 @@ class SQLiteTransactionSession:
         the session without inheriting an active transaction.
         """
         self._require_open()
-        if self._begun:
+        if self._begin_attempted:
             raise RuntimeError("SQLite transaction session begin called more than once")
         if type(read_only) is not bool:
             raise TypeError("read_only must be bool")
         if self._connection.in_transaction:
             raise RuntimeError("SQLite connection must be idle before begin")
+        self._begin_attempted = True
 
         try:
             self._connection.execute("PRAGMA foreign_keys = ON")
@@ -106,7 +107,6 @@ class SQLiteTransactionSession:
 
             if not self._connection.in_transaction:
                 raise RuntimeError("SQLite did not enter the requested transaction")
-            self._begun = True
             self._active = True
             self._read_only = read_only
         except BaseException as exc:
@@ -129,7 +129,7 @@ class SQLiteTransactionSession:
         self._require_active()
         if self._read_only is not False:
             raise RuntimeError("Payment capabilities require a write transaction")
-        if purpose not in _PAYMENT_WRITE_PURPOSES:
+        if not isinstance(purpose, TransactionPurpose) or purpose not in _PAYMENT_WRITE_PURPOSES:
             raise ValueError("SQLite payment capabilities reject this transaction purpose")
         if self._capabilities_built:
             raise RuntimeError("SQLite transaction capabilities were already built")
