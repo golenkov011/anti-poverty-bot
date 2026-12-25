@@ -334,6 +334,7 @@ def reconcile_canceled_subscription_operation(
         if operation.status is ExternalOperationStatus.SUCCEEDED:
             return "already_reconciled"
         if operation.status not in {
+            ExternalOperationStatus.RUNNING,
             ExternalOperationStatus.UNKNOWN,
             ExternalOperationStatus.NEEDS_REVIEW,
         }:
@@ -366,10 +367,18 @@ def reconcile_canceled_subscription_operation(
             clock=_now,
             lease_policy=lambda _domain, _operation_type: timedelta(minutes=5),
         )
-        coordinator.reconcile_in(
-            uow.external_operations,
-            operation.envelope.operation_id,
-            evidence=evidence,
-            actor_ref_hash=None,
-        )
+        if operation.status is ExternalOperationStatus.RUNNING:
+            coordinator.finish_confirmed_in(
+                uow.external_operations,
+                operation.envelope.operation_id,
+                evidence=evidence,
+                actor_ref_hash=None,
+            )
+        else:
+            coordinator.reconcile_in(
+                uow.external_operations,
+                operation.envelope.operation_id,
+                evidence=evidence,
+                actor_ref_hash=None,
+            )
         return "reconciled"
