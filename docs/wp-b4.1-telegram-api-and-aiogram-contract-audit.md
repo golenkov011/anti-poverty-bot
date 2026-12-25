@@ -160,22 +160,22 @@ Telegram хранит incoming updates не дольше 24 часов; след
 
 ## 8. Результат WP-B4.1
 
-<verified>
+### Подтверждено
 - Поля BotSubscriptionUpdated проверены.
 - Родительский Update.update_id доступен в aiogram 3.30.0 handler context как event_update.
 - Дедупликация по update_id технически реализуема.
 - Внешняя операция editUserStarSubscription не имеет documented idempotency key.
 - Bot API не документирует способ читать текущее состояние auto-renew после потерянного ответа.
 - Общий ExternalOperation ledger подходит как основа; новые persisted statuses не нужны.
-</verified>
 
-<open>
+### Открытые вопросы
+
 - Точная fence/dispatch_blocked policy для cancel, sync и recovery.
 - Runtime aiogram version в конкретном production окружении.
 - Консервативная классификация API error responses; официальная документация не даёт универсальной гарантии отсутствия side effect.
 - Правило sequence epoch для update_id после длительного отсутствия updates.
 - Точная совместимость существующих PaymentExternalOperationCapability и lifecycle capabilities; требует отдельного интерфейсного проектирования.
-</open>
+
 
 ## 9. Рекомендуемое продолжение
 
