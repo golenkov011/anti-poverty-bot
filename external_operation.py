@@ -213,6 +213,7 @@ _PAYMENT_FINGERPRINT_SAFE_FIELDS = frozenset({
     "operation_variant",
     "subscription_period_days",
     "currency_code",
+    "amount_units",
 })
 
 
@@ -278,6 +279,7 @@ def build_payment_operation_fingerprint(
             "operation_variant": str,
             "subscription_period_days": int,
             "currency_code": str,
+            "amount_units": int,
         }[key]
         if value is not None and type(value) is not expected_type:
             raise TypeError(f"{key} has an invalid value type for the approved fingerprint schema")
