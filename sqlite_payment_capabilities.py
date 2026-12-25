@@ -364,14 +364,14 @@ class SQLitePaymentIntentCapability:
         ).fetchone()
         if intent is None or intent["plan"] not in allowed_plans:
             return False
-        if intent["status"] == "checkout" and intent["checkout_query_id"] == query_id:
-            return True
         created_at = datetime.fromisoformat(intent["created_at"])
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
         invoice_age = now - created_at.astimezone(timezone.utc)
         if not timedelta(0) <= invoice_age <= timedelta(minutes=30):
             return False
+        if intent["status"] == "checkout" and intent["checkout_query_id"] == query_id:
+            return True
         reusable_expired_claim = (
             intent["status"] == "expired"
             and intent["checkout_claimed_at"] is not None
