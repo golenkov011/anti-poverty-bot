@@ -359,6 +359,13 @@ class PaymentExternalOperationCapability(Protocol):
     ) -> ExternalOperationRecord:
         ...
 
+    def mark_operation_needs_review(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
 
 @runtime_checkable
 class AuthorizationFenceCapability(Protocol):
