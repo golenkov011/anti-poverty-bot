@@ -12,6 +12,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 
 from external_operation import (
+    ExternalOperationDomain,
     ExternalOperationEvidenceOutcome,
     ExternalOperationIdentityConflict,
     ExternalOperationStatus,
@@ -323,7 +324,8 @@ def reconcile_canceled_subscription_operation(
             },
         )
         if (
-            operation.envelope.user_id != user_id
+            operation.envelope.domain is not ExternalOperationDomain.PAYMENT
+            or operation.envelope.user_id != user_id
             or operation.envelope.provider != _PROVIDER
             or operation.envelope.operation_type != _CANCEL_OPERATION_TYPE
             or operation.envelope.fingerprint_schema_version != 1
