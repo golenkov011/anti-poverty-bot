@@ -264,7 +264,7 @@ class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     payment: PaymentTransactionCapability
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
-    settlement: PaymentSettlementCapability
+    settlement: PaymentSettlementCapability | None
 
 
 @runtime_checkable
@@ -306,7 +306,7 @@ class PaymentCapabilitySet:
     payment: PaymentTransactionCapability
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
-    settlement: PaymentSettlementCapability
+    settlement: PaymentSettlementCapability | None = None
 
 
 @runtime_checkable
