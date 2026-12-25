@@ -19,6 +19,7 @@ from external_operation import (
 
 _KEY_PREFIX = "PAYMENT_HMAC_KEY_"
 _VERSION_RE = re.compile(r"[A-Z0-9][A-Z0-9._-]{0,79}\Z")
+_HEX_KEY_RE = re.compile(r"(?:[0-9a-fA-F]{2})+\\Z")
 
 
 @dataclass(frozen=True, slots=True)
