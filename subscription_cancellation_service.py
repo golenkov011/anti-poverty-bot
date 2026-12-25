@@ -303,8 +303,16 @@ async def execute_subscription_cancellation(
     if record is None:
         return CancellationResult(CancellationResultStatus.NOT_FOUND)
     if record.status is ExternalOperationStatus.SUCCEEDED:
+        if snapshot is not None and (
+            not snapshot.subscription_auto_renew
+            and snapshot.chain_auto_renew == "disabled"
+        ):
+            return CancellationResult(
+                CancellationResultStatus.ALREADY_DISABLED,
+                snapshot.expires_at,
+            )
         return CancellationResult(
-            CancellationResultStatus.ALREADY_DISABLED,
+            CancellationResultStatus.NEEDS_REVIEW,
             snapshot.expires_at if snapshot else None,
         )
     if record.status in {
