@@ -445,12 +445,12 @@ def test_t2_failure_keeps_t1_receipt_and_retry_applies_once(update_db: Path):
     assert update_service.apply_subscription_update(
         bot_identity=BOT_IDENTITY, update_id=1011, user_id=USER_ID,
     ) == "already_processed"
-    assert _one(
+    assert tuple(_one(
         update_db,
         "SELECT status,chain_initial_charge_id,sequence_epoch "
         "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
         (BOT_IDENTITY, 1011),
-    ) == ("processed", INITIAL_CHARGE_ID, 1)
+    )) == ("processed", INITIAL_CHARGE_ID, 1)
     assert _one(
         update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
     )[0] == 0
