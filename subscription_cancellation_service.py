@@ -230,6 +230,14 @@ def _claim(request: CancellationRequest, keyring: PaymentHMACKeyring, operation_
         current = uow.external_operations.get_operation(operation_id)
         if current is None or current.envelope.user_id != request.user_id:
             return None
+        snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
+            user_id=request.user_id,
+            initial_charge_id=request.initial_charge_id,
+        )
+        if snapshot is None:
+            return None
+        if not snapshot.subscription_auto_renew and snapshot.chain_auto_renew == "disabled":
+            return current, None
         if current.status in {
             ExternalOperationStatus.UNKNOWN,
             ExternalOperationStatus.NEEDS_REVIEW,
@@ -330,6 +338,11 @@ async def execute_subscription_cancellation(
         return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
     current, lease = claimed
     if lease is None:
+        if (
+            not snapshot.subscription_auto_renew
+            and snapshot.chain_auto_renew == "disabled"
+        ):
+            return CancellationResult(CancellationResultStatus.ALREADY_DISABLED, snapshot.expires_at)
         if current.status is ExternalOperationStatus.SUCCEEDED:
             return CancellationResult(CancellationResultStatus.ALREADY_DISABLED, snapshot.expires_at)
         if current.status in {ExternalOperationStatus.UNKNOWN, ExternalOperationStatus.NEEDS_REVIEW}:
