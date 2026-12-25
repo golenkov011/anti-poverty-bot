@@ -203,3 +203,82 @@ def test_expired_running_becomes_unknown():
     unknown = coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
     assert unknown.status is ExternalOperationStatus.UNKNOWN
     assert not repo.uow.list_due_operations(now=now[0])
+
+
+def test_canceled_target_state_moves_running_operation_to_needs_review():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker", actor_ref_hash=None,
+    )
+    coordinator.mark_running(
+        envelope.operation_id, lease_token=lease.lease_token,
+        fencing_version=lease.fencing_version, actor_ref_hash=None,
+    )
+
+    with repo.unit_of_work(write=True) as uow:
+        reviewed = coordinator.mark_needs_review_in(
+            uow, envelope.operation_id, actor_ref_hash=None,
+            evidence_ref_hash="e" * 64,
+        )
+
+    assert reviewed.status is ExternalOperationStatus.NEEDS_REVIEW
+    assert reviewed.fencing_version == lease.fencing_version + 1
+    assert reviewed.lease_token is None
+    audit = list(repo.uow.audit_events.values())[-1]
+    assert audit.action_code == "operation_target_state_confirmed_cause_unverified"
+    assert audit.resulting_status is ExternalOperationStatus.NEEDS_REVIEW
+
+
+def test_canceled_target_state_moves_unknown_operation_to_needs_review():
+    repo = InMemoryExternalOperationRepository()
+    now = [NOW]
+    coordinator = _coordinator(repo, clock=lambda: now[0], lease=timedelta(seconds=1))
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker", actor_ref_hash=None,
+    )
+    coordinator.mark_running(
+        envelope.operation_id, lease_token=lease.lease_token,
+        fencing_version=lease.fencing_version, actor_ref_hash=None,
+    )
+    now[0] = NOW + timedelta(seconds=2)
+    unknown = coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
+    assert unknown.status is ExternalOperationStatus.UNKNOWN
+
+    with repo.unit_of_work(write=True) as uow:
+        reviewed = coordinator.mark_needs_review_in(
+            uow, envelope.operation_id, actor_ref_hash=None,
+            evidence_ref_hash="f" * 64,
+        )
+
+    assert reviewed.status is ExternalOperationStatus.NEEDS_REVIEW
+    assert reviewed.fencing_version == unknown.fencing_version + 1
+    assert reviewed.lease_token is None
+
+
+def test_mark_needs_review_is_idempotent_for_already_reviewed_operation():
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    envelope = _envelope(ExternalOperationDomain.OPERATIONAL)
+    coordinator.prepare(envelope, actor_ref_hash=None)
+    _, lease = coordinator.claim(
+        envelope.operation_id, owner_id="worker", actor_ref_hash=None,
+    )
+    coordinator.mark_running(
+        envelope.operation_id, lease_token=lease.lease_token,
+        fencing_version=lease.fencing_version, actor_ref_hash=None,
+    )
+    with repo.unit_of_work(write=True) as uow:
+        first = coordinator.mark_needs_review_in(
+            uow, envelope.operation_id, actor_ref_hash=None,
+        )
+        audit_count = len(repo.uow.audit_events)
+        second = coordinator.mark_needs_review_in(
+            uow, envelope.operation_id, actor_ref_hash=None,
+        )
+    assert first == second
+    assert len(repo.uow.audit_events) == audit_count
