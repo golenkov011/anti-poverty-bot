@@ -25,6 +25,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
+from external_operation import ExternalOperationStatus
 from payment_intent_service import (
     reserve_payment_invoice_operation,
     start_payment_invoice_operation,
