@@ -519,7 +519,7 @@ class SQLiteSubscriptionUpdateInboxCapability:
         self, *, bot_identity: str, update_id: int, user_id: int,
         payload_digest: str, digest_algorithm_version: str,
         digest_key_version: str, state: str, received_at: datetime,
-    ) -> bool:
+    ) -> str:
         _require_active_transaction(self._connection)
         self._validate_identity(bot_identity, update_id)
         if type(user_id) is not int or user_id <= 0:
@@ -609,13 +609,22 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             raise RuntimeError("authorization fence blocks subscription update application")
 
     def get_update_receipt(
-        self, *, bot_identity: str, update_id: int
+        self, *, bot_identity: str, update_id: int, user_id: int
     ) -> SubscriptionUpdateReceipt | None:
-        receipt = SQLiteSubscriptionUpdateInboxCapability(self._connection).get_update_receipt(
-            bot_identity=bot_identity, update_id=update_id
-        )
+        _require_active_transaction(self._connection)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        SQLiteSubscriptionUpdateInboxCapability._validate_identity(bot_identity, update_id)
+        row = self._connection.execute(
+            "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,chain_initial_charge_id,"
+            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND update_id=? AND user_id=?",
+            (bot_identity, update_id, user_id),
+        ).fetchone()
+        receipt = SQLiteSubscriptionUpdateInboxCapability._receipt(row)
         if receipt is not None:
-            self._require_lock(receipt.user_id, allow_blocked_cancellation=True)
+            self._require_lock(user_id, allow_blocked_cancellation=True)
         return receipt
 
     def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
@@ -647,13 +656,15 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         )
 
     def mark_update_review(
-        self, *, bot_identity: str, update_id: int, reason: str,
+        self, *, bot_identity: str, update_id: int, user_id: int, reason: str,
         chain_initial_charge_id: str | None = None, now: datetime,
     ) -> None:
-        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        receipt = self.get_update_receipt(
+            bot_identity=bot_identity, update_id=update_id, user_id=user_id
+        )
         if receipt is None:
             raise LookupError("subscription update receipt not found for review")
-        self._require_lock(receipt.user_id, allow_blocked_cancellation=True)
+        self._require_lock(user_id, allow_blocked_cancellation=True)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("review reason is required")
         self._connection.execute(
@@ -672,8 +683,10 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             user_id,
             allow_blocked_cancellation=(allow_blocked_cancellation and state == "canceled"),
         )
-        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
-        if receipt is None or receipt.user_id != user_id:
+        receipt = self.get_update_receipt(
+            bot_identity=bot_identity, update_id=update_id, user_id=user_id
+        )
+        if receipt is None:
             raise LookupError("subscription update receipt is missing or belongs to another user")
         if receipt.status == "processed":
             return "already_processed"
@@ -697,7 +710,7 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         ).fetchone()
         if chain is None or payment is None or subscription is None:
             self.mark_update_review(
-                bot_identity=bot_identity, update_id=update_id,
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                 reason="Subscription chain no longer matches a confirmed active subscription",
                 chain_initial_charge_id=chain_initial_charge_id, now=now,
             )
@@ -716,7 +729,7 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             if elapsed < timedelta(days=7):
                 if update_id <= previous["update_id"]:
                     self.mark_update_review(
-                        bot_identity=bot_identity, update_id=update_id,
+                        bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                         reason="Stale or out-of-order Telegram subscription update",
                         chain_initial_charge_id=chain_initial_charge_id, now=now,
                     )
@@ -731,7 +744,7 @@ class SQLiteSubscriptionUpdateApplicationCapability:
                 ).fetchone()
                 if pending is not None:
                     self.mark_update_review(
-                        bot_identity=bot_identity, update_id=update_id,
+                        bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                         reason="Cannot start a new sequence epoch while prior receipts are pending",
                         chain_initial_charge_id=chain_initial_charge_id, now=now,
                     )
@@ -757,7 +770,7 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         elif state == "active":
             if self._order.fence_dispatch_blocked is not False:
                 self.mark_update_review(
-                    bot_identity=bot_identity, update_id=update_id,
+                    bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                     reason="Blocked authorization fence prohibits enabling auto-renew",
                     chain_initial_charge_id=chain_initial_charge_id, now=now,
                 )
