@@ -42,7 +42,7 @@ class _PaymentUnitOfWork:
     payment: PaymentTransactionCapability
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
-    settlement: PaymentSettlementCapability
+    settlement: PaymentSettlementCapability | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,8 +132,10 @@ class DefaultTransactionManager:
                 capabilities.external_operations, PaymentExternalOperationCapability
             ):
                 raise TypeError("backend did not provide a payment ExternalOperation capability")
-            if not isinstance(capabilities.settlement, PaymentSettlementCapability):
-                raise TypeError("backend did not provide a payment-settlement capability")
+            if capabilities.settlement is not None and not isinstance(
+                capabilities.settlement, PaymentSettlementCapability
+            ):
+                raise TypeError("backend provided an invalid payment-settlement capability")
             return _PaymentUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
