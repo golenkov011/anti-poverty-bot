@@ -57,6 +57,19 @@ def record_telegram_payment_event(
         )
 
 
+def review_telegram_payment_event(
+    *, charge_id: str, user_id: int, reason: str,
+) -> bool:
+    """Safely park an already-received charge for review under the payment fence."""
+    now = _now()
+    with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        uow.payment.lock_payment_scope(user_id)
+        return uow.settlement.record_confirmed_payment_review(
+            charge_id=charge_id, user_id=user_id, reason=reason, now=now,
+        )
+
+
 def settle_telegram_payment_event(
     *, charge_id: str, user_id: int,
 ) -> PaymentSettlementResult:
