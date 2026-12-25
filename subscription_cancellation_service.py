@@ -223,7 +223,7 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
 
 
 def _claim(request: CancellationRequest, keyring: PaymentHMACKeyring, operation_id: UUID):
-    actor_hash = _actor_ref_hash(request.actor_id, keyring)
+    actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
         _lock_user(uow, request.user_id, require_dispatch_allowed=True)
         coordinator = _coordinator(uow)
@@ -265,7 +265,7 @@ def _finalize(
     *,
     confirmed_success: bool,
 ) -> None:
-    actor_hash = _actor_ref_hash(request.actor_id, keyring)
+    actor_hash = _actor_ref_hash(request, keyring)
     target = (
         ExternalOperationStatus.SUCCEEDED
         if confirmed_success else ExternalOperationStatus.UNKNOWN
