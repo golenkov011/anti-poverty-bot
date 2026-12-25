@@ -17,6 +17,10 @@ from transaction_uow import (
     ReadinessQueryCapability,
     TransactionBackendSession,
     TransactionPurpose,
+    SubscriptionUpdateInboxCapability,
+    SubscriptionUpdateApplicationCapability,
+    AuthorizationFenceCapability,
+    PaymentTransactionCapability,
 )
 
 
@@ -30,7 +34,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | PaymentEventCapability | ReadinessQueryCapability,
+    PaymentCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability,
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -151,6 +155,35 @@ class SQLiteTransactionSession:
             raise TypeError("SQLite capability builder returned an invalid inbox capability")
         self._capabilities_built = True
         return capability
+
+    def subscription_update_inbox_capability(self) -> SubscriptionUpdateInboxCapability:
+        self._require_active()
+        if self._read_only is not False or self._capabilities_built:
+            raise RuntimeError("subscription-update inbox requires a fresh write transaction")
+        capability = self._capability_builder(
+            self._connection, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE
+        )
+        if not isinstance(capability, SubscriptionUpdateInboxCapability):
+            raise TypeError("SQLite builder returned an invalid subscription-update inbox capability")
+        self._capabilities_built = True
+        return capability
+
+    def subscription_update_application_capabilities(self) -> tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability]:
+        self._require_active()
+        if self._read_only is not False or self._capabilities_built:
+            raise RuntimeError("subscription-update application requires a fresh write transaction")
+        capabilities = self._capability_builder(
+            self._connection, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY
+        )
+        if (
+            not isinstance(capabilities, tuple) or len(capabilities) != 3
+            or not isinstance(capabilities[0], AuthorizationFenceCapability)
+            or not isinstance(capabilities[1], PaymentTransactionCapability)
+            or not isinstance(capabilities[2], SubscriptionUpdateApplicationCapability)
+        ):
+            raise TypeError("SQLite builder returned invalid subscription-update application capabilities")
+        self._capabilities_built = True
+        return capabilities
 
     def readiness_capability(self) -> ReadinessQueryCapability:
         """Build only the read-only readiness capability for READINESS."""
