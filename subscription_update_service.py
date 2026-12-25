@@ -6,8 +6,6 @@ No Telegram API calls, DDL, migrations, or background work belong here.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -52,7 +50,7 @@ def _payload_digest(payload: str, *, key: bytes, version: str) -> str:
 def record_subscription_update(
     *, bot_identity: str, update_id: int, user_id: int,
     invoice_payload: str, state: str,
-) -> bool:
+) -> str:
     """T1: persist a receipt independent of AuthorizationFence and entitlements."""
     if not isinstance(invoice_payload, str) or not invoice_payload or len(invoice_payload) > 512:
         raise ValueError("Telegram invoice payload is invalid")
@@ -127,6 +125,38 @@ def apply_subscription_update(
             return "needs_review"
 
         chain = matched[0]
+        # An older T1 receipt may have survived a failed T2 transaction without
+        # a chain association. Resolve pending receipts against this same legacy
+        # chain before advancing its per-chain sequence.
+        for pending in capability.list_pending_updates(user_id=user_id):
+            if (
+                pending.bot_identity == bot_identity
+                and pending.update_id == update_id
+            ):
+                continue
+            pending_key = dict(keyring.keys).get(pending.digest_key_version)
+            if pending_key is None:
+                capability.mark_update_review(
+                    bot_identity=bot_identity, update_id=update_id,
+                    reason="An earlier pending receipt cannot be resolved with retained HMAC keys",
+                    chain_initial_charge_id=chain.initial_charge_id, now=now,
+                )
+                return "needs_review"
+            pending_digest = _payload_digest(
+                chain.invoice_payload, key=pending_key,
+                version=pending.digest_key_version,
+            )
+            if (
+                pending.payload_digest == pending_digest
+                and pending.received_at <= receipt.received_at
+            ):
+                capability.mark_update_review(
+                    bot_identity=bot_identity, update_id=update_id,
+                    reason="An earlier receipt for this subscription chain is still pending",
+                    chain_initial_charge_id=chain.initial_charge_id, now=now,
+                )
+                return "needs_review"
+
         if fence.dispatch_blocked and receipt.state != "canceled":
             capability.mark_update_review(
                 bot_identity=bot_identity,
