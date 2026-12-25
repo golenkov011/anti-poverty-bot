@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from external_operation import (
     ExternalOperationDomain,
     ExternalOperationEnvelope,
+    ExternalOperationIdentityConflict,
     ExternalOperationStatus,
     PaymentFingerprintSchema,
     build_payment_operation_fingerprint,
@@ -194,11 +195,57 @@ def finish_payment_invoice_operation(
 def claim_payment_intent_checkout(
     *, payload: str, user_id: int, currency: str, amount: int,
     query_id: str, allowed_plans: tuple[str, ...],
+    subscription_period_days: int,
 ) -> bool:
-    """Perform all intent state checks and the pre-checkout claim atomically."""
+    """Verify the created invoice operation and claim checkout in one local UoW."""
+    keyring = load_payment_hmac_keyring()
+    aliases = keyring.payment_identity_aliases(
+        user_id=user_id,
+        provider=_PAYMENT_PROVIDER,
+        operation_type=_PAYMENT_OPERATION_TYPE,
+        reference_kind=_PAYMENT_REFERENCE_KIND,
+        provider_reference=payload,
+    )
     now = _now()
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.CLAIM) as uow:
         _lock_payment_user(uow, user_id)
+        operation = None
+        for alias in aliases:
+            candidate = uow.external_operations.get_operation_by_identity(alias)
+            if candidate is None:
+                continue
+            if operation is not None and operation.envelope.operation_id != candidate.envelope.operation_id:
+                raise ExternalOperationIdentityConflict(
+                    "retained HMAC aliases resolve to different payment operations"
+                )
+            operation = candidate
+        if operation is None or operation.status is not ExternalOperationStatus.SUCCEEDED:
+            return False
+        if (
+            operation.envelope.user_id != user_id
+            or operation.envelope.provider != _PAYMENT_PROVIDER
+            or operation.envelope.operation_type != _PAYMENT_OPERATION_TYPE
+            or operation.envelope.fingerprint_schema_version != 2
+        ):
+            return False
+        expected_fingerprints = {
+            build_payment_operation_fingerprint(
+                schema=_PAYMENT_FINGERPRINT_SCHEMA,
+                operation_type=_PAYMENT_OPERATION_TYPE,
+                user_id=user_id,
+                provider=_PAYMENT_PROVIDER,
+                parameters={
+                    "plan_code": plan,
+                    "operation_variant": "recurring_subscription",
+                    "subscription_period_days": subscription_period_days,
+                    "currency_code": currency,
+                    "amount_units": amount,
+                },
+            )
+            for plan in allowed_plans
+        }
+        if operation.envelope.fingerprint not in expected_fingerprints:
+            return False
         return uow.payment_intents.claim_payment_intent_for_checkout(
             payload=payload,
             user_id=user_id,
