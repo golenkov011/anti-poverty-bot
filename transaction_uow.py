@@ -121,14 +121,26 @@ class PaymentEventCapability(Protocol):
         ...
 
 
+class PaymentSettlementStatus(StrEnum):
+    ACTIVATED = "ACTIVATED"
+    ALREADY_PROCESSED = "ALREADY_PROCESSED"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentSettlementResult:
+    status: PaymentSettlementStatus
+    plan: str | None = None
+
+
 @runtime_checkable
 class PaymentSettlementCapability(Protocol):
     """Fenced payment settlement and review writes inside one payment UoW."""
 
     def settle_confirmed_payment(
         self, *, charge_id: str, user_id: int, now: datetime,
-    ) -> tuple[str, str | None]:
-        """Return (ACTIVATED|ALREADY_PROCESSED|REVIEW_REQUIRED, plan)."""
+    ) -> PaymentSettlementResult:
+        """Return a typed settlement outcome and optional plan."""
         ...
 
     def record_confirmed_payment_review(
