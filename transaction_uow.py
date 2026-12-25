@@ -195,7 +195,7 @@ class SubscriptionUpdateApplicationCapability(Protocol):
     """T2 narrow subscription synchronization surface inside a fenced UoW."""
 
     def get_update_receipt(
-        self, *, bot_identity: str, update_id: int
+        self, *, bot_identity: str, update_id: int, user_id: int
     ) -> SubscriptionUpdateReceipt | None:
         ...
 
@@ -213,7 +213,7 @@ class SubscriptionUpdateApplicationCapability(Protocol):
         ...
 
     def mark_update_review(
-        self, *, bot_identity: str, update_id: int, reason: str,
+        self, *, bot_identity: str, update_id: int, user_id: int, reason: str,
         chain_initial_charge_id: str | None = None, now: datetime,
     ) -> None:
         ...
