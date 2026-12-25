@@ -108,10 +108,9 @@ def load_payment_hmac_keyring(
             raise ValueError("payment HMAC secret name contains an invalid key version")
         if not isinstance(raw_value, str) or not raw_value or raw_value != raw_value.strip():
             raise ValueError("payment HMAC secret is empty or not canonical")
-        try:
-            key = bytes.fromhex(raw_value)
-        except ValueError:
-            raise ValueError("payment HMAC secrets must be hexadecimal") from None
+        if not _HEX_KEY_RE.fullmatch(raw_value):
+            raise ValueError("payment HMAC secrets must be even-length hexadecimal")
+        key = bytes.fromhex(raw_value)
         retained.append((version, key))
     retained.sort(key=lambda item: item[0])
     if not retained:
