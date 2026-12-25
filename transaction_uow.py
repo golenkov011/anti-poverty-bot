@@ -174,7 +174,7 @@ class SubscriptionUpdateInboxCapability(Protocol):
         self, *, bot_identity: str, update_id: int, user_id: int,
         payload_digest: str, digest_algorithm_version: str,
         digest_key_version: str, state: str, received_at: datetime,
-    ) -> bool:
+    ) -> str:
         ...
 
     def get_update_receipt(
@@ -199,6 +199,9 @@ class SubscriptionUpdateApplicationCapability(Protocol):
         ...
 
     def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
+        ...
+
+    def list_pending_updates(self, *, user_id: int) -> tuple[SubscriptionUpdateReceipt, ...]:
         ...
 
     def apply_update(
