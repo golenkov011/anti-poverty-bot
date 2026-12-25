@@ -396,3 +396,115 @@ def test_stale_update_id_is_retained_for_review(update_db: Path):
         update_db, "SELECT status FROM telegram_subscription_update_inbox WHERE update_id=?",
         (1009,),
     )[0] == "needs_review"
+
+
+
+def test_t2_failure_keeps_t1_receipt_and_retry_applies_once(update_db: Path):
+    assert _record_update(update_id=1011, state="canceled") == "inserted"
+
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            """
+            CREATE TRIGGER reject_subscription_auto_renew_disable
+            BEFORE UPDATE OF auto_renew ON subscriptions
+            WHEN NEW.auto_renew=0
+            BEGIN
+                SELECT RAISE(ABORT, 'forced T2 failure');
+            END;
+            """
+        )
+        connection.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced T2 failure"):
+        update_service.apply_subscription_update(
+            bot_identity=BOT_IDENTITY, update_id=1011, user_id=USER_ID,
+        )
+
+    receipt_after_failure = _one(
+        update_db,
+        "SELECT status,chain_initial_charge_id,sequence_epoch "
+        "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1011),
+    )
+    assert tuple(receipt_after_failure) == ("received", None, None)
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 1
+    assert _one(
+        update_db, "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )[0] == "enabled"
+
+    with closing(_connect(update_db)) as connection:
+        connection.execute("DROP TRIGGER reject_subscription_auto_renew_disable")
+        connection.commit()
+
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1011, user_id=USER_ID,
+    ) == "processed"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1011, user_id=USER_ID,
+    ) == "already_processed"
+    assert _one(
+        update_db,
+        "SELECT status,chain_initial_charge_id,sequence_epoch "
+        "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1011),
+    ) == ("processed", INITIAL_CHARGE_ID, 1)
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 0
+
+
+def test_new_sequence_epoch_is_allowed_after_seven_day_gap(update_db: Path, monkeypatch):
+    assert _record_update(update_id=1200, state="active") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1200, user_id=USER_ID,
+    ) == "processed"
+
+    after_gap = NOW + timedelta(days=8)
+    monkeypatch.setattr(update_service, "_now", lambda: after_gap)
+    # Telegram update_id values may be reset/randomized after a week without updates.
+    assert _record_update(update_id=7, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=7, user_id=USER_ID,
+    ) == "processed"
+
+    receipt = _one(
+        update_db,
+        "SELECT status,sequence_epoch FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 7),
+    )
+    assert tuple(receipt) == ("processed", 2)
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 0
+
+
+def test_new_sequence_epoch_is_blocked_while_earlier_receipt_is_pending(
+    update_db: Path, monkeypatch,
+):
+    assert _record_update(update_id=1300, state="active") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1300, user_id=USER_ID,
+    ) == "processed"
+
+    after_gap = NOW + timedelta(days=8)
+    monkeypatch.setattr(update_service, "_now", lambda: after_gap)
+    assert _record_update(update_id=4, state="failed") == "inserted"
+    assert _record_update(update_id=5, state="canceled") == "inserted"
+
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=5, user_id=USER_ID,
+    ) == "needs_review"
+    pending = _one(
+        update_db,
+        "SELECT status,sequence_epoch FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 5),
+    )
+    assert tuple(pending) == ("needs_review", None)
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 1
