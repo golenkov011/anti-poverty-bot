@@ -3476,9 +3476,11 @@ def test_subscription_handler_retries_t2_after_duplicate_t1_receipt(monkeypatch)
         calls.append(("record", kwargs))
         return next(record_results)
 
+    apply_results = iter(("processed", "already_processed"))
+
     def apply_update(**kwargs):
         calls.append(("apply", kwargs))
-        return "processed"
+        return next(apply_results)
 
     def reconcile(**kwargs):
         calls.append(("reconcile", kwargs))
