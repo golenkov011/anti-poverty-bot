@@ -145,7 +145,9 @@ class DefaultTransactionManager:
 
         return self._unit_of_work(read_only=False, build=build)
 
-    def payment_inbox_unit_of_work(self):
+    def payment_inbox_unit_of_work(
+        self,
+    ) -> AbstractContextManager[PaymentInboxComposedUnitOfWork]:
         """Open T1 with only the durable inbox capability and no authorization fence."""
         purpose = TransactionPurpose.INBOX_RECEIVE
         validate_transaction_request(purpose=purpose, write=True)
