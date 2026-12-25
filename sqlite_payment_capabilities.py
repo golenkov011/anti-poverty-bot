@@ -357,11 +357,12 @@ class SQLitePaymentIntentCapability:
             "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
             (user_id, checkout_cutoff),
         )
-        intent = self._connection.execute(
+        cursor = self._connection.execute(
             "SELECT status,created_at,checkout_claimed_at,checkout_query_id,plan "
             "FROM payment_intents WHERE payload=? AND user_id=? AND currency=? AND amount=?",
             (payload, user_id, currency, amount),
-        ).fetchone()
+        )
+        intent = _row_dict(cursor, cursor.fetchone())
         if intent is None or intent["plan"] not in allowed_plans:
             return False
         created_at = datetime.fromisoformat(intent["created_at"])
