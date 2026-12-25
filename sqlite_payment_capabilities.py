@@ -24,6 +24,7 @@ from external_operation import (
     expire_running_external_operation,
     finish_external_operation,
     mark_external_operation_running,
+    mark_external_operation_needs_review,
     reconcile_external_operation,
     release_expired_claimed_external_operation,
 )
@@ -1601,6 +1602,35 @@ class SQLiteExternalOperationRepository:
         )
         if cursor.rowcount != 1:
             raise GenerationConflict("running operation expiry compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def mark_operation_needs_review(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if current.status is not expected_status:
+            raise GenerationConflict("external operation review status compare-and-swap failed")
+        updated = mark_external_operation_needs_review(
+            current, now=now, expected_fencing_version=expected_fencing_version,
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status='needs_review',fencing_version=?,"
+            "lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=?,completed_at=NULL "
+            "WHERE operation_id=? AND status=? AND fencing_version=?",
+            (
+                updated.fencing_version, _dump_dt(updated.updated_at),
+                str(operation_id), expected_status.value, expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation review compare-and-swap failed")
         self._append_audit(audit_event)
         return updated
 
