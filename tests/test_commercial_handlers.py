@@ -3427,3 +3427,173 @@ def test_ops_status_is_admin_only_and_does_not_expose_queue_identifiers(monkeypa
     assert "Telegram user ID" not in output
     assert "ops-charge" not in output
     assert bot.cancellations == [] and bot.refunds == []
+
+
+
+@pytest.mark.parametrize("t1_result", ["conflict", "error"])
+def test_subscription_handler_does_not_run_t2_when_t1_conflicts_or_fails(
+    monkeypatch, t1_result,
+):
+    calls = []
+
+    def record_update(**kwargs):
+        calls.append(("record", kwargs))
+        if t1_result == "error":
+            raise RuntimeError("temporary T1 storage failure")
+        return "conflict"
+
+    monkeypatch.setattr(commercial, "record_subscription_update", record_update)
+    monkeypatch.setattr(
+        commercial,
+        "apply_subscription_update",
+        lambda **kwargs: calls.append(("apply", kwargs)) or "processed",
+    )
+    monkeypatch.setattr(
+        commercial,
+        "reconcile_canceled_subscription_operation",
+        lambda **kwargs: calls.append(("reconcile", kwargs)) or "reconciled",
+    )
+
+    event = SimpleNamespace(
+        state="canceled",
+        invoice_payload="invoice-123",
+        user=SimpleNamespace(id=9001),
+    )
+    asyncio.run(
+        commercial.subscription_updated(
+            event, SimpleNamespace(update_id=601), SimpleNamespace(id=123456),
+        )
+    )
+
+    assert [call[0] for call in calls] == ["record"]
+
+
+def test_subscription_handler_retries_t2_after_duplicate_t1_receipt(monkeypatch):
+    calls = []
+    record_results = iter(("inserted", "duplicate"))
+
+    def record_update(**kwargs):
+        calls.append(("record", kwargs))
+        return next(record_results)
+
+    def apply_update(**kwargs):
+        calls.append(("apply", kwargs))
+        return "processed"
+
+    def reconcile(**kwargs):
+        calls.append(("reconcile", kwargs))
+        return "needs_review"
+
+    monkeypatch.setattr(commercial, "record_subscription_update", record_update)
+    monkeypatch.setattr(commercial, "apply_subscription_update", apply_update)
+    monkeypatch.setattr(
+        commercial, "reconcile_canceled_subscription_operation", reconcile,
+    )
+    event = SimpleNamespace(
+        state="canceled",
+        invoice_payload="invoice-123",
+        user=SimpleNamespace(id=9001),
+    )
+    bot = SimpleNamespace(id=123456)
+
+    asyncio.run(commercial.subscription_updated(event, SimpleNamespace(update_id=602), bot))
+    asyncio.run(commercial.subscription_updated(event, SimpleNamespace(update_id=602), bot))
+
+    assert [call[0] for call in calls] == [
+        "record", "apply", "reconcile",
+        "record", "apply", "reconcile",
+    ]
+    assert [call[1].get("update_id") for call in calls] == [602] * 6
+
+
+def test_subscription_handler_retries_reconciliation_after_replay(monkeypatch):
+    calls = []
+    apply_results = iter(("processed", "already_processed"))
+    reconciliation_attempts = 0
+
+    def record_update(**kwargs):
+        calls.append(("record", kwargs))
+        return "inserted" if sum(name == "record" for name, _ in calls) == 1 else "duplicate"
+
+    def apply_update(**kwargs):
+        calls.append(("apply", kwargs))
+        return next(apply_results)
+
+    def reconcile(**kwargs):
+        nonlocal reconciliation_attempts
+        reconciliation_attempts += 1
+        calls.append(("reconcile", kwargs))
+        if reconciliation_attempts == 1:
+            raise RuntimeError("temporary reconciliation failure")
+        return "needs_review"
+
+    monkeypatch.setattr(commercial, "record_subscription_update", record_update)
+    monkeypatch.setattr(commercial, "apply_subscription_update", apply_update)
+    monkeypatch.setattr(
+        commercial, "reconcile_canceled_subscription_operation", reconcile,
+    )
+    event = SimpleNamespace(
+        state="canceled",
+        invoice_payload="invoice-123",
+        user=SimpleNamespace(id=9001),
+    )
+    bot = SimpleNamespace(id=123456)
+
+    asyncio.run(commercial.subscription_updated(event, SimpleNamespace(update_id=603), bot))
+    asyncio.run(commercial.subscription_updated(event, SimpleNamespace(update_id=603), bot))
+
+    assert [name for name, _ in calls] == [
+        "record", "apply", "reconcile",
+        "record", "apply", "reconcile",
+    ]
+    assert reconciliation_attempts == 2
+
+
+def test_subscription_handler_does_not_double_apply_after_ambiguous_t2_commit(
+    monkeypatch,
+):
+    calls = []
+    committed = {"value": False}
+    applied_side_effects = {"count": 0}
+    apply_attempts = 0
+
+    def record_update(**kwargs):
+        calls.append(("record", kwargs))
+        return "inserted" if sum(name == "record" for name, _ in calls) == 1 else "duplicate"
+
+    def apply_update(**kwargs):
+        nonlocal apply_attempts
+        apply_attempts += 1
+        calls.append(("apply", kwargs))
+        if committed["value"]:
+            return "already_processed"
+        # Model a commit that succeeded but whose acknowledgement was lost.
+        applied_side_effects["count"] += 1
+        committed["value"] = True
+        raise RuntimeError("T2 commit acknowledgement lost")
+
+    def reconcile(**kwargs):
+        calls.append(("reconcile", kwargs))
+        return "needs_review"
+
+    monkeypatch.setattr(commercial, "record_subscription_update", record_update)
+    monkeypatch.setattr(commercial, "apply_subscription_update", apply_update)
+    monkeypatch.setattr(
+        commercial, "reconcile_canceled_subscription_operation", reconcile,
+    )
+    event = SimpleNamespace(
+        state="canceled",
+        invoice_payload="invoice-123",
+        user=SimpleNamespace(id=9001),
+    )
+    bot = SimpleNamespace(id=123456)
+
+    asyncio.run(commercial.subscription_updated(event, SimpleNamespace(update_id=604), bot))
+    asyncio.run(commercial.subscription_updated(event, SimpleNamespace(update_id=604), bot))
+
+    assert apply_attempts == 2
+    assert applied_side_effects["count"] == 1
+    assert [name for name, _ in calls] == [
+        "record", "apply",
+        "record", "apply", "reconcile",
+    ]
