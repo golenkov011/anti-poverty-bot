@@ -196,6 +196,7 @@ class _SQLiteLockOrder:
 
     def __init__(self) -> None:
         self.fence_user_id: int | None = None
+        self.fence_dispatch_blocked: bool | None = None
         self.payment_user_id: int | None = None
 
 
@@ -231,6 +232,7 @@ class SQLiteAuthorizationFenceCapability:
             raise RuntimeError("one transaction cannot lock authorization fences for multiple users")
         record = self._read(user_id)
         self._order.fence_user_id = user_id
+        self._order.fence_dispatch_blocked = record.dispatch_blocked
         return record
 
     def read_authorization_fence_snapshot(self, user_id: int) -> AuthorizationFenceSnapshot:
@@ -486,10 +488,16 @@ class SQLitePaymentSettlementCapability:
         self._connection = connection
         self._order = order
 
-    def _require_payment_lock(self, user_id: int) -> None:
+    def _require_payment_lock(
+        self, user_id: int, *, allow_blocked: bool = False
+    ) -> None:
         _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
         if self._order.payment_user_id != user_id:
             raise RuntimeError("PaymentTransactionCapability must lock this user first")
+        if self._order.fence_dispatch_blocked and not allow_blocked:
+            raise RuntimeError("authorization fence blocks payment entitlement settlement")
 
     @staticmethod
     def _timestamp(value: datetime) -> str:
@@ -564,8 +572,8 @@ class SQLitePaymentSettlementCapability:
     def record_confirmed_payment_review(
         self, *, charge_id: str, user_id: int, reason: str, now: datetime,
     ) -> bool:
-        self._require_payment_lock(user_id)
-        if not isinstance(reason, str) or not reason.strip():
+        self._require_payment_lock(user_id, allow_blocked=True)
+        if not isinstance(reason, str) or not reason.strip()
             raise ValueError("review reason is required")
         event = self._connection.execute(
             "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
