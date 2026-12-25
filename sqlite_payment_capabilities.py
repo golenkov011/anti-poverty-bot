@@ -7,7 +7,7 @@ authorization fence before the payment lock; ExternalOperation has no lock API.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -306,8 +306,8 @@ class SQLitePaymentIntentCapability:
         if not isinstance(payload, str) or not payload or len(payload) > 128:
             raise ValueError("payload must be a bounded non-empty string")
         now_text = self._timestamp(now)
-        cutoff = self._timestamp(now - __import__("datetime").timedelta(minutes=30))
-        checkout_cutoff = self._timestamp(now - __import__("datetime").timedelta(minutes=10))
+        cutoff = self._timestamp(now - timedelta(minutes=30))
+        checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
         self._connection.execute(
             "UPDATE payment_intents SET status='expired' "
             "WHERE user_id=? AND status='pending' AND created_at<=?",
@@ -351,7 +351,7 @@ class SQLitePaymentIntentCapability:
         if not isinstance(allowed_plans, tuple) or not allowed_plans:
             raise ValueError("allowed_plans must be a non-empty tuple")
         now_text = self._timestamp(now)
-        checkout_cutoff = self._timestamp(now - __import__("datetime").timedelta(minutes=10))
+        checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
         self._connection.execute(
             "UPDATE payment_intents SET status='expired' "
             "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
@@ -370,7 +370,6 @@ class SQLitePaymentIntentCapability:
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
         invoice_age = now - created_at.astimezone(timezone.utc)
-        from datetime import timedelta
         if not timedelta(0) <= invoice_age <= timedelta(minutes=30):
             return False
         reusable_expired_claim = (
@@ -397,7 +396,7 @@ class SQLitePaymentIntentCapability:
         updated = self._connection.execute(
             "UPDATE payment_intents SET status='checkout',checkout_claimed_at=?,"
             "checkout_query_id=? WHERE payload=? AND user_id=?",
-            (now_text, now_text, query_id, payload, user_id),
+            (now_text, query_id, payload, user_id),
         )
         return updated.rowcount == 1
 
