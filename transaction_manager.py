@@ -20,6 +20,10 @@ from transaction_uow import (
     PaymentIntentCapability,
     PaymentSettlementCapability,
     PaymentTransactionCapability,
+    SubscriptionUpdateInboxCapability,
+    SubscriptionUpdateApplicationCapability,
+    SubscriptionUpdateInboxComposedUnitOfWork,
+    FencedSubscriptionUpdateApplicationComposedUnitOfWork,
     ReadinessComposedUnitOfWork,
     ReadinessQueryCapability,
     TransactionBackendSession,
@@ -49,6 +53,20 @@ class _PaymentUnitOfWork:
 class _PaymentInboxUnitOfWork:
     purpose: TransactionPurpose
     payment_events: PaymentEventCapability
+
+
+@dataclass(frozen=True, slots=True)
+class _SubscriptionUpdateInboxUnitOfWork:
+    purpose: TransactionPurpose
+    subscription_updates: SubscriptionUpdateInboxCapability
+
+
+@dataclass(frozen=True, slots=True)
+class _FencedSubscriptionUpdateApplicationUnitOfWork:
+    purpose: TransactionPurpose
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    subscription_updates: SubscriptionUpdateApplicationCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +178,43 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide a payment-event capability")
             return _PaymentInboxUnitOfWork(
                 purpose=purpose, payment_events=capability
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+    def subscription_update_inbox_unit_of_work(
+        self,
+    ) -> AbstractContextManager[SubscriptionUpdateInboxComposedUnitOfWork]:
+        purpose = TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> SubscriptionUpdateInboxComposedUnitOfWork:
+            capability = session.subscription_update_inbox_capability()
+            if not isinstance(capability, SubscriptionUpdateInboxCapability):
+                raise TypeError("backend did not provide a subscription-update inbox capability")
+            return _SubscriptionUpdateInboxUnitOfWork(
+                purpose=purpose, subscription_updates=capability
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+    def subscription_update_application_unit_of_work(
+        self,
+    ) -> AbstractContextManager[FencedSubscriptionUpdateApplicationComposedUnitOfWork]:
+        purpose = TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> FencedSubscriptionUpdateApplicationComposedUnitOfWork:
+            fence, payment, capability = session.subscription_update_application_capabilities()
+            if not isinstance(fence, AuthorizationFenceCapability):
+                raise TypeError("backend did not provide an authorization-fence capability")
+            if not isinstance(payment, PaymentTransactionCapability):
+                raise TypeError("backend did not provide a payment capability")
+            if not isinstance(capability, SubscriptionUpdateApplicationCapability):
+                raise TypeError("backend did not provide a subscription-update application capability")
+            return _FencedSubscriptionUpdateApplicationUnitOfWork(
+                purpose=purpose, authorization_fence=fence, payment=payment,
+                subscription_updates=capability,
             )
 
         return self._unit_of_work(read_only=False, build=build)
