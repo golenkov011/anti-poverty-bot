@@ -44,6 +44,7 @@ class TransactionPurpose(StrEnum):
     INBOX_RECEIVE = "inbox_receive"
     SUBSCRIPTION_UPDATE_RECEIVE = "subscription_update_receive"
     SUBSCRIPTION_UPDATE_APPLY = "subscription_update_apply"
+    SUBSCRIPTION_CANCELLATION = "subscription_cancellation"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -62,7 +63,7 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
-    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY} and not write:
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION} and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
@@ -235,6 +236,57 @@ class PaymentSettlementCapability(Protocol):
         ...
 
 
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionCancellationSnapshot:
+    """Verified immutable identity and current local state of one exact paid chain."""
+
+    user_id: int
+    initial_charge_id: str
+    plan: str
+    currency: str
+    amount: int
+    last_charge_id: str
+    invoice_payload: str
+    expires_at: datetime
+    subscription_auto_renew: bool
+    chain_auto_renew: str
+    chain_state: str
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        for name, value in (
+            ("initial_charge_id", self.initial_charge_id),
+            ("last_charge_id", self.last_charge_id),
+            ("invoice_payload", self.invoice_payload),
+            ("plan", self.plan),
+            ("currency", self.currency),
+        ):
+            if not isinstance(value, str) or not value or len(value) > 512:
+                raise ValueError(f"{name} must be a bounded non-empty string")
+        if type(self.amount) is not int or self.amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if not isinstance(self.expires_at, datetime) or self.expires_at.tzinfo is None:
+            raise ValueError("expires_at must be timezone-aware")
+        if type(self.subscription_auto_renew) is not bool:
+            raise TypeError("subscription_auto_renew must be bool")
+
+
+@runtime_checkable
+class SubscriptionCancellationCapability(Protocol):
+    """Exact-chain cancellation reads and local finalization in caller-owned UoW."""
+
+    def get_cancellation_snapshot(
+        self, *, user_id: int, initial_charge_id: str
+    ) -> SubscriptionCancellationSnapshot | None:
+        ...
+
+    def disable_auto_renew(
+        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime
+    ) -> bool:
+        ...
+
 @runtime_checkable
 class PaymentExternalOperationCapability(Protocol):
     """Restricted ExternalOperation surface available inside a Payment UoW.
@@ -350,6 +402,17 @@ class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     settlement: PaymentSettlementCapability | None
 
 
+
+@runtime_checkable
+class SubscriptionCancellationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Purpose-bound UoW for cancellation; fence and payment lock precede all writes."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+    subscription_cancellation: SubscriptionCancellationCapability
+
+
 @runtime_checkable
 class PaymentInboxComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """T1 write transaction with only the durable Telegram event inbox capability."""
@@ -402,6 +465,7 @@ class PaymentCapabilitySet:
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
     settlement: PaymentSettlementCapability | None = None
+    subscription_cancellation: SubscriptionCancellationCapability | None = None
 
 
 @runtime_checkable
@@ -466,6 +530,9 @@ class TransactionManager(Protocol):
         self, *, purpose: TransactionPurpose
     ) -> AbstractContextManager[FencedPaymentComposedUnitOfWork]:
         """Accept PREPARE/CLAIM/FINALIZE/RECONCILE only; commit or rollback once."""
+        ...
+
+    def subscription_cancellation_unit_of_work(self) -> AbstractContextManager[SubscriptionCancellationComposedUnitOfWork]:
         ...
 
     def payment_inbox_unit_of_work(
