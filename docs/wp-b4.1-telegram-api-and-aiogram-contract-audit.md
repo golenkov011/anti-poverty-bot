@@ -151,6 +151,28 @@ Telegram хранит incoming updates не дольше 24 часов; след
 
 самостоятельно открывают DB connection/transaction и используют `payment_user_locks`. Их перенос на общий Transaction Manager необходим по A1/A2.
 
+### AuthorizationFence и dispatch_blocked
+В текущем WP-B2 `payment_intent_service.py` helper `_lock_payment_user` сначала вызывает `lock_authorization_fence`, затем по умолчанию запрещает операцию при `dispatch_blocked=True), и только после этого берёт Payment scope lock. Для локальной финализации уже начатой операции используется явный `require_dispatch_allowed=False`.
+
+В SQLite adapter:
+- `lock_authorization_fence` fail-closed при отсутствии строки и фиксирует состояние `dispatch_blocked` в lock-order tracker;
+- `lock_payment_scope` проверяет, что fence того же пользователя взят первым;
+- settlement capability отдельно блокирует entitlement settlement при blocked fence, кроме явно разрешённого review path;
+- ExternalOperation coordinator для PAYMENT проверяет user scope и требует caller-owned UoW/взятый payment lock, но сам по себе не задаёт универсальную политику `dispatch_blocked`.
+
+Вывод: порядок fence → payment lock уже механически защищён, но политика blocked/unblocked остаётся обязанностью purpose-specific service. Для WP-B4 нельзя полагаться на один общий default:
+- отмена автопродления должна иметь возможность безопасно зафиксировать прекращение будущих списаний, если это совместимо с текущим authorization/delete fence;
+- восстановление/выдача или продление entitlement при blocked fence должны fail closed;
+- входящее событие о том, что пользователь сам включил продление, нельзя игнорировать без отдельной политики, но его нельзя превращать в выдачу доступа;
+- финализация ранее начатой внешней операции должна быть отделена от права начинать новый внешний вызов.
+
+Эти пункты требуют отдельного purpose-by-purpose contract matrix до реализации; они не меняют ранее утверждённые AuthorizationFence semantics.
+
+### Inbox capability boundary
+Текущий `PaymentEventCapability` WP-B3 предназначен для receipt успешного платежа: его контракт требует `charge_id`, currency, amount, recurring flags и expiry. Он не подходит напрямую для subscription Update receipt, где естественный provider key — `update_id`, а поля — user, invoice_payload и state.
+
+Необходимо спроектировать отдельную узкую capability/receipt contract для subscription updates либо явно дискриминированное расширение inbox, не превращая его в универсальный raw event repository. Решение о физической таблице/DDL не принято. Рекомендуемая безопасная форма — durable receipt (T1, без entitlement mutation) и отдельная fenced application transaction (T2), по аналогии с WP-B3; это проектное предложение, а не разрешение на схему/код.
+
 ## 7. Зависимость aiogram
 
 Текущий `requirements.txt`:
@@ -170,7 +192,8 @@ Telegram хранит incoming updates не дольше 24 часов; след
 
 ### Открытые вопросы
 
-- Точная fence/dispatch_blocked policy для cancel, sync и recovery.
+- Точная fence/dispatch_blocked policy matrix для cancel, sync и recovery.
+- Контракт отдельной узкой durable receipt capability для subscription Update и её T1/T2 граница.
 - Runtime aiogram version в конкретном production окружении.
 - Консервативная классификация API error responses; официальная документация не даёт универсальной гарантии отсутствия side effect.
 - Правило sequence epoch для update_id после длительного отсутствия updates.
