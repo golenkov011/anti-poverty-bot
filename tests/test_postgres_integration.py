@@ -2428,7 +2428,6 @@ def test_postgres_reminder_interval_is_persistent_and_controls_repeat(postgres_u
             ("pg-reminder-interval", user_id, utc_now().isoformat(), (utc_now()-timedelta(hours=1)).isoformat()),
         )
         conn.commit()
-        conn.commit()
     assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
     advance_task_reminder(user_id, "pg-reminder-interval")
     with storage.get_db() as conn:
