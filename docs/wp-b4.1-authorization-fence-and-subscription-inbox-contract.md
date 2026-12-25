@@ -1,5 +1,31 @@
 # WP-B4.1 — матрица AuthorizationFence и контракт inbox для BotSubscriptionUpdated
 
+Статус: **архитектурные решения F1, F2, I1, I2 и O2 утверждены владельцем проекта 25.12.2026. Сроки хранения R1 отложены до совместного решения в WP-B6.**  
+Утверждение относится к архитектурному контракту. Оно **не разрешает реализацию, тесты, SQL/DDL, миграции, изменение БД/Neon/Infrlo, secrets, production, deployment/restart или merge**. Для каждого такого действия требуется отдельное разрешение.  
+Репозиторий: `golenkov011/anti-poverty-bot`.  
+Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`.
+
+## Реестр утверждённых решений
+
+| ID | Решение | Итог |
+|---|---|---|
+| F1 | Матрица поведения AuthorizationFence из раздела 2 | **Утверждено** |
+| F2 | При blocked fence разрешена только узкая локальная обработка достоверного `canceled`: установить `auto_renew=false`; сохранить оплаченный expiry и историю; не вызывать Telegram и не менять entitlement/payment ledger | **Утверждено** |
+| I1 | Раздельные `SubscriptionUpdateInboxCapability` (T1) и `SubscriptionUpdateApplicationCapability` (T2) | **Утверждено** |
+| I2 | Ключ receipt `(bot_identity, update_id)`; versioned HMAC digest для invoice_payload reference | **Утверждено** |
+| O2 | Консервативная per-chain sequence epoch; недоказанный порядок, stale/conflicting updates и неоднозначное сопоставление направляются в review | **Утверждено** |
+| R1 | Сроки хранения receipts и review evidence согласовать вместе с WP-B6 с учётом удаления аккаунта и приватности | **Отложено до WP-B6** |
+
+### Ограничение для F2
+
+Исключение F2 применимо только к достоверно полученному и точно сопоставленному `canceled` update. Оно не разрешает новый внешний dispatch, повторный вызов Telegram, изменение `expires_at`, выдачу/отзыв entitlement, изменение ledger или автоматическое снятие AuthorizationFence. При конфликте, неполной идентичности или недоказанном порядке — review.
+
+### Ограничение для O2
+
+Per-chain epoch и дедупликация по `update_id` не означают, что `update_id` является глобальным вечным timestamp/version. Переключение epoch не должно перескакивать через pending receipts предыдущей epoch. Точный срок хранения и очистка receipt/review данных остаются в R1 и будут согласованы в WP-B6.
+
+---
+
 Статус: **проектное предложение для согласования; не является утверждённым расширением A1–A8 и не разрешает реализацию**.  
 Дата: 25.12.2026.  
 Репозиторий: `golenkov011/anti-poverty-bot`.  
