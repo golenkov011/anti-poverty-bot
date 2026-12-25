@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from external_operation import (
     ExternalOperationEvidenceOutcome,
@@ -328,7 +328,7 @@ def reconcile_canceled_subscription_operation(
             or operation.envelope.operation_type != _CANCEL_OPERATION_TYPE
             or operation.envelope.fingerprint_schema_version != 1
             or operation.envelope.fingerprint != expected_fingerprint
-            or operation.envelope.canonical_identity != matched_alias
+            or operation.envelope.canonical_identity not in aliases
         ):
             return "operation_identity_mismatch"
         if operation.status is ExternalOperationStatus.SUCCEEDED:
@@ -364,7 +364,7 @@ def reconcile_canceled_subscription_operation(
         coordinator = ExternalOperationCoordinator(
             uow.external_operations,
             clock=_now,
-            lease_policy=lambda _domain, _operation_type: __import__("datetime").timedelta(minutes=5),
+            lease_policy=lambda _domain, _operation_type: timedelta(minutes=5),
         )
         coordinator.reconcile_in(
             uow.external_operations,
