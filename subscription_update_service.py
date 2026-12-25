@@ -8,9 +8,19 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import hashlib
 from datetime import datetime, timezone
 
-from external_operation import build_external_reference_digest
+from external_operation import (
+    ExternalOperationEvidenceOutcome,
+    ExternalOperationIdentityConflict,
+    ExternalOperationStatus,
+    PaymentFingerprintSchema,
+    _issue_verified_external_operation_evidence,
+    build_external_reference_digest,
+    build_payment_operation_fingerprint,
+)
+from external_operation_coordinator import ExternalOperationCoordinator
 from payment_hmac_keyring import load_payment_hmac_keyring
 from sqlite_payment_capabilities import create_sqlite_transaction_manager
 from storage import _backend
@@ -18,6 +28,13 @@ from storage import _backend
 
 _PROVIDER = "telegram"
 _REFERENCE_KIND = "telegram_subscription_invoice_payload"
+_CANCEL_OPERATION_TYPE = "telegram_subscription_auto_renew_cancel"
+_CANCEL_REFERENCE_KIND = "telegram_subscription_chain_cancel"
+_CANCEL_FINGERPRINT_SCHEMA = PaymentFingerprintSchema(
+    operation_type=_CANCEL_OPERATION_TYPE,
+    version=1,
+    allowed_fields=frozenset({"plan_code", "currency_code", "amount_units"}),
+)
 
 
 def _now() -> datetime:
@@ -184,3 +201,175 @@ def apply_subscription_update(
                 fence.dispatch_blocked and receipt.state == "canceled"
             ),
         )
+
+
+def reconcile_canceled_subscription_operation(
+    *, bot_identity: str, update_id: int, user_id: int,
+) -> str:
+    """Verify one processed canceled receipt and reconcile only its exact operation.
+
+    This path performs local reads and an ExternalOperation state transition only.
+    It never calls Telegram and remains narrowly usable while the AuthorizationFence
+    is blocked, because the incoming canceled event is already durably processed.
+    """
+    if not isinstance(bot_identity, str) or not bot_identity or len(bot_identity) > 80:
+        raise ValueError("bot_identity is invalid")
+    if type(update_id) is not int or update_id < 0:
+        raise ValueError("update_id must be a non-negative integer")
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+
+    keyring = load_payment_hmac_keyring()
+    now = _now()
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        # Fence first, payment lock second. A blocked fence is permitted here
+        # only because this function accepts a durable, already-processed
+        # canceled receipt and performs no external side effect.
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        uow.payment.lock_payment_scope(user_id)
+        receipt = uow.subscription_updates.get_update_receipt(
+            bot_identity=bot_identity, update_id=update_id
+        )
+        if receipt is None or receipt.user_id != user_id:
+            return "receipt_mismatch"
+        if receipt.state != "canceled" or receipt.status != "processed":
+            return "receipt_not_processed_canceled"
+        if not receipt.chain_initial_charge_id or not receipt.sequence_epoch:
+            return "receipt_missing_chain_sequence"
+
+        receipt_key = dict(keyring.keys).get(receipt.digest_key_version)
+        if receipt_key is None or receipt.digest_algorithm_version != "hmac-sha256-v1":
+            return "receipt_hmac_key_unavailable"
+
+        candidates = uow.subscription_updates.list_chain_candidates(user_id=user_id)
+        matched = []
+        for candidate in candidates:
+            if candidate.initial_charge_id != receipt.chain_initial_charge_id:
+                continue
+            digest = _payload_digest(
+                candidate.invoice_payload,
+                key=receipt_key,
+                version=receipt.digest_key_version,
+            )
+            if digest == receipt.payload_digest:
+                matched.append(candidate)
+        if len(matched) != 1:
+            return "chain_mismatch"
+
+        chain = matched[0]
+        # The existing T2 sequence policy must have accepted this receipt.
+        # Also refuse reconciliation while an earlier matching receipt remains
+        # pending for the same bot and chain.
+        for pending in uow.subscription_updates.list_pending_updates(user_id=user_id):
+            if pending.bot_identity != bot_identity or pending.update_id == update_id:
+                continue
+            pending_key = dict(keyring.keys).get(pending.digest_key_version)
+            if pending_key is None:
+                return "earlier_receipt_key_unavailable"
+            pending_digest = _payload_digest(
+                chain.invoice_payload,
+                key=pending_key,
+                version=pending.digest_key_version,
+            )
+            if (
+                pending.payload_digest == pending_digest
+                and pending.received_at <= receipt.received_at
+            ):
+                return "earlier_receipt_pending"
+
+        snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
+            user_id=user_id,
+            initial_charge_id=chain.initial_charge_id,
+            allow_blocked_after_confirmed_effect=True,
+        )
+        if (
+            snapshot is None
+            or snapshot.subscription_auto_renew
+            or snapshot.chain_auto_renew != "disabled"
+            or snapshot.chain_state != "active"
+        ):
+            return "local_cancellation_not_confirmed"
+
+        aliases = keyring.payment_identity_aliases(
+            user_id=user_id,
+            provider=_PROVIDER,
+            operation_type=_CANCEL_OPERATION_TYPE,
+            reference_kind=_CANCEL_REFERENCE_KIND,
+            provider_reference=chain.initial_charge_id,
+        )
+        operation = None
+        matched_alias = None
+        for alias in aliases:
+            candidate = uow.external_operations.get_operation_by_identity(alias)
+            if candidate is None:
+                continue
+            if operation is not None and operation.envelope.operation_id != candidate.envelope.operation_id:
+                raise ExternalOperationIdentityConflict(
+                    "cancellation HMAC aliases resolve to multiple operations"
+                )
+            operation = candidate
+            matched_alias = alias
+        if operation is None or matched_alias is None:
+            return "no_matching_cancellation_operation"
+        expected_fingerprint = build_payment_operation_fingerprint(
+            schema=_CANCEL_FINGERPRINT_SCHEMA,
+            operation_type=_CANCEL_OPERATION_TYPE,
+            user_id=user_id,
+            provider=_PROVIDER,
+            parameters={
+                "plan_code": snapshot.plan,
+                "currency_code": snapshot.currency,
+                "amount_units": snapshot.amount,
+            },
+        )
+        if (
+            operation.envelope.user_id != user_id
+            or operation.envelope.provider != _PROVIDER
+            or operation.envelope.operation_type != _CANCEL_OPERATION_TYPE
+            or operation.envelope.fingerprint_schema_version != 1
+            or operation.envelope.fingerprint != expected_fingerprint
+            or operation.envelope.canonical_identity != matched_alias
+        ):
+            return "operation_identity_mismatch"
+        if operation.status is ExternalOperationStatus.SUCCEEDED:
+            return "already_reconciled"
+        if operation.status not in {
+            ExternalOperationStatus.UNKNOWN,
+            ExternalOperationStatus.NEEDS_REVIEW,
+        }:
+            return "operation_not_reconcilable"
+
+        evidence_ref_hash = hashlib.sha256(
+            (
+                "telegram-canceled-update:v1|"
+                f"{bot_identity}|{update_id}|{user_id}|"
+                f"{receipt.payload_digest}|{receipt.digest_key_version}|"
+                f"{receipt.sequence_epoch}|{chain.initial_charge_id}"
+            ).encode("utf-8")
+        ).hexdigest()
+        query_scope_hash = hashlib.sha256(
+            f"telegram-update-scope:v1|{bot_identity}|{update_id}|{user_id}".encode("utf-8")
+        ).hexdigest()
+        evidence = _issue_verified_external_operation_evidence(
+            operation_id=operation.envelope.operation_id,
+            provider=_PROVIDER,
+            external_reference_hash=operation.envelope.external_reference_hash,
+            outcome=ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED,
+            evidence_ref_hash=evidence_ref_hash,
+            query_scope_hash=query_scope_hash,
+            pages_fetched=1,
+            observed_at=now,
+            query_complete=True,
+        )
+        coordinator = ExternalOperationCoordinator(
+            uow.external_operations,
+            clock=_now,
+            lease_policy=lambda _domain, _operation_type: __import__("datetime").timedelta(minutes=5),
+        )
+        coordinator.reconcile_in(
+            uow.external_operations,
+            operation.envelope.operation_id,
+            evidence=evidence,
+            actor_ref_hash=None,
+        )
+        return "reconciled"
