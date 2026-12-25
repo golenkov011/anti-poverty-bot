@@ -573,7 +573,7 @@ class SQLitePaymentSettlementCapability:
         self, *, charge_id: str, user_id: int, reason: str, now: datetime,
     ) -> bool:
         self._require_payment_lock(user_id, allow_blocked=True)
-        if not isinstance(reason, str) or not reason.strip()
+        if not isinstance(reason, str) or not reason.strip():
             raise ValueError("review reason is required")
         event = self._connection.execute(
             "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
