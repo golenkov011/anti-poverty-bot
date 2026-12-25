@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+
+from aiogram.methods import SendMessage
 from uuid import uuid4
 
 import commercial
@@ -110,3 +112,60 @@ def test_uncertain_telegram_result_is_recorded_unknown_without_retry(monkeypatch
         "answer",
     ]
     bot.create_invoice_link.assert_awaited_once()
+
+def test_definitive_telegram_rejection_closes_intent_without_retry(monkeypatch):
+    rejection = commercial.TelegramBadRequest(
+        method=SendMessage(chat_id=USER_ID, text="test"),
+        message="simulated definitive rejection",
+    )
+    events, bot, message = _buy_harness(monkeypatch, provider_error=rejection)
+    finish_calls = []
+
+    def capture_finish(**kwargs):
+        finish_calls.append(kwargs)
+        events.append(f"finish:{kwargs['target'].value}")
+
+    monkeypatch.setattr(
+        commercial, "finish_payment_invoice_operation", capture_finish
+    )
+
+    asyncio.run(commercial._buy(message, "premium", user_id=USER_ID))
+
+    assert events == [
+        "reserve",
+        "start",
+        "telegram",
+        "finish:retryable_failure",
+        "answer",
+    ]
+    assert len(finish_calls) == 1
+    assert finish_calls[0]["target"] is ExternalOperationStatus.RETRYABLE_FAILURE
+    assert finish_calls[0]["payload"].startswith("ab:premium:731:")
+    bot.create_invoice_link.assert_awaited_once()
+    assert "отклонил создание счёта" in message.answer.await_args.args[0]
+
+
+def test_successful_provider_result_is_not_delivered_when_persistence_fails(
+    monkeypatch,
+):
+    events, bot, message = _buy_harness(monkeypatch)
+
+    def fail_finish(**kwargs):
+        events.append(f"finish:{kwargs['target'].value}")
+        raise RuntimeError("simulated persistence failure")
+
+    monkeypatch.setattr(
+        commercial, "finish_payment_invoice_operation", fail_finish
+    )
+
+    asyncio.run(commercial._buy(message, "premium", user_id=USER_ID))
+
+    assert events == [
+        "reserve",
+        "start",
+        "telegram",
+        "finish:succeeded",
+        "answer",
+    ]
+    bot.create_invoice_link.assert_awaited_once()
+    assert "мог создать счёт" in message.answer.await_args.args[0]
