@@ -181,6 +181,13 @@ def test_reservation_creates_intent_and_prepared_operation_atomically(payment_db
     assert operation["status"] == "prepared"
     assert operation["fingerprint_schema_version"] == 2
     assert operation["reference_key_version"] == "V1"
+    with closing(_connect(payment_db)) as connection:
+        alias = connection.execute(
+            "SELECT created_at FROM external_operation_identity_aliases "
+            "WHERE operation_id=?",
+            (str(operation_id),),
+        ).fetchone()
+    assert alias["created_at"] == "2026-12-24T12:00:00.000000Z"
 
 
 def test_reservation_rolls_back_intent_when_operation_prepare_fails(
