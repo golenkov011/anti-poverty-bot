@@ -73,7 +73,7 @@ def record_subscription_update(
     keyring = load_payment_hmac_keyring()
     with _manager().subscription_update_inbox_unit_of_work() as uow:
         existing = uow.subscription_updates.get_update_receipt(
-            bot_identity=bot_identity, update_id=update_id, user_id=user_id
+            bot_identity=bot_identity, update_id=update_id
         )
         version = existing.digest_key_version if existing is not None else keyring.active_version
         key = dict(keyring.keys).get(version)
