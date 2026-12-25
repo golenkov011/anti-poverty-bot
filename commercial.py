@@ -946,6 +946,18 @@ async def successful_payment(message: Message):
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
         return
 
+    if (
+        result.status is not PaymentSettlementStatus.ACTIVATED
+        or result.plan not in PLANS
+        or payment_expiry is None
+    ):
+        logging.error("Payment settlement returned an incomplete activation result")
+        await message.answer(
+            "Платёж сохранён, но подтверждения активации нет. Событие требует ручной сверки. "
+            "Не оплачивай повторно; обратись в /paysupport."
+        )
+        return
+
     plan = result.plan
     if plan == "premium":
         try:
