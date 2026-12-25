@@ -258,6 +258,7 @@ class SQLiteAuthorizationFenceCapability:
         )
         if cursor.rowcount != 1:
             raise AuthorizationFenceConflict("authorization fence compare-and-swap failed")
+        self._order.fence_dispatch_blocked = updated.dispatch_blocked
         return updated
 
 
@@ -496,7 +497,7 @@ class SQLitePaymentSettlementCapability:
             raise RuntimeError("AuthorizationFenceCapability must lock this user first")
         if self._order.payment_user_id != user_id:
             raise RuntimeError("PaymentTransactionCapability must lock this user first")
-        if self._order.fence_dispatch_blocked and not allow_blocked:
+        if self._order.fence_dispatch_blocked is not False and not allow_blocked:
             raise RuntimeError("authorization fence blocks payment entitlement settlement")
 
     @staticmethod
