@@ -26,6 +26,12 @@ from aiogram.fsm.state import State, StatesGroup
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
 from external_operation import ExternalOperationStatus
+from payment_confirmation_service import (
+    record_telegram_payment_event as record_durable_telegram_payment_event,
+    review_telegram_payment_event,
+    settle_telegram_payment_event,
+)
+from transaction_uow import PaymentSettlementStatus
 from payment_intent_service import (
     reserve_payment_invoice_operation,
     start_payment_invoice_operation,
@@ -869,20 +875,43 @@ async def successful_payment(message: Message):
     )
     is_recurring = getattr(payment, "is_recurring", False) is True
     charge_id = getattr(payment, "telegram_payment_charge_id", None)
+    user_id = message.from_user.id
 
-    # Persist the Telegram-confirmed event before any entitlement/business logic.
-    # If this write fails, do not claim that the payment was safely recorded.
+    # T1: durable Telegram receipt. This transaction exposes no entitlement,
+    # payment-lock, authorization-fence, review-ledger or processed-status writes.
     try:
-        record_telegram_payment_event(
+        record_durable_telegram_payment_event(
             charge_id=charge_id,
             payload=payment.invoice_payload,
-            user_id=message.from_user.id,
+            user_id=user_id,
             currency=payment.currency,
             amount=payment.total_amount,
             is_recurring=is_recurring,
             is_first_recurring=first_recurring,
             expires_at=payment_expiry,
         )
+    except ValueError as exc:
+        # A conflicting immutable charge identity is never overwritten. If the
+        # original event belongs to this user, attempt a separate fenced review.
+        logging.error(
+            "Conflicting Telegram payment event (exception_type=%s)", type(exc).__name__
+        )
+        try:
+            review_telegram_payment_event(
+                charge_id=charge_id,
+                user_id=user_id,
+                reason="Telegram reused a charge ID with conflicting immutable event fields",
+            )
+        except Exception as review_exc:
+            logging.error(
+                "Could not safely park conflicting Telegram payment event (exception_type=%s)",
+                type(review_exc).__name__,
+            )
+        await message.answer(
+            "Telegram подтвердил платёж, но данные события противоречат ранее сохранённой записи. "
+            "Автоматическая активация запрещена; обратись в /paysupport. Не оплачивай повторно."
+        )
+        return
     except Exception as exc:
         logging.error(
             "Could not persist Telegram-confirmed payment event (exception_type=%s)",
@@ -894,159 +923,52 @@ async def successful_payment(message: Message):
         )
         return
 
+    # T2: authorization fence, payment lock, ledger, intent, subscription,
+    # chain and inbox processed status are committed or rolled back together.
     try:
-        intent = get_payment_intent(payment.invoice_payload)
-    except Exception:
-        log_exception_safely("Could not read payment intent after Telegram confirmed payment")
+        result = settle_telegram_payment_event(charge_id=charge_id, user_id=user_id)
+    except Exception as exc:
+        log_exception_safely("Telegram payment receipt saved but fenced settlement failed")
+        logging.error(
+            "Payment settlement deferred (exception_type=%s)", type(exc).__name__
+        )
         await message.answer(
-            "Telegram подтвердил платёж, событие сохранено, но база временно недоступна. "
-            "Доступ пока не активирован. Не оплачивай повторно; обратись в /paysupport."
+            "Telegram подтвердил платёж, событие сохранено, но база временно недоступна "
+            "или требует проверки доступа. Подписка пока не активирована. "
+            "Не оплачивай повторно; обратись в /paysupport."
         )
         return
 
-    if (
-        intent is None
-        or intent["user_id"] != message.from_user.id
-        or intent["currency"] != payment.currency
-        or intent["amount"] != payment.total_amount
-        or intent["plan"] not in PLANS
-        or payment.currency != "XTR"
-        or is_recurring is not True
-        or first_recurring is None
-        or payment_expiry is None
-    ):
-        logging.error("Received unmatched or incomplete successful Telegram payment update")
-        review_saved = False
-        try:
-            record_confirmed_payment_for_review(
-                charge_id=charge_id,
-                payload=payment.invoice_payload,
-                user_id=message.from_user.id,
-                currency=payment.currency,
-                amount=payment.total_amount,
-                is_recurring=is_recurring,
-                is_first_recurring=first_recurring,
-                expires_at=payment_expiry,
-                reason="Telegram payment confirmed but invoice intent or subscription metadata did not match",
-            )
-            review_saved = True
-        except Exception:
-            log_exception_safely("Could not persist unmatched Telegram payment for manual review")
-        try:
-            mark_telegram_payment_event_review(
-                charge_id,
-                "Invoice intent or subscription metadata did not match",
-            )
-        except Exception:
-            log_exception_safely("Could not mark Telegram payment event for review")
-        notice = (
-            "Платёж сохранён для проверки"
-            if review_saved
-            else "Событие платежа сохранено; требуется ручная сверка"
-        )
+    if result.status is PaymentSettlementStatus.REVIEW_REQUIRED:
         await message.answer(
             "Telegram подтвердил платёж, но данные не позволяют безопасно включить доступ. "
-            f"{notice}. Не оплачивай повторно; напиши /paysupport."
+            "Платёж сохранён для ручной сверки. Не оплачивай повторно; напиши /paysupport."
         )
         return
 
-    expires_at = payment_expiry
-    try:
-        activated = activate_subscription(
-            charge_id=charge_id,
-            payload=payment.invoice_payload,
-            user_id=message.from_user.id,
-            plan=intent["plan"],
-            currency=payment.currency,
-            amount=payment.total_amount,
-            expires_at=expires_at,
-            is_first_recurring=first_recurring,
-        )
-    except Exception as exc:
-        log_exception_safely("Payment verified by Telegram but subscription activation failed")
-        try:
-            record_confirmed_payment_for_review(
-                charge_id=charge_id,
-                payload=payment.invoice_payload,
-                user_id=message.from_user.id,
-                currency=payment.currency,
-                amount=payment.total_amount,
-                is_recurring=True,
-                is_first_recurring=first_recurring,
-                expires_at=payment_expiry,
-                reason=f"Activation failed: {type(exc).__name__}",
-            )
-        except Exception:
-            log_exception_safely("Could not persist confirmed payment for manual review")
-        try:
-            mark_telegram_payment_event_review(
-                charge_id,
-                f"Activation failed: {type(exc).__name__}",
-            )
-        except Exception:
-            log_exception_safely("Could not mark failed Telegram payment event for review")
-        await message.answer(
-            "Telegram подтвердил платёж, но доступ пока не активирован. "
-            "Событие сохранено для сверки, если база доступна. Не оплачивай повторно; "
-            "напиши /paysupport."
-        )
-        return
-
-    event_status = None
-    if activated:
-        try:
-            mark_telegram_payment_event_processed(charge_id)
-        except Exception as exc:
-            # Entitlement is already committed. A stale inbox row is safe to inspect
-            # and reconcile; never undo a confirmed subscription here.
-            logging.error(
-                "Payment entitlement committed but inbox status update failed (exception_type=%s)",
-                type(exc).__name__,
-            )
-    else:
-        # False can mean a true duplicate or a charge parked in the review ledger.
-        # Only the durable inbox status distinguishes these cases safely.
-        try:
-            event_status = get_telegram_payment_event_status(charge_id)
-        except Exception as exc:
-            logging.error(
-                "Could not inspect payment inbox after duplicate charge (exception_type=%s)",
-                type(exc).__name__,
-            )
-        if event_status != "processed":
-            try:
-                mark_telegram_payment_event_review(
-                    charge_id,
-                    "Charge already exists locally but entitlement is not confirmed by inbox status",
-                )
-            except Exception:
-                log_exception_safely("Could not keep duplicate unprocessed payment in review")
-
-    if activated:
-        if intent["plan"] == "premium":
-            try:
-                profile = get_user(message.from_user.id)
-                if profile.current_step == "complete":
-                    result = diagnose(profile)
-                    titles = list(result.plan) + [
-                        "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
-                        "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
-                        "Контрольная точка 90 дней: повтори диагностику и обнови план.",
-                    ]
-                    add_plan_tasks(message.from_user.id, titles, horizon_days=90)
-            except Exception:
-                log_exception_safely("Could not expand the action plan after premium purchase")
-        await message.answer(
-            f"Оплата подтверждена Telegram. Тариф «{intent['plan']}» активен до "
-            f"{expires_at:%d.%m.%Y %H:%M} UTC. Добро пожаловать!"
-        )
-    elif event_status == "processed":
+    if result.status is PaymentSettlementStatus.ALREADY_PROCESSED:
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
-    else:
-        await message.answer(
-            "Платёж уже зарегистрирован, но подтверждения выдачи доступа нет. "
-            "Событие оставлено на ручную сверку; не оплачивай повторно и обратись в /paysupport."
-        )
+        return
+
+    plan = result.plan
+    if plan == "premium":
+        try:
+            profile = get_user(user_id)
+            if profile.current_step == "complete":
+                diagnostic = diagnose(profile)
+                titles = list(diagnostic.plan) + [
+                    "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+                    "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+                    "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+                ]
+                add_plan_tasks(user_id, titles, horizon_days=90)
+        except Exception:
+            log_exception_safely("Could not expand the action plan after premium purchase")
+
+    await message.answer(
+        f"Оплата подтверждена Telegram. Тариф «{plan}» активен до "
+        f"{payment_expiry:%d.%m.%Y %H:%M} UTC. Добро пожаловать!"
+    )
 
 
 @router.message(Command("chain_cancel_pending"))
