@@ -411,6 +411,381 @@ class SQLitePaymentIntentCapability:
         return updated.rowcount == 1
 
 
+class SQLitePaymentEventCapability:
+    """T1 durable receipt only: insert-if-absent, immutable comparison and status read."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    def record_event(
+        self, *, charge_id: str, user_id: int, payload: str, currency: str,
+        amount: int, is_recurring: bool, is_first_recurring: bool | None,
+        expires_at: datetime | None, received_at: datetime,
+    ) -> bool:
+        _require_active_transaction(self._connection)
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 256:
+            raise ValueError("charge_id must be a bounded non-empty string")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        if not isinstance(currency, str) or not currency or len(currency) > 16:
+            raise ValueError("currency must be a bounded non-empty string")
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if type(is_recurring) is not bool:
+            raise ValueError("is_recurring must be bool")
+        if is_first_recurring is not None and type(is_first_recurring) is not bool:
+            raise ValueError("is_first_recurring must be bool or None")
+        expected = (
+            user_id, payload, currency, amount, int(is_recurring),
+            None if is_first_recurring is None else int(is_first_recurring),
+            self._timestamp(expires_at) if expires_at is not None else None,
+        )
+        cursor = self._connection.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status,received_at) VALUES (?,?,?,?,?,?,?,?,'received',?) "
+            "ON CONFLICT(charge_id) DO NOTHING",
+            (charge_id, *expected, self._timestamp(received_at)),
+        )
+        if cursor.rowcount == 1:
+            return True
+        row = self._connection.execute(
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Telegram payment event conflict could not be reconciled")
+        if tuple(row) != expected:
+            raise ValueError("Telegram charge ID conflicts with an existing payment event")
+        return False
+
+    def get_event_status(self, charge_id: str) -> str | None:
+        _require_active_transaction(self._connection)
+        if not isinstance(charge_id, str) or not charge_id:
+            raise ValueError("charge_id is required")
+        row = self._connection.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        return row[0] if row is not None else None
+
+
+class SQLitePaymentSettlementCapability:
+    """T2 fenced settlement and review ledger, sharing one payment UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    def _review(self, event, *, reason: str, now: datetime) -> bool:
+        charge_id = event["charge_id"]
+        existing = self._connection.execute(
+            "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is None:
+            intent = self._connection.execute(
+                "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+                (event["payload"],),
+            ).fetchone()
+            matches = (
+                intent is not None and intent["user_id"] == event["user_id"]
+                and intent["currency"] == event["currency"]
+                and intent["amount"] == event["amount"]
+                and intent["plan"] in {"helper", "premium"}
+            )
+            now_text = self._timestamp(now)
+            if matches:
+                if event["is_first_recurring"] == 1:
+                    self._connection.execute(
+                        "INSERT INTO telegram_subscription_chains "
+                        "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                        "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,'unknown','review_required',?,?,?) "
+                        "ON CONFLICT(initial_charge_id) DO NOTHING",
+                        (charge_id,event["user_id"],event["payload"],intent["plan"],event["currency"],
+                         event["amount"],charge_id,now_text,event["expires_at"],reason[:500],now_text,now_text),
+                    )
+                self._connection.execute(
+                    "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                    "VALUES (?,?,?,?,?,?,'paid',?) ON CONFLICT(charge_id) DO NOTHING",
+                    (charge_id,event["payload"],event["user_id"],intent["plan"],event["currency"],
+                     event["amount"],now_text),
+                )
+                if event["is_first_recurring"] == 1 and intent["status"] in {"pending","expired","checkout"}:
+                    self._connection.execute(
+                        "UPDATE payment_intents SET status='paid' "
+                        "WHERE payload=? AND status IN ('pending','expired','checkout')",
+                        (event["payload"],),
+                    )
+            elif event["currency"] == "XTR":
+                self._connection.execute(
+                    "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                    "VALUES (?,?,?,'unmatched',?,?,'paid',?) ON CONFLICT(charge_id) DO NOTHING",
+                    (charge_id,event["payload"],event["user_id"],event["currency"],event["amount"],now_text),
+                )
+            self._connection.execute(
+                "INSERT INTO confirmed_payment_reviews "
+                "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+                "expires_at,reason,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?)",
+                (charge_id,event["user_id"],event["payload"],event["currency"],event["amount"],
+                 event["is_recurring"],event["is_first_recurring"],event["expires_at"],
+                 reason[:500],now_text),
+            )
+        updated = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (reason[:500], charge_id),
+        )
+        return updated.rowcount == 1 or self._connection.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
+        ).fetchone()[0] == "needs_review"
+
+    def record_confirmed_payment_review(
+        self, *, charge_id: str, user_id: int, reason: str, now: datetime,
+    ) -> bool:
+        self._require_payment_lock(user_id)
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        event = self._connection.execute(
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None or event["user_id"] != user_id:
+            return False
+        if event["status"] == "processed":
+            return False
+        return self._review(event, reason=reason, now=now)
+
+    def settle_confirmed_payment(
+        self, *, charge_id: str, user_id: int, now: datetime,
+    ) -> tuple[str, str | None]:
+        self._require_payment_lock(user_id)
+        event = self._connection.execute(
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None or event["user_id"] != user_id:
+            raise LookupError("durable Telegram payment event not found for this user")
+        if event["status"] == "processed":
+            return "ALREADY_PROCESSED", None
+        if event["status"] == "needs_review":
+            return "REVIEW_REQUIRED", None
+
+        intent = self._connection.execute(
+            "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+            (event["payload"],),
+        ).fetchone()
+        valid = (
+            event["currency"] == "XTR" and event["is_recurring"] == 1
+            and event["is_first_recurring"] in (0, 1) and event["expires_at"] is not None
+            and intent is not None and intent["user_id"] == user_id
+            and intent["currency"] == event["currency"] and intent["amount"] == event["amount"]
+            and intent["plan"] in {"helper", "premium"}
+        )
+        if not valid:
+            self._review(event, reason="Telegram payment event or invoice intent did not match", now=now)
+            return "REVIEW_REQUIRED", None
+
+        plan = intent["plan"]
+        existing = self._connection.execute(
+            "SELECT payload,user_id,plan,currency,amount,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is not None:
+            if (
+                existing["payload"] == event["payload"] and existing["user_id"] == user_id
+                and existing["plan"] == plan and existing["currency"] == event["currency"]
+                and existing["amount"] == event["amount"] and existing["status"] == "paid"
+            ):
+                sub = self._connection.execute(
+                    "SELECT telegram_charge_id,last_payment_charge_id,expires_at,status,plan "
+                    "FROM subscriptions WHERE user_id=?", (user_id,)
+                ).fetchone()
+                chain = self._connection.execute(
+                    "SELECT initial_charge_id,last_charge_id,expires_at,state,plan,currency,amount "
+                    "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
+                    (user_id,event["payload"]),
+                ).fetchall()
+                if (
+                    sub is not None and sub["status"] == "active" and sub["plan"] == plan
+                    and sub["last_payment_charge_id"] and len(chain) == 1
+                    and chain[0]["state"] == "active"
+                    and chain[0]["initial_charge_id"] == sub["telegram_charge_id"]
+                    and chain[0]["last_charge_id"] == sub["last_payment_charge_id"]
+                    and chain[0]["plan"] == plan and chain[0]["currency"] == event["currency"]
+                    and chain[0]["amount"] == event["amount"]
+                    and chain[0]["expires_at"] == sub["expires_at"]
+                ):
+                    self._connection.execute(
+                        "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+                        "WHERE charge_id=? AND status IN ('received','needs_review')",
+                        (self._timestamp(now), charge_id),
+                    )
+                    return "ALREADY_PROCESSED", plan
+            self._review(event, reason="Charge exists locally but exact entitlement could not be verified", now=now)
+            return "REVIEW_REQUIRED", plan
+
+        expiry = datetime.fromisoformat(event["expires_at"])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        now_text = self._timestamp(now)
+        first = event["is_first_recurring"] == 1
+        if first:
+            if intent["status"] not in {"pending", "expired", "checkout"}:
+                self._review(event, reason="First recurring payment intent is not payable", now=now)
+                return "REVIEW_REQUIRED", plan
+            current = self._connection.execute(
+                "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
+                "AND (auto_renew=1 OR expires_at>?)", (user_id, now_text)
+            ).fetchone()
+            if current is not None:
+                self._review(event, reason="User already has an active auto-renewing subscription", now=now)
+                return "REVIEW_REQUIRED", plan
+        else:
+            if intent["status"] != "paid":
+                self._review(event, reason="Renewal does not match a paid first invoice", now=now)
+                return "REVIEW_REQUIRED", plan
+            current = self._connection.execute(
+                "SELECT telegram_charge_id,expires_at,last_payment_charge_id,auto_renew "
+                "FROM subscriptions WHERE user_id=? AND status='active'", (user_id,)
+            ).fetchone()
+            if current is None or not current["last_payment_charge_id"]:
+                self._review(event, reason="Renewal has no matching active subscription", now=now)
+                return "REVIEW_REQUIRED", plan
+            original = self._connection.execute(
+                "SELECT charge_id,created_at FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (current["telegram_charge_id"],event["payload"],user_id),
+            ).fetchone()
+            latest = self._connection.execute(
+                "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (current["last_payment_charge_id"],event["payload"],user_id),
+            ).fetchone()
+            current_expiry = datetime.fromisoformat(current["expires_at"])
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+            chains = self._connection.execute(
+                "SELECT initial_charge_id,last_charge_id,state,auto_renew FROM telegram_subscription_chains "
+                "WHERE user_id=? AND invoice_payload=?", (user_id,event["payload"])
+            ).fetchall()
+            initial = self._connection.execute(
+                "SELECT initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,state "
+                "FROM telegram_subscription_chains WHERE initial_charge_id=?",
+                (current["telegram_charge_id"],),
+            ).fetchone()
+            if (
+                original is None or latest is None or expiry <= current_expiry or len(chains) > 1
+                or (initial is not None and (
+                    initial["user_id"] != user_id or initial["invoice_payload"] != event["payload"]
+                    or initial["plan"] != plan or initial["currency"] != event["currency"]
+                    or initial["amount"] != event["amount"]
+                ))
+                or (chains and chains[0]["initial_charge_id"] != current["telegram_charge_id"])
+                or (initial is not None and (
+                    initial["last_charge_id"] != current["last_payment_charge_id"]
+                    or initial["state"] != "active"
+                ))
+            ):
+                self._review(event, reason="Renewal conflicts with the active subscription chain", now=now)
+                return "REVIEW_REQUIRED", plan
+
+        self._connection.execute(
+            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (charge_id,event["payload"],user_id,plan,event["currency"],event["amount"],now_text),
+        )
+        if first:
+            updated = self._connection.execute(
+                "UPDATE payment_intents SET status='paid' "
+                "WHERE payload=? AND status IN ('pending','expired','checkout')",
+                (event["payload"],),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("First recurring payment intent changed before activation")
+            sub = self._connection.execute(
+                "INSERT INTO subscriptions "
+                "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+                "last_payment_charge_id,updated_at) VALUES (?,?, 'active',?,?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,status='active',"
+                "starts_at=excluded.starts_at,expires_at=excluded.expires_at,"
+                "telegram_charge_id=excluded.telegram_charge_id,"
+                "last_payment_charge_id=excluded.last_payment_charge_id,auto_renew=1,"
+                "updated_at=excluded.updated_at",
+                (user_id,plan,now_text,self._timestamp(expiry),charge_id,1,charge_id,now_text),
+            )
+            if sub.rowcount != 1:
+                raise RuntimeError("Subscription entitlement was not written")
+            chain = self._connection.execute(
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?) ON CONFLICT(initial_charge_id) DO NOTHING",
+                (charge_id,user_id,event["payload"],plan,event["currency"],event["amount"],
+                 charge_id,now_text,self._timestamp(expiry),now_text,now_text),
+            )
+            if chain.rowcount != 1:
+                raise RuntimeError("Subscription chain was not created")
+        else:
+            updated = self._connection.execute(
+                "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,updated_at=? "
+                "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+                (self._timestamp(expiry),charge_id,now_text,user_id,current["telegram_charge_id"]),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("Active subscription changed before renewal was committed")
+            chain_update = self._connection.execute(
+                "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
+                "state='active',review_reason=NULL,updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+                (charge_id,self._timestamp(expiry),now_text,current["telegram_charge_id"],
+                 user_id,event["payload"]),
+            )
+            if chain_update.rowcount == 0:
+                if initial is not None:
+                    raise RuntimeError("Existing subscription chain could not be advanced")
+                chain = self._connection.execute(
+                    "INSERT INTO telegram_subscription_chains "
+                    "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                    "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?, 'active',?,?) ON CONFLICT(initial_charge_id) DO NOTHING",
+                    (current["telegram_charge_id"],user_id,event["payload"],plan,event["currency"],
+                     event["amount"],charge_id,original["created_at"],self._timestamp(expiry),
+                     "enabled" if current["auto_renew"] else "disabled",now_text,now_text),
+                )
+                if chain.rowcount != 1:
+                    raise RuntimeError("Renewal subscription chain was not created")
+        processed = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now_text,charge_id),
+        )
+        if processed.rowcount != 1:
+            raise RuntimeError("Telegram payment event could not be finalized")
+        return "ACTIVATED", plan
+
+
 class SQLiteExternalOperationRepository:
     """Payment-only ExternalOperation capability bound to the caller's connection."""
 
@@ -894,6 +1269,8 @@ def sqlite_capability_builder(
         raise RuntimeError("capabilities require an active SQLite transaction")
     if purpose is TransactionPurpose.READINESS:
         return SQLiteExternalOperationReadinessCapability(connection)
+    if purpose is TransactionPurpose.INBOX_RECEIVE:
+        return SQLitePaymentEventCapability(connection)
     if purpose not in _PAYMENT_PURPOSES:
         raise ValueError("unsupported SQLite transaction purpose")
     order = _SQLiteLockOrder()
@@ -902,6 +1279,7 @@ def sqlite_capability_builder(
         payment=SQLitePaymentTransactionCapability(connection, order),
         payment_intents=SQLitePaymentIntentCapability(connection, order),
         external_operations=SQLiteExternalOperationRepository(connection, order),
+        settlement=SQLitePaymentSettlementCapability(connection, order),
     )
 
 
