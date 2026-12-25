@@ -53,9 +53,11 @@ def _manager():
     return create_sqlite_transaction_manager(_connection_factory)
 
 
-def _lock_payment_user(uow, user_id: int) -> None:
+def _lock_payment_user(
+    uow, user_id: int, *, require_dispatch_allowed: bool = True
+) -> None:
     fence = uow.authorization_fence.lock_authorization_fence(user_id)
-    if fence.dispatch_blocked:
+    if require_dispatch_allowed and fence.dispatch_blocked:
         raise RuntimeError("payment dispatch is blocked by the user authorization fence")
     uow.payment.lock_payment_scope(user_id)
 
@@ -125,13 +127,13 @@ def reserve_payment_invoice_operation(
         )
         if not reserved:
             return None
-        _coordinator(uow).prepare_in(
+        prepared = _coordinator(uow).prepare_in(
             uow.external_operations,
             envelope,
             actor_ref_hash=None,
             identity_aliases=aliases,
         )
-    return operation_id
+    return prepared.envelope.operation_id
 
 
 def start_payment_invoice_operation(
@@ -170,7 +172,7 @@ def finish_payment_invoice_operation(
     }:
         raise ValueError("unsupported invoice-link completion state")
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
-        _lock_payment_user(uow, user_id)
+        _lock_payment_user(uow, user_id, require_dispatch_allowed=False)
         _coordinator(uow).finish_in(
             uow.external_operations,
             operation_id,
