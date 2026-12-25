@@ -86,6 +86,25 @@ class PaymentTransactionCapability(Protocol):
 
 
 @runtime_checkable
+class PaymentIntentCapability(Protocol):
+    """Atomic legacy payment-intent rows inside the caller-owned payment UoW."""
+
+    def reserve_payment_intent(
+        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
+    ) -> bool:
+        ...
+
+    def claim_payment_intent_for_checkout(
+        self, *, payload: str, user_id: int, currency: str, amount: int,
+        query_id: str, allowed_plans: tuple[str, ...], now: datetime,
+    ) -> bool:
+        ...
+
+    def mark_payment_intent_failed(self, *, payload: str, user_id: int) -> bool:
+        ...
+
+
+@runtime_checkable
 class PaymentExternalOperationCapability(Protocol):
     """Restricted ExternalOperation surface available inside a Payment UoW.
 
@@ -195,6 +214,7 @@ class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """Payment-only composition: Payment and ExternalOperation share one UoW."""
 
     payment: PaymentTransactionCapability
+    payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
 
 
@@ -228,6 +248,7 @@ class PaymentCapabilitySet:
 
     authorization_fence: AuthorizationFenceCapability
     payment: PaymentTransactionCapability
+    payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
 
 
