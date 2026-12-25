@@ -13,11 +13,9 @@ from datetime import datetime, timedelta, timezone
 
 from external_operation import (
     ExternalOperationDomain,
-    ExternalOperationEvidenceOutcome,
     ExternalOperationIdentityConflict,
     ExternalOperationStatus,
     PaymentFingerprintSchema,
-    _issue_verified_external_operation_evidence,
     build_external_reference_digest,
     build_payment_operation_fingerprint,
 )
@@ -342,7 +340,9 @@ def reconcile_canceled_subscription_operation(
         }:
             return "operation_not_reconcilable"
 
-        evidence_ref_hash = hashlib.sha256(
+        # The receipt proves the target subscription state, not that our API
+        # cancellation request caused it. Keep the operation out of SUCCEEDED.
+        update_ref_hash = hashlib.sha256(
             (
                 "telegram-canceled-update:v1|"
                 f"{bot_identity}|{update_id}|{user_id}|"
@@ -350,37 +350,15 @@ def reconcile_canceled_subscription_operation(
                 f"{receipt.sequence_epoch}|{chain.initial_charge_id}"
             ).encode("utf-8")
         ).hexdigest()
-        query_scope_hash = hashlib.sha256(
-            f"telegram-update-scope:v1|{bot_identity}|{update_id}|{user_id}".encode("utf-8")
-        ).hexdigest()
-        evidence = _issue_verified_external_operation_evidence(
-            operation_id=operation.envelope.operation_id,
-            provider=_PROVIDER,
-            external_reference_hash=operation.envelope.external_reference_hash,
-            outcome=ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED,
-            evidence_ref_hash=evidence_ref_hash,
-            query_scope_hash=query_scope_hash,
-            pages_fetched=1,
-            observed_at=now,
-            query_complete=True,
-        )
         coordinator = ExternalOperationCoordinator(
             uow.external_operations,
             clock=_now,
             lease_policy=lambda _domain, _operation_type: timedelta(minutes=5),
         )
-        if operation.status is ExternalOperationStatus.RUNNING:
-            coordinator.finish_confirmed_in(
-                uow.external_operations,
-                operation.envelope.operation_id,
-                evidence=evidence,
-                actor_ref_hash=None,
-            )
-        else:
-            coordinator.reconcile_in(
-                uow.external_operations,
-                operation.envelope.operation_id,
-                evidence=evidence,
-                actor_ref_hash=None,
-            )
-        return "reconciled"
+        coordinator.mark_needs_review_in(
+            uow.external_operations,
+            operation.envelope.operation_id,
+            actor_ref_hash=None,
+            evidence_ref_hash=update_ref_hash,
+        )
+        return "needs_review"
