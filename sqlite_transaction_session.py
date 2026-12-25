@@ -29,6 +29,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
     TransactionPurpose.CLAIM,
     TransactionPurpose.FINALIZE,
     TransactionPurpose.RECONCILE,
+    TransactionPurpose.SUBSCRIPTION_CANCELLATION,
 })
 
 
