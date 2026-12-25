@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationDomain,
+    ExternalOperationEvidenceOutcome,
+    ExternalOperationEvidenceError,
     ExternalOperationEnvelope,
     ExternalOperationIdentity,
     ExternalOperationRecord,
@@ -405,6 +407,62 @@ class ExternalOperationCoordinator:
             expected_lease_token=lease_token,
             expected_fencing_version=fencing_version,
             target=predicted.status, now=now, audit_event=audit,
+        )
+
+
+    def finish_confirmed_in(
+        self,
+        uow: OperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        evidence: VerifiedExternalOperationEvidence,
+        actor_ref_hash: str | None,
+        context: UserDataContext | None = None,
+    ) -> ExternalOperationRecord:
+        """Finish a live RUNNING lease only from exact verifier-issued effect evidence."""
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context)
+        identity = current.envelope.canonical_identity
+        if (
+            not isinstance(evidence, VerifiedExternalOperationEvidence)
+            or evidence.outcome is not ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED
+            or not evidence.query_complete
+            or evidence.operation_id != operation_id
+            or evidence.provider != current.envelope.provider
+            or identity is None
+            or evidence.external_reference_hash != identity.external_reference_hash
+        ):
+            raise ExternalOperationEvidenceError("verified effect evidence does not match the running operation")
+        if current.status is not ExternalOperationStatus.RUNNING or current.lease_token is None:
+            raise ValueError("verified running completion requires the current RUNNING lease")
+        predicted = finish_external_operation(
+            current,
+            target=ExternalOperationStatus.SUCCEEDED,
+            now=now,
+            lease_token=current.lease_token,
+            fencing_version=current.fencing_version,
+        )
+        audit = self._audit(
+            operation_id=operation_id,
+            domain=current.envelope.domain,
+            action_code="operation_effect_verified",
+            prior=current.status,
+            resulting=predicted.status,
+            actor_ref_hash=actor_ref_hash,
+            evidence_ref_hash=evidence.evidence_ref_hash,
+            created_at=now,
+        )
+        return uow.transition_operation(
+            operation_id=operation_id,
+            expected_status=current.status,
+            expected_lease_token=current.lease_token,
+            expected_fencing_version=current.fencing_version,
+            target=predicted.status,
+            now=now,
+            audit_event=audit,
         )
 
     def finish(
