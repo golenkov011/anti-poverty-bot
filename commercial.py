@@ -9,7 +9,7 @@ from app.safe_logging import log_exception_safely
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 
-from aiogram import F, Router
+from aiogram import F, Router, Bot
 from aiogram.filters import Command
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
@@ -21,7 +21,6 @@ from aiogram.types import (
     BotSubscriptionUpdated,
     CallbackQuery,
     Update,
-    Bot,
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
