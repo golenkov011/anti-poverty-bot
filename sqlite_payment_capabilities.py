@@ -542,7 +542,7 @@ class SQLiteSubscriptionUpdateInboxCapability:
              digest_algorithm_version, digest_key_version, state, received_text),
         )
         if cursor.rowcount == 1:
-            return True
+            return "inserted"
         receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
         expected = (
             user_id, payload_digest, digest_algorithm_version, digest_key_version, state
@@ -559,8 +559,8 @@ class SQLiteSubscriptionUpdateInboxCapability:
                 bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                 incoming_fingerprint=fingerprint, received_at=received_at,
             )
-            raise ValueError("Telegram update identity conflicts with an existing receipt")
-        return False
+            return "conflict"
+        return "duplicate"
 
     def get_update_receipt(
         self, *, bot_identity: str, update_id: int
@@ -626,6 +626,19 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             (user_id,),
         ).fetchall()
         return tuple(SubscriptionChainCandidate(**dict(row)) for row in rows)
+
+    def list_pending_updates(self, *, user_id: int) -> tuple[SubscriptionUpdateReceipt, ...]:
+        _require_active_transaction(self._connection)
+        rows = self._connection.execute(
+            "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,chain_initial_charge_id,"
+            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "WHERE user_id=? AND status='received' ORDER BY received_at,update_id",
+            (user_id,),
+        ).fetchall()
+        return tuple(
+            SQLiteSubscriptionUpdateInboxCapability._receipt(row) for row in rows
+        )
 
     def mark_update_review(
         self, *, bot_identity: str, update_id: int, reason: str,
@@ -1567,7 +1580,7 @@ class SQLiteExternalOperationReadinessCapability:
 
 def sqlite_capability_builder(
     connection: sqlite3.Connection, purpose: TransactionPurpose
-) -> PaymentCapabilitySet | SQLitePaymentEventCapability | SQLiteExternalOperationReadinessCapability:
+) -> PaymentCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability:
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
