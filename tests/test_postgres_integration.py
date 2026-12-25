@@ -2416,17 +2416,18 @@ def test_postgres_reminder_interval_is_persistent_and_controls_repeat(postgres_u
             "SELECT next_at FROM user_reminders WHERE user_id=?", (user_id,)
         ).fetchone()
     assert datetime.fromisoformat(row["next_at"]).astimezone(ZoneInfo("UTC")).strftime("%H:%M") == "09:00"
-        conn.execute(
-            "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
-            "VALUES (?,?,?,?,?,?)",
-            ("pg-reminder-interval", user_id, "Проверить бюджет", utc_now().isoformat(), "open", utc_now().isoformat()),
-        )
-        conn.execute(
-            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
-            "VALUES (?,?,1,?,?)",
-            ("pg-reminder-interval", user_id, utc_now().isoformat(), (utc_now()-timedelta(hours=1)).isoformat()),
-        )
-        conn.commit()
+    with storage.get_db() as conn:
+            conn.execute(
+                "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
+                "VALUES (?,?,?,?,?,?)",
+                ("pg-reminder-interval", user_id, "Проверить бюджет", utc_now().isoformat(), "open", utc_now().isoformat()),
+            )
+            conn.execute(
+                "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+                "VALUES (?,?,1,?,?)",
+                ("pg-reminder-interval", user_id, utc_now().isoformat(), (utc_now()-timedelta(hours=1)).isoformat()),
+            )
+            conn.commit()
     assert datetime.fromisoformat(row["next_at"]) - utc_now() > timedelta(hours=47)
     advance_task_reminder(user_id, "pg-reminder-interval")
     with storage.get_db() as conn:
