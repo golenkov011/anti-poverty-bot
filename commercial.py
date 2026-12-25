@@ -25,6 +25,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
+from payment_intent_service import (
+    reserve_payment_invoice_operation,
+    start_payment_invoice_operation,
+    finish_payment_invoice_operation,
+    claim_payment_intent_checkout,
+)
 from commercial_storage import (
     accept_terms,
     activate_subscription,
@@ -34,9 +40,6 @@ from commercial_storage import (
     begin_ai_request,
     settle_ai_request_by_id,
     utc_now,
-    create_payment_intent,
-    claim_payment_intent_for_checkout,
-    mark_payment_intent_failed,
     get_due_reminders,
     is_reminder_due,
     get_due_task_reminders,
@@ -653,25 +656,45 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
         return
     payload = f"ab:{plan}:{user_id}:{uuid.uuid4().hex[:16]}"
     try:
-        intent_reserved = create_payment_intent(user_id, plan, amount, payload)
+        operation_id = reserve_payment_invoice_operation(
+            user_id=user_id,
+            plan=plan,
+            amount=amount,
+            payload=payload,
+            subscription_period_days=SUBSCRIPTION_PERIOD_SECONDS // (24 * 60 * 60),
+        )
     except Exception as exc:
         logging.error(
-            "Could not reserve payment intent (exception_type=%s)",
+            "Could not reserve payment intent and external operation (exception_type=%s)",
             type(exc).__name__,
         )
         await message.answer("Не удалось безопасно подготовить счёт. Попробуй позже.")
         return
-    if not intent_reserved:
+    if operation_id is None:
         await message.answer(
             "У тебя уже есть незавершённый счёт. Заверши оплату или подожди 30 минут, "
             "после чего можно будет запросить новый."
         )
         return
-    # Invoice creation and message delivery are separate failure boundaries.
-    # Only a definitive create_invoice_link failure closes the reserved intent.
+
     try:
-        # Telegram recurring Stars subscriptions are created through
-        # createInvoiceLink; sendInvoice does not expose subscription_period.
+        lease_token, fencing_version = start_payment_invoice_operation(
+            user_id=user_id,
+            operation_id=operation_id,
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not claim invoice-link operation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Счёт зарезервирован, но запрос к Telegram не был начат. "
+            "Не создавай новый счёт повторно; если проблема сохранится, обратись в /paysupport."
+        )
+        return
+
+    # Telegram is called only after the PREPARED -> CLAIMED -> RUNNING transaction commits.
+    try:
         invoice_url = await message.bot.create_invoice_link(
             title=PLANS[plan]["title"],
             description=PLANS[plan]["description"],
@@ -682,18 +705,27 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             subscription_period=SUBSCRIPTION_PERIOD_SECONDS,
         )
     except Exception as exc:
-        # A Telegram Bad Request response is an explicit API rejection.
-        # Transport failures, timeouts, server errors and unknown exceptions
-        # have an uncertain remote outcome: keep the intent pending.
         definitive_rejection = isinstance(exc, TelegramBadRequest)
+        target = (
+            ExternalOperationStatus.RETRYABLE_FAILURE
+            if definitive_rejection
+            else ExternalOperationStatus.UNKNOWN
+        )
+        try:
+            finish_payment_invoice_operation(
+                user_id=user_id,
+                operation_id=operation_id,
+                lease_token=lease_token,
+                fencing_version=fencing_version,
+                target=target,
+                payload=payload if definitive_rejection else None,
+            )
+        except Exception as storage_exc:
+            logging.error(
+                "Could not persist invoice-link outcome (exception_type=%s)",
+                type(storage_exc).__name__,
+            )
         if definitive_rejection:
-            try:
-                mark_payment_intent_failed(payload)
-            except Exception as storage_exc:
-                logging.error(
-                    "Could not close rejected payment intent (exception_type=%s)",
-                    type(storage_exc).__name__,
-                )
             log_exception_safely("Telegram rejected Stars subscription link creation")
             await message.answer("Telegram отклонил создание счёта. Попробуй позже.")
             return
@@ -707,6 +739,25 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             )
         except Exception:
             log_exception_safely("Could not send invoice creation uncertainty notice")
+        return
+
+    try:
+        finish_payment_invoice_operation(
+            user_id=user_id,
+            operation_id=operation_id,
+            lease_token=lease_token,
+            fencing_version=fencing_version,
+            target=ExternalOperationStatus.SUCCEEDED,
+        )
+    except Exception as exc:
+        logging.error(
+            "Could not confirm created invoice-link operation (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Telegram мог создать счёт, но сервис не подтвердил запись результата. "
+            "Не запрашивай и не оплачивай новый счёт повторно; обратись в /paysupport."
+        )
         return
 
     try:
@@ -746,40 +797,23 @@ async def buy_premium(message: Message):
 async def validate_pre_checkout(query: PreCheckoutQuery):
     valid = False
     try:
-        intent = get_payment_intent(query.invoice_payload)
-        if intent is not None:
-            created_at = datetime.fromisoformat(intent["created_at"])
-            if created_at.tzinfo is None:
-                # Legacy SQLite/PostgreSQL timestamps without an offset are UTC.
-                created_at = created_at.replace(tzinfo=timezone.utc)
-            invoice_age = datetime.now(timezone.utc) - created_at.astimezone(timezone.utc)
-            valid = (
-                os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
-                and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
-                and bool(os.getenv("SUPPORT_CONTACT", "").strip())
-                and os.getenv("ADMIN_TELEGRAM_ID", "").strip().isdigit()
-                and has_accepted_terms(query.from_user.id, TERMS_VERSION)
-                and intent["user_id"] == query.from_user.id
-                and intent["currency"] == query.currency == "XTR"
-                and intent["amount"] == query.total_amount
-                and (
-                    intent["status"] in {"pending", "checkout"}
-                    or (
-                        intent["status"] == "expired"
-                        and intent.get("checkout_claimed_at") is not None
-                    )
-                )
-                and intent["plan"] in PLANS
-                and timedelta(0) <= invoice_age <= timedelta(minutes=30)
+        valid = (
+            os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
+            and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
+            and bool(os.getenv("SUPPORT_CONTACT", "").strip())
+            and os.getenv("ADMIN_TELEGRAM_ID", "").strip().isdigit()
+            and has_accepted_terms(query.from_user.id, TERMS_VERSION)
+            and query.currency == "XTR"
+        )
+        if valid:
+            valid = claim_payment_intent_checkout(
+                payload=query.invoice_payload,
+                user_id=query.from_user.id,
+                currency=query.currency,
+                amount=query.total_amount,
+                query_id=query.id,
+                allowed_plans=tuple(PLANS),
             )
-            if valid:
-                valid = claim_payment_intent_for_checkout(
-                    query.invoice_payload,
-                    query.from_user.id,
-                    query.currency,
-                    query.total_amount,
-                    query.id,
-                )
     except Exception:
         log_exception_safely("Could not validate Telegram pre-checkout query")
     await query.answer(
