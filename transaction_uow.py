@@ -1,0 +1,558 @@
+"""Purpose-bound transaction composition contracts.
+
+This module is deliberately backend-neutral. It defines no SQL, connection
+factory, migration, commit implementation, or network/provider behavior.
+"""
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol, runtime_checkable
+from uuid import UUID
+
+from external_operation import (
+    ClaimNotStartedProof,
+    ExternalOperationIdentity,
+    ExternalOperationRecord,
+    ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
+)
+from external_operation_repository import (
+    ExternalOperationAuditEvent,
+    ExternalOperationLease,
+    ExternalOperationPrepareResult,
+)
+from readiness_contracts import (
+    ExternalOperationSchemaReadiness,
+    MigrationContextRef,
+)
+from user_authorization_fence import (
+    AuthorizationFenceSnapshot,
+    AuthorizationFenceTransition,
+    UserAuthorizationFenceRecord,
+)
+
+
+class TransactionPurpose(StrEnum):
+    PREPARE = "prepare"
+    CLAIM = "claim"
+    FINALIZE = "finalize"
+    RECONCILE = "reconcile"
+    READINESS = "readiness"
+    INBOX_RECEIVE = "inbox_receive"
+    SUBSCRIPTION_UPDATE_RECEIVE = "subscription_update_receive"
+    SUBSCRIPTION_UPDATE_APPLY = "subscription_update_apply"
+    SUBSCRIPTION_CANCELLATION = "subscription_cancellation"
+
+
+_PAYMENT_WRITE_PURPOSES = frozenset({
+    TransactionPurpose.PREPARE,
+    TransactionPurpose.CLAIM,
+    TransactionPurpose.FINALIZE,
+    TransactionPurpose.RECONCILE,
+})
+
+
+def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) -> None:
+    """Reject capability escalation before a backend opens or uses a connection."""
+    if not isinstance(purpose, TransactionPurpose):
+        raise TypeError("purpose must be a TransactionPurpose")
+    if type(write) is not bool:
+        raise TypeError("write must be bool")
+    if purpose is TransactionPurpose.READINESS and write:
+        raise ValueError("READINESS transactions are strictly read-only")
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION} and not write:
+        raise ValueError(f"{purpose.value} requires a write-capable transaction")
+    if purpose in _PAYMENT_WRITE_PURPOSES and not write:
+        raise ValueError(f"{purpose.value} requires a write-capable transaction")
+
+
+def validate_payment_transaction_purpose(purpose: TransactionPurpose) -> None:
+    """Payment UoWs accept only the four explicitly authorized write purposes."""
+    if purpose not in _PAYMENT_WRITE_PURPOSES:
+        raise ValueError("payment UoW does not accept READINESS or unknown purposes")
+
+
+def validate_payment_authorization_fence_purpose(
+    purpose: TransactionPurpose,
+) -> None:
+    """Fence mutation is exposed only within an authorized write-capable Payment UoW."""
+    validate_payment_transaction_purpose(purpose)
+
+
+@runtime_checkable
+class PaymentTransactionCapability(Protocol):
+    """Payment-domain lock/capability supplied only to a payment transaction."""
+
+    def lock_payment_scope(self, user_id: int) -> None:
+        """Acquire the payment mutex before touching payment or operation rows."""
+        ...
+
+
+@runtime_checkable
+class PaymentIntentCapability(Protocol):
+    """Atomic legacy payment-intent rows inside the caller-owned payment UoW."""
+
+    def reserve_payment_intent(
+        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
+    ) -> bool:
+        ...
+
+    def claim_payment_intent_for_checkout(
+        self, *, payload: str, user_id: int, currency: str, amount: int,
+        query_id: str, allowed_plans: tuple[str, ...], now: datetime,
+    ) -> bool:
+        ...
+
+    def mark_payment_intent_failed(self, *, payload: str, user_id: int) -> bool:
+        ...
+
+
+@runtime_checkable
+class PaymentEventCapability(Protocol):
+    """Minimal durable Telegram inbox receipt; deliberately no entitlement writes."""
+
+    def record_event(
+        self, *, charge_id: str, user_id: int, payload: str, currency: str,
+        amount: int, is_recurring: bool, is_first_recurring: bool | None,
+        expires_at: datetime | None, received_at: datetime,
+    ) -> bool:
+        """Insert if absent; compare immutable fields on duplicate; return inserted."""
+        ...
+
+    def get_event_status(self, charge_id: str) -> str | None:
+        ...
+
+
+class PaymentSettlementStatus(StrEnum):
+    ACTIVATED = "ACTIVATED"
+    ALREADY_PROCESSED = "ALREADY_PROCESSED"
+    REVIEW_REQUIRED = "REVIEW_REQUIRED"
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentSettlementResult:
+    status: PaymentSettlementStatus
+    plan: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionUpdateReceipt:
+    bot_identity: str
+    update_id: int
+    user_id: int
+    payload_digest: str
+    digest_algorithm_version: str
+    digest_key_version: str
+    state: str
+    received_at: datetime
+    status: str
+    chain_initial_charge_id: str | None = None
+    sequence_epoch: int | None = None
+    failure_reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionChainCandidate:
+    initial_charge_id: str
+    invoice_payload: str
+    user_id: int
+    plan: str
+    currency: str
+    amount: int
+    last_charge_id: str
+    auto_renew: str
+    state: str
+
+
+@runtime_checkable
+class SubscriptionUpdateInboxCapability(Protocol):
+    """T1 receipt-only capability; no fence, payment, or entitlement access."""
+
+    def record_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        payload_digest: str, digest_algorithm_version: str,
+        digest_key_version: str, state: str, received_at: datetime,
+    ) -> str:
+        ...
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        ...
+
+    def record_conflict(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        incoming_fingerprint: str, received_at: datetime,
+    ) -> None:
+        ...
+
+
+@runtime_checkable
+class SubscriptionUpdateApplicationCapability(Protocol):
+    """T2 narrow subscription synchronization surface inside a fenced UoW."""
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        ...
+
+    def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
+        ...
+
+    def list_pending_updates(self, *, user_id: int) -> tuple[SubscriptionUpdateReceipt, ...]:
+        ...
+
+    def apply_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        chain_initial_charge_id: str, state: str, sequence_epoch: int,
+        now: datetime, allow_blocked_cancellation: bool = False,
+    ) -> str:
+        ...
+
+    def mark_update_review(
+        self, *, bot_identity: str, update_id: int, reason: str,
+        chain_initial_charge_id: str | None = None, now: datetime,
+    ) -> None:
+        ...
+
+
+@runtime_checkable
+class PaymentSettlementCapability(Protocol):
+    """Fenced payment settlement and review writes inside one payment UoW."""
+
+    def settle_confirmed_payment(
+        self, *, charge_id: str, user_id: int, now: datetime,
+    ) -> PaymentSettlementResult:
+        """Return a typed settlement outcome and optional plan."""
+        ...
+
+    def record_confirmed_payment_review(
+        self, *, charge_id: str, user_id: int, reason: str, now: datetime,
+    ) -> bool:
+        """Atomically persist review ledger and mark its inbox event needs_review."""
+        ...
+
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionCancellationSnapshot:
+    """Verified immutable identity and current local state of one exact paid chain."""
+
+    user_id: int
+    initial_charge_id: str
+    plan: str
+    currency: str
+    amount: int
+    last_charge_id: str
+    invoice_payload: str
+    expires_at: datetime
+    subscription_auto_renew: bool
+    chain_auto_renew: str
+    chain_state: str
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        for name, value in (
+            ("initial_charge_id", self.initial_charge_id),
+            ("last_charge_id", self.last_charge_id),
+            ("invoice_payload", self.invoice_payload),
+            ("plan", self.plan),
+            ("currency", self.currency),
+        ):
+            if not isinstance(value, str) or not value or len(value) > 512:
+                raise ValueError(f"{name} must be a bounded non-empty string")
+        if type(self.amount) is not int or self.amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if not isinstance(self.expires_at, datetime) or self.expires_at.tzinfo is None:
+            raise ValueError("expires_at must be timezone-aware")
+        if type(self.subscription_auto_renew) is not bool:
+            raise TypeError("subscription_auto_renew must be bool")
+
+
+@runtime_checkable
+class SubscriptionCancellationCapability(Protocol):
+    """Exact-chain cancellation reads and local finalization in caller-owned UoW."""
+
+    def get_cancellation_snapshot(
+        self, *, user_id: int, initial_charge_id: str,
+        allow_blocked_after_confirmed_effect: bool = False,
+    ) -> SubscriptionCancellationSnapshot | None:
+        ...
+
+    def disable_auto_renew(
+        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime,
+        allow_blocked_after_confirmed_effect: bool = False,
+    ) -> bool:
+        ...
+
+@runtime_checkable
+class PaymentExternalOperationCapability(Protocol):
+    """Restricted ExternalOperation surface available inside a Payment UoW.
+
+    It intentionally excludes PRODUCT generation locks, operational notification
+    outboxes, broad queue scans and schema mutation/readiness methods. Payment
+    lock acquisition belongs exclusively to the sibling PaymentTransactionCapability.
+    """
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        ...
+
+    def get_operation_by_identity(
+        self, identity: ExternalOperationIdentity
+    ) -> ExternalOperationRecord | None:
+        ...
+
+    def register_identity_aliases(
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> None:
+        ...
+
+    def insert_operation_if_absent(
+        self,
+        record: ExternalOperationRecord,
+        *,
+        aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationPrepareResult:
+        ...
+
+    def claim_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime, owner_id: str,
+        lease_token: UUID, lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        ...
+
+    def transition_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        target: ExternalOperationStatus, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def reconcile_unknown(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, target: ExternalOperationStatus,
+        evidence: VerifiedExternalOperationEvidence, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+
+@runtime_checkable
+class AuthorizationFenceCapability(Protocol):
+    """Per-user fence access scoped to the caller-owned transaction.
+
+    Implementations must fail closed when a fence row is absent. The caller must
+    acquire this fence before any domain lock, then perform the expected-version
+    transition in the same transaction. No raw connection or general user-data
+    mutation surface is exposed here.
+    """
+
+    def lock_authorization_fence(self, user_id: int) -> UserAuthorizationFenceRecord:
+        """Lock and return the existing fence row; never create an unblocked row."""
+        ...
+
+    def read_authorization_fence_snapshot(
+        self, user_id: int
+    ) -> AuthorizationFenceSnapshot:
+        """Read the fence version/state within the current transaction."""
+        ...
+
+    def transition_authorization_fence(
+        self, transition: AuthorizationFenceTransition
+    ) -> UserAuthorizationFenceRecord:
+        """Apply an expected-version transition; stale versions must fail closed."""
+        ...
+
+
+@runtime_checkable
+class ComposedUnitOfWork(Protocol):
+    """Base transaction context; implementation owns one connection and one commit."""
+
+    purpose: TransactionPurpose
+
+
+@runtime_checkable
+class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Payment-only composition: Payment and ExternalOperation share one UoW."""
+
+    payment: PaymentTransactionCapability
+    payment_intents: PaymentIntentCapability
+    external_operations: PaymentExternalOperationCapability
+    settlement: PaymentSettlementCapability | None
+
+
+
+@runtime_checkable
+class SubscriptionCancellationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Purpose-bound UoW for cancellation; fence and payment lock precede all writes."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+    subscription_cancellation: SubscriptionCancellationCapability
+    subscription_updates: SubscriptionUpdateApplicationCapability
+
+
+@runtime_checkable
+class PaymentInboxComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """T1 write transaction with only the durable Telegram event inbox capability."""
+
+    payment_events: PaymentEventCapability
+
+
+@runtime_checkable
+class FencedPaymentComposedUnitOfWork(PaymentComposedUnitOfWork, Protocol):
+    """Payment UoW with the user fence acquired before payment-domain locks."""
+
+    authorization_fence: AuthorizationFenceCapability
+
+
+@runtime_checkable
+class SubscriptionUpdateInboxComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    subscription_updates: SubscriptionUpdateInboxCapability
+
+
+@runtime_checkable
+class FencedSubscriptionUpdateApplicationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    subscription_updates: SubscriptionUpdateApplicationCapability
+
+
+@runtime_checkable
+class ReadinessQueryCapability(Protocol):
+    """Read-only readiness projection; no insert/update/delete/DDL methods exist."""
+
+    def get_external_operation_readiness(
+        self, context: MigrationContextRef
+    ) -> ExternalOperationSchemaReadiness:
+        ...
+
+
+@runtime_checkable
+class ReadinessComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Read-only transaction surface with no payment or mutation capability."""
+
+    readiness: ReadinessQueryCapability
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentCapabilitySet:
+    """Exact capabilities exposed by a backend for one payment UoW."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    payment_intents: PaymentIntentCapability
+    external_operations: PaymentExternalOperationCapability
+    settlement: PaymentSettlementCapability | None = None
+    subscription_cancellation: SubscriptionCancellationCapability | None = None
+    subscription_update_application: SubscriptionUpdateApplicationCapability | None = None
+
+
+@runtime_checkable
+class TransactionBackendSession(Protocol):
+    """One private backend session; the physical connection is never exposed.
+
+    A failed begin() must leave no active transaction. A failed commit() has an
+    unknown outcome and must never be retried by the manager. rollback() is
+    attempted at most once after a successful begin().
+    """
+
+    def begin(self, *, read_only: bool) -> None:
+        """Begin exactly one transaction with the requested access mode."""
+        ...
+
+    def payment_capabilities(
+        self, *, purpose: TransactionPurpose
+    ) -> PaymentCapabilitySet:
+        """Return only the capabilities allowed for this payment purpose."""
+        ...
+
+    def payment_inbox_capability(self) -> PaymentEventCapability:
+        """Return only the durable Telegram inbox receipt capability."""
+        ...
+
+    def subscription_update_inbox_capability(self) -> SubscriptionUpdateInboxCapability:
+        ...
+
+    def subscription_update_application_capabilities(self) -> tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability]:
+        ...
+
+    def readiness_capability(self) -> ReadinessQueryCapability:
+        """Return a strictly read-only readiness projection."""
+        ...
+
+    def commit(self) -> None:
+        """Commit the active transaction exactly once."""
+        ...
+
+    def rollback(self) -> None:
+        """Roll back the active transaction; the manager calls this at most once."""
+        ...
+
+    def close(self) -> None:
+        """Close the session and its private connection."""
+        ...
+
+
+@runtime_checkable
+class TransactionBackendSessionFactory(Protocol):
+    """Create one private backend session per requested unit of work."""
+
+    def __call__(self) -> TransactionBackendSession:
+        ...
+
+
+@runtime_checkable
+class TransactionManager(Protocol):
+    """Create one purpose-bound transaction; never expose a raw connection."""
+
+    def payment_unit_of_work(
+        self, *, purpose: TransactionPurpose
+    ) -> AbstractContextManager[FencedPaymentComposedUnitOfWork]:
+        """Accept PREPARE/CLAIM/FINALIZE/RECONCILE only; commit or rollback once."""
+        ...
+
+    def subscription_cancellation_unit_of_work(self) -> AbstractContextManager[SubscriptionCancellationComposedUnitOfWork]:
+        ...
+
+    def payment_inbox_unit_of_work(
+        self,
+    ) -> AbstractContextManager[PaymentInboxComposedUnitOfWork]:
+        """Open a write transaction exposing only PaymentEventCapability."""
+        ...
+
+    def subscription_update_inbox_unit_of_work(self) -> AbstractContextManager[SubscriptionUpdateInboxComposedUnitOfWork]:
+        ...
+
+    def subscription_update_application_unit_of_work(self) -> AbstractContextManager[FencedSubscriptionUpdateApplicationComposedUnitOfWork]:
+        ...
+
+    def readiness_unit_of_work(
+        self,
+    ) -> AbstractContextManager[ReadinessComposedUnitOfWork]:
+        """Open a read-only transaction with no write-capable capability."""
+        ...

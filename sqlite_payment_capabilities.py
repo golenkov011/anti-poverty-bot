@@ -1,0 +1,1764 @@
+"""SQLite payment capabilities for one caller-owned transaction.
+
+This adapter never opens, commits, rolls back, migrates, or closes a connection.
+The SQLiteTransactionSession owns that lifecycle. The caller must acquire the
+authorization fence before the payment lock; ExternalOperation has no lock API.
+"""
+from __future__ import annotations
+
+import sqlite3
+import hashlib
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from uuid import UUID
+
+from external_operation import (
+    ClaimNotStartedProof,
+    ExternalOperationDomain,
+    ExternalOperationIdentity,
+    ExternalOperationIdentityConflict,
+    ExternalOperationRecord,
+    ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
+    claim_external_operation,
+    expire_running_external_operation,
+    finish_external_operation,
+    mark_external_operation_running,
+    reconcile_external_operation,
+    release_expired_claimed_external_operation,
+)
+from external_operation_repository import (
+    ExternalOperationAuditEvent,
+    ExternalOperationLease,
+    ExternalOperationPrepareResult,
+)
+from generation_models import GenerationConflict, GenerationOperationFingerprint
+from readiness_contracts import (
+    ExternalOperationSchemaReadiness,
+    MigrationContextRef,
+    SchemaReadinessStatus,
+)
+from transaction_manager import DefaultTransactionManager
+from sqlite_transaction_session import SQLiteTransactionSessionFactory
+from transaction_uow import (
+    PaymentCapabilitySet,
+    PaymentSettlementResult,
+    PaymentSettlementStatus,
+    TransactionPurpose,
+    SubscriptionUpdateReceipt,
+    SubscriptionChainCandidate,
+    SubscriptionCancellationSnapshot,
+)
+from user_authorization_fence import (
+    AuthorizationFenceConflict,
+    AuthorizationFenceSnapshot,
+    AuthorizationFenceTransition,
+    UserAuthorizationFenceRecord,
+    AuthorizationFenceReason,
+    apply_authorization_fence_transition,
+    snapshot_authorization_fence,
+)
+
+_PAYMENT_PURPOSES = frozenset({
+    TransactionPurpose.PREPARE,
+    TransactionPurpose.CLAIM,
+    TransactionPurpose.FINALIZE,
+    TransactionPurpose.RECONCILE,
+    TransactionPurpose.SUBSCRIPTION_CANCELLATION,
+})
+_REQUIRED_TABLES = (
+    "schema_migrations",
+    "external_operations",
+    "external_operation_identity_aliases",
+    "external_operation_audit_events",
+    "external_operation_notifications",
+    "user_authorization_fences",
+)
+_REQUIRED_COLUMNS = {
+    "schema_migrations": {"migration_key", "checksum", "applied_at", "schema_version"},
+    "external_operations": {
+        "operation_id", "domain", "operation_type", "provider", "user_id",
+        "generation_id", "external_reference_hash", "reference_algorithm_version",
+        "reference_key_version", "fingerprint_hash", "fingerprint_schema_version",
+        "workflow_id", "status", "attempt_count", "fencing_version", "lease_owner",
+        "lease_token", "lease_expires_at", "created_at", "envelope_created_at",
+        "updated_at", "completed_at",
+    },
+    "external_operation_identity_aliases": {
+        "domain", "user_id", "provider", "operation_type", "external_reference_hash",
+        "reference_algorithm_version", "reference_key_version", "operation_id", "created_at",
+    },
+    "external_operation_audit_events": {
+        "event_id", "operation_id", "domain", "action_code", "prior_status",
+        "resulting_status", "actor_ref_hash", "evidence_ref_hash", "created_at",
+    },
+    "external_operation_notifications": {
+        "notification_id", "operation_id", "notification_kind", "recipient_ref_hash",
+        "template_key", "created_at", "delivered_at", "delivery_unknown",
+    },
+    "user_authorization_fences": {
+        "user_id", "authorization_version", "dispatch_blocked", "reason", "updated_at",
+    },
+}
+_REQUIRED_INDEXES = (
+    "idx_external_operations_status_lease_expires_at_updated_at_operation_id",
+    "idx_external_operations_status_updated_at_operation_id",
+    "idx_external_operations_domain_status_updated_at_operation_id",
+    "idx_external_operations_user_id_domain_created_at",
+    "idx_external_operations_workflow_id_where_workflow_id_not_null",
+    "idx_external_operations_generation_id_domain_status_where_generation_id_not_null",
+    "idx_external_operation_identity_aliases_operation_id",
+    "idx_external_operation_audit_events_operation_id_created_at_event_id",
+    "idx_external_operation_audit_events_created_at_event_id",
+    "idx_external_operation_notifications_delivered_at_delivery_unknown_created_at",
+)
+_REQUIRED_TRIGGERS = (
+    "trg_schema_migrations_immutable_before_update",
+    "trg_schema_migrations_immutable_before_delete",
+    "trg_external_operation_audit_events_immutable_before_update",
+    "trg_external_operation_audit_events_immutable_before_delete",
+)
+
+
+def _require_active_transaction(connection: sqlite3.Connection) -> None:
+    if not connection.in_transaction:
+        raise RuntimeError("SQLite capability cannot be used outside its owning transaction")
+
+
+def _dump_dt(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _load_dt(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _row_dict(cursor: sqlite3.Cursor, row: Any) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    if isinstance(row, sqlite3.Row):
+        return dict(row)
+    return dict(zip((item[0] for item in cursor.description or ()), row))
+
+
+def _record_from_row(row: dict[str, Any]) -> ExternalOperationRecord:
+    from external_operation import ExternalOperationEnvelope
+
+    envelope = ExternalOperationEnvelope(
+        operation_id=UUID(row["operation_id"]),
+        domain=ExternalOperationDomain(row["domain"]),
+        operation_type=row["operation_type"],
+        provider=row["provider"],
+        fingerprint=GenerationOperationFingerprint(row["fingerprint_hash"]),
+        created_at=_load_dt(row["envelope_created_at"]),
+        user_id=row["user_id"],
+        generation_id=UUID(row["generation_id"]) if row["generation_id"] else None,
+        external_reference_hash=row["external_reference_hash"],
+        reference_algorithm_version=row["reference_algorithm_version"],
+        reference_key_version=row["reference_key_version"],
+        fingerprint_schema_version=row["fingerprint_schema_version"],
+        workflow_id=UUID(row["workflow_id"]) if row["workflow_id"] else None,
+    )
+    return ExternalOperationRecord(
+        envelope=envelope,
+        status=ExternalOperationStatus(row["status"]),
+        attempt_count=row["attempt_count"],
+        fencing_version=row["fencing_version"],
+        created_at=_load_dt(row["created_at"]),
+        updated_at=_load_dt(row["updated_at"]),
+        lease_owner=row["lease_owner"],
+        lease_token=UUID(row["lease_token"]) if row["lease_token"] else None,
+        lease_expires_at=_load_dt(row["lease_expires_at"]),
+        completed_at=_load_dt(row["completed_at"]),
+    )
+
+
+def _operation_values(record: ExternalOperationRecord) -> tuple[Any, ...]:
+    envelope = record.envelope
+    return (
+        str(envelope.operation_id), envelope.domain.value, envelope.operation_type,
+        envelope.provider, envelope.user_id,
+        str(envelope.generation_id) if envelope.generation_id else None,
+        envelope.external_reference_hash, envelope.reference_algorithm_version,
+        envelope.reference_key_version, envelope.fingerprint.value,
+        envelope.fingerprint_schema_version,
+        str(envelope.workflow_id) if envelope.workflow_id else None,
+        record.status.value, record.attempt_count, record.fencing_version,
+        record.lease_owner, str(record.lease_token) if record.lease_token else None,
+        _dump_dt(record.lease_expires_at) if record.lease_expires_at else None,
+        _dump_dt(record.created_at), _dump_dt(envelope.created_at),
+        _dump_dt(record.updated_at),
+        _dump_dt(record.completed_at) if record.completed_at else None,
+    )
+
+
+class _SQLiteLockOrder:
+    """Shared per-UoW state; prevents payment locking before the user fence."""
+
+    def __init__(self) -> None:
+        self.fence_user_id: int | None = None
+        self.fence_dispatch_blocked: bool | None = None
+        self.payment_user_id: int | None = None
+
+
+class SQLiteAuthorizationFenceCapability:
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _read(self, user_id: int) -> UserAuthorizationFenceRecord:
+        _require_active_transaction(self._connection)
+        cursor = self._connection.execute(
+            "SELECT user_id,authorization_version,dispatch_blocked,reason,updated_at "
+            "FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            raise AuthorizationFenceConflict("authorization fence is missing; dispatch is blocked")
+        return UserAuthorizationFenceRecord(
+            user_id=row["user_id"],
+            authorization_version=row["authorization_version"],
+            dispatch_blocked=bool(row["dispatch_blocked"]),
+            reason=AuthorizationFenceReason(row["reason"]) if row["reason"] else None,
+            updated_at=_load_dt(row["updated_at"]),
+        )
+
+    def lock_authorization_fence(self, user_id: int) -> UserAuthorizationFenceRecord:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.payment_user_id is not None:
+            raise RuntimeError("authorization fence must be acquired before payment scope")
+        if self._order.fence_user_id not in (None, user_id):
+            raise RuntimeError("one transaction cannot lock authorization fences for multiple users")
+        record = self._read(user_id)
+        self._order.fence_user_id = user_id
+        self._order.fence_dispatch_blocked = record.dispatch_blocked
+        return record
+
+    def read_authorization_fence_snapshot(self, user_id: int) -> AuthorizationFenceSnapshot:
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked before reading its snapshot")
+        return snapshot_authorization_fence(self._read(user_id))
+
+    def transition_authorization_fence(
+        self, transition: AuthorizationFenceTransition
+    ) -> UserAuthorizationFenceRecord:
+        if self._order.fence_user_id != transition.user_id:
+            raise RuntimeError("authorization fence must be locked before transition")
+        current = self._read(transition.user_id)
+        updated = apply_authorization_fence_transition(current, transition)
+        cursor = self._connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=?,dispatch_blocked=?,"
+            "reason=?,updated_at=? WHERE user_id=? AND authorization_version=?",
+            (
+                updated.authorization_version, int(updated.dispatch_blocked),
+                updated.reason.value if updated.reason else None,
+                _dump_dt(updated.updated_at), updated.user_id, transition.expected_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise AuthorizationFenceConflict("authorization fence compare-and-swap failed")
+        self._order.fence_dispatch_blocked = updated.dispatch_blocked
+        return updated
+
+
+class SQLitePaymentTransactionCapability:
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def lock_payment_scope(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("lock the same user's authorization fence before payment scope")
+        if self._order.payment_user_id not in (None, user_id):
+            raise RuntimeError("one transaction cannot lock payment scopes for multiple users")
+        # ponytail: BEGIN IMMEDIATE serializes SQLite writers globally; a per-user
+        # lock table adds no safety here. Revisit if this backend gains row locks.
+        self._order.payment_user_id = user_id
+
+
+class SQLitePaymentIntentCapability:
+    """Legacy payment_intents rows, mutated only inside the shared payment UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    def reserve_payment_intent(
+        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
+    ) -> bool:
+        self._require_payment_lock(user_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(plan, str) or not plan or len(plan) > 40:
+            raise ValueError("plan must be a bounded non-empty string")
+        if type(amount) is not int or not 1 <= amount <= 1_000_000:
+            raise ValueError("amount must be a positive bounded integer")
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        now_text = self._timestamp(now)
+        cutoff = self._timestamp(now - timedelta(minutes=30))
+        checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
+        self._connection.execute(
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='pending' AND created_at<=?",
+            (user_id, cutoff),
+        )
+        self._connection.execute(
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
+            (user_id, checkout_cutoff),
+        )
+        pending = self._connection.execute(
+            "SELECT payload FROM payment_intents "
+            "WHERE user_id=? AND status IN ('pending','checkout') LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if pending is not None:
+            return False
+        self._connection.execute(
+            "INSERT INTO payment_intents "
+            "(payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,'pending',?)",
+            (payload, user_id, plan, "XTR", amount, now_text),
+        )
+        return True
+
+    def claim_payment_intent_for_checkout(
+        self, *, payload: str, user_id: int, currency: str, amount: int,
+        query_id: str, allowed_plans: tuple[str, ...], now: datetime,
+    ) -> bool:
+        self._require_payment_lock(user_id)
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(currency, str) or len(currency) != 3:
+            raise ValueError("currency must be a three-character code")
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if not isinstance(query_id, str) or not query_id or len(query_id) > 256:
+            raise ValueError("query_id must be a bounded non-empty string")
+        if not isinstance(allowed_plans, tuple) or not allowed_plans:
+            raise ValueError("allowed_plans must be a non-empty tuple")
+        now_text = self._timestamp(now)
+        checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
+        self._connection.execute(
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
+            (user_id, checkout_cutoff),
+        )
+        cursor = self._connection.execute(
+            "SELECT status,created_at,checkout_claimed_at,checkout_query_id,plan "
+            "FROM payment_intents WHERE payload=? AND user_id=? AND currency=? AND amount=?",
+            (payload, user_id, currency, amount),
+        )
+        intent = _row_dict(cursor, cursor.fetchone())
+        if intent is None or intent["plan"] not in allowed_plans:
+            return False
+        created_at = datetime.fromisoformat(intent["created_at"])
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        invoice_age = now - created_at.astimezone(timezone.utc)
+        if not timedelta(0) <= invoice_age <= timedelta(minutes=30):
+            return False
+        if intent["status"] == "checkout" and intent["checkout_query_id"] == query_id:
+            return True
+        reusable_expired_claim = (
+            intent["status"] == "expired"
+            and intent["checkout_claimed_at"] is not None
+            and intent["checkout_claimed_at"] <= checkout_cutoff
+        )
+        if intent["status"] != "pending" and not reusable_expired_claim:
+            return False
+        other_live_intent = self._connection.execute(
+            "SELECT payload FROM payment_intents WHERE user_id=? "
+            "AND payload<>? AND status IN ('pending','checkout') LIMIT 1",
+            (user_id, payload),
+        ).fetchone()
+        if other_live_intent is not None:
+            return False
+        current_subscription = self._connection.execute(
+            "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
+            "AND (auto_renew=1 OR expires_at>?)",
+            (user_id, now_text),
+        ).fetchone()
+        if current_subscription is not None:
+            return False
+        updated = self._connection.execute(
+            "UPDATE payment_intents SET status='checkout',checkout_claimed_at=?,"
+            "checkout_query_id=? WHERE payload=? AND user_id=?",
+            (now_text, query_id, payload, user_id),
+        )
+        return updated.rowcount == 1
+
+    def mark_payment_intent_failed(self, *, payload: str, user_id: int) -> bool:
+        self._require_payment_lock(user_id)
+        updated = self._connection.execute(
+            "UPDATE payment_intents SET status='failed' "
+            "WHERE payload=? AND user_id=? AND status='pending'",
+            (payload, user_id),
+        )
+        return updated.rowcount == 1
+
+
+class SQLitePaymentEventCapability:
+    """T1 durable receipt only: insert-if-absent, immutable comparison and status read."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    def record_event(
+        self, *, charge_id: str, user_id: int, payload: str, currency: str,
+        amount: int, is_recurring: bool, is_first_recurring: bool | None,
+        expires_at: datetime | None, received_at: datetime,
+    ) -> bool:
+        _require_active_transaction(self._connection)
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 256:
+            raise ValueError("charge_id must be a bounded non-empty string")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        if not isinstance(currency, str) or not currency or len(currency) > 16:
+            raise ValueError("currency must be a bounded non-empty string")
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if type(is_recurring) is not bool:
+            raise ValueError("is_recurring must be bool")
+        if is_first_recurring is not None and type(is_first_recurring) is not bool:
+            raise ValueError("is_first_recurring must be bool or None")
+        expected = (
+            user_id, payload, currency, amount, int(is_recurring),
+            None if is_first_recurring is None else int(is_first_recurring),
+            self._timestamp(expires_at) if expires_at is not None else None,
+        )
+        cursor = self._connection.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status,received_at) VALUES (?,?,?,?,?,?,?,?,'received',?) "
+            "ON CONFLICT(charge_id) DO NOTHING",
+            (charge_id, *expected, self._timestamp(received_at)),
+        )
+        if cursor.rowcount == 1:
+            return True
+        row = self._connection.execute(
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Telegram payment event conflict could not be reconciled")
+        if tuple(row) != expected:
+            raise ValueError("Telegram charge ID conflicts with an existing payment event")
+        return False
+
+    def get_event_status(self, charge_id: str) -> str | None:
+        _require_active_transaction(self._connection)
+        if not isinstance(charge_id, str) or not charge_id:
+            raise ValueError("charge_id is required")
+        row = self._connection.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
+        ).fetchone()
+        return row[0] if row is not None else None
+
+
+class SQLiteSubscriptionUpdateInboxCapability:
+    """T1 durable receipt only; it cannot access fences or subscription state."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    @staticmethod
+    def _validate_identity(bot_identity: str, update_id: int) -> None:
+        if not isinstance(bot_identity, str) or not bot_identity or len(bot_identity) > 80:
+            raise ValueError("bot_identity must be a bounded non-empty string")
+        if type(update_id) is not int or update_id < 0:
+            raise ValueError("update_id must be a non-negative integer")
+
+    @staticmethod
+    def _receipt(row) -> SubscriptionUpdateReceipt | None:
+        if row is None:
+            return None
+        return SubscriptionUpdateReceipt(
+            bot_identity=row["bot_identity"], update_id=row["update_id"],
+            user_id=row["user_id"], payload_digest=row["payload_digest"],
+            digest_algorithm_version=row["digest_algorithm_version"],
+            digest_key_version=row["digest_key_version"], state=row["state"],
+            received_at=_load_dt(row["received_at"]), status=row["status"],
+            chain_initial_charge_id=row["chain_initial_charge_id"],
+            sequence_epoch=row["sequence_epoch"], failure_reason=row["failure_reason"],
+        )
+
+    def record_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        payload_digest: str, digest_algorithm_version: str,
+        digest_key_version: str, state: str, received_at: datetime,
+    ) -> bool:
+        _require_active_transaction(self._connection)
+        self._validate_identity(bot_identity, update_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(payload_digest, str) or len(payload_digest) != 64 or any(
+            ch not in "0123456789abcdef" for ch in payload_digest
+        ):
+            raise ValueError("payload_digest must be lowercase SHA-256 hex")
+        if digest_algorithm_version != "hmac-sha256-v1":
+            raise ValueError("unsupported subscription payload digest algorithm")
+        if not isinstance(digest_key_version, str) or not digest_key_version or len(digest_key_version) > 80:
+            raise ValueError("digest_key_version is invalid")
+        if state not in {"canceled", "active", "failed"}:
+            raise ValueError("unsupported Telegram subscription state")
+        received_text = _dump_dt(received_at)
+        cursor = self._connection.execute(
+            "INSERT INTO telegram_subscription_update_inbox "
+            "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status) "
+            "VALUES (?,?,?,?,?,?,?,?,'received') "
+            "ON CONFLICT(bot_identity,update_id) DO NOTHING",
+            (bot_identity, update_id, user_id, payload_digest,
+             digest_algorithm_version, digest_key_version, state, received_text),
+        )
+        if cursor.rowcount == 1:
+            return "inserted"
+        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        expected = (
+            user_id, payload_digest, digest_algorithm_version, digest_key_version, state
+        )
+        actual = (
+            receipt.user_id, receipt.payload_digest, receipt.digest_algorithm_version,
+            receipt.digest_key_version, receipt.state,
+        ) if receipt else None
+        if actual != expected:
+            fingerprint = hashlib.sha256(
+                "|".join(map(str, expected)).encode("utf-8")
+            ).hexdigest()
+            self.record_conflict(
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
+                incoming_fingerprint=fingerprint, received_at=received_at,
+            )
+            return "conflict"
+        return "duplicate"
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        _require_active_transaction(self._connection)
+        self._validate_identity(bot_identity, update_id)
+        row = self._connection.execute(
+            "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,chain_initial_charge_id,"
+            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND update_id=?",
+            (bot_identity, update_id),
+        ).fetchone()
+        return self._receipt(row)
+
+    def record_conflict(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        incoming_fingerprint: str, received_at: datetime,
+    ) -> None:
+        _require_active_transaction(self._connection)
+        self._connection.execute(
+            "INSERT INTO telegram_subscription_update_conflicts "
+            "(bot_identity,update_id,user_id,incoming_fingerprint,received_at) "
+            "VALUES (?,?,?,?,?) ON CONFLICT(bot_identity,update_id,incoming_fingerprint) DO NOTHING",
+            (bot_identity, update_id, user_id, incoming_fingerprint, _dump_dt(received_at)),
+        )
+
+
+class SQLiteSubscriptionUpdateApplicationCapability:
+    """T2 fenced application; every mutation shares the caller-owned UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_lock(self, user_id: int, *, allow_blocked_cancellation: bool = False) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user after the fence")
+        if self._order.fence_dispatch_blocked is not False and not allow_blocked_cancellation:
+            raise RuntimeError("authorization fence blocks subscription update application")
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        receipt = SQLiteSubscriptionUpdateInboxCapability(self._connection).get_update_receipt(
+            bot_identity=bot_identity, update_id=update_id
+        )
+        if receipt is not None:
+            self._require_lock(receipt.user_id, allow_blocked_cancellation=True)
+        return receipt
+
+    def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
+        self._require_lock(user_id, allow_blocked_cancellation=True)
+        rows = self._connection.execute(
+            "SELECT c.initial_charge_id,c.invoice_payload,c.user_id,c.plan,c.currency,c.amount,"
+            "c.last_charge_id,c.auto_renew,c.state "
+            "FROM telegram_subscription_chains c "
+            "JOIN payments p ON p.charge_id=c.initial_charge_id AND p.user_id=c.user_id "
+            "AND p.status='paid' "
+            "JOIN subscriptions s ON s.user_id=c.user_id "
+            "AND s.telegram_charge_id=c.initial_charge_id AND s.status='active' "
+            "WHERE c.user_id=? ORDER BY c.created_at,c.initial_charge_id",
+            (user_id,),
+        ).fetchall()
+        return tuple(SubscriptionChainCandidate(**dict(row)) for row in rows)
+
+    def list_pending_updates(self, *, user_id: int) -> tuple[SubscriptionUpdateReceipt, ...]:
+        self._require_lock(user_id, allow_blocked_cancellation=True)
+        rows = self._connection.execute(
+            "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,chain_initial_charge_id,"
+            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "WHERE user_id=? AND status='received' ORDER BY received_at,update_id",
+            (user_id,),
+        ).fetchall()
+        return tuple(
+            SQLiteSubscriptionUpdateInboxCapability._receipt(row) for row in rows
+        )
+
+    def mark_update_review(
+        self, *, bot_identity: str, update_id: int, reason: str,
+        chain_initial_charge_id: str | None = None, now: datetime,
+    ) -> None:
+        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        if receipt is None:
+            raise LookupError("subscription update receipt not found for review")
+        self._require_lock(receipt.user_id, allow_blocked_cancellation=True)
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        self._connection.execute(
+            "UPDATE telegram_subscription_update_inbox SET status='needs_review',"
+            "failure_reason=?,chain_initial_charge_id=COALESCE(?,chain_initial_charge_id) "
+            "WHERE bot_identity=? AND update_id=? AND status='received'",
+            (reason[:500], chain_initial_charge_id, bot_identity, update_id),
+        )
+
+    def apply_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        chain_initial_charge_id: str, state: str, sequence_epoch: int,
+        now: datetime, allow_blocked_cancellation: bool = False,
+    ) -> str:
+        self._require_lock(
+            user_id,
+            allow_blocked_cancellation=(allow_blocked_cancellation and state == "canceled"),
+        )
+        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        if receipt is None or receipt.user_id != user_id:
+            raise LookupError("subscription update receipt is missing or belongs to another user")
+        if receipt.status == "processed":
+            return "already_processed"
+        if receipt.status != "received":
+            return "needs_review"
+        if state not in {"canceled", "active", "failed"}:
+            raise ValueError("unsupported subscription state")
+        chain = self._connection.execute(
+            "SELECT initial_charge_id FROM telegram_subscription_chains "
+            "WHERE initial_charge_id=? AND user_id=?",
+            (chain_initial_charge_id, user_id),
+        ).fetchone()
+        payment = self._connection.execute(
+            "SELECT charge_id FROM payments WHERE charge_id=? AND user_id=? AND status='paid'",
+            (chain_initial_charge_id, user_id),
+        ).fetchone()
+        subscription = self._connection.execute(
+            "SELECT telegram_charge_id FROM subscriptions "
+            "WHERE user_id=? AND status='active' AND telegram_charge_id=?",
+            (user_id, chain_initial_charge_id),
+        ).fetchone()
+        if chain is None or payment is None or subscription is None:
+            self.mark_update_review(
+                bot_identity=bot_identity, update_id=update_id,
+                reason="Subscription chain no longer matches a confirmed active subscription",
+                chain_initial_charge_id=chain_initial_charge_id, now=now,
+            )
+            return "needs_review"
+
+        previous = self._connection.execute(
+            "SELECT update_id,received_at,sequence_epoch FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND chain_initial_charge_id=? AND status='processed' "
+            "ORDER BY received_at DESC,update_id DESC LIMIT 1",
+            (bot_identity, chain_initial_charge_id),
+        ).fetchone()
+        epoch = sequence_epoch
+        if previous is not None:
+            previous_at = _load_dt(previous["received_at"])
+            elapsed = receipt.received_at - previous_at
+            if elapsed < timedelta(days=7):
+                if update_id <= previous["update_id"]:
+                    self.mark_update_review(
+                        bot_identity=bot_identity, update_id=update_id,
+                        reason="Stale or out-of-order Telegram subscription update",
+                        chain_initial_charge_id=chain_initial_charge_id, now=now,
+                    )
+                    return "needs_review"
+                epoch = previous["sequence_epoch"] or 1
+            else:
+                pending = self._connection.execute(
+                    "SELECT 1 FROM telegram_subscription_update_inbox "
+                    "WHERE bot_identity=? AND chain_initial_charge_id=? AND status='received' "
+                    "AND NOT (bot_identity=? AND update_id=?) LIMIT 1",
+                    (bot_identity, chain_initial_charge_id, bot_identity, update_id),
+                ).fetchone()
+                if pending is not None:
+                    self.mark_update_review(
+                        bot_identity=bot_identity, update_id=update_id,
+                        reason="Cannot start a new sequence epoch while prior receipts are pending",
+                        chain_initial_charge_id=chain_initial_charge_id, now=now,
+                    )
+                    return "needs_review"
+                epoch = (previous["sequence_epoch"] or 1) + 1
+        else:
+            epoch = max(1, epoch)
+
+        now_text = _dump_dt(now)
+        if state == "canceled":
+            chain_update = self._connection.execute(
+                "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=?",
+                (now_text, chain_initial_charge_id, user_id),
+            )
+            subscription_update = self._connection.execute(
+                "UPDATE subscriptions SET auto_renew=0,updated_at=? "
+                "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+                (now_text, user_id, chain_initial_charge_id),
+            )
+            if chain_update.rowcount != 1 or subscription_update.rowcount != 1:
+                raise RuntimeError("subscription cancellation sync lost its exact chain match")
+        elif state == "active":
+            if self._order.fence_dispatch_blocked is not False:
+                self.mark_update_review(
+                    bot_identity=bot_identity, update_id=update_id,
+                    reason="Blocked authorization fence prohibits enabling auto-renew",
+                    chain_initial_charge_id=chain_initial_charge_id, now=now,
+                )
+                return "needs_review"
+            chain_update = self._connection.execute(
+                "UPDATE telegram_subscription_chains SET auto_renew='enabled',updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=?",
+                (now_text, chain_initial_charge_id, user_id),
+            )
+            subscription_update = self._connection.execute(
+                "UPDATE subscriptions SET auto_renew=1,updated_at=? "
+                "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+                (now_text, user_id, chain_initial_charge_id),
+            )
+            if chain_update.rowcount != 1 or subscription_update.rowcount != 1:
+                raise RuntimeError("subscription activation sync lost its exact chain match")
+        processed = self._connection.execute(
+            "UPDATE telegram_subscription_update_inbox SET status='processed',"
+            "chain_initial_charge_id=?,sequence_epoch=?,processed_at=?,failure_reason=NULL "
+            "WHERE bot_identity=? AND update_id=? AND status='received'",
+            (chain_initial_charge_id, epoch, now_text, bot_identity, update_id),
+        )
+        if processed.rowcount != 1:
+            raise RuntimeError("subscription update receipt changed during application")
+        return "processed"
+
+
+
+class SQLiteSubscriptionCancellationCapability:
+    """Narrow exact-chain snapshot and local auto-renew disable capability."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_lock(self, user_id: int, *, allow_blocked_after_confirmed_effect: bool = False) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user after the fence")
+        if self._order.fence_dispatch_blocked is not False and not allow_blocked_after_confirmed_effect:
+            raise RuntimeError("authorization fence blocks subscription cancellation")
+
+    def get_cancellation_snapshot(
+        self, *, user_id: int, initial_charge_id: str,
+        allow_blocked_after_confirmed_effect: bool = False,
+    ) -> SubscriptionCancellationSnapshot | None:
+        self._require_lock(user_id, allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(initial_charge_id, str) or not initial_charge_id or len(initial_charge_id) > 512:
+            raise ValueError("initial_charge_id must be a bounded non-empty string")
+        rows = self._connection.execute(
+            "SELECT c.initial_charge_id,c.user_id,c.invoice_payload,c.plan,c.currency,c.amount,"
+            "c.last_charge_id,c.expires_at,c.auto_renew AS chain_auto_renew,c.state AS chain_state,"
+            "s.auto_renew AS subscription_auto_renew,s.expires_at AS subscription_expires_at,"
+            "s.last_payment_charge_id,p.charge_id AS paid_initial_charge_id "
+            "FROM telegram_subscription_chains c "
+            "JOIN subscriptions s ON s.user_id=c.user_id "
+            "AND s.telegram_charge_id=c.initial_charge_id AND s.status='active' "
+            "JOIN payments p ON p.charge_id=c.initial_charge_id AND p.user_id=c.user_id "
+            "AND p.status='paid' "
+            "WHERE c.user_id=? AND c.initial_charge_id=?",
+            (user_id, initial_charge_id),
+        ).fetchall()
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        if (
+            row["paid_initial_charge_id"] != initial_charge_id
+            or row["last_payment_charge_id"] != row["last_charge_id"]
+            or _load_dt(row["expires_at"]) != _load_dt(row["subscription_expires_at"])
+            or row["chain_state"] != "active"
+        ):
+            return None
+        expires_at = _load_dt(row["expires_at"])
+        if expires_at is None:
+            return None
+        return SubscriptionCancellationSnapshot(
+            user_id=user_id,
+            initial_charge_id=row["initial_charge_id"],
+            plan=row["plan"],
+            currency=row["currency"],
+            amount=row["amount"],
+            last_charge_id=row["last_charge_id"],
+            invoice_payload=row["invoice_payload"],
+            expires_at=expires_at,
+            subscription_auto_renew=bool(row["subscription_auto_renew"]),
+            chain_auto_renew=row["chain_auto_renew"],
+            chain_state=row["chain_state"],
+        )
+
+    def disable_auto_renew(
+        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime,
+        allow_blocked_after_confirmed_effect: bool = False,
+    ) -> bool:
+        if not isinstance(snapshot, SubscriptionCancellationSnapshot):
+            raise TypeError("snapshot must be a SubscriptionCancellationSnapshot")
+        self._require_lock(snapshot.user_id, allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect)
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        current = self.get_cancellation_snapshot(
+            user_id=snapshot.user_id, initial_charge_id=snapshot.initial_charge_id,
+            allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect,
+        )
+        if current is None or (
+            current.user_id != snapshot.user_id
+            or current.initial_charge_id != snapshot.initial_charge_id
+            or current.plan != snapshot.plan
+            or current.currency != snapshot.currency
+            or current.amount != snapshot.amount
+            or current.last_charge_id != snapshot.last_charge_id
+            or current.invoice_payload != snapshot.invoice_payload
+            or current.expires_at != snapshot.expires_at
+            or current.chain_state != snapshot.chain_state
+        ):
+            raise RuntimeError("subscription cancellation snapshot changed before finalization")
+        if not current.subscription_auto_renew and current.chain_auto_renew == "disabled":
+            return True
+        if not current.subscription_auto_renew or current.chain_auto_renew != "enabled":
+            return False
+        now_text = _dump_dt(now)
+        chain = self._connection.execute(
+            "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND state='active' "
+            "AND auto_renew='enabled' AND plan=? AND currency=? AND amount=? "
+            "AND last_charge_id=?",
+            (now_text, snapshot.initial_charge_id, snapshot.user_id, snapshot.plan,
+             snapshot.currency, snapshot.amount, snapshot.last_charge_id),
+        )
+        subscription = self._connection.execute(
+            "UPDATE subscriptions SET auto_renew=0,updated_at=? "
+            "WHERE user_id=? AND telegram_charge_id=? AND status='active' "
+            "AND auto_renew=1 AND last_payment_charge_id=?",
+            (now_text, snapshot.user_id, snapshot.initial_charge_id,
+             snapshot.last_charge_id),
+        )
+        if chain.rowcount != 1 or subscription.rowcount != 1:
+            raise RuntimeError("exact subscription chain cancellation lost its compare-and-swap")
+        return True
+
+
+class SQLitePaymentSettlementCapability:
+    """T2 fenced settlement and review ledger, sharing one payment UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(
+        self, user_id: int, *, allow_blocked: bool = False
+    ) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+        if self._order.fence_dispatch_blocked is not False and not allow_blocked:
+            raise RuntimeError("authorization fence blocks payment entitlement settlement")
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    def _review(self, event, *, reason: str, now: datetime) -> bool:
+        charge_id = event["charge_id"]
+        existing = self._connection.execute(
+            "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is None:
+            intent = self._connection.execute(
+                "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+                (event["payload"],),
+            ).fetchone()
+            matches = (
+                intent is not None and intent["user_id"] == event["user_id"]
+                and intent["currency"] == event["currency"]
+                and intent["amount"] == event["amount"]
+                and intent["plan"] in {"helper", "premium"}
+            )
+            now_text = self._timestamp(now)
+            if matches:
+                if event["is_first_recurring"] == 1:
+                    self._connection.execute(
+                        "INSERT INTO telegram_subscription_chains "
+                        "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                        "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,'unknown','review_required',?,?,?) "
+                        "ON CONFLICT(initial_charge_id) DO NOTHING",
+                        (charge_id,event["user_id"],event["payload"],intent["plan"],event["currency"],
+                         event["amount"],charge_id,now_text,event["expires_at"],reason[:500],now_text,now_text),
+                    )
+                self._connection.execute(
+                    "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                    "VALUES (?,?,?,?,?,?,'paid',?) ON CONFLICT(charge_id) DO NOTHING",
+                    (charge_id,event["payload"],event["user_id"],intent["plan"],event["currency"],
+                     event["amount"],now_text),
+                )
+                if event["is_first_recurring"] == 1 and intent["status"] in {"pending","expired","checkout"}:
+                    self._connection.execute(
+                        "UPDATE payment_intents SET status='paid' "
+                        "WHERE payload=? AND status IN ('pending','expired','checkout')",
+                        (event["payload"],),
+                    )
+            elif event["currency"] == "XTR":
+                self._connection.execute(
+                    "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                    "VALUES (?,?,?,'unmatched',?,?,'paid',?) ON CONFLICT(charge_id) DO NOTHING",
+                    (charge_id,event["payload"],event["user_id"],event["currency"],event["amount"],now_text),
+                )
+            self._connection.execute(
+                "INSERT INTO confirmed_payment_reviews "
+                "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+                "expires_at,reason,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?)",
+                (charge_id,event["user_id"],event["payload"],event["currency"],event["amount"],
+                 event["is_recurring"],event["is_first_recurring"],event["expires_at"],
+                 reason[:500],now_text),
+            )
+        updated = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (reason[:500], charge_id),
+        )
+        return updated.rowcount == 1 or self._connection.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
+        ).fetchone()[0] == "needs_review"
+
+    def record_confirmed_payment_review(
+        self, *, charge_id: str, user_id: int, reason: str, now: datetime,
+    ) -> bool:
+        self._require_payment_lock(user_id, allow_blocked=True)
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        event = self._connection.execute(
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None or event["user_id"] != user_id:
+            return False
+        if event["status"] == "processed":
+            return False
+        return self._review(event, reason=reason, now=now)
+
+    def settle_confirmed_payment(
+        self, *, charge_id: str, user_id: int, now: datetime,
+    ) -> PaymentSettlementResult:
+        self._require_payment_lock(user_id)
+        event = self._connection.execute(
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status,failure_reason FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None or event["user_id"] != user_id:
+            raise LookupError("durable Telegram payment event not found for this user")
+        if event["status"] == "processed":
+            return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED)
+        if event["status"] == "needs_review":
+            self._review(
+                event,
+                reason=event["failure_reason"] or "Payment event already requires manual review",
+                now=now,
+            )
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
+
+        intent = self._connection.execute(
+            "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+            (event["payload"],),
+        ).fetchone()
+        valid = (
+            event["currency"] == "XTR" and event["is_recurring"] == 1
+            and event["is_first_recurring"] in (0, 1) and event["expires_at"] is not None
+            and intent is not None and intent["user_id"] == user_id
+            and intent["currency"] == event["currency"] and intent["amount"] == event["amount"]
+            and intent["plan"] in {"helper", "premium"}
+        )
+        if not valid:
+            self._review(event, reason="Telegram payment event or invoice intent did not match", now=now)
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
+
+        plan = intent["plan"]
+        existing = self._connection.execute(
+            "SELECT payload,user_id,plan,currency,amount,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is not None:
+            if (
+                existing["payload"] == event["payload"] and existing["user_id"] == user_id
+                and existing["plan"] == plan and existing["currency"] == event["currency"]
+                and existing["amount"] == event["amount"] and existing["status"] == "paid"
+            ):
+                sub = self._connection.execute(
+                    "SELECT telegram_charge_id,last_payment_charge_id,expires_at,status,plan "
+                    "FROM subscriptions WHERE user_id=?", (user_id,)
+                ).fetchone()
+                chain = self._connection.execute(
+                    "SELECT initial_charge_id,last_charge_id,expires_at,state,plan,currency,amount "
+                    "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
+                    (user_id,event["payload"]),
+                ).fetchall()
+                event_expiry = datetime.fromisoformat(event["expires_at"])
+                chain_expiry = datetime.fromisoformat(chain[0]["expires_at"]) if len(chain) == 1 and chain[0]["expires_at"] else None
+                if event_expiry.tzinfo is None:
+                    event_expiry = event_expiry.replace(tzinfo=timezone.utc)
+                if chain_expiry is not None and chain_expiry.tzinfo is None:
+                    chain_expiry = chain_expiry.replace(tzinfo=timezone.utc)
+                is_first = event["is_first_recurring"] == 1
+                if (
+                    sub is not None and sub["status"] == "active" and sub["plan"] == plan
+                    and sub["last_payment_charge_id"] and len(chain) == 1
+                    and chain[0]["state"] == "active"
+                    and chain[0]["initial_charge_id"] == sub["telegram_charge_id"]
+                    and chain[0]["last_charge_id"] == sub["last_payment_charge_id"]
+                    and chain[0]["plan"] == plan and chain[0]["currency"] == event["currency"]
+                    and chain[0]["amount"] == event["amount"]
+                    and chain[0]["expires_at"] == sub["expires_at"]
+                    and chain_expiry is not None and event_expiry == chain_expiry
+                    and chain[0]["last_charge_id"] == charge_id
+                    and ((is_first and chain[0]["initial_charge_id"] == charge_id)
+                         or (not is_first and chain[0]["initial_charge_id"] != charge_id))
+                ):
+                    finalized = self._connection.execute(
+                        "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+                        "WHERE charge_id=? AND status='received'",
+                        (self._timestamp(now), charge_id),
+                    )
+                    if finalized.rowcount != 1:
+                        raise RuntimeError("Telegram payment event could not be finalized")
+                    return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED, plan)
+            self._review(event, reason="Charge exists locally but exact entitlement could not be verified", now=now)
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
+
+        expiry = datetime.fromisoformat(event["expires_at"])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        now_text = self._timestamp(now)
+        first = event["is_first_recurring"] == 1
+        if first:
+            if intent["status"] not in {"pending", "expired", "checkout"}:
+                self._review(event, reason="First recurring payment intent is not payable", now=now)
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
+            current = self._connection.execute(
+                "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
+                "AND (auto_renew=1 OR expires_at>?)", (user_id, now_text)
+            ).fetchone()
+            if current is not None:
+                self._review(event, reason="User already has an active auto-renewing subscription", now=now)
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
+        else:
+            if intent["status"] != "paid":
+                self._review(event, reason="Renewal does not match a paid first invoice", now=now)
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
+            current = self._connection.execute(
+                "SELECT telegram_charge_id,expires_at,last_payment_charge_id,auto_renew "
+                "FROM subscriptions WHERE user_id=? AND status='active'", (user_id,)
+            ).fetchone()
+            if current is None or not current["last_payment_charge_id"]:
+                self._review(event, reason="Renewal has no matching active subscription", now=now)
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
+            original = self._connection.execute(
+                "SELECT charge_id,created_at FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (current["telegram_charge_id"],event["payload"],user_id),
+            ).fetchone()
+            latest = self._connection.execute(
+                "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+                "AND user_id=? AND status='paid'",
+                (current["last_payment_charge_id"],event["payload"],user_id),
+            ).fetchone()
+            current_expiry = datetime.fromisoformat(current["expires_at"])
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+            chains = self._connection.execute(
+                "SELECT initial_charge_id,last_charge_id,state,auto_renew FROM telegram_subscription_chains "
+                "WHERE user_id=? AND invoice_payload=?", (user_id,event["payload"])
+            ).fetchall()
+            initial = self._connection.execute(
+                "SELECT initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,state "
+                "FROM telegram_subscription_chains WHERE initial_charge_id=?",
+                (current["telegram_charge_id"],),
+            ).fetchone()
+            if (
+                original is None or latest is None or expiry <= current_expiry or len(chains) > 1
+                or (initial is not None and (
+                    initial["user_id"] != user_id or initial["invoice_payload"] != event["payload"]
+                    or initial["plan"] != plan or initial["currency"] != event["currency"]
+                    or initial["amount"] != event["amount"]
+                ))
+                or (chains and chains[0]["initial_charge_id"] != current["telegram_charge_id"])
+                or (initial is not None and (
+                    initial["last_charge_id"] != current["last_payment_charge_id"]
+                    or initial["state"] != "active"
+                ))
+            ):
+                self._review(event, reason="Renewal conflicts with the active subscription chain", now=now)
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
+
+        self._connection.execute(
+            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (charge_id,event["payload"],user_id,plan,event["currency"],event["amount"],now_text),
+        )
+        if first:
+            updated = self._connection.execute(
+                "UPDATE payment_intents SET status='paid' "
+                "WHERE payload=? AND status IN ('pending','expired','checkout')",
+                (event["payload"],),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("First recurring payment intent changed before activation")
+            sub = self._connection.execute(
+                "INSERT INTO subscriptions "
+                "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+                "last_payment_charge_id,updated_at) VALUES (?,?, 'active',?,?,?,?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,status='active',"
+                "starts_at=excluded.starts_at,expires_at=excluded.expires_at,"
+                "telegram_charge_id=excluded.telegram_charge_id,"
+                "last_payment_charge_id=excluded.last_payment_charge_id,auto_renew=1,"
+                "updated_at=excluded.updated_at",
+                (user_id,plan,now_text,self._timestamp(expiry),charge_id,1,charge_id,now_text),
+            )
+            if sub.rowcount != 1:
+                raise RuntimeError("Subscription entitlement was not written")
+            chain = self._connection.execute(
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?) ON CONFLICT(initial_charge_id) DO NOTHING",
+                (charge_id,user_id,event["payload"],plan,event["currency"],event["amount"],
+                 charge_id,now_text,self._timestamp(expiry),now_text,now_text),
+            )
+            if chain.rowcount != 1:
+                raise RuntimeError("Subscription chain was not created")
+        else:
+            updated = self._connection.execute(
+                "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,updated_at=? "
+                "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+                (self._timestamp(expiry),charge_id,now_text,user_id,current["telegram_charge_id"]),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("Active subscription changed before renewal was committed")
+            chain_update = self._connection.execute(
+                "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,"
+                "state='active',review_reason=NULL,updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+                (charge_id,self._timestamp(expiry),now_text,current["telegram_charge_id"],
+                 user_id,event["payload"]),
+            )
+            if chain_update.rowcount == 0:
+                if initial is not None:
+                    raise RuntimeError("Existing subscription chain could not be advanced")
+                chain = self._connection.execute(
+                    "INSERT INTO telegram_subscription_chains "
+                    "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                    "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?, 'active',?,?) ON CONFLICT(initial_charge_id) DO NOTHING",
+                    (current["telegram_charge_id"],user_id,event["payload"],plan,event["currency"],
+                     event["amount"],charge_id,original["created_at"],self._timestamp(expiry),
+                     "enabled" if current["auto_renew"] else "disabled",now_text,now_text),
+                )
+                if chain.rowcount != 1:
+                    raise RuntimeError("Renewal subscription chain was not created")
+        processed = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now_text,charge_id),
+        )
+        if processed.rowcount != 1:
+            raise RuntimeError("Telegram payment event could not be finalized")
+        return PaymentSettlementResult(PaymentSettlementStatus.ACTIVATED, plan)
+
+
+class SQLiteExternalOperationRepository:
+    """Payment-only ExternalOperation capability bound to the caller's connection."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+
+    def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        _require_active_transaction(self._connection)
+        if not isinstance(operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        cursor = self._connection.execute(
+            "SELECT * FROM external_operations WHERE operation_id=?", (str(operation_id),)
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            return None
+        record = _record_from_row(row)
+        if record.envelope.domain is not ExternalOperationDomain.PAYMENT:
+            raise ValueError("payment capability cannot access a non-PAYMENT operation")
+        return record
+
+    @staticmethod
+    def _check_audit(
+        event: ExternalOperationAuditEvent,
+        record: ExternalOperationRecord,
+        *,
+        prior: ExternalOperationStatus | None,
+        resulting: ExternalOperationStatus,
+    ) -> None:
+        if (
+            event.operation_id != record.envelope.operation_id
+            or event.domain is not ExternalOperationDomain.PAYMENT
+            or event.prior_status is not prior
+            or event.resulting_status is not resulting
+        ):
+            raise ValueError("audit event does not match the payment operation transition")
+
+    def _append_audit(self, event: ExternalOperationAuditEvent) -> None:
+        values = (
+            str(event.event_id), str(event.operation_id), event.domain.value,
+            event.action_code, event.prior_status.value if event.prior_status else None,
+            event.resulting_status.value, event.actor_ref_hash, event.evidence_ref_hash,
+            _dump_dt(event.created_at),
+        )
+        cursor = self._connection.execute(
+            "SELECT operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at FROM external_operation_audit_events WHERE event_id=?",
+            (str(event.event_id),),
+        )
+        existing = cursor.fetchone()
+        if existing is not None:
+            if tuple(existing) != values[1:]:
+                raise ExternalOperationIdentityConflict("audit event ID already has different content")
+            return
+        self._connection.execute(
+            "INSERT INTO external_operation_audit_events "
+            "(event_id,operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            values,
+        )
+
+    def _insert_alias(
+        self,
+        alias: ExternalOperationIdentity,
+        operation_id: UUID,
+        *,
+        created_at: datetime,
+    ) -> None:
+        if alias.domain is not ExternalOperationDomain.PAYMENT:
+            raise ValueError("payment operation aliases must have PAYMENT domain")
+        self._connection.execute(
+            "INSERT OR IGNORE INTO external_operation_identity_aliases "
+            "(domain,user_id,provider,operation_type,external_reference_hash,"
+            "reference_algorithm_version,reference_key_version,operation_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                alias.external_reference_hash, alias.reference_algorithm_version,
+                alias.reference_key_version, str(operation_id), _dump_dt(created_at),
+            ),
+        )
+        cursor = self._connection.execute(
+            "SELECT operation_id FROM external_operation_identity_aliases WHERE "
+            "domain=? AND user_id=? AND provider=? AND operation_type=? "
+            "AND external_reference_hash=? AND reference_algorithm_version=? AND reference_key_version=?",
+            (
+                alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                alias.external_reference_hash, alias.reference_algorithm_version,
+                alias.reference_key_version,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None or row[0] != str(operation_id):
+            raise ExternalOperationIdentityConflict("identity alias already belongs to another operation")
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        if not isinstance(operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        return self._read(operation_id)
+
+    def get_operation_by_identity(
+        self, identity: ExternalOperationIdentity
+    ) -> ExternalOperationRecord | None:
+        _require_active_transaction(self._connection)
+        if not isinstance(identity, ExternalOperationIdentity):
+            raise TypeError("identity must be an ExternalOperationIdentity")
+        if identity.domain is not ExternalOperationDomain.PAYMENT:
+            raise ValueError("payment capability accepts PAYMENT identities only")
+        cursor = self._connection.execute(
+            "SELECT operation_id FROM external_operation_identity_aliases WHERE "
+            "domain=? AND user_id=? AND provider=? AND operation_type=? "
+            "AND external_reference_hash=? AND reference_algorithm_version=? AND reference_key_version=?",
+            (
+                identity.domain.value, identity.user_id, identity.provider,
+                identity.operation_type, identity.external_reference_hash,
+                identity.reference_algorithm_version, identity.reference_key_version,
+            ),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        record = self._read(UUID(row[0]))
+        if record is None or (
+            record.envelope.user_id != identity.user_id
+            or record.envelope.provider != identity.provider
+            or record.envelope.operation_type != identity.operation_type
+        ):
+            raise ExternalOperationIdentityConflict("identity alias points to an inconsistent payment operation")
+        return record
+
+    def register_identity_aliases(
+        self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> None:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        self._check_audit(audit_event, current, prior=current.status, resulting=current.status)
+        for alias in aliases:
+            if (
+                alias.user_id != current.envelope.user_id
+                or alias.provider != current.envelope.provider
+                or alias.operation_type != current.envelope.operation_type
+            ):
+                raise ValueError("identity alias does not match the payment operation")
+            self._insert_alias(alias, operation_id, created_at=audit_event.created_at)
+        self._append_audit(audit_event)
+
+    def insert_operation_if_absent(
+        self, record: ExternalOperationRecord, *,
+        aliases: tuple[ExternalOperationIdentity, ...],
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationPrepareResult:
+        envelope = record.envelope
+        if envelope.domain is not ExternalOperationDomain.PAYMENT or envelope.user_id is None:
+            raise ValueError("SQLite payment repository accepts PAYMENT records only")
+        self._require_payment_lock(envelope.user_id)
+        self._check_audit(audit_event, record, prior=None, resulting=record.status)
+        if not aliases:
+            raise ValueError("payment operation requires at least one identity alias")
+
+        existing_ids: set[str] = set()
+        for alias in aliases:
+            if (
+                alias.domain is not ExternalOperationDomain.PAYMENT
+                or alias.user_id != envelope.user_id
+                or alias.provider != envelope.provider
+                or alias.operation_type != envelope.operation_type
+            ):
+                raise ValueError("identity alias does not match the payment operation")
+            cursor = self._connection.execute(
+                "SELECT operation_id FROM external_operation_identity_aliases WHERE "
+                "domain=? AND user_id=? AND provider=? AND operation_type=? "
+                "AND external_reference_hash=? AND reference_algorithm_version=? AND reference_key_version=?",
+                (
+                    alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                    alias.external_reference_hash, alias.reference_algorithm_version,
+                    alias.reference_key_version,
+                ),
+            )
+            row = cursor.fetchone()
+            if row:
+                existing_ids.add(row[0])
+        if len(existing_ids) > 1:
+            raise ExternalOperationIdentityConflict("identity aliases resolve to multiple operations")
+        if existing_ids:
+            existing = self._read(UUID(next(iter(existing_ids))))
+            if existing is None:
+                raise ExternalOperationIdentityConflict("identity alias points to a missing operation")
+            if (
+                existing.envelope.user_id != envelope.user_id
+                or existing.envelope.provider != envelope.provider
+                or existing.envelope.operation_type != envelope.operation_type
+            ):
+                raise ExternalOperationIdentityConflict("identity alias points to a different payment scope")
+            if existing.envelope.fingerprint != envelope.fingerprint:
+                raise ExternalOperationIdentityConflict("same identity has a different fingerprint")
+            if envelope.workflow_id is not None and existing.envelope.workflow_id != envelope.workflow_id:
+                raise ExternalOperationIdentityConflict("workflow correlation does not match")
+            for alias in aliases:
+                self._insert_alias(
+                    alias, existing.envelope.operation_id,
+                    created_at=audit_event.created_at,
+                )
+            return ExternalOperationPrepareResult(existing, False)
+
+        if self._read(envelope.operation_id) is not None:
+            raise ExternalOperationIdentityConflict("operation ID already exists")
+        self._connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            _operation_values(record),
+        )
+        for alias in aliases:
+            self._insert_alias(alias, envelope.operation_id, created_at=audit_event.created_at)
+        self._append_audit(audit_event)
+        return ExternalOperationPrepareResult(record, True)
+
+    def claim_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime, owner_id: str,
+        lease_token: UUID, lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise GenerationConflict("external operation status/fencing compare-and-swap failed")
+        updated = claim_external_operation(
+            current, now=now, owner_id=owner_id,
+            lease_token=lease_token, lease_expires_at=lease_expires_at,
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        values = _operation_values(updated)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET domain=?,operation_type=?,provider=?,user_id=?,"
+            "generation_id=?,external_reference_hash=?,reference_algorithm_version=?,"
+            "reference_key_version=?,fingerprint_hash=?,fingerprint_schema_version=?,"
+            "workflow_id=?,status=?,attempt_count=?,fencing_version=?,lease_owner=?,"
+            "lease_token=?,lease_expires_at=?,created_at=?,envelope_created_at=?,updated_at=?,"
+            "completed_at=? WHERE operation_id=? AND status=? AND fencing_version=?",
+            values[1:] + (str(operation_id), expected_status.value, expected_fencing_version),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation claim compare-and-swap failed")
+        self._append_audit(audit_event)
+        lease = ExternalOperationLease(
+            operation_id=operation_id, owner_id=owner_id, lease_token=lease_token,
+            fencing_version=updated.fencing_version, expires_at=lease_expires_at,
+        )
+        return updated, lease
+
+    def transition_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        target: ExternalOperationStatus, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if (
+            current.status is not expected_status
+            or current.lease_token != expected_lease_token
+            or current.fencing_version != expected_fencing_version
+        ):
+            raise GenerationConflict("external operation lease compare-and-swap failed")
+        updated = (
+            mark_external_operation_running(
+                current, now=now, lease_token=expected_lease_token,
+                fencing_version=expected_fencing_version,
+            )
+            if target is ExternalOperationStatus.RUNNING
+            else finish_external_operation(
+                current, target=target, now=now,
+                lease_token=expected_lease_token, fencing_version=expected_fencing_version,
+            )
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        values = _operation_values(updated)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET domain=?,operation_type=?,provider=?,user_id=?,"
+            "generation_id=?,external_reference_hash=?,reference_algorithm_version=?,"
+            "reference_key_version=?,fingerprint_hash=?,fingerprint_schema_version=?,"
+            "workflow_id=?,status=?,attempt_count=?,fencing_version=?,lease_owner=?,"
+            "lease_token=?,lease_expires_at=?,created_at=?,envelope_created_at=?,updated_at=?,"
+            "completed_at=? WHERE operation_id=? AND status=? AND lease_token=? AND fencing_version=?",
+            values[1:] + (
+                str(operation_id), expected_status.value, str(expected_lease_token),
+                expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation transition compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if (
+            current.status is not ExternalOperationStatus.CLAIMED
+            or current.lease_token != expected_lease_token
+            or current.fencing_version != expected_fencing_version
+        ):
+            raise GenerationConflict("claimed operation lease compare-and-swap failed")
+        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status=?,attempt_count=?,fencing_version=?,"
+            "lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=?,completed_at=NULL "
+            "WHERE operation_id=? AND status='claimed' AND lease_token=? AND fencing_version=?",
+            (
+                updated.status.value, updated.attempt_count, updated.fencing_version,
+                _dump_dt(updated.updated_at), str(operation_id), str(expected_lease_token),
+                expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("claimed operation release compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        updated = expire_running_external_operation(
+            current, now=now, expected_lease_token=expected_lease_token,
+            expected_fencing_version=expected_fencing_version,
+        )
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status='unknown',lease_owner=NULL,lease_token=NULL,"
+            "lease_expires_at=NULL,updated_at=?,completed_at=NULL WHERE operation_id=? "
+            "AND status='running' AND lease_token=? AND fencing_version=?",
+            (
+                _dump_dt(updated.updated_at), str(operation_id),
+                str(expected_lease_token), expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("running operation expiry compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def reconcile_unknown(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, target: ExternalOperationStatus,
+        evidence: VerifiedExternalOperationEvidence, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        updated = reconcile_external_operation(
+            current, evidence=evidence, now=now,
+            expected_fencing_version=expected_fencing_version,
+        )
+        if current.status is not expected_status or updated.status is not target:
+            raise GenerationConflict("external operation reconciliation target or state mismatch")
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status=?,updated_at=?,completed_at=? "
+            "WHERE operation_id=? AND status=? AND fencing_version=?",
+            (
+                updated.status.value, _dump_dt(updated.updated_at),
+                _dump_dt(updated.completed_at) if updated.completed_at else None,
+                str(operation_id), expected_status.value, expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("external operation reconciliation compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+
+class SQLiteExternalOperationReadinessCapability:
+    """Read-only schema inspection; never applies DDL or changes migration state."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def get_external_operation_readiness(
+        self, context: MigrationContextRef
+    ) -> ExternalOperationSchemaReadiness:
+        _require_active_transaction(self._connection)
+        if self._connection.execute("PRAGMA query_only").fetchone()[0] != 1:
+            raise RuntimeError("readiness capability requires a query-only SQLite transaction")
+        checked_at = datetime.now(timezone.utc)
+        if context.context_key != "external_operation":
+            return ExternalOperationSchemaReadiness(
+                context=context, status=SchemaReadinessStatus.NOT_READY,
+                checked_at=checked_at, expected_schema_version="1",
+                observed_schema_version=None, reason_code="unsupported_context",
+            )
+        cursor = self._connection.execute(
+            "SELECT type,name FROM sqlite_master WHERE type IN ('table','index','trigger')"
+        )
+        objects = {(row[0], row[1]) for row in cursor.fetchall()}
+        missing_items = [
+            name for name in _REQUIRED_TABLES
+            if ("table", name) not in objects
+        ]
+        for table, required_columns in _REQUIRED_COLUMNS.items():
+            if ("table", table) not in objects:
+                continue
+            columns = {
+                row[1] for row in self._connection.execute(f"PRAGMA table_info({table})").fetchall()
+            }
+            missing_items.extend(
+                f"{table}.{column}" for column in sorted(required_columns - columns)
+            )
+        missing_items.extend(
+            name for name in _REQUIRED_INDEXES if ("index", name) not in objects
+        )
+        missing_items.extend(
+            name for name in _REQUIRED_TRIGGERS if ("trigger", name) not in objects
+        )
+        missing = tuple(missing_items)
+        existing_tables = {name for kind, name in objects if kind == "table"}
+        observed = None
+        if "schema_migrations" in existing_tables:
+            cursor = self._connection.execute(
+                "SELECT schema_version FROM schema_migrations ORDER BY schema_version DESC LIMIT 1"
+            )
+            row = cursor.fetchone()
+            observed = str(row[0]) if row else "0"
+        status = (
+            SchemaReadinessStatus.NOT_READY
+            if missing
+            else SchemaReadinessStatus.MIGRATION_REQUIRED
+            if observed != "1"
+            else SchemaReadinessStatus.UNKNOWN
+        )
+        if context.schema_version is not None and context.schema_version != "1":
+            status = SchemaReadinessStatus.NOT_READY
+        reason = (
+            "schema_components_missing" if missing
+            else "schema_version_not_applied" if observed != "1"
+            else "schema_fingerprint_not_verified"
+        )
+        return ExternalOperationSchemaReadiness(
+            context=context, status=status, checked_at=checked_at,
+            expected_schema_version="1", observed_schema_version=observed,
+            missing_components=missing, reason_code=reason,
+        )
+
+
+def sqlite_capability_builder(
+    connection: sqlite3.Connection, purpose: TransactionPurpose
+) -> PaymentCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability:
+    """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
+    if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+        raise RuntimeError("capabilities require an active SQLite transaction")
+    if purpose is TransactionPurpose.READINESS:
+        return SQLiteExternalOperationReadinessCapability(connection)
+    if purpose is TransactionPurpose.INBOX_RECEIVE:
+        return SQLitePaymentEventCapability(connection)
+    if purpose is TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE:
+        return SQLiteSubscriptionUpdateInboxCapability(connection)
+    if purpose is TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY:
+        order = _SQLiteLockOrder()
+        return (
+            SQLiteAuthorizationFenceCapability(connection, order),
+            SQLitePaymentTransactionCapability(connection, order),
+            SQLiteSubscriptionUpdateApplicationCapability(connection, order),
+        )
+    if purpose not in _PAYMENT_PURPOSES:
+        raise ValueError("unsupported SQLite transaction purpose")
+    order = _SQLiteLockOrder()
+    return PaymentCapabilitySet(
+        authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
+        payment=SQLitePaymentTransactionCapability(connection, order),
+        payment_intents=SQLitePaymentIntentCapability(connection, order),
+        external_operations=SQLiteExternalOperationRepository(connection, order),
+        settlement=SQLitePaymentSettlementCapability(connection, order),
+        subscription_cancellation=(
+            SQLiteSubscriptionCancellationCapability(connection, order)
+            if purpose is TransactionPurpose.SUBSCRIPTION_CANCELLATION else None
+        ),
+        subscription_update_application=(
+            SQLiteSubscriptionUpdateApplicationCapability(connection, order)
+            if purpose is TransactionPurpose.SUBSCRIPTION_CANCELLATION else None
+        ),
+    )
+
+
+def create_sqlite_transaction_manager(
+    connection_factory,
+) -> DefaultTransactionManager:
+    """Compose the shared transaction manager with injected SQLite connections.
+
+    The caller retains responsibility for selecting the database and configuring
+    each connection. This function performs no connection or database I/O.
+    """
+    if not callable(connection_factory):
+        raise TypeError("connection_factory must be callable")
+    session_factory = SQLiteTransactionSessionFactory(
+        _connection_factory=connection_factory,
+        _capability_builder=sqlite_capability_builder,
+    )
+    return DefaultTransactionManager(session_factory)

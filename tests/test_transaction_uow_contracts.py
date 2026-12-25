@@ -1,0 +1,76 @@
+import pytest
+
+from transaction_uow import (
+    PaymentExternalOperationCapability, PaymentComposedUnitOfWork,
+    PaymentTransactionCapability, ReadinessComposedUnitOfWork,
+    ReadinessQueryCapability, TransactionPurpose,
+    validate_payment_transaction_purpose, validate_transaction_request,
+)
+
+
+def test_readiness_transaction_rejects_write_before_backend_access():
+    validate_transaction_request(purpose=TransactionPurpose.READINESS, write=False)
+    with pytest.raises(ValueError, match="strictly read-only"):
+        validate_transaction_request(purpose=TransactionPurpose.READINESS, write=True)
+
+
+@pytest.mark.parametrize("purpose", [
+    TransactionPurpose.PREPARE, TransactionPurpose.CLAIM,
+    TransactionPurpose.FINALIZE, TransactionPurpose.RECONCILE,
+])
+def test_payment_uow_accepts_only_explicit_write_purposes(purpose):
+    validate_payment_transaction_purpose(purpose)
+    validate_transaction_request(purpose=purpose, write=True)
+
+
+def test_payment_uow_rejects_readiness_purpose():
+    with pytest.raises(ValueError, match="does not accept READINESS"):
+        validate_payment_transaction_purpose(TransactionPurpose.READINESS)
+
+
+def test_readiness_capability_is_structurally_read_only():
+    methods = {
+        name for name in dir(ReadinessQueryCapability)
+        if not name.startswith("_")
+    }
+    assert methods == {"get_external_operation_readiness"}
+
+
+def test_payment_lock_authority_exists_only_on_payment_capability():
+    payment_methods = {
+        name for name in dir(PaymentTransactionCapability)
+        if not name.startswith("_")
+    }
+    operation_methods = {
+        name for name in dir(PaymentExternalOperationCapability)
+        if not name.startswith("_")
+    }
+    assert payment_methods == {"lock_payment_scope"}
+    assert "lock_payment_scope" not in operation_methods
+
+
+def test_payment_external_operation_surface_has_no_product_or_general_queue_api():
+    names = {
+        name for name in dir(PaymentExternalOperationCapability)
+        if not name.startswith("_")
+    }
+    assert "lock_product_context" not in names
+    assert "list_due_operations" not in names
+    assert "enqueue_notification" not in names
+    assert "schema_ready" not in names
+
+
+def test_transaction_purpose_type_is_mandatory():
+    with pytest.raises(TypeError, match="TransactionPurpose"):
+        validate_transaction_request(purpose="readiness", write=False)
+    with pytest.raises(TypeError, match="bool"):
+        validate_transaction_request(purpose=TransactionPurpose.READINESS, write=1)
+
+
+def test_write_purposes_cannot_be_requested_as_read_only():
+    for purpose in (
+        TransactionPurpose.PREPARE, TransactionPurpose.CLAIM,
+        TransactionPurpose.FINALIZE, TransactionPurpose.RECONCILE,
+    ):
+        with pytest.raises(ValueError, match="write-capable"):
+            validate_transaction_request(purpose=purpose, write=False)

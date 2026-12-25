@@ -1,0 +1,328 @@
+{
+  "schema_version": "1.0-draft",
+  "status": "DRAFT_NOT_APPROVED",
+  "source_document": "docs/generation-g93-per-context-migration-readiness-and-recovery-contract.md",
+  "branch": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "execution_authorized": false,
+  "target_identity_required": true,
+  "immutable_after_publication": true,
+  "global_rules": {
+    "readiness_is_read_only": true,
+    "no_implicit_production_target": true,
+    "require_exact_source_revision_and_artifact_checksum": true,
+    "require_preflight_and_postflight": true,
+    "ambiguous_commit_policy": "READ_AFTER_COMMIT_BY_STABLE_IDS",
+    "ambiguous_external_effect_policy": "UNKNOWN_RECONCILE_NO_BLIND_RETRY",
+    "data_mapping_policy": "VERIFIED_ONLY_OTHERWISE_QUARANTINE",
+    "no_runtime_startup_ddl": true,
+    "no_secrets_or_user_financial_payloads_in_receipts": true
+  },
+  "receipt": {
+    "required_fields": [
+      "migration_id",
+      "semantic_version",
+      "migration_run_id",
+      "bounded_context",
+      "target_fingerprint",
+      "source_revision",
+      "artifact_checksum",
+      "manifest_checksum",
+      "dependency_receipts",
+      "status",
+      "phase",
+      "started_at",
+      "updated_at",
+      "checkpoint",
+      "aggregate_counts",
+      "precondition_digest",
+      "postcondition_digest",
+      "authorization_ref",
+      "recovery_action",
+      "recovery_reason"
+    ],
+    "states": [
+      "PREPARED",
+      "RUNNING",
+      "VERIFYING",
+      "COMPLETED",
+      "ROLLBACK_REQUIRED",
+      "ROLLED_BACK",
+      "NEEDS_REVIEW"
+    ],
+    "terminal_states": [
+      "COMPLETED",
+      "ROLLED_BACK",
+      "NEEDS_REVIEW"
+    ]
+  },
+  "readiness": {
+    "function_contract": "check_schema_readiness(target_identity, expected_registry, required_contexts, restore_epoch)",
+    "statuses": [
+      "READY",
+      "MIGRATIONS_PENDING",
+      "INCOMPATIBLE",
+      "RESTORE_REPLAY_PENDING",
+      "UNKNOWN"
+    ],
+    "must_not": [
+      "DDL",
+      "DML",
+      "BACKFILL",
+      "RECEIPT_WRITE",
+      "WORKER_START",
+      "TARGET_MUTATION"
+    ]
+  },
+  "migrations": [
+    {
+      "migration_id": "S0-BASELINE-001",
+      "context": "S0",
+      "version": "0.1.0-draft",
+      "dependencies": [],
+      "owner_decisions": [
+        "SCHEMA_BASELINE_POLICY"
+      ],
+      "transaction_mode": "ATOMIC",
+      "data_disposition": "NO_DATA_CHANGE",
+      "recovery_mode": "FORWARD_CORRECTIVE_REGISTRY",
+      "preconditions": [
+        "Exact database or branch identity established",
+        "Read-only physical schema inventory available",
+        "Manifest source revision and checksum verified"
+      ],
+      "postconditions": [
+        "Every observed schema object classified",
+        "Manifest version and checksum immutable",
+        "No schema or data changes performed by readiness"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "C1-CONSENT-EVIDENCE-001",
+      "context": "C1",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "S0-BASELINE-001"
+      ],
+      "owner_decisions": [
+        "G34",
+        "D-02",
+        "D-03"
+      ],
+      "transaction_mode": "BOUNDED_BATCH",
+      "data_disposition": "BACKFILL_VERIFIED_OR_QUARANTINE",
+      "recovery_mode": "COMPENSATING_EVIDENCE_EVENT",
+      "preconditions": [
+        "Legacy consent sources inventoried",
+        "Policy version and timestamp evidence profiled",
+        "Legacy re-consent policy approved"
+      ],
+      "postconditions": [
+        "No consent inferred from missing evidence",
+        "Primary and AI consent purposes remain separate",
+        "Projection derives only from verified evidence"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "OPS1-F-LIFECYCLE-001",
+      "context": "OPS1-F",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "S0-BASELINE-001"
+      ],
+      "owner_decisions": [
+        "G34",
+        "D-02",
+        "D-03"
+      ],
+      "transaction_mode": "ATOMIC",
+      "data_disposition": "NO_DATA_CHANGE",
+      "recovery_mode": "FORWARD_RECOVERY_BY_STABLE_OPERATION_ID",
+      "preconditions": [
+        "Lifecycle state machine and procedure registry approved",
+        "Shared lock identity and canonical lock order approved",
+        "Deletion ledger and restore replay source specified"
+      ],
+      "postconditions": [
+        "One shared per-user lifecycle mutex domain",
+        "Immutable generation context capture and exact fencing",
+        "Restore replay gate blocks workers until tombstones applied"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "PAY1-PAYMENT-INTEGRITY-001",
+      "context": "PAY1",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "S0-BASELINE-001"
+      ],
+      "owner_decisions": [
+        "D-01",
+        "D-04",
+        "D-09",
+        "D-10"
+      ],
+      "transaction_mode": "BOUNDED_BATCH",
+      "data_disposition": "BACKFILL_VERIFIED_OR_QUARANTINE",
+      "recovery_mode": "RECONCILE_EXACT_PAYMENT_EVIDENCE",
+      "preconditions": [
+        "Payment retention and entitlement policy approved",
+        "Exact charge, payload, currency, amount and user evidence available",
+        "Ambiguous subscription chain matches identified"
+      ],
+      "postconditions": [
+        "Confirmed payment history preserved",
+        "No entitlement granted from pending or uncertain events",
+        "Subscription projection matches exact payment chain evidence"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "P1-PRODUCT-GENERATION-001",
+      "context": "P1",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "S0-BASELINE-001",
+        "C1-CONSENT-EVIDENCE-001",
+        "OPS1-F-LIFECYCLE-001"
+      ],
+      "owner_decisions": [
+        "D-02",
+        "D-07",
+        "D-08"
+      ],
+      "transaction_mode": "BOUNDED_BATCH",
+      "data_disposition": "BACKFILL_VERIFIED_OR_QUARANTINE",
+      "recovery_mode": "FORWARD_REPAIR_AFTER_GENERATION_WRITES",
+      "preconditions": [
+        "Product table ownership manifest approved",
+        "Legacy row mapping and quarantine thresholds approved",
+        "Fingerprint key custody approved"
+      ],
+      "postconditions": [
+        "Every active product row has exact user and generation owner",
+        "No cross-generation links",
+        "Diagnostic operation receipt is idempotent and verifiable"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "P2-REMINDER-DELIVERY-001",
+      "context": "P2",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "S0-BASELINE-001",
+        "C1-CONSENT-EVIDENCE-001",
+        "OPS1-F-LIFECYCLE-001",
+        "P1-PRODUCT-GENERATION-001"
+      ],
+      "owner_decisions": [
+        "D-03",
+        "D-06",
+        "D-10"
+      ],
+      "transaction_mode": "BOUNDED_BATCH",
+      "data_disposition": "BACKFILL_VERIFIED_OR_QUARANTINE",
+      "recovery_mode": "RECONCILE_UNKNOWN_DELIVERY",
+      "preconditions": [
+        "Reminder delivery and unknown-send policy approved",
+        "Task/reminder ownership and timezone profile completed",
+        "Durable lease and fencing contract implemented"
+      ],
+      "postconditions": [
+        "Every occurrence has exact generation and stable occurrence ID",
+        "No blind resend after uncertain Telegram outcome",
+        "Closed generation cannot authorize new reminder delivery"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "AI1-PROVIDER-ACCOUNTING-001",
+      "context": "AI1",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "S0-BASELINE-001",
+        "C1-CONSENT-EVIDENCE-001",
+        "OPS1-F-LIFECYCLE-001"
+      ],
+      "owner_decisions": [
+        "D-02",
+        "D-05",
+        "D-08",
+        "D-09",
+        "D-10"
+      ],
+      "transaction_mode": "BOUNDED_BATCH",
+      "data_disposition": "BACKFILL_VERIFIED_OR_QUARANTINE",
+      "recovery_mode": "RECONCILE_UNKNOWN_PROVIDER_EXPOSURE",
+      "preconditions": [
+        "Provider/data/budget policy approved",
+        "Global spend separated from generation quota",
+        "Stable request and accounting correlation IDs specified"
+      ],
+      "postconditions": [
+        "Global spend survives product deletion",
+        "Unknown provider exposure is retained until reconciled",
+        "Final consent/generation/entitlement delivery fence is enforced"
+      ],
+      "execution_authorized": false
+    },
+    {
+      "migration_id": "OPS1-C-LIFECYCLE-CLOSE-001",
+      "context": "OPS1-C",
+      "version": "0.1.0-draft",
+      "dependencies": [
+        "OPS1-F-LIFECYCLE-001",
+        "C1-CONSENT-EVIDENCE-001",
+        "P1-PRODUCT-GENERATION-001",
+        "P2-REMINDER-DELIVERY-001",
+        "PAY1-PAYMENT-INTEGRITY-001",
+        "AI1-PROVIDER-ACCOUNTING-001"
+      ],
+      "owner_decisions": [
+        "G34",
+        "D-01",
+        "D-02",
+        "D-03",
+        "D-04",
+        "D-05",
+        "D-06",
+        "D-07",
+        "D-08",
+        "D-09",
+        "D-10"
+      ],
+      "transaction_mode": "SAGA",
+      "data_disposition": "ALLOWLISTED_CONTEXT_CLEANUP_WITH_PAYMENT_RETENTION_BOUNDARY",
+      "recovery_mode": "RESUME_EXACT_STEP_OR_OPERATOR_REVIEW",
+      "preconditions": [
+        "All required context adapters and readiness reports READY",
+        "Versioned close procedures approved",
+        "Deletion ledger and restore replay proven"
+      ],
+      "postconditions": [
+        "No active writes or delivery under closed generation",
+        "Product and AI disposition proven",
+        "Payment retention follows approved policy",
+        "All external unknowns reconciled or explicitly NEEDS_REVIEW"
+      ],
+      "execution_authorized": false
+    }
+  ],
+  "approval_register": {
+    "G34": "OPEN",
+    "D-01": "OPEN",
+    "D-02": "OPEN",
+    "D-03": "OPEN",
+    "D-04": "OPEN",
+    "D-05": "OPEN",
+    "D-06": "OPEN",
+    "D-07": "OPEN",
+    "D-08": "OPEN",
+    "D-09": "OPEN",
+    "D-10": "OPEN"
+  },
+  "release_status": "NO_GO"
+}

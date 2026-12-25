@@ -1,0 +1,189 @@
+{
+  "manifest_version": 1,
+  "description": "Reviewed inventory of high-risk external side-effect and event boundaries relevant to generation lifecycle. Static source snapshot; not exhaustive for every Telegram message.answer delivery.",
+  "source_ref": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "source_blobs": {
+    "commercial.py": "09f496b1bf98b6ab05451ef1773a2513f8d98253",
+    "bot.py": "e1e035661546697cdfb589c70104fbf21d64ebe9",
+    "ai_assistant.py": "09dde00bc9ecdabc917d8b17958996670fce72e0",
+    "main.py": "64856fc238d3542f00304d78e63886ea6d90741c"
+  },
+  "effects": [
+    {
+      "source": "commercial.py",
+      "caller": "_buy",
+      "line": 672,
+      "api": "message.bot.create_invoice_link",
+      "domain": "PAYMENT",
+      "kind": "invoice-link creation",
+      "identity": "payment intent payload + user_id + plan + amount",
+      "context": "payment bounded context; not PRODUCT generation data",
+      "unknown": "if API call outcome is uncertain, reconcile intent and Telegram state before retry"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "validate_pre_checkout",
+      "line": 751,
+      "api": "query.answer",
+      "domain": "PAYMENT",
+      "kind": "pre-checkout authorization decision",
+      "identity": "Telegram pre_checkout_query.id + invoice payload + user_id + currency + amount",
+      "context": "payment intent identity; exact validation before accepting",
+      "unknown": "failed/late answer must not be interpreted as successful payment; wait for authoritative successful_payment event"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "_scan_unrecorded_paid_invoices",
+      "line": 387,
+      "api": "bot.get_star_transactions",
+      "domain": "PAYMENT",
+      "kind": "read-only payment history lookup",
+      "identity": "Telegram transaction/charge id",
+      "context": "no entitlement mutation from lookup alone",
+      "unknown": "incomplete pagination or API error blocks purchase/recovery; never infer missing payment"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "_scan_multiple_paid_invoice_payloads",
+      "line": 489,
+      "api": "bot.get_star_transactions",
+      "domain": "PAYMENT",
+      "kind": "read-only subscription-chain audit",
+      "identity": "Telegram transaction/charge id",
+      "context": "read-only evidence; no generation transfer",
+      "unknown": "incomplete scan must not be treated as clean history"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "admin_confirm_chain_cancellation",
+      "line": 1109,
+      "api": "message.bot.edit_user_star_subscription",
+      "domain": "PAYMENT",
+      "kind": "cancel exact recurring chain",
+      "identity": "original Telegram charge id + user_id + confirmation claim",
+      "context": "independent payment lock/operation journal; never hold generation mutex over HTTP",
+      "unknown": "keep confirmation processing/unknown; operator reconciliation before any repeat"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "cancel_subscription",
+      "line": 1184,
+      "api": "message.bot.edit_user_star_subscription",
+      "domain": "PAYMENT",
+      "kind": "cancel exact auto-renewal",
+      "identity": "subscription telegram_charge_id + user_id",
+      "context": "payment state machine; paid access expiry unchanged",
+      "unknown": "do not repeat blindly; reconcile Telegram state and local exact-charge sync"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "admin_refund",
+      "line": 1370,
+      "api": "message.bot.edit_user_star_subscription",
+      "domain": "PAYMENT",
+      "kind": "disable auto-renew before refund",
+      "identity": "subscription original charge id + user_id",
+      "context": "payment operation; refund not started until local sync confirmed",
+      "unknown": "reconcile cancellation before refund; do not repeat cancellation/refund blindly"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "admin_refund",
+      "line": 1447,
+      "api": "message.bot.refund_star_payment",
+      "domain": "PAYMENT",
+      "kind": "refund exact Stars charge",
+      "identity": "telegram_payment_charge_id + user_id + refund_pending ledger state",
+      "context": "payment operation journal; no generation-based automatic deletion",
+      "unknown": "retain refund_pending and reconcile Telegram transaction history before retry/finalize"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "admin_refund",
+      "line": 1482,
+      "api": "message.bot.send_message",
+      "domain": "PAYMENT",
+      "kind": "refund notification",
+      "identity": "refund charge id + user_id + notification intent",
+      "context": "notification is not the refund transaction; separate delivery status/outbox",
+      "unknown": "notification failure must not undo refund; retry via outbox with deduplication"
+    },
+    {
+      "source": "bot.py",
+      "caller": "confirm_delete_me",
+      "line": 719,
+      "api": "message.bot.edit_user_star_subscription",
+      "domain": "PAYMENT",
+      "kind": "cancel recurring subscription before account deletion",
+      "identity": "exact telegram_charge_id + user_id + deletion operation id",
+      "context": "payment boundary precedes product-data deletion; no generation lock over Telegram HTTP",
+      "unknown": "if cancellation outcome uncertain, stop deletion and require exact reconciliation"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "reminder_worker",
+      "line": 3623,
+      "api": "bot.send_message",
+      "domain": "PRODUCT",
+      "kind": "daily financial reminder delivery",
+      "identity": "generation_id + reminder id + durable send operation id",
+      "context": "capture generation in queue envelope; claim and fence immediately before send; fence/record outcome after",
+      "unknown": "unknown Telegram outcome -> reconciliation/backoff, never blind immediate retry"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "reminder_worker",
+      "line": 3652,
+      "api": "bot.send_message",
+      "domain": "PRODUCT",
+      "kind": "task-specific financial reminder delivery",
+      "identity": "generation_id + task_id + reminder id + durable send operation id",
+      "context": "queue item must carry exact generation; pre-send and post-send fence; no send after close",
+      "unknown": "unknown outcome -> reconciliation; do not advance as sent without recorded result"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "ask_ai",
+      "line": 3570,
+      "api": "answer_financial_question",
+      "domain": "PRODUCT+OPERATIONAL",
+      "kind": "external AI request",
+      "identity": "generation_id + ai request_id + provider/model + immutable input fingerprint",
+      "context": "pre-provider fence, provider call outside DB transaction, post-provider settlement fence, pre-delivery fence",
+      "unknown": "provider timeout remains unknown/pending; reconcile cost/request; do not blindly repeat"
+    },
+    {
+      "source": "ai_assistant.py",
+      "caller": "answer_financial_question",
+      "line": 92,
+      "api": "client.chat.completions.create",
+      "domain": "OPERATIONAL external provider",
+      "kind": "LLM provider HTTP request",
+      "identity": "caller AI request_id must be propagated; currently not passed to adapter/provider request",
+      "context": "provider receives redacted question and budget summary; generation fence is currently absent",
+      "unknown": "no provider idempotency key in current call; pending reservation and manual reconciliation are required"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "successful_payment",
+      "line": 894,
+      "api": "incoming successful_payment update",
+      "domain": "PAYMENT",
+      "kind": "authoritative incoming payment event",
+      "identity": "Telegram charge id + invoice payload + Telegram event",
+      "context": "durable inbox first; exact payment intent validation; entitlement activation must be idempotent",
+      "unknown": "inbox/review state remains pending; no duplicate entitlement"
+    },
+    {
+      "source": "commercial.py",
+      "caller": "subscription_updated",
+      "line": 758,
+      "api": "incoming BotSubscriptionUpdated update",
+      "domain": "PAYMENT",
+      "kind": "incoming subscription state event",
+      "identity": "Telegram user id + subscription charge id + update state",
+      "context": "payment chain exact match and independent lock",
+      "unknown": "preserve prior state or review; do not infer cancellation from failed renewal"
+    }
+  ]
+}

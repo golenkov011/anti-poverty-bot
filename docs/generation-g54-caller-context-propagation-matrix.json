@@ -1,0 +1,2794 @@
+{
+  "manifest_version": 1,
+  "status": "static propagation matrix; every row remains open until exact source proof and runtime evidence",
+  "source_ref": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "source_manifests": {
+    "callsite_manifest_sha": "964a8dd83d868fbe645a7cd2c35bd2814cb59230",
+    "function_table_manifest_sha": "557acb4f11775682713730859655586932706a3d"
+  },
+  "source_blobs": {
+    "bot.py": "e1e035661546697cdfb589c70104fbf21d64ebe9",
+    "commercial.py": "09f496b1bf98b6ab05451ef1773a2513f8d98253",
+    "main.py": "64856fc238d3542f00304d78e63886ea6d90741c"
+  },
+  "counts": {
+    "rows": 140,
+    "calls": 156,
+    "by_classification": {
+      "CONSENT_EVIDENCE": {
+        "rows": 18,
+        "calls": 19
+      },
+      "PRODUCT": {
+        "rows": 43,
+        "calls": 49
+      },
+      "MIXED": {
+        "rows": 8,
+        "calls": 8
+      },
+      "PAYMENT": {
+        "rows": 65,
+        "calls": 74
+      },
+      "OPERATIONAL": {
+        "rows": 6,
+        "calls": 6
+      }
+    }
+  },
+  "rules": {
+    "PRODUCT": "capture immutable UserDataContext once at scenario entry and pass it to every repository operation, join, upsert, delete and data-bearing response",
+    "PAYMENT": "use separate PaymentContext and exact charge/payload identity; never attach product generation_id",
+    "CONSENT_EVIDENCE": "use policy-versioned evidence context; generation binding remains D-03 owner decision",
+    "MIXED": "block new writes/backfill until AI quota/global spend/external operation ownership is split",
+    "OPERATIONAL": "explicit scope and stable operation identity; PRODUCT operations require generation, PAYMENT operations forbid it",
+    "delivery": "before Telegram/provider side effect and before user-facing delivery, revalidate exact generation/consent/entitlement/operation state as applicable"
+  },
+  "rows": [
+    {
+      "row_id": "G12-001",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "accept_privacy_consent",
+      "caller": "cmd_accept_privacy",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-002",
+      "source": "bot.py",
+      "module": "storage",
+      "api": "delete_progress",
+      "caller": "cmd_cancel",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "diagnostic_progress"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-003",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_financial_snapshots",
+      "caller": "cmd_financial_history",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "financial_snapshots"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-004",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "cmd_financial_history",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-005",
+      "source": "bot.py",
+      "module": "storage",
+      "api": "get_user",
+      "caller": "cmd_last_result",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_answers"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-006",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "cmd_last_result",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-007",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "list_tasks",
+      "caller": "cmd_last_result",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-008",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "cmd_start",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-009",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "delete_account_data",
+      "caller": "confirm_delete_me",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_request_reconciliation_confirmations",
+        "ai_requests",
+        "subscriptions"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-010",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_subscription_for_cancellation",
+      "caller": "confirm_delete_me",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-011",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "mark_subscription_cancelled",
+      "caller": "confirm_delete_me",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "telegram_subscription_chains",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-012",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "revoke_privacy_consent",
+      "caller": "confirm_privacy_revoke",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_request_reconciliation_confirmations",
+        "ai_requests"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-013",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "finalize_diagnostic",
+      "caller": "p_stability",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "diagnostic_progress",
+        "user_answers",
+        "financial_snapshots",
+        "action_tasks",
+        "task_reminders",
+        "action_plan_revisions",
+        "plan_diagnostic_links"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-014",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_financial_snapshots",
+      "caller": "p_stability",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "financial_snapshots"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-015",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "p_stability",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-016",
+      "source": "bot.py",
+      "module": "storage",
+      "api": "save_progress",
+      "caller": "persist_progress",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "diagnostic_progress"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-017",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "require_current_privacy_consent",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-018",
+      "source": "bot.py",
+      "module": "storage",
+      "api": "get_progress",
+      "caller": "start_diag",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "diagnostic_progress"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-019",
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "start_diag",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-020",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "create_payment_intent",
+      "caller": "_buy",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "payment_intents"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-021",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "_buy",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-022",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription_for_cancellation",
+      "caller": "_buy",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-023",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_accepted_terms",
+      "caller": "_buy",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "terms_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-024",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_unresolved_payment_activity",
+      "caller": "_buy",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "confirmed_payment_reviews",
+        "telegram_payment_events",
+        "payments"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-025",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_payment_intent_failed",
+      "caller": "_buy",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_intents"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-026",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "_require_debt_plan_access",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-027",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "_require_expense_privacy_consent",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-028",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "_require_paid_followup",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-029",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "_require_savings_plan_access",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-030",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "_scan_multiple_paid_invoice_payloads",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_intents"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-031",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "_scan_unrecorded_paid_invoices",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-032",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "_scan_unrecorded_paid_invoices",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_intents"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-033",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "accept_terms",
+      "caller": "accept_terms_callback",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "terms_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-034",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_pending_ai_requests",
+      "caller": "admin_ai_requests_pending",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_requests"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-035",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_chain_cancel_confirmations",
+      "caller": "admin_chain_cancel_pending",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscription_cancel_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-036",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_ai_request_reconciliation",
+      "caller": "admin_confirm_ai_request_review",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_request_reconciliation_confirmations"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-037",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "reconcile_ai_request",
+      "caller": "admin_confirm_ai_request_review",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_request_reconciliation_confirmations",
+        "ai_requests",
+        "ai_usage"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-038",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_chain_cancel_confirmation",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscription_cancel_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-039",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "finish_chain_cancel_confirmation",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 3,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscription_cancel_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-040",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_subscription_chain",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-041",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_subscription_chain_cancelled",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions",
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-042",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-043",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-044",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-045",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "recover_confirmed_first_payment",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations",
+        "payment_user_locks",
+        "subscriptions",
+        "telegram_subscription_chains",
+        "payments",
+        "payment_intents",
+        "confirmed_payment_reviews",
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-046",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "release_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations",
+        "confirmed_payment_reviews"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-047",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_renewal_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-048",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "recover_confirmed_renewal_payment",
+      "caller": "admin_confirm_payment_renewal_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations",
+        "payment_user_locks",
+        "subscriptions",
+        "telegram_subscription_chains",
+        "confirmed_payment_reviews",
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-049",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "release_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_renewal_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations",
+        "confirmed_payment_reviews"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-050",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_operational_queue_summary",
+      "caller": "admin_ops_status",
+      "count": 1,
+      "function_classification": "OPERATIONAL",
+      "tables": [],
+      "required_context": "OperationContext with explicit scope; PRODUCT scope must carry generation, PAYMENT scope must not",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-051",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "admin_ops_status",
+      "count": 1,
+      "function_classification": "OPERATIONAL",
+      "tables": [],
+      "required_context": "OperationContext with explicit scope; PRODUCT scope must carry generation, PAYMENT scope must not",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-052",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event",
+      "caller": "admin_payment_event_review",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-053",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_payment_event_review",
+      "caller": "admin_payment_event_review",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-054",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_confirmed_payment_for_review",
+      "caller": "admin_payment_event_review",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "confirmed_payment_reviews",
+        "payment_intents",
+        "telegram_subscription_chains",
+        "payments"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-055",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_pending_telegram_payment_events",
+      "caller": "admin_payment_events",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-056",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_payment_recovery_confirmations",
+      "caller": "admin_payment_recovery_pending",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-057",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_confirmed_payment_reviews",
+      "caller": "admin_payment_review",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "confirmed_payment_reviews"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-058",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_ai_request_reconciliation",
+      "caller": "admin_prepare_ai_request_review",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_requests",
+        "ai_request_reconciliation_confirmations"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-059",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_subscription_chain",
+      "caller": "admin_prepare_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-060",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_chain_cancel_confirmation",
+      "caller": "admin_prepare_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_subscription_chains",
+        "subscription_cancel_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-061",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "admin_prepare_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-062",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event",
+      "caller": "admin_prepare_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-063",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_payment_recovery_confirmation",
+      "caller": "admin_prepare_payment_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "subscriptions",
+        "telegram_subscription_chains",
+        "payment_recovery_confirmations",
+        "confirmed_payment_reviews"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-064",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_payment_renewal_recovery_confirmation",
+      "caller": "admin_prepare_payment_renewal_recovery",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_recovery_confirmations",
+        "confirmed_payment_reviews"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-065",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "finish_chain_cancel_confirmation",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscription_cancel_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-066",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_subscription_chain",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-067",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_chain_cancel_confirmations",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscription_cancel_confirmations"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-068",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_subscription_chain_cancelled",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions",
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-069",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "reconcile_payment_event_as_processed",
+      "caller": "admin_reconcile_payment_event",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events",
+        "payment_user_locks",
+        "payments",
+        "subscriptions",
+        "telegram_subscription_chains",
+        "confirmed_payment_reviews"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-070",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "admin_refund",
+      "count": 2,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-071",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_payment_refund_pending",
+      "caller": "admin_refund",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "payment_user_locks"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-072",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_payment_refunded",
+      "caller": "admin_refund",
+      "count": 3,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payments",
+        "payment_user_locks",
+        "confirmed_payment_reviews",
+        "telegram_payment_events",
+        "subscriptions",
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-073",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_subscription_cancelled",
+      "caller": "admin_refund",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "telegram_subscription_chains",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-074",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_orphan_star_payment_for_refund",
+      "caller": "admin_refund",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "payments"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-075",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_telegram_subscription_chains",
+      "caller": "admin_subscription_chains",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-076",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "ai_consent",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-077",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_ai_consent",
+      "caller": "ai_consent",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "ai_consents"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-078",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "revoke_ai_consent",
+      "caller": "ai_revoke",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "ai_consents"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-079",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "begin_ai_request",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [
+        "ai_usage",
+        "ai_requests"
+      ],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-080",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-081",
+      "source": "commercial.py",
+      "module": "storage",
+      "api": "get_user",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_answers"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-082",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_ai_consent",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "ai_consents"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-083",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-084",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "settle_ai_request_by_id",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "MIXED",
+      "tables": [],
+      "required_context": "QUARANTINED: no new lifecycle writes until AI accounting/ownership split is approved",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-085",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "ask_ai",
+      "count": 1,
+      "function_classification": "OPERATIONAL",
+      "tables": [],
+      "required_context": "OperationContext with explicit scope; PRODUCT scope must carry generation, PAYMENT scope must not",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-086",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "cancel_subscription",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-087",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription_for_cancellation",
+      "caller": "cancel_subscription",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-088",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_subscription_cancelled",
+      "caller": "cancel_subscription",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "telegram_subscription_chains",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-089",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "carry_forward_archived_task",
+      "caller": "carry_archived_task",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "task_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-090",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "carry_archived_task",
+      "count": 1,
+      "function_classification": "OPERATIONAL",
+      "tables": [],
+      "required_context": "OperationContext with explicit scope; PRODUCT scope must carry generation, PAYMENT scope must not",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-091",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "delete_expense_breakdown",
+      "caller": "delete_saved_expense_analysis",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "expense_breakdowns"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-092",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "save_expense_breakdown",
+      "caller": "finish_expense_analysis",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "expense_breakdowns"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-093",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "complete_task",
+      "caller": "mark_task_done",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "task_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-094",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_calendar",
+      "caller": "mark_task_done",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-095",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "rebalance_overdue_tasks",
+      "caller": "mark_task_done",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-096",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "task_progress",
+      "caller": "mark_task_done",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-097",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "plans",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-098",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "advance_reminder",
+      "caller": "reminder_worker",
+      "count": 2,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-099",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "advance_task_reminder",
+      "caller": "reminder_worker",
+      "count": 2,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders",
+        "task_reminders",
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-100",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "cleanup_expired_expense_breakdowns",
+      "caller": "reminder_worker",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "expense_breakdowns"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-101",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_due_reminders",
+      "caller": "reminder_worker",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-102",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_due_task_reminders",
+      "caller": "reminder_worker",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "task_reminders",
+        "action_tasks",
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-103",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "reminder_worker",
+      "count": 2,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-104",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "reminder_worker",
+      "count": 2,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "privacy_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-105",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "is_reminder_due",
+      "caller": "reminder_worker",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-106",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "is_task_reminder_due",
+      "caller": "reminder_worker",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "task_reminders",
+        "action_tasks",
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-107",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminders",
+      "caller": "reminder_worker",
+      "count": 4,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-108",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_reminder_settings",
+      "caller": "reminders",
+      "count": 2,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-109",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminder_daily_time",
+      "caller": "reminders",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-110",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminder_interval_hours",
+      "caller": "reminders",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders",
+        "task_reminders",
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-111",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminder_timezone",
+      "caller": "reminders",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-112",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminders",
+      "caller": "reminders",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-113",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "reschedule_task",
+      "caller": "reschedule_plan_task",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "task_schedule_events",
+        "task_reminders"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-114",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_archived_open_tasks",
+      "caller": "show_archived_plan_tasks",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-115",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_tasks",
+      "caller": "show_plan",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-116",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_calendar",
+      "caller": "show_plan_calendar",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-117",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "rebalance_overdue_tasks",
+      "caller": "show_plan_calendar",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-118",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "show_plan_calendar",
+      "count": 1,
+      "function_classification": "OPERATIONAL",
+      "tables": [],
+      "required_context": "OperationContext with explicit scope; PRODUCT scope must carry generation, PAYMENT scope must not",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-119",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_history",
+      "caller": "show_plan_history",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "action_plan_revisions",
+        "plan_diagnostic_links"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-120",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_financial_snapshots",
+      "caller": "show_progress",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "financial_snapshots"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-121",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_adherence",
+      "caller": "show_progress",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-122",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_repeatedly_rescheduled_tasks",
+      "caller": "show_progress",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "task_schedule_events"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-123",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "task_progress",
+      "caller": "show_progress",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-124",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_task_schedule_history",
+      "caller": "show_task_schedule_history",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "task_schedule_events"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-125",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "sync_subscription_auto_renew",
+      "caller": "subscription_updated",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "subscriptions",
+        "payments",
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-126",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "activate_subscription",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "payments",
+        "payment_intents",
+        "subscriptions",
+        "telegram_subscription_chains"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-127",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "add_plan_tasks",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "action_tasks",
+        "task_reminders",
+        "action_plan_revisions"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-128",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_intents"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-129",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event_status",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-130",
+      "source": "commercial.py",
+      "module": "storage",
+      "api": "get_user",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "user_answers"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-131",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_payment_event_processed",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-132",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_payment_event_review",
+      "caller": "successful_payment",
+      "count": 3,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-133",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_confirmed_payment_for_review",
+      "caller": "successful_payment",
+      "count": 2,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "confirmed_payment_reviews",
+        "payment_intents",
+        "telegram_subscription_chains",
+        "payments"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-134",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_telegram_payment_event",
+      "caller": "successful_payment",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "telegram_payment_events"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-135",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_payment_intent_for_checkout",
+      "caller": "validate_pre_checkout",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_user_locks",
+        "payment_intents",
+        "subscriptions"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-136",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "validate_pre_checkout",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "payment_intents"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-137",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_accepted_terms",
+      "caller": "validate_pre_checkout",
+      "count": 1,
+      "function_classification": "CONSENT_EVIDENCE",
+      "tables": [
+        "terms_acceptances"
+      ],
+      "required_context": "ConsentEvidenceContext(subject, policy_version, event/effective-state proof; generation binding pending D-03)",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-138",
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_expense_breakdown",
+      "caller": "view_expense_analysis",
+      "count": 1,
+      "function_classification": "PRODUCT",
+      "tables": [
+        "expense_breakdowns"
+      ],
+      "required_context": "UserDataContext(user_id,generation_id,generation_no,consent/policy snapshot as applicable)",
+      "generation_id_required": "YES",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-139",
+      "source": "main.py",
+      "module": "commercial_storage",
+      "api": "init_commercial_db",
+      "caller": "main",
+      "count": 1,
+      "function_classification": "PAYMENT",
+      "tables": [
+        "task_reminders",
+        "action_tasks",
+        "user_reminders",
+        "payment_recovery_confirmations",
+        "payment_intents",
+        "subscriptions",
+        "payments",
+        "ai_usage"
+      ],
+      "required_context": "PaymentContext(user_id, exact payment/charge/payload identity; no generation_id)",
+      "generation_id_required": "NO",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    },
+    {
+      "row_id": "G12-140",
+      "source": "main.py",
+      "module": "storage",
+      "api": "init_db",
+      "caller": "main",
+      "count": 1,
+      "function_classification": "OPERATIONAL",
+      "tables": [],
+      "required_context": "OperationContext with explicit scope; PRODUCT scope must carry generation, PAYMENT scope must not",
+      "generation_id_required": "DECISION_OR_SCOPE_DEPENDENT",
+      "entry_context_capture": "UNVERIFIED",
+      "immutable_context_propagation": "UNVERIFIED",
+      "final_delivery_or_side_effect_fence": "REVIEW_REQUIRED",
+      "status": "NOT_CLOSED",
+      "evidence_note": "G12 records direct caller/API presence only; no generation-fence proof is implied."
+    }
+  ]
+}
