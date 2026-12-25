@@ -15,6 +15,7 @@ from transaction_uow import (
     AuthorizationFenceCapability,
     FencedPaymentComposedUnitOfWork,
     PaymentExternalOperationCapability,
+    PaymentIntentCapability,
     PaymentTransactionCapability,
     ReadinessComposedUnitOfWork,
     ReadinessQueryCapability,
@@ -36,6 +37,7 @@ class _PaymentUnitOfWork:
     purpose: TransactionPurpose
     authorization_fence: AuthorizationFenceCapability
     payment: PaymentTransactionCapability
+    payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
 
 
@@ -114,6 +116,8 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide an authorization-fence capability")
             if not isinstance(capabilities.payment, PaymentTransactionCapability):
                 raise TypeError("backend did not provide a payment capability")
+            if not isinstance(capabilities.payment_intents, PaymentIntentCapability):
+                raise TypeError("backend did not provide a payment-intent capability")
             if not isinstance(
                 capabilities.external_operations, PaymentExternalOperationCapability
             ):
@@ -122,6 +126,7 @@ class DefaultTransactionManager:
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
                 payment=capabilities.payment,
+                payment_intents=capabilities.payment_intents,
                 external_operations=capabilities.external_operations,
             )
 
