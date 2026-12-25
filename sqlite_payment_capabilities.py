@@ -41,6 +41,8 @@ from transaction_manager import DefaultTransactionManager
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
+    PaymentSettlementResult,
+    PaymentSettlementStatus,
     TransactionPurpose,
 )
 from user_authorization_fence import (
@@ -588,9 +590,9 @@ class SQLitePaymentSettlementCapability:
         if event is None or event["user_id"] != user_id:
             raise LookupError("durable Telegram payment event not found for this user")
         if event["status"] == "processed":
-            return "ALREADY_PROCESSED", None
+            return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED)
         if event["status"] == "needs_review":
-            return "REVIEW_REQUIRED", None
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
 
         intent = self._connection.execute(
             "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
@@ -605,7 +607,7 @@ class SQLitePaymentSettlementCapability:
         )
         if not valid:
             self._review(event, reason="Telegram payment event or invoice intent did not match", now=now)
-            return "REVIEW_REQUIRED", None
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
 
         plan = intent["plan"]
         existing = self._connection.execute(
@@ -642,9 +644,9 @@ class SQLitePaymentSettlementCapability:
                         "WHERE charge_id=? AND status IN ('received','needs_review')",
                         (self._timestamp(now), charge_id),
                     )
-                    return "ALREADY_PROCESSED", plan
+                    return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED, plan)
             self._review(event, reason="Charge exists locally but exact entitlement could not be verified", now=now)
-            return "REVIEW_REQUIRED", plan
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
 
         expiry = datetime.fromisoformat(event["expires_at"])
         if expiry.tzinfo is None:
@@ -654,25 +656,25 @@ class SQLitePaymentSettlementCapability:
         if first:
             if intent["status"] not in {"pending", "expired", "checkout"}:
                 self._review(event, reason="First recurring payment intent is not payable", now=now)
-                return "REVIEW_REQUIRED", plan
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
             current = self._connection.execute(
                 "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
                 "AND (auto_renew=1 OR expires_at>?)", (user_id, now_text)
             ).fetchone()
             if current is not None:
                 self._review(event, reason="User already has an active auto-renewing subscription", now=now)
-                return "REVIEW_REQUIRED", plan
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
         else:
             if intent["status"] != "paid":
                 self._review(event, reason="Renewal does not match a paid first invoice", now=now)
-                return "REVIEW_REQUIRED", plan
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
             current = self._connection.execute(
                 "SELECT telegram_charge_id,expires_at,last_payment_charge_id,auto_renew "
                 "FROM subscriptions WHERE user_id=? AND status='active'", (user_id,)
             ).fetchone()
             if current is None or not current["last_payment_charge_id"]:
                 self._review(event, reason="Renewal has no matching active subscription", now=now)
-                return "REVIEW_REQUIRED", plan
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
             original = self._connection.execute(
                 "SELECT charge_id,created_at FROM payments WHERE charge_id=? AND payload=? "
                 "AND user_id=? AND status='paid'",
@@ -709,7 +711,7 @@ class SQLitePaymentSettlementCapability:
                 ))
             ):
                 self._review(event, reason="Renewal conflicts with the active subscription chain", now=now)
-                return "REVIEW_REQUIRED", plan
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
 
         self._connection.execute(
             "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
@@ -783,7 +785,7 @@ class SQLitePaymentSettlementCapability:
         )
         if processed.rowcount != 1:
             raise RuntimeError("Telegram payment event could not be finalized")
-        return "ACTIVATED", plan
+        return PaymentSettlementResult(PaymentSettlementStatus.ACTIVATED, plan)
 
 
 class SQLiteExternalOperationRepository:
