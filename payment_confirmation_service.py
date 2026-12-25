@@ -1,0 +1,83 @@
+"""Durable Telegram payment receipt and atomic fenced settlement service."""
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import datetime, timezone
+
+from sqlite_payment_capabilities import create_sqlite_transaction_manager
+from storage import _backend
+from transaction_uow import (
+    PaymentSettlementResult,
+    PaymentSettlementStatus,
+    TransactionPurpose,
+)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _connection_factory() -> sqlite3.Connection:
+    if _backend() != "sqlite":
+        raise RuntimeError("WP-B3 currently requires the approved SQLite payment adapter")
+    path = os.getenv("SQLITE_DB_PATH", "users_data.db").strip() or "users_data.db"
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _manager():
+    return create_sqlite_transaction_manager(_connection_factory)
+
+
+def record_telegram_payment_event(
+    *,
+    charge_id: str,
+    payload: str,
+    user_id: int,
+    currency: str,
+    amount: int,
+    is_recurring: bool,
+    is_first_recurring: bool | None,
+    expires_at: datetime | None,
+) -> bool:
+    """T1: persist/compare the Telegram receipt without consulting authorization."""
+    with _manager().payment_inbox_unit_of_work() as uow:
+        return uow.payment_events.record_event(
+            charge_id=charge_id,
+            payload=payload,
+            user_id=user_id,
+            currency=currency,
+            amount=amount,
+            is_recurring=is_recurring,
+            is_first_recurring=is_first_recurring,
+            expires_at=expires_at,
+            received_at=_now(),
+        )
+
+
+def settle_telegram_payment_event(
+    *, charge_id: str, user_id: int,
+) -> PaymentSettlementResult:
+    """T2: fenced, atomic ledger/intent/subscription/chain/inbox settlement."""
+    now = _now()
+    with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        uow.payment.lock_payment_scope(user_id)
+        if fence.dispatch_blocked:
+            recorded = uow.settlement.record_confirmed_payment_review(
+                charge_id=charge_id,
+                user_id=user_id,
+                reason="Authorization fence blocks automatic entitlement activation",
+                now=now,
+            )
+            return PaymentSettlementResult(
+                PaymentSettlementStatus.REVIEW_REQUIRED
+                if recorded else PaymentSettlementStatus.ALREADY_PROCESSED
+            )
+        return uow.settlement.settle_confirmed_payment(
+            charge_id=charge_id,
+            user_id=user_id,
+            now=now,
+        )
