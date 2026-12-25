@@ -608,9 +608,12 @@ class SQLiteSubscriptionUpdateApplicationCapability:
     def get_update_receipt(
         self, *, bot_identity: str, update_id: int
     ) -> SubscriptionUpdateReceipt | None:
-        return SQLiteSubscriptionUpdateInboxCapability(self._connection).get_update_receipt(
+        receipt = SQLiteSubscriptionUpdateInboxCapability(self._connection).get_update_receipt(
             bot_identity=bot_identity, update_id=update_id
         )
+        if receipt is not None:
+            self._require_lock(receipt.user_id, allow_blocked_cancellation=True)
+        return receipt
 
     def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
         self._require_lock(user_id, allow_blocked_cancellation=True)
@@ -628,7 +631,7 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         return tuple(SubscriptionChainCandidate(**dict(row)) for row in rows)
 
     def list_pending_updates(self, *, user_id: int) -> tuple[SubscriptionUpdateReceipt, ...]:
-        _require_active_transaction(self._connection)
+        self._require_lock(user_id, allow_blocked_cancellation=True)
         rows = self._connection.execute(
             "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
             "digest_key_version,state,received_at,status,chain_initial_charge_id,"
@@ -644,7 +647,10 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         self, *, bot_identity: str, update_id: int, reason: str,
         chain_initial_charge_id: str | None = None, now: datetime,
     ) -> None:
-        _require_active_transaction(self._connection)
+        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        if receipt is None:
+            raise LookupError("subscription update receipt not found for review")
+        self._require_lock(receipt.user_id, allow_blocked_cancellation=True)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("review reason is required")
         self._connection.execute(
