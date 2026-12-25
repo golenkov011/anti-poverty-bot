@@ -792,19 +792,20 @@ class SQLiteSubscriptionCancellationCapability:
         self._connection = connection
         self._order = order
 
-    def _require_lock(self, user_id: int) -> None:
+    def _require_lock(self, user_id: int, *, allow_blocked_after_confirmed_effect: bool = False) -> None:
         _require_active_transaction(self._connection)
         if self._order.fence_user_id != user_id:
             raise RuntimeError("AuthorizationFenceCapability must lock this user first")
         if self._order.payment_user_id != user_id:
             raise RuntimeError("PaymentTransactionCapability must lock this user after the fence")
-        if self._order.fence_dispatch_blocked is not False:
+        if self._order.fence_dispatch_blocked is not False and not allow_blocked_after_confirmed_effect:
             raise RuntimeError("authorization fence blocks subscription cancellation")
 
     def get_cancellation_snapshot(
-        self, *, user_id: int, initial_charge_id: str
+        self, *, user_id: int, initial_charge_id: str,
+        allow_blocked_after_confirmed_effect: bool = False,
     ) -> SubscriptionCancellationSnapshot | None:
-        self._require_lock(user_id)
+        self._require_lock(user_id, allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect)
         if type(user_id) is not int or user_id <= 0:
             raise ValueError("user_id must be a positive integer")
         if not isinstance(initial_charge_id, str) or not initial_charge_id or len(initial_charge_id) > 512:
@@ -850,15 +851,17 @@ class SQLiteSubscriptionCancellationCapability:
         )
 
     def disable_auto_renew(
-        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime
+        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime,
+        allow_blocked_after_confirmed_effect: bool = False,
     ) -> bool:
         if not isinstance(snapshot, SubscriptionCancellationSnapshot):
             raise TypeError("snapshot must be a SubscriptionCancellationSnapshot")
-        self._require_lock(snapshot.user_id)
+        self._require_lock(snapshot.user_id, allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect)
         if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         current = self.get_cancellation_snapshot(
-            user_id=snapshot.user_id, initial_charge_id=snapshot.initial_charge_id
+            user_id=snapshot.user_id, initial_charge_id=snapshot.initial_charge_id,
+            allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect,
         )
         if current != snapshot:
             raise RuntimeError("subscription cancellation snapshot changed before finalization")
