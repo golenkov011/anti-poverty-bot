@@ -7,6 +7,7 @@ authorization fence before the payment lock; ExternalOperation has no lock API.
 from __future__ import annotations
 
 import sqlite3
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -44,6 +45,8 @@ from transaction_uow import (
     PaymentSettlementResult,
     PaymentSettlementStatus,
     TransactionPurpose,
+    SubscriptionUpdateReceipt,
+    SubscriptionChainCandidate,
 )
 from user_authorization_fence import (
     AuthorizationFenceConflict,
@@ -480,6 +483,278 @@ class SQLitePaymentEventCapability:
             "SELECT status FROM telegram_payment_events WHERE charge_id=?", (charge_id,)
         ).fetchone()
         return row[0] if row is not None else None
+
+
+class SQLiteSubscriptionUpdateInboxCapability:
+    """T1 durable receipt only; it cannot access fences or subscription state."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    @staticmethod
+    def _validate_identity(bot_identity: str, update_id: int) -> None:
+        if not isinstance(bot_identity, str) or not bot_identity or len(bot_identity) > 80:
+            raise ValueError("bot_identity must be a bounded non-empty string")
+        if type(update_id) is not int or update_id < 0:
+            raise ValueError("update_id must be a non-negative integer")
+
+    @staticmethod
+    def _receipt(row) -> SubscriptionUpdateReceipt | None:
+        if row is None:
+            return None
+        return SubscriptionUpdateReceipt(
+            bot_identity=row["bot_identity"], update_id=row["update_id"],
+            user_id=row["user_id"], payload_digest=row["payload_digest"],
+            digest_algorithm_version=row["digest_algorithm_version"],
+            digest_key_version=row["digest_key_version"], state=row["state"],
+            received_at=_load_dt(row["received_at"]), status=row["status"],
+            chain_initial_charge_id=row["chain_initial_charge_id"],
+            sequence_epoch=row["sequence_epoch"], failure_reason=row["failure_reason"],
+        )
+
+    def record_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        payload_digest: str, digest_algorithm_version: str,
+        digest_key_version: str, state: str, received_at: datetime,
+    ) -> bool:
+        _require_active_transaction(self._connection)
+        self._validate_identity(bot_identity, update_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(payload_digest, str) or len(payload_digest) != 64 or any(
+            ch not in "0123456789abcdef" for ch in payload_digest
+        ):
+            raise ValueError("payload_digest must be lowercase SHA-256 hex")
+        if digest_algorithm_version != "hmac-sha256-v1":
+            raise ValueError("unsupported subscription payload digest algorithm")
+        if not isinstance(digest_key_version, str) or not digest_key_version or len(digest_key_version) > 80:
+            raise ValueError("digest_key_version is invalid")
+        if state not in {"canceled", "active", "failed"}:
+            raise ValueError("unsupported Telegram subscription state")
+        received_text = _dump_dt(received_at)
+        cursor = self._connection.execute(
+            "INSERT INTO telegram_subscription_update_inbox "
+            "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status) "
+            "VALUES (?,?,?,?,?,?,?,?,'received') "
+            "ON CONFLICT(bot_identity,update_id) DO NOTHING",
+            (bot_identity, update_id, user_id, payload_digest,
+             digest_algorithm_version, digest_key_version, state, received_text),
+        )
+        if cursor.rowcount == 1:
+            return True
+        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        expected = (
+            user_id, payload_digest, digest_algorithm_version, digest_key_version, state
+        )
+        actual = (
+            receipt.user_id, receipt.payload_digest, receipt.digest_algorithm_version,
+            receipt.digest_key_version, receipt.state,
+        ) if receipt else None
+        if actual != expected:
+            fingerprint = hashlib.sha256(
+                "|".join(map(str, expected)).encode("utf-8")
+            ).hexdigest()
+            self.record_conflict(
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
+                incoming_fingerprint=fingerprint, received_at=received_at,
+            )
+            raise ValueError("Telegram update identity conflicts with an existing receipt")
+        return False
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        _require_active_transaction(self._connection)
+        self._validate_identity(bot_identity, update_id)
+        row = self._connection.execute(
+            "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,chain_initial_charge_id,"
+            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND update_id=?",
+            (bot_identity, update_id),
+        ).fetchone()
+        return self._receipt(row)
+
+    def record_conflict(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        incoming_fingerprint: str, received_at: datetime,
+    ) -> None:
+        _require_active_transaction(self._connection)
+        self._connection.execute(
+            "INSERT INTO telegram_subscription_update_conflicts "
+            "(bot_identity,update_id,user_id,incoming_fingerprint,received_at) "
+            "VALUES (?,?,?,?,?) ON CONFLICT(bot_identity,update_id,incoming_fingerprint) DO NOTHING",
+            (bot_identity, update_id, user_id, incoming_fingerprint, _dump_dt(received_at)),
+        )
+
+
+class SQLiteSubscriptionUpdateApplicationCapability:
+    """T2 fenced application; every mutation shares the caller-owned UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_lock(self, user_id: int, *, allow_blocked_cancellation: bool = False) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user after the fence")
+        if self._order.fence_dispatch_blocked is not False and not allow_blocked_cancellation:
+            raise RuntimeError("authorization fence blocks subscription update application")
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        return SQLiteSubscriptionUpdateInboxCapability(self._connection).get_update_receipt(
+            bot_identity=bot_identity, update_id=update_id
+        )
+
+    def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
+        self._require_lock(user_id, allow_blocked_cancellation=True)
+        rows = self._connection.execute(
+            "SELECT c.initial_charge_id,c.invoice_payload,c.user_id,c.plan,c.currency,c.amount,"
+            "c.last_charge_id,c.auto_renew,c.state "
+            "FROM telegram_subscription_chains c "
+            "JOIN payments p ON p.charge_id=c.initial_charge_id AND p.user_id=c.user_id "
+            "AND p.status='paid' "
+            "JOIN subscriptions s ON s.user_id=c.user_id "
+            "AND s.telegram_charge_id=c.initial_charge_id AND s.status='active' "
+            "WHERE c.user_id=? ORDER BY c.created_at,c.initial_charge_id",
+            (user_id,),
+        ).fetchall()
+        return tuple(SubscriptionChainCandidate(**dict(row)) for row in rows)
+
+    def mark_update_review(
+        self, *, bot_identity: str, update_id: int, reason: str,
+        chain_initial_charge_id: str | None = None, now: datetime,
+    ) -> None:
+        _require_active_transaction(self._connection)
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        self._connection.execute(
+            "UPDATE telegram_subscription_update_inbox SET status='needs_review',"
+            "failure_reason=?,chain_initial_charge_id=COALESCE(?,chain_initial_charge_id) "
+            "WHERE bot_identity=? AND update_id=? AND status='received'",
+            (reason[:500], chain_initial_charge_id, bot_identity, update_id),
+        )
+
+    def apply_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        chain_initial_charge_id: str, state: str, sequence_epoch: int,
+        now: datetime, allow_blocked_cancellation: bool = False,
+    ) -> str:
+        self._require_lock(
+            user_id,
+            allow_blocked_cancellation=(allow_blocked_cancellation and state == "canceled"),
+        )
+        receipt = self.get_update_receipt(bot_identity=bot_identity, update_id=update_id)
+        if receipt is None or receipt.user_id != user_id:
+            raise LookupError("subscription update receipt is missing or belongs to another user")
+        if receipt.status == "processed":
+            return "already_processed"
+        if receipt.status != "received":
+            return "needs_review"
+        if state not in {"canceled", "active", "failed"}:
+            raise ValueError("unsupported subscription state")
+        chain = self._connection.execute(
+            "SELECT initial_charge_id FROM telegram_subscription_chains "
+            "WHERE initial_charge_id=? AND user_id=?",
+            (chain_initial_charge_id, user_id),
+        ).fetchone()
+        payment = self._connection.execute(
+            "SELECT charge_id FROM payments WHERE charge_id=? AND user_id=? AND status='paid'",
+            (chain_initial_charge_id, user_id),
+        ).fetchone()
+        subscription = self._connection.execute(
+            "SELECT telegram_charge_id FROM subscriptions "
+            "WHERE user_id=? AND status='active' AND telegram_charge_id=?",
+            (user_id, chain_initial_charge_id),
+        ).fetchone()
+        if chain is None or payment is None or subscription is None:
+            self.mark_update_review(
+                bot_identity=bot_identity, update_id=update_id,
+                reason="Subscription chain no longer matches a confirmed active subscription",
+                chain_initial_charge_id=chain_initial_charge_id, now=now,
+            )
+            return "needs_review"
+
+        previous = self._connection.execute(
+            "SELECT update_id,received_at,sequence_epoch FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND chain_initial_charge_id=? AND status='processed' "
+            "ORDER BY received_at DESC,update_id DESC LIMIT 1",
+            (bot_identity, chain_initial_charge_id),
+        ).fetchone()
+        epoch = sequence_epoch
+        if previous is not None:
+            previous_at = _load_dt(previous["received_at"])
+            elapsed = receipt.received_at - previous_at
+            if elapsed < timedelta(days=7):
+                if update_id <= previous["update_id"]:
+                    self.mark_update_review(
+                        bot_identity=bot_identity, update_id=update_id,
+                        reason="Stale or out-of-order Telegram subscription update",
+                        chain_initial_charge_id=chain_initial_charge_id, now=now,
+                    )
+                    return "needs_review"
+                epoch = previous["sequence_epoch"] or 1
+            else:
+                pending = self._connection.execute(
+                    "SELECT 1 FROM telegram_subscription_update_inbox "
+                    "WHERE bot_identity=? AND chain_initial_charge_id=? AND status='received' "
+                    "AND NOT (bot_identity=? AND update_id=?) LIMIT 1",
+                    (bot_identity, chain_initial_charge_id, bot_identity, update_id),
+                ).fetchone()
+                if pending is not None:
+                    self.mark_update_review(
+                        bot_identity=bot_identity, update_id=update_id,
+                        reason="Cannot start a new sequence epoch while prior receipts are pending",
+                        chain_initial_charge_id=chain_initial_charge_id, now=now,
+                    )
+                    return "needs_review"
+                epoch = (previous["sequence_epoch"] or 1) + 1
+        else:
+            epoch = max(1, epoch)
+
+        now_text = _dump_dt(now)
+        if state == "canceled":
+            self._connection.execute(
+                "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=?",
+                (now_text, chain_initial_charge_id, user_id),
+            )
+            self._connection.execute(
+                "UPDATE subscriptions SET auto_renew=0,updated_at=? "
+                "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+                (now_text, user_id, chain_initial_charge_id),
+            )
+        elif state == "active":
+            if self._order.fence_dispatch_blocked is not False:
+                self.mark_update_review(
+                    bot_identity=bot_identity, update_id=update_id,
+                    reason="Blocked authorization fence prohibits enabling auto-renew",
+                    chain_initial_charge_id=chain_initial_charge_id, now=now,
+                )
+                return "needs_review"
+            self._connection.execute(
+                "UPDATE telegram_subscription_chains SET auto_renew='enabled',updated_at=? "
+                "WHERE initial_charge_id=? AND user_id=?",
+                (now_text, chain_initial_charge_id, user_id),
+            )
+            self._connection.execute(
+                "UPDATE subscriptions SET auto_renew=1,updated_at=? "
+                "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
+                (now_text, user_id, chain_initial_charge_id),
+            )
+        self._connection.execute(
+            "UPDATE telegram_subscription_update_inbox SET status='processed',"
+            "chain_initial_charge_id=?,sequence_epoch=?,processed_at=?,failure_reason=NULL "
+            "WHERE bot_identity=? AND update_id=? AND status='received'",
+            (chain_initial_charge_id, epoch, now_text, bot_identity, update_id),
+        )
+        return "processed"
 
 
 class SQLitePaymentSettlementCapability:
@@ -1300,6 +1575,15 @@ def sqlite_capability_builder(
         return SQLiteExternalOperationReadinessCapability(connection)
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
+    if purpose is TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE:
+        return SQLiteSubscriptionUpdateInboxCapability(connection)
+    if purpose is TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY:
+        order = _SQLiteLockOrder()
+        return (
+            SQLiteAuthorizationFenceCapability(connection, order),
+            SQLitePaymentTransactionCapability(connection, order),
+            SQLiteSubscriptionUpdateApplicationCapability(connection, order),
+        )
     if purpose not in _PAYMENT_PURPOSES:
         raise ValueError("unsupported SQLite transaction purpose")
     order = _SQLiteLockOrder()
