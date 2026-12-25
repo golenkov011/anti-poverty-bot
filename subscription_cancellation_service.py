@@ -1,0 +1,356 @@
+"""Unified Telegram Stars subscription auto-renew cancellation service.
+
+All local state transitions use a purpose-bound caller-owned UoW. Telegram I/O
+is performed only after the RUNNING transition has committed.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import os
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from enum import StrEnum
+from typing import Awaitable, Callable
+from uuid import UUID, uuid4
+
+from external_operation import (
+    ExternalOperationDomain,
+    ExternalOperationEnvelope,
+    ExternalOperationIdentity,
+    ExternalOperationIdentityConflict,
+    ExternalOperationStatus,
+    PaymentFingerprintSchema,
+    build_payment_operation_fingerprint,
+)
+from external_operation_coordinator import ExternalOperationCoordinator
+from payment_hmac_keyring import PaymentHMACKeyring, load_payment_hmac_keyring
+from sqlite_payment_capabilities import create_sqlite_transaction_manager
+from storage import _backend
+from transaction_uow import SubscriptionCancellationSnapshot
+
+
+_PROVIDER = "telegram"
+_OPERATION_TYPE = "telegram_subscription_auto_renew_cancel"
+_REFERENCE_KIND = "telegram_subscription_chain_cancel"
+_FINGERPRINT_SCHEMA = PaymentFingerprintSchema(
+    operation_type=_OPERATION_TYPE,
+    version=1,
+    allowed_fields=frozenset({"plan_code", "currency_code", "amount_units"}),
+)
+
+
+class CancellationActorKind(StrEnum):
+    USER = "user"
+    ADMIN = "admin"
+
+
+class CancellationResultStatus(StrEnum):
+    SUCCEEDED = "succeeded"
+    UNKNOWN = "unknown"
+    IN_PROGRESS = "in_progress"
+    ALREADY_DISABLED = "already_disabled"
+    NOT_FOUND = "not_found"
+    NEEDS_REVIEW = "needs_review"
+
+
+@dataclass(frozen=True, slots=True)
+class CancellationRequest:
+    user_id: int
+    initial_charge_id: str
+    actor_id: int
+    actor_kind: CancellationActorKind
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if type(self.actor_id) is not int or self.actor_id <= 0:
+            raise ValueError("actor_id must be a positive integer")
+        if not isinstance(self.initial_charge_id, str) or not self.initial_charge_id.strip():
+            raise ValueError("initial_charge_id is required")
+        if len(self.initial_charge_id) > 512:
+            raise ValueError("initial_charge_id is too long")
+        if not isinstance(self.actor_kind, CancellationActorKind):
+            raise TypeError("actor_kind must be a CancellationActorKind")
+
+
+@dataclass(frozen=True, slots=True)
+class CancellationResult:
+    status: CancellationResultStatus
+    expires_at: datetime | None = None
+
+
+TelegramCancellationCall = Callable[[int, str], Awaitable[bool]]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _connection_factory() -> sqlite3.Connection:
+    if _backend() != "sqlite":
+        raise RuntimeError("subscription cancellation currently requires the approved SQLite adapter")
+    path = os.getenv("SQLITE_DB_PATH", "users_data.db").strip() or "users_data.db"
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _manager():
+    return create_sqlite_transaction_manager(_connection_factory)
+
+
+def _actor_ref_hash(actor_id: int, keyring: PaymentHMACKeyring) -> str:
+    payload = b"antibednost:subscription-cancellation-actor:v1:" + str(actor_id).encode("ascii")
+    return hmac.new(keyring.active_key, payload, hashlib.sha256).hexdigest()
+
+
+def _lock_user(uow, user_id: int, *, require_dispatch_allowed: bool) -> None:
+    fence = uow.authorization_fence.lock_authorization_fence(user_id)
+    if require_dispatch_allowed and fence.dispatch_blocked:
+        raise PermissionError("authorization fence blocks new cancellation dispatch")
+    uow.payment.lock_payment_scope(user_id)
+
+
+def _identity_aliases(keyring: PaymentHMACKeyring, request: CancellationRequest) -> tuple[ExternalOperationIdentity, ...]:
+    return keyring.payment_identity_aliases(
+        user_id=request.user_id,
+        provider=_PROVIDER,
+        operation_type=_OPERATION_TYPE,
+        reference_kind=_REFERENCE_KIND,
+        provider_reference=request.initial_charge_id,
+    )
+
+
+def _fingerprint(snapshot: SubscriptionCancellationSnapshot):
+    return build_payment_operation_fingerprint(
+        schema=_FINGERPRINT_SCHEMA,
+        operation_type=_OPERATION_TYPE,
+        user_id=snapshot.user_id,
+        provider=_PROVIDER,
+        parameters={
+            "plan_code": snapshot.plan,
+            "currency_code": snapshot.currency,
+            "amount_units": snapshot.amount,
+        },
+    )
+
+
+def _find_existing(uow, aliases: tuple[ExternalOperationIdentity, ...]):
+    found = None
+    for alias in aliases:
+        candidate = uow.external_operations.get_operation_by_identity(alias)
+        if candidate is None:
+            continue
+        if found is not None and found.envelope.operation_id != candidate.envelope.operation_id:
+            raise ExternalOperationIdentityConflict(
+                "retained cancellation identity aliases resolve to multiple operations"
+            )
+        found = candidate
+    return found
+
+
+def _coordinator(uow) -> ExternalOperationCoordinator:
+    return ExternalOperationCoordinator(
+        uow.external_operations,
+        clock=_now,
+        lease_policy=lambda _domain, _operation_type: timedelta(minutes=5),
+    )
+
+
+def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
+    aliases = _identity_aliases(keyring, request)
+    actor_hash = _actor_ref_hash(request.actor_id, keyring)
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        _lock_user(uow, request.user_id, require_dispatch_allowed=True)
+        snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
+            user_id=request.user_id,
+            initial_charge_id=request.initial_charge_id,
+        )
+        if snapshot is None:
+            return None, None
+        existing = _find_existing(uow, aliases)
+        expected_fingerprint = _fingerprint(snapshot)
+        if existing is not None:
+            if (
+                existing.envelope.user_id != request.user_id
+                or existing.envelope.provider != _PROVIDER
+                or existing.envelope.operation_type != _OPERATION_TYPE
+                or existing.envelope.fingerprint_schema_version != 1
+                or existing.envelope.fingerprint != expected_fingerprint
+            ):
+                raise ExternalOperationIdentityConflict(
+                    "existing cancellation operation does not match the exact subscription chain"
+                )
+            return existing, snapshot
+        if not snapshot.subscription_auto_renew or snapshot.chain_auto_renew != "enabled":
+            return None, snapshot
+
+        now = _now()
+        identity = keyring.active_payment_identity(
+            user_id=request.user_id,
+            provider=_PROVIDER,
+            operation_type=_OPERATION_TYPE,
+            reference_kind=_REFERENCE_KIND,
+            provider_reference=request.initial_charge_id,
+        )
+        envelope = ExternalOperationEnvelope(
+            operation_id=uuid4(),
+            domain=ExternalOperationDomain.PAYMENT,
+            operation_type=_OPERATION_TYPE,
+            provider=_PROVIDER,
+            fingerprint=expected_fingerprint,
+            created_at=now,
+            user_id=request.user_id,
+            external_reference_hash=identity.external_reference_hash,
+            reference_algorithm_version=identity.reference_algorithm_version,
+            reference_key_version=identity.reference_key_version,
+            fingerprint_schema_version=1,
+        )
+        record = _coordinator(uow).prepare_in(
+            uow.external_operations,
+            envelope,
+            actor_ref_hash=actor_hash,
+            identity_aliases=aliases,
+        )
+        return record, snapshot
+
+
+def _claim(request: CancellationRequest, keyring: PaymentHMACKeyring, operation_id: UUID):
+    actor_hash = _actor_ref_hash(request.actor_id, keyring)
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        _lock_user(uow, request.user_id, require_dispatch_allowed=True)
+        coordinator = _coordinator(uow)
+        current = uow.external_operations.get_operation(operation_id)
+        if current is None or current.envelope.user_id != request.user_id:
+            return None
+        if current.status in {
+            ExternalOperationStatus.UNKNOWN,
+            ExternalOperationStatus.NEEDS_REVIEW,
+            ExternalOperationStatus.RUNNING,
+            ExternalOperationStatus.CLAIMED,
+            ExternalOperationStatus.SUCCEEDED,
+            ExternalOperationStatus.CANCELLED,
+        }:
+            return current, None
+        _claimed, lease = coordinator.claim_in(
+            uow.external_operations,
+            operation_id,
+            owner_id="telegram-subscription-cancellation",
+            actor_ref_hash=actor_hash,
+        )
+        coordinator.mark_running_in(
+            uow.external_operations,
+            operation_id,
+            lease_token=lease.lease_token,
+            fencing_version=lease.fencing_version,
+            actor_ref_hash=actor_hash,
+        )
+        return current, lease
+
+
+def _finalize(
+    request: CancellationRequest,
+    keyring: PaymentHMACKeyring,
+    snapshot: SubscriptionCancellationSnapshot,
+    operation_id: UUID,
+    lease_token: UUID,
+    fencing_version: int,
+    *,
+    confirmed_success: bool,
+) -> None:
+    actor_hash = _actor_ref_hash(request.actor_id, keyring)
+    target = (
+        ExternalOperationStatus.SUCCEEDED
+        if confirmed_success else ExternalOperationStatus.UNKNOWN
+    )
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
+        if confirmed_success:
+            updated = uow.subscription_cancellation.disable_auto_renew(
+                snapshot=snapshot,
+                now=_now(),
+                allow_blocked_after_confirmed_effect=True,
+            )
+            if not updated:
+                raise RuntimeError("exact subscription chain could not be finalized")
+        _coordinator(uow).finish_in(
+            uow.external_operations,
+            operation_id,
+            target=target,
+            lease_token=lease_token,
+            fencing_version=fencing_version,
+            actor_ref_hash=actor_hash,
+        )
+
+
+async def execute_subscription_cancellation(
+    request: CancellationRequest,
+    *,
+    telegram_call: TelegramCancellationCall,
+) -> CancellationResult:
+    """Run T1, T2, one external call, and atomic T3 for user/admin callers."""
+    if not callable(telegram_call):
+        raise TypeError("telegram_call must be callable")
+    keyring = load_payment_hmac_keyring()
+    record, snapshot = _reserve(request, keyring)
+    if record is None:
+        return CancellationResult(CancellationResultStatus.NOT_FOUND)
+    if record.status is ExternalOperationStatus.SUCCEEDED:
+        return CancellationResult(
+            CancellationResultStatus.ALREADY_DISABLED,
+            snapshot.expires_at if snapshot else None,
+        )
+    if record.status in {
+        ExternalOperationStatus.UNKNOWN,
+        ExternalOperationStatus.NEEDS_REVIEW,
+    }:
+        return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
+    if record.status in {ExternalOperationStatus.RUNNING, ExternalOperationStatus.CLAIMED}:
+        return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
+    if snapshot is None:
+        return CancellationResult(CancellationResultStatus.NEEDS_REVIEW)
+
+    claimed = _claim(request, keyring, record.envelope.operation_id)
+    if claimed is None:
+        return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
+    current, lease = claimed
+    if lease is None:
+        if current.status is ExternalOperationStatus.SUCCEEDED:
+            return CancellationResult(CancellationResultStatus.ALREADY_DISABLED, snapshot.expires_at)
+        if current.status in {ExternalOperationStatus.UNKNOWN, ExternalOperationStatus.NEEDS_REVIEW}:
+            return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
+        return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
+
+    try:
+        # The T2 UoW has committed before this external call begins.
+        provider_result = await telegram_call(request.user_id, request.initial_charge_id)
+    except asyncio.CancelledError:
+        try:
+            _finalize(
+                request, keyring, snapshot, record.envelope.operation_id,
+                lease.lease_token, lease.fencing_version, confirmed_success=False,
+            )
+        finally:
+            raise
+    except BaseException:
+        _finalize(
+            request, keyring, snapshot, record.envelope.operation_id,
+            lease.lease_token, lease.fencing_version, confirmed_success=False,
+        )
+        return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
+
+    if provider_result is not True:
+        _finalize(
+            request, keyring, snapshot, record.envelope.operation_id,
+            lease.lease_token, lease.fencing_version, confirmed_success=False,
+        )
+        return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
+
+    _finalize(
+        request, keyring, snapshot, record.envelope.operation_id,
+        lease.lease_token, lease.fencing_version, confirmed_success=True,
+    )
+    return CancellationResult(CancellationResultStatus.SUCCEEDED, snapshot.expires_at)
