@@ -1,0 +1,524 @@
+"""WP-B4.4.1 tests for the unified subscription-cancellation service.
+
+All cases use an isolated temporary SQLite database and a stub Telegram call.
+No application database, live Telegram API, Neon, Infrlo, or production service
+is accessed. These tests are prepared for later execution; they are not run here.
+"""
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import subscription_cancellation_service as cancellation
+from subscription_cancellation_service import (
+    CancellationActorKind,
+    CancellationRequest,
+    CancellationResultStatus,
+)
+
+
+USER_ID = 731
+ADMIN_ID = 9001
+INITIAL_CHARGE_ID = "telegram-cancel-test-charge"
+PAYLOAD = "ab:premium:731:wp-b441-test"
+PLAN = "premium"
+CURRENCY = "XTR"
+AMOUNT = 250
+NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+STARTS_AT = NOW - timedelta(days=1)
+EXPIRES_AT = NOW + timedelta(days=29)
+KEY_HEX = "22" * 32
+
+
+def _create_database(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON")
+        schema = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "sqlite_external_operation_schema_v1.sql"
+        )
+        connection.executescript(schema.read_text(encoding="utf-8"))
+        connection.executescript(
+            """
+            CREATE TABLE payments (
+                charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
+                user_id BIGINT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL
+            );
+            CREATE TABLE subscriptions (
+                user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL,
+                status TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL, telegram_charge_id TEXT NOT NULL,
+                auto_renew INTEGER NOT NULL DEFAULT 1,
+                last_payment_charge_id TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE telegram_subscription_chains (
+                initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                invoice_payload TEXT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                last_charge_id TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT, auto_renew TEXT NOT NULL DEFAULT 'unknown',
+                state TEXT NOT NULL DEFAULT 'unknown', review_reason TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            INSERT INTO user_authorization_fences
+                (user_id, authorization_version, dispatch_blocked, reason, updated_at)
+            VALUES
+                (731, 1, 0, 'authorized_restore', '2026-12-25T12:00:00+00:00');
+            """
+        )
+        connection.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,'paid',?)",
+            (
+                INITIAL_CHARGE_ID, PAYLOAD, USER_ID, PLAN, CURRENCY, AMOUNT,
+                NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,"
+            "auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (?,?, 'active',?,?,?,?,?,?)",
+            (
+                USER_ID, PLAN, STARTS_AT.isoformat(), EXPIRES_AT.isoformat(),
+                INITIAL_CHARGE_ID, 1, INITIAL_CHARGE_ID, NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+            "last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+            (
+                INITIAL_CHARGE_ID, USER_ID, PAYLOAD, PLAN, CURRENCY, AMOUNT,
+                INITIAL_CHARGE_ID, STARTS_AT.isoformat(), EXPIRES_AT.isoformat(),
+                NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def cancellation_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "wp-b441-subscription-cancellation.sqlite3"
+    _create_database(path)
+    monkeypatch.setattr(cancellation, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setattr(cancellation, "_now", lambda: NOW)
+    return path
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _one(path: Path, query: str, args: tuple = ()):
+    with closing(_connect(path)) as connection:
+        return connection.execute(query, args).fetchone()
+
+
+def _request(
+    *,
+    actor_id: int = USER_ID,
+    actor_kind: CancellationActorKind = CancellationActorKind.USER,
+) -> CancellationRequest:
+    return CancellationRequest(
+        user_id=USER_ID,
+        initial_charge_id=INITIAL_CHARGE_ID,
+        actor_id=actor_id,
+        actor_kind=actor_kind,
+    )
+
+
+def _operation(path: Path):
+    return _one(
+        path,
+        "SELECT status,completed_at,lease_token,attempt_count "
+        "FROM external_operations WHERE operation_type=?",
+        ("telegram_subscription_auto_renew_cancel",),
+    )
+
+
+def _assert_entitlement_unchanged(path: Path, *, auto_renew: int) -> None:
+    subscription = _one(
+        path,
+        "SELECT auto_renew,expires_at,last_payment_charge_id "
+        "FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )
+    chain = _one(
+        path,
+        "SELECT auto_renew,expires_at,last_charge_id,state "
+        "FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )
+    assert subscription["auto_renew"] == auto_renew
+    assert subscription["expires_at"] == EXPIRES_AT.isoformat()
+    assert subscription["last_payment_charge_id"] == INITIAL_CHARGE_ID
+    assert chain["auto_renew"] == ("disabled" if auto_renew == 0 else "enabled")
+    assert chain["expires_at"] == EXPIRES_AT.isoformat()
+    assert chain["last_charge_id"] == INITIAL_CHARGE_ID
+    assert chain["state"] == "active"
+    assert _one(path, "SELECT COUNT(*) FROM payments")[0] == 1
+
+
+def test_success_commits_running_before_telegram_and_finalizes_atomically(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        operation = _operation(cancellation_db)
+        assert operation["status"] == "running"
+        assert operation["lease_token"] is not None
+        _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+        return True
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.SUCCEEDED
+    assert result.expires_at == EXPIRES_AT
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    operation = _operation(cancellation_db)
+    assert operation["status"] == "succeeded"
+    assert operation["completed_at"] is not None
+    assert operation["lease_token"] is None
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=0)
+
+
+def test_false_provider_result_is_unknown_and_does_not_change_local_state(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return False
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.UNKNOWN
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    operation = _operation(cancellation_db)
+    assert operation["status"] == "unknown"
+    assert operation["completed_at"] is None
+    assert operation["lease_token"] is None
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_provider_exception_is_unknown_and_never_automatically_retried(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        raise TimeoutError("simulated provider timeout")
+
+    first = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+    second = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert first.status is CancellationResultStatus.UNKNOWN
+    assert second.status is CancellationResultStatus.UNKNOWN
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    assert _operation(cancellation_db)["status"] == "unknown"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_cancellation_of_coroutine_records_unknown_and_reraises(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=telegram_call,
+            )
+        )
+
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    assert _operation(cancellation_db)["status"] == "unknown"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_blocked_authorization_fence_prevents_external_dispatch(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    with pytest.raises(PermissionError, match="authorization fence blocks"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=telegram_call,
+            )
+        )
+
+    assert calls == []
+    assert _one(cancellation_db, "SELECT COUNT(*) FROM external_operations")[0] == 0
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_missing_or_unpaid_exact_chain_does_not_dispatch(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE payments SET status='refunded' WHERE charge_id=?",
+            (INITIAL_CHARGE_ID,),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.NOT_FOUND
+    assert calls == []
+    assert _one(cancellation_db, "SELECT COUNT(*) FROM external_operations")[0] == 0
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_successful_replay_is_already_disabled_without_second_provider_call(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    first = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+    second = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert first.status is CancellationResultStatus.SUCCEEDED
+    assert second.status is CancellationResultStatus.ALREADY_DISABLED
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    assert _operation(cancellation_db)["status"] == "succeeded"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=0)
+
+
+def test_admin_and_user_cancellation_share_same_operation_identity(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    user_result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+    admin_result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(actor_id=ADMIN_ID, actor_kind=CancellationActorKind.ADMIN),
+            telegram_call=telegram_call,
+        )
+    )
+
+    assert user_result.status is CancellationResultStatus.SUCCEEDED
+    assert admin_result.status is CancellationResultStatus.ALREADY_DISABLED
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    assert _one(cancellation_db, "SELECT COUNT(*) FROM external_operations")[0] == 1
+
+
+def test_fence_blocked_after_provider_success_still_allows_narrow_local_finalization(
+    cancellation_db: Path,
+):
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        with closing(_connect(cancellation_db)) as connection:
+            connection.execute(
+                "UPDATE user_authorization_fences SET authorization_version=2,"
+                "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+                (USER_ID,),
+            )
+            connection.commit()
+        return True
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.SUCCEEDED
+    fence = _one(
+        cancellation_db,
+        "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+        (USER_ID,),
+    )
+    assert tuple(fence) == (1, "privacy_revoke")
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=0)
+
+
+def test_t3_failure_rolls_back_local_state_and_operation_transition_together(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            """
+            CREATE TRIGGER reject_subscription_auto_renew_disable
+            BEFORE UPDATE OF auto_renew ON subscriptions
+            WHEN NEW.auto_renew=0
+            BEGIN
+                SELECT RAISE(ABORT, 'forced T3 failure');
+            END;
+            """
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced T3 failure"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=telegram_call,
+            )
+        )
+
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    assert _operation(cancellation_db)["status"] == "running"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_chain_change_between_t2_and_t3_fails_closed(
+    cancellation_db: Path,
+):
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        with closing(_connect(cancellation_db)) as connection:
+            connection.execute(
+                "UPDATE telegram_subscription_chains SET last_charge_id=? "
+                "WHERE initial_charge_id=?",
+                ("newer-charge", INITIAL_CHARGE_ID),
+            )
+            connection.execute(
+                "UPDATE subscriptions SET last_payment_charge_id=? WHERE user_id=?",
+                ("newer-charge", USER_ID),
+            )
+            connection.commit()
+        return True
+
+    with pytest.raises(RuntimeError, match="snapshot changed"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=telegram_call,
+            )
+        )
+
+    assert _operation(cancellation_db)["status"] == "running"
+    assert _one(
+        cancellation_db,
+        "SELECT auto_renew FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )[0] == 1
+    assert _one(
+        cancellation_db,
+        "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )[0] == "enabled"
+    assert _one(cancellation_db, "SELECT COUNT(*) FROM payments")[0] == 1
+
+
+def test_request_validation_rejects_another_users_user_actor():
+    with pytest.raises(ValueError, match="must match the subscription owner"):
+        CancellationRequest(
+            user_id=USER_ID,
+            initial_charge_id=INITIAL_CHARGE_ID,
+            actor_id=ADMIN_ID,
+            actor_kind=CancellationActorKind.USER,
+        )
+
+
+def test_actor_identity_is_not_stored_as_plaintext_in_operation_audit(
+    cancellation_db: Path,
+):
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        return True
+
+    asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(actor_id=ADMIN_ID, actor_kind=CancellationActorKind.ADMIN),
+            telegram_call=telegram_call,
+        )
+    )
+
+    audit = _one(
+        cancellation_db,
+        "SELECT actor_ref_hash FROM external_operation_audit_events LIMIT 1",
+    )
+    assert audit is not None
+    assert audit["actor_ref_hash"] is not None
+    assert str(ADMIN_ID) not in audit["actor_ref_hash"]
