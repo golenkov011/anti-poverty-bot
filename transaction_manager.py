@@ -20,6 +20,8 @@ from transaction_uow import (
     PaymentIntentCapability,
     PaymentSettlementCapability,
     PaymentTransactionCapability,
+    SubscriptionCancellationCapability,
+    SubscriptionCancellationComposedUnitOfWork,
     SubscriptionUpdateInboxCapability,
     SubscriptionUpdateApplicationCapability,
     SubscriptionUpdateInboxComposedUnitOfWork,
@@ -47,6 +49,16 @@ class _PaymentUnitOfWork:
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
     settlement: PaymentSettlementCapability | None
+
+
+
+@dataclass(frozen=True, slots=True)
+class _SubscriptionCancellationUnitOfWork:
+    purpose: TransactionPurpose
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+    subscription_cancellation: SubscriptionCancellationCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +173,34 @@ class DefaultTransactionManager:
                 payment_intents=capabilities.payment_intents,
                 external_operations=capabilities.external_operations,
                 settlement=capabilities.settlement,
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+
+    def subscription_cancellation_unit_of_work(
+        self,
+    ) -> AbstractContextManager[SubscriptionCancellationComposedUnitOfWork]:
+        """Open only the exact capability set required by subscription cancellation."""
+        purpose = TransactionPurpose.SUBSCRIPTION_CANCELLATION
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> SubscriptionCancellationComposedUnitOfWork:
+            capabilities = session.payment_capabilities(purpose=purpose)
+            if not isinstance(capabilities.authorization_fence, AuthorizationFenceCapability):
+                raise TypeError("backend did not provide an authorization-fence capability")
+            if not isinstance(capabilities.payment, PaymentTransactionCapability):
+                raise TypeError("backend did not provide a payment capability")
+            if not isinstance(capabilities.external_operations, PaymentExternalOperationCapability):
+                raise TypeError("backend did not provide a payment ExternalOperation capability")
+            if not isinstance(capabilities.subscription_cancellation, SubscriptionCancellationCapability):
+                raise TypeError("backend did not provide a subscription-cancellation capability")
+            return _SubscriptionCancellationUnitOfWork(
+                purpose=purpose,
+                authorization_fence=capabilities.authorization_fence,
+                payment=capabilities.payment,
+                external_operations=capabilities.external_operations,
+                subscription_cancellation=capabilities.subscription_cancellation,
             )
 
         return self._unit_of_work(read_only=False, build=build)
