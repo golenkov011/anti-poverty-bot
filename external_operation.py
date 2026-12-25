@@ -667,6 +667,39 @@ def finish_external_operation(
     )
 
 
+def mark_external_operation_needs_review(
+    record: ExternalOperationRecord,
+    *,
+    now: datetime,
+    expected_fencing_version: int,
+) -> ExternalOperationRecord:
+    """Conservatively quarantine an operation when target state is known but cause is not."""
+    _aware(now, "now")
+    if type(expected_fencing_version) is not int or expected_fencing_version < 0:
+        raise ValueError("expected_fencing_version must be a non-negative integer")
+    if record.fencing_version != expected_fencing_version:
+        raise ExternalOperationLeaseError("external operation fencing version is stale")
+    if record.status is ExternalOperationStatus.NEEDS_REVIEW:
+        return record
+    if record.status not in {
+        ExternalOperationStatus.RUNNING,
+        ExternalOperationStatus.UNKNOWN,
+    }:
+        raise GenerationConflict("only RUNNING/UNKNOWN operations can be moved to NEEDS_REVIEW")
+    if ExternalOperationStatus.NEEDS_REVIEW not in _ALLOWED[record.status]:
+        raise GenerationConflict("operation cannot be moved to NEEDS_REVIEW")
+    return replace(
+        record,
+        status=ExternalOperationStatus.NEEDS_REVIEW,
+        fencing_version=record.fencing_version + 1,
+        lease_owner=None,
+        lease_token=None,
+        lease_expires_at=None,
+        updated_at=now,
+        completed_at=None,
+    )
+
+
 def reconcile_external_operation(
     record: ExternalOperationRecord,
     *,
