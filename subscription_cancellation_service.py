@@ -68,12 +68,18 @@ class CancellationRequest:
             raise ValueError("user_id must be a positive integer")
         if type(self.actor_id) is not int or self.actor_id <= 0:
             raise ValueError("actor_id must be a positive integer")
-        if not isinstance(self.initial_charge_id, str) or not self.initial_charge_id.strip():
-            raise ValueError("initial_charge_id is required")
+        if (
+            not isinstance(self.initial_charge_id, str)
+            or not self.initial_charge_id
+            or self.initial_charge_id != self.initial_charge_id.strip()
+        ):
+            raise ValueError("initial_charge_id must be canonical and non-empty")
         if len(self.initial_charge_id) > 512:
             raise ValueError("initial_charge_id is too long")
         if not isinstance(self.actor_kind, CancellationActorKind):
             raise TypeError("actor_kind must be a CancellationActorKind")
+        if self.actor_kind is CancellationActorKind.USER and self.actor_id != self.user_id:
+            raise ValueError("user cancellation actor must match the subscription owner")
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,7 +185,8 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
         expected_fingerprint = _fingerprint(snapshot)
         if existing is not None:
             if (
-                existing.envelope.user_id != request.user_id
+                existing.envelope.domain is not ExternalOperationDomain.PAYMENT
+                or existing.envelope.user_id != request.user_id
                 or existing.envelope.provider != _PROVIDER
                 or existing.envelope.operation_type != _OPERATION_TYPE
                 or existing.envelope.fingerprint_schema_version != 1
