@@ -1,0 +1,398 @@
+"""WP-B4.3 subscription-update integration tests.
+
+Every test uses an isolated temporary SQLite database. No application database,
+Neon, Infrlo, production service, or Telegram API is opened.
+"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+import subscription_update_service as update_service
+from external_operation import (
+    ExternalOperationDomain,
+    ExternalOperationEnvelope,
+    ExternalOperationStatus,
+    PaymentFingerprintSchema,
+    build_payment_operation_fingerprint,
+)
+from external_operation_coordinator import ExternalOperationCoordinator
+from payment_hmac_keyring import load_payment_hmac_keyring
+
+
+USER_ID = 731
+OTHER_USER_ID = 732
+BOT_IDENTITY = "test-bot"
+PAYLOAD = "ab:premium:731:wp-b43-test"
+INITIAL_CHARGE_ID = "telegram-charge-first-wpb43"
+PLAN = "premium"
+CURRENCY = "XTR"
+AMOUNT = 250
+NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+STARTS_AT = NOW - timedelta(days=1)
+EXPIRES_AT = NOW + timedelta(days=29)
+KEY_HEX = "11" * 32
+CANCEL_OPERATION_TYPE = "telegram_subscription_auto_renew_cancel"
+CANCEL_REFERENCE_KIND = "telegram_subscription_chain_cancel"
+
+
+def _create_database(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("PRAGMA foreign_keys=ON")
+        schema = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "sqlite_external_operation_schema_v1.sql"
+        )
+        connection.executescript(schema.read_text(encoding="utf-8"))
+        connection.executescript(
+            """
+            CREATE TABLE payments (
+                charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
+                user_id BIGINT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL
+            );
+            CREATE TABLE subscriptions (
+                user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL,
+                status TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL, telegram_charge_id TEXT NOT NULL,
+                auto_renew INTEGER NOT NULL DEFAULT 1,
+                last_payment_charge_id TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE telegram_subscription_chains (
+                initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                invoice_payload TEXT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                last_charge_id TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT, auto_renew TEXT NOT NULL DEFAULT 'unknown',
+                state TEXT NOT NULL DEFAULT 'unknown', review_reason TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE telegram_subscription_update_inbox (
+                bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, payload_digest TEXT NOT NULL,
+                digest_algorithm_version TEXT NOT NULL,
+                digest_key_version TEXT NOT NULL, state TEXT NOT NULL,
+                received_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'received',
+                chain_initial_charge_id TEXT, sequence_epoch INTEGER,
+                failure_reason TEXT, processed_at TEXT,
+                PRIMARY KEY (bot_identity, update_id)
+            );
+            CREATE TABLE telegram_subscription_update_conflicts (
+                bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, incoming_fingerprint TEXT NOT NULL,
+                received_at TEXT NOT NULL,
+                PRIMARY KEY (bot_identity, update_id, incoming_fingerprint)
+            );
+            INSERT INTO user_authorization_fences
+                (user_id, authorization_version, dispatch_blocked, reason, updated_at)
+            VALUES
+                (731, 1, 0, 'authorized_restore', '2026-12-25T12:00:00+00:00'),
+                (732, 1, 0, 'authorized_restore', '2026-12-25T12:00:00+00:00');
+            """
+        )
+        connection.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,'paid',?)",
+            (
+                INITIAL_CHARGE_ID, PAYLOAD, USER_ID, PLAN, CURRENCY, AMOUNT,
+                NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,"
+            "auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (?,?, 'active',?,?,?,?,?,?)",
+            (
+                USER_ID, PLAN, STARTS_AT.isoformat(), EXPIRES_AT.isoformat(),
+                INITIAL_CHARGE_ID, 1, INITIAL_CHARGE_ID, NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+            "last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+            (
+                INITIAL_CHARGE_ID, USER_ID, PAYLOAD, PLAN, CURRENCY, AMOUNT,
+                INITIAL_CHARGE_ID, STARTS_AT.isoformat(), EXPIRES_AT.isoformat(),
+                NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def update_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "wp-b43-subscription-updates.sqlite3"
+    _create_database(path)
+    monkeypatch.setattr(update_service, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setattr(update_service, "_now", lambda: NOW)
+    return path
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _one(path: Path, query: str, args: tuple = ()):
+    with closing(_connect(path)) as connection:
+        return connection.execute(query, args).fetchone()
+
+
+def _record_update(
+    *, update_id: int, state: str = "canceled",
+    user_id: int = USER_ID, invoice_payload: str = PAYLOAD,
+) -> str:
+    return update_service.record_subscription_update(
+        bot_identity=BOT_IDENTITY,
+        update_id=update_id,
+        user_id=user_id,
+        invoice_payload=invoice_payload,
+        state=state,
+    )
+
+
+def _seed_running_cancellation_operation(path: Path) -> None:
+    keyring = load_payment_hmac_keyring()
+    aliases = keyring.payment_identity_aliases(
+        user_id=USER_ID,
+        provider="telegram",
+        operation_type=CANCEL_OPERATION_TYPE,
+        reference_kind=CANCEL_REFERENCE_KIND,
+        provider_reference=INITIAL_CHARGE_ID,
+    )
+    identity = aliases[0]
+    fingerprint_schema = PaymentFingerprintSchema(
+        operation_type=CANCEL_OPERATION_TYPE,
+        version=1,
+        allowed_fields=frozenset({"plan_code", "currency_code", "amount_units"}),
+    )
+    fingerprint = build_payment_operation_fingerprint(
+        schema=fingerprint_schema,
+        operation_type=CANCEL_OPERATION_TYPE,
+        user_id=USER_ID,
+        provider="telegram",
+        parameters={
+            "plan_code": PLAN,
+            "currency_code": CURRENCY,
+            "amount_units": AMOUNT,
+        },
+    )
+    envelope = ExternalOperationEnvelope(
+        operation_id=uuid4(),
+        domain=ExternalOperationDomain.PAYMENT,
+        operation_type=CANCEL_OPERATION_TYPE,
+        provider="telegram",
+        fingerprint=fingerprint,
+        created_at=NOW,
+        user_id=USER_ID,
+        external_reference_hash=identity.external_reference_hash,
+        reference_algorithm_version=identity.reference_algorithm_version,
+        reference_key_version=identity.reference_key_version,
+        fingerprint_schema_version=1,
+    )
+    manager = update_service._manager()
+    coordinator = ExternalOperationCoordinator(
+        object(),
+        clock=lambda: NOW,
+        lease_policy=lambda _domain, _operation_type: timedelta(minutes=5),
+    )
+    with manager.subscription_cancellation_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(USER_ID)
+        uow.payment.lock_payment_scope(USER_ID)
+        coordinator.prepare_in(
+            uow.external_operations,
+            envelope,
+            actor_ref_hash=None,
+            identity_aliases=aliases,
+        )
+        _, lease = coordinator.claim_in(
+            uow.external_operations,
+            envelope.operation_id,
+            owner_id="wp-b43-test-worker",
+            actor_ref_hash=None,
+        )
+        coordinator.mark_running_in(
+            uow.external_operations,
+            envelope.operation_id,
+            lease_token=lease.lease_token,
+            fencing_version=lease.fencing_version,
+            actor_ref_hash=None,
+        )
+
+
+def test_canceled_update_disables_only_auto_renew_and_preserves_paid_entitlement(
+    update_db: Path,
+):
+    assert _record_update(update_id=1001) == "inserted"
+
+    result = update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1001, user_id=USER_ID,
+    )
+
+    assert result == "processed"
+    subscription = _one(
+        update_db,
+        "SELECT auto_renew,expires_at,last_payment_charge_id FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )
+    chain = _one(
+        update_db,
+        "SELECT auto_renew,expires_at,last_charge_id,state FROM telegram_subscription_chains "
+        "WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )
+    assert subscription["auto_renew"] == 0
+    assert subscription["expires_at"] == EXPIRES_AT.isoformat()
+    assert subscription["last_payment_charge_id"] == INITIAL_CHARGE_ID
+    assert chain["auto_renew"] == "disabled"
+    assert chain["expires_at"] == EXPIRES_AT.isoformat()
+    assert chain["last_charge_id"] == INITIAL_CHARGE_ID
+    assert chain["state"] == "active"
+    assert _one(update_db, "SELECT COUNT(*) FROM payments")[0] == 1
+    receipt = _one(
+        update_db,
+        "SELECT status,chain_initial_charge_id,sequence_epoch FROM "
+        "telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1001),
+    )
+    assert tuple(receipt) == ("processed", INITIAL_CHARGE_ID, 1)
+
+
+def test_canceled_update_moves_ambiguous_api_operation_to_needs_review_not_succeeded(
+    update_db: Path,
+):
+    _seed_running_cancellation_operation(update_db)
+    _record_update(update_id=1002)
+
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1002, user_id=USER_ID,
+    ) == "processed"
+    assert update_service.reconcile_canceled_subscription_operation(
+        bot_identity=BOT_IDENTITY, update_id=1002, user_id=USER_ID,
+    ) == "needs_review"
+
+    operation = _one(
+        update_db,
+        "SELECT status,completed_at,lease_token FROM external_operations "
+        "WHERE operation_type=?",
+        (CANCEL_OPERATION_TYPE,),
+    )
+    assert tuple(operation) == ("needs_review", None, None)
+    audit = _one(
+        update_db,
+        "SELECT action_code,prior_status,resulting_status FROM external_operation_audit_events "
+        "WHERE operation_id=(SELECT operation_id FROM external_operations WHERE operation_type=?) "
+        "ORDER BY created_at DESC,event_id DESC LIMIT 1",
+        (CANCEL_OPERATION_TYPE,),
+    )
+    assert tuple(audit) == (
+        "operation_target_state_confirmed_cause_unverified", "running", "needs_review",
+    )
+
+
+def test_duplicate_delivery_is_idempotent(update_db: Path):
+    assert _record_update(update_id=1003) == "inserted"
+    assert _record_update(update_id=1003) == "duplicate"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1003, user_id=USER_ID,
+    ) == "processed"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1003, user_id=USER_ID,
+    ) == "already_processed"
+    assert _one(update_db, "SELECT COUNT(*) FROM telegram_subscription_update_inbox")[0] == 1
+    assert _one(update_db, "SELECT COUNT(*) FROM external_operation_audit_events")[0] == 0
+    assert _one(
+        update_db, "SELECT COUNT(*) FROM payments WHERE status='paid'"
+    )[0] == 1
+
+
+def test_blocked_authorization_fence_allows_only_canceled_local_update(update_db: Path):
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    assert _record_update(update_id=1004, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1004, user_id=USER_ID,
+    ) == "processed"
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 0
+
+    assert _record_update(update_id=1005, state="active") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1005, user_id=USER_ID,
+    ) == "needs_review"
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 0
+    receipt = _one(
+        update_db,
+        "SELECT status FROM telegram_subscription_update_inbox WHERE update_id=?",
+        (1005,),
+    )
+    assert receipt[0] == "needs_review"
+
+
+def test_invoice_mismatch_and_wrong_user_fail_closed(update_db: Path):
+    assert _record_update(
+        update_id=1006, invoice_payload="not-the-paid-invoice",
+    ) == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1006, user_id=USER_ID,
+    ) == "needs_review"
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 1
+
+    assert _record_update(update_id=1007) == "inserted"
+    with pytest.raises(LookupError, match="durable subscription update receipt is unavailable"):
+        update_service.apply_subscription_update(
+            bot_identity=BOT_IDENTITY, update_id=1007, user_id=OTHER_USER_ID,
+        )
+    assert _one(
+        update_db, "SELECT status FROM telegram_subscription_update_inbox WHERE update_id=?",
+        (1007,),
+    )[0] == "received"
+
+
+def test_stale_update_id_is_retained_for_review(update_db: Path):
+    assert _record_update(update_id=1010, state="active") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1010, user_id=USER_ID,
+    ) == "processed"
+
+    assert _record_update(update_id=1009, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1009, user_id=USER_ID,
+    ) == "needs_review"
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 1
+    assert _one(
+        update_db, "SELECT status FROM telegram_subscription_update_inbox WHERE update_id=?",
+        (1009,),
+    )[0] == "needs_review"
