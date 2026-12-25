@@ -654,7 +654,8 @@ class SQLitePaymentSettlementCapability:
                     and chain[0]["plan"] == plan and chain[0]["currency"] == event["currency"]
                     and chain[0]["amount"] == event["amount"]
                     and chain[0]["expires_at"] == sub["expires_at"]
-                    and chain_expiry is not None and event_expiry <= chain_expiry
+                    and chain_expiry is not None and event_expiry == chain_expiry
+                    and chain[0]["last_charge_id"] == charge_id
                     and ((is_first and chain[0]["initial_charge_id"] == charge_id)
                          or (not is_first and chain[0]["initial_charge_id"] != charge_id))
                 ):
