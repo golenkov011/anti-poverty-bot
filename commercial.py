@@ -40,7 +40,6 @@ from payment_intent_service import (
 )
 from commercial_storage import (
     accept_terms,
-    activate_subscription,
     add_plan_tasks,
     advance_reminder,
     complete_task,
@@ -76,12 +75,9 @@ from commercial_storage import (
     mark_payment_refund_pending,
     mark_payment_refunded,
     record_confirmed_payment_for_review,
-    record_telegram_payment_event,
     mark_telegram_payment_event_review,
-    get_telegram_payment_event_status,
     reconcile_payment_event_as_processed,
     get_telegram_payment_event,
-    mark_telegram_payment_event_processed,
     list_pending_telegram_payment_events,
     list_pending_ai_requests,
     get_operational_queue_summary,
