@@ -224,6 +224,34 @@ def test_second_live_intent_is_not_reserved(payment_db: Path):
         ).fetchone()[0] == 1
 
 
+def test_blocked_authorization_fence_prevents_payment_reservation(payment_db: Path):
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2, "
+            "dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    with pytest.raises(RuntimeError, match="payment dispatch is blocked"):
+        _reserve(payment_db)
+
+    assert _payment_intent(payment_db) is None
+
+
+def test_missing_authorization_fence_prevents_payment_reservation(payment_db: Path):
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "DELETE FROM user_authorization_fences WHERE user_id=?", (USER_ID,)
+        )
+        connection.commit()
+
+    with pytest.raises((LookupError, RuntimeError, ValueError)):
+        _reserve(payment_db)
+
+    assert _payment_intent(payment_db) is None
+
+
 def test_claim_moves_prepared_operation_to_running_before_provider_call(payment_db: Path):
     operation_id = _reserve(payment_db)
 
@@ -341,6 +369,16 @@ def test_keyring_loads_active_and_retained_versions():
 
     assert keyring.active_version == "V2"
     assert keyring.active_key == bytes.fromhex(KEY_V2)
+    active_identity = keyring.active_payment_identity(
+        user_id=USER_ID,
+        provider="telegram",
+        operation_type="telegram_stars_invoice_link",
+        reference_kind="invoice_payload",
+        provider_reference=PAYLOAD,
+    )
+    assert active_identity.reference_key_version == "V2"
+    assert "amount_units" in payment_service._PAYMENT_FINGERPRINT_SCHEMA.allowed_fields
+    assert payment_service._PAYMENT_FINGERPRINT_SCHEMA.version == 2
     assert [identity.reference_key_version for identity in keyring.payment_identity_aliases(
         user_id=USER_ID,
         provider="telegram",
