@@ -47,6 +47,7 @@ from transaction_uow import (
     TransactionPurpose,
     SubscriptionUpdateReceipt,
     SubscriptionChainCandidate,
+    SubscriptionCancellationSnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceConflict,
@@ -780,6 +781,110 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         if processed.rowcount != 1:
             raise RuntimeError("subscription update receipt changed during application")
         return "processed"
+
+
+
+class SQLiteSubscriptionCancellationCapability:
+    """Narrow exact-chain snapshot and local auto-renew disable capability."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user after the fence")
+        if self._order.fence_dispatch_blocked is not False:
+            raise RuntimeError("authorization fence blocks subscription cancellation")
+
+    def get_cancellation_snapshot(
+        self, *, user_id: int, initial_charge_id: str
+    ) -> SubscriptionCancellationSnapshot | None:
+        self._require_lock(user_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(initial_charge_id, str) or not initial_charge_id or len(initial_charge_id) > 512:
+            raise ValueError("initial_charge_id must be a bounded non-empty string")
+        rows = self._connection.execute(
+            "SELECT c.initial_charge_id,c.user_id,c.invoice_payload,c.plan,c.currency,c.amount,"
+            "c.last_charge_id,c.expires_at,c.auto_renew AS chain_auto_renew,c.state AS chain_state,"
+            "s.auto_renew AS subscription_auto_renew,s.expires_at AS subscription_expires_at,"
+            "s.last_payment_charge_id,p.charge_id AS paid_initial_charge_id "
+            "FROM telegram_subscription_chains c "
+            "JOIN subscriptions s ON s.user_id=c.user_id "
+            "AND s.telegram_charge_id=c.initial_charge_id AND s.status='active' "
+            "JOIN payments p ON p.charge_id=c.initial_charge_id AND p.user_id=c.user_id "
+            "AND p.status='paid' "
+            "WHERE c.user_id=? AND c.initial_charge_id=?",
+            (user_id, initial_charge_id),
+        ).fetchall()
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        if (
+            row["paid_initial_charge_id"] != initial_charge_id
+            or row["last_payment_charge_id"] != row["last_charge_id"]
+            or row["expires_at"] != row["subscription_expires_at"]
+            or row["chain_state"] != "active"
+        ):
+            return None
+        expires_at = _load_dt(row["expires_at"])
+        if expires_at is None:
+            return None
+        return SubscriptionCancellationSnapshot(
+            user_id=user_id,
+            initial_charge_id=row["initial_charge_id"],
+            plan=row["plan"],
+            currency=row["currency"],
+            amount=row["amount"],
+            last_charge_id=row["last_charge_id"],
+            invoice_payload=row["invoice_payload"],
+            expires_at=expires_at,
+            subscription_auto_renew=bool(row["subscription_auto_renew"]),
+            chain_auto_renew=row["chain_auto_renew"],
+            chain_state=row["chain_state"],
+        )
+
+    def disable_auto_renew(
+        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime
+    ) -> bool:
+        if not isinstance(snapshot, SubscriptionCancellationSnapshot):
+            raise TypeError("snapshot must be a SubscriptionCancellationSnapshot")
+        self._require_lock(snapshot.user_id)
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        current = self.get_cancellation_snapshot(
+            user_id=snapshot.user_id, initial_charge_id=snapshot.initial_charge_id
+        )
+        if current != snapshot:
+            raise RuntimeError("subscription cancellation snapshot changed before finalization")
+        if not snapshot.subscription_auto_renew and snapshot.chain_auto_renew == "disabled":
+            return True
+        if not snapshot.subscription_auto_renew or snapshot.chain_auto_renew != "enabled":
+            return False
+        now_text = _dump_dt(now)
+        chain = self._connection.execute(
+            "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND state='active' "
+            "AND auto_renew='enabled' AND plan=? AND currency=? AND amount=? "
+            "AND last_charge_id=? AND expires_at=?",
+            (now_text, snapshot.initial_charge_id, snapshot.user_id, snapshot.plan,
+             snapshot.currency, snapshot.amount, snapshot.last_charge_id,
+             _dump_dt(snapshot.expires_at)),
+        )
+        subscription = self._connection.execute(
+            "UPDATE subscriptions SET auto_renew=0,updated_at=? "
+            "WHERE user_id=? AND telegram_charge_id=? AND status='active' "
+            "AND auto_renew=1 AND last_payment_charge_id=? AND expires_at=?",
+            (now_text, snapshot.user_id, snapshot.initial_charge_id,
+             snapshot.last_charge_id, _dump_dt(snapshot.expires_at)),
+        )
+        if chain.rowcount != 1 or subscription.rowcount != 1:
+            raise RuntimeError("exact subscription chain cancellation lost its compare-and-swap")
+        return True
 
 
 class SQLitePaymentSettlementCapability:
@@ -1618,6 +1723,10 @@ def sqlite_capability_builder(
         payment_intents=SQLitePaymentIntentCapability(connection, order),
         external_operations=SQLiteExternalOperationRepository(connection, order),
         settlement=SQLitePaymentSettlementCapability(connection, order),
+        subscription_cancellation=(
+            SQLiteSubscriptionCancellationCapability(connection, order)
+            if purpose is TransactionPurpose.SUBSCRIPTION_CANCELLATION else None
+        ),
     )
 
 
