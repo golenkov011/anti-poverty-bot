@@ -478,7 +478,13 @@ class SQLiteExternalOperationRepository:
             values,
         )
 
-    def _insert_alias(self, alias: ExternalOperationIdentity, operation_id: UUID) -> None:
+    def _insert_alias(
+        self,
+        alias: ExternalOperationIdentity,
+        operation_id: UUID,
+        *,
+        created_at: datetime,
+    ) -> None:
         if alias.domain is not ExternalOperationDomain.PAYMENT:
             raise ValueError("payment operation aliases must have PAYMENT domain")
         self._connection.execute(
@@ -489,7 +495,7 @@ class SQLiteExternalOperationRepository:
             (
                 alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
                 alias.external_reference_hash, alias.reference_algorithm_version,
-                alias.reference_key_version, str(operation_id), _dump_dt(datetime.now(timezone.utc)),
+                alias.reference_key_version, str(operation_id), _dump_dt(created_at),
             ),
         )
         cursor = self._connection.execute(
@@ -557,7 +563,7 @@ class SQLiteExternalOperationRepository:
                 or alias.operation_type != current.envelope.operation_type
             ):
                 raise ValueError("identity alias does not match the payment operation")
-            self._insert_alias(alias, operation_id)
+            self._insert_alias(alias, operation_id, created_at=audit_event.created_at)
         self._append_audit(audit_event)
 
     def insert_operation_if_absent(
@@ -612,7 +618,10 @@ class SQLiteExternalOperationRepository:
             if envelope.workflow_id is not None and existing.envelope.workflow_id != envelope.workflow_id:
                 raise ExternalOperationIdentityConflict("workflow correlation does not match")
             for alias in aliases:
-                self._insert_alias(alias, existing.envelope.operation_id)
+                self._insert_alias(
+                    alias, existing.envelope.operation_id,
+                    created_at=audit_event.created_at,
+                )
             return ExternalOperationPrepareResult(existing, False)
 
         if self._read(envelope.operation_id) is not None:
@@ -627,7 +636,7 @@ class SQLiteExternalOperationRepository:
             _operation_values(record),
         )
         for alias in aliases:
-            self._insert_alias(alias, envelope.operation_id)
+            self._insert_alias(alias, envelope.operation_id, created_at=audit_event.created_at)
         self._append_audit(audit_event)
         return ExternalOperationPrepareResult(record, True)
 
