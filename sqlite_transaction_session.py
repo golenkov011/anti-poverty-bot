@@ -13,6 +13,7 @@ from typing import Callable
 
 from transaction_uow import (
     PaymentCapabilitySet,
+    PaymentEventCapability,
     ReadinessQueryCapability,
     TransactionBackendSession,
     TransactionPurpose,
@@ -29,7 +30,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | ReadinessQueryCapability,
+    PaymentCapabilitySet | PaymentEventCapability | ReadinessQueryCapability,
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -135,6 +136,21 @@ class SQLiteTransactionSession:
             raise TypeError("SQLite capability builder returned an invalid payment capability set")
         self._capabilities_built = True
         return capabilities
+
+    def payment_inbox_capability(self) -> PaymentEventCapability:
+        """Build only the inbox receipt capability for INBOX_RECEIVE."""
+        self._require_active()
+        if self._read_only is not False:
+            raise RuntimeError("Payment inbox capability requires a write transaction")
+        if self._capabilities_built:
+            raise RuntimeError("SQLite transaction capabilities were already built")
+        capability = self._capability_builder(
+            self._connection, TransactionPurpose.INBOX_RECEIVE
+        )
+        if not isinstance(capability, PaymentEventCapability):
+            raise TypeError("SQLite capability builder returned an invalid inbox capability")
+        self._capabilities_built = True
+        return capability
 
     def readiness_capability(self) -> ReadinessQueryCapability:
         """Build only the read-only readiness capability for READINESS."""
