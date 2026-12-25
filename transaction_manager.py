@@ -59,6 +59,7 @@ class _SubscriptionCancellationUnitOfWork:
     payment: PaymentTransactionCapability
     external_operations: PaymentExternalOperationCapability
     subscription_cancellation: SubscriptionCancellationCapability
+    subscription_updates: SubscriptionUpdateApplicationCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,12 +196,15 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide a payment ExternalOperation capability")
             if not isinstance(capabilities.subscription_cancellation, SubscriptionCancellationCapability):
                 raise TypeError("backend did not provide a subscription-cancellation capability")
+            if not isinstance(capabilities.subscription_update_application, SubscriptionUpdateApplicationCapability):
+                raise TypeError("backend did not provide a subscription-update verifier capability")
             return _SubscriptionCancellationUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
                 payment=capabilities.payment,
                 external_operations=capabilities.external_operations,
                 subscription_cancellation=capabilities.subscription_cancellation,
+                subscription_updates=capabilities.subscription_update_application,
             )
 
         return self._unit_of_work(read_only=False, build=build)
