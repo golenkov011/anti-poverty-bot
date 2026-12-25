@@ -829,7 +829,7 @@ class SQLiteSubscriptionCancellationCapability:
         if (
             row["paid_initial_charge_id"] != initial_charge_id
             or row["last_payment_charge_id"] != row["last_charge_id"]
-            or row["expires_at"] != row["subscription_expires_at"]
+            or _load_dt(row["expires_at"]) != _load_dt(row["subscription_expires_at"])
             or row["chain_state"] != "active"
         ):
             return None
@@ -880,22 +880,20 @@ class SQLiteSubscriptionCancellationCapability:
         if not current.subscription_auto_renew or current.chain_auto_renew != "enabled":
             return False
         now_text = _dump_dt(now)
-        expiry_text = snapshot.expires_at.astimezone(timezone.utc).isoformat()
         chain = self._connection.execute(
             "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
             "WHERE initial_charge_id=? AND user_id=? AND state='active' "
             "AND auto_renew='enabled' AND plan=? AND currency=? AND amount=? "
-            "AND last_charge_id=? AND expires_at=?",
+            "AND last_charge_id=?",
             (now_text, snapshot.initial_charge_id, snapshot.user_id, snapshot.plan,
-             snapshot.currency, snapshot.amount, snapshot.last_charge_id,
-             expiry_text),
+             snapshot.currency, snapshot.amount, snapshot.last_charge_id),
         )
         subscription = self._connection.execute(
             "UPDATE subscriptions SET auto_renew=0,updated_at=? "
             "WHERE user_id=? AND telegram_charge_id=? AND status='active' "
-            "AND auto_renew=1 AND last_payment_charge_id=? AND expires_at=?",
+            "AND auto_renew=1 AND last_payment_charge_id=?",
             (now_text, snapshot.user_id, snapshot.initial_charge_id,
-             snapshot.last_charge_id, expiry_text),
+             snapshot.last_charge_id),
         )
         if chain.rowcount != 1 or subscription.rowcount != 1:
             raise RuntimeError("exact subscription chain cancellation lost its compare-and-swap")
