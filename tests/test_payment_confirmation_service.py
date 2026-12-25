@@ -1,0 +1,368 @@
+"""WP-B3 durable Telegram receipt and fenced settlement tests.
+
+Every test uses an isolated temporary SQLite database. No application, production,
+Neon, Infrlo, Telegram API, or configured user database is opened.
+"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import payment_confirmation_service as payment_service
+from transaction_uow import PaymentSettlementStatus
+from user_authorization_fence import AuthorizationFenceConflict
+
+
+USER_ID = 731
+PLAN = "premium"
+AMOUNT = 250
+PAYLOAD = "ab:premium:731:wp-b3-test"
+CHARGE_FIRST = "telegram-charge-first-wpb3"
+CHARGE_RENEWAL = "telegram-charge-renewal-wpb3"
+NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
+EXPIRY_FIRST = NOW + timedelta(days=30)
+EXPIRY_RENEWAL = NOW + timedelta(days=60)
+
+
+def _create_database(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        schema = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "sqlite_external_operation_schema_v1.sql"
+        )
+        connection.executescript(schema.read_text(encoding="utf-8"))
+        connection.executescript(
+            """
+            CREATE TABLE payment_intents (
+                payload TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                status TEXT NOT NULL, created_at TEXT NOT NULL,
+                checkout_claimed_at TEXT, checkout_query_id TEXT
+            );
+            CREATE TABLE payments (
+                charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
+                user_id BIGINT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL
+            );
+            CREATE TABLE subscriptions (
+                user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
+                starts_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL DEFAULT 1,
+                last_payment_charge_id TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE telegram_subscription_chains (
+                initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                invoice_payload TEXT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                last_charge_id TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT, auto_renew TEXT NOT NULL DEFAULT 'unknown',
+                state TEXT NOT NULL DEFAULT 'unknown', review_reason TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE confirmed_payment_reviews (
+                charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                payload TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                is_recurring INTEGER NOT NULL, is_first_recurring INTEGER,
+                expires_at TEXT, reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'needs_review',
+                created_at TEXT NOT NULL, resolved_at TEXT
+            );
+            CREATE TABLE telegram_payment_events (
+                charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                payload TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                is_recurring INTEGER NOT NULL, is_first_recurring INTEGER,
+                expires_at TEXT, status TEXT NOT NULL DEFAULT 'received',
+                failure_reason TEXT, received_at TEXT NOT NULL, processed_at TEXT
+            );
+            INSERT INTO user_authorization_fences
+                (user_id,authorization_version,dispatch_blocked,reason,updated_at)
+            VALUES
+                (731,1,0,'authorized_restore','2026-12-25T12:00:00.000000Z');
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def payment_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "wp-b3-payments.sqlite3"
+    _create_database(path)
+    monkeypatch.setattr(payment_service, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setattr(payment_service, "_now", lambda: NOW)
+    return path
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _record(
+    *,
+    charge_id: str = CHARGE_FIRST,
+    payload: str = PAYLOAD,
+    user_id: int = USER_ID,
+    currency: str = "XTR",
+    amount: int = AMOUNT,
+    is_recurring: bool = True,
+    is_first_recurring: bool | None = True,
+    expires_at: datetime | None = EXPIRY_FIRST,
+) -> bool:
+    return payment_service.record_telegram_payment_event(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency=currency,
+        amount=amount,
+        is_recurring=is_recurring,
+        is_first_recurring=is_first_recurring,
+        expires_at=expires_at,
+    )
+
+
+def _settle(
+    *, charge_id: str = CHARGE_FIRST, user_id: int = USER_ID,
+):
+    return payment_service.settle_telegram_payment_event(
+        charge_id=charge_id, user_id=user_id,
+    )
+
+
+def _seed_intent(path: Path, *, status: str = "checkout") -> None:
+    with closing(_connect(path)) as connection:
+        connection.execute(
+            "INSERT INTO payment_intents "
+            "(payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, status, NOW.isoformat()),
+        )
+        connection.commit()
+
+
+def _one(path: Path, query: str, args: tuple = ()):
+    with closing(_connect(path)) as connection:
+        return connection.execute(query, args).fetchone()
+
+
+def test_t1_receipt_is_durable_without_an_authorization_fence(payment_db: Path):
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "DELETE FROM user_authorization_fences WHERE user_id=?", (USER_ID,)
+        )
+        connection.commit()
+
+    assert _record() is True
+    event = _one(
+        payment_db,
+        "SELECT status,user_id,payload FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )
+    assert tuple(event) == ("received", USER_ID, PAYLOAD)
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 0
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+
+
+def test_identical_charge_receipt_is_idempotent(payment_db: Path):
+    assert _record() is True
+    assert _record() is False
+    assert _one(payment_db, "SELECT COUNT(*) FROM telegram_payment_events")[0] == 1
+
+
+def test_conflicting_charge_id_does_not_overwrite_original_receipt(payment_db: Path):
+    assert _record() is True
+
+    with pytest.raises(ValueError, match="conflicts with an existing payment event"):
+        _record(amount=AMOUNT + 1)
+
+    event = _one(
+        payment_db,
+        "SELECT amount,status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )
+    assert tuple(event) == (AMOUNT, "received")
+
+
+def test_first_recurring_payment_activates_entitlement_atomically(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.ACTIVATED
+    assert result.plan == PLAN
+    assert _one(payment_db, "SELECT status FROM payment_intents WHERE payload=?", (PAYLOAD,))[0] == "paid"
+    assert _one(payment_db, "SELECT status,plan FROM subscriptions WHERE user_id=?", (USER_ID,))[:] == ("active", PLAN)
+    assert _one(payment_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_FIRST,))[0] == "paid"
+    chain = _one(
+        payment_db,
+        "SELECT initial_charge_id,last_charge_id,state FROM telegram_subscription_chains WHERE user_id=?",
+        (USER_ID,),
+    )
+    assert tuple(chain) == (CHARGE_FIRST, CHARGE_FIRST, "active")
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"
+
+
+def test_repeated_settlement_does_not_duplicate_payment_or_subscription(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    assert _settle().status is PaymentSettlementStatus.ACTIVATED
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.ALREADY_PROCESSED
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 1
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 1
+    assert _one(payment_db, "SELECT COUNT(*) FROM telegram_subscription_chains")[0] == 1
+
+
+def test_blocked_authorization_fence_routes_confirmed_payment_to_review(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+    assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 1
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_missing_authorization_fence_leaves_durable_event_unprocessed(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "DELETE FROM user_authorization_fences WHERE user_id=?", (USER_ID,)
+        )
+        connection.commit()
+
+    with pytest.raises(AuthorizationFenceConflict, match="authorization fence is missing"):
+        _settle()
+
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 0
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+
+
+def test_subscription_write_failure_rolls_back_all_settlement_rows(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_subscription_insert BEFORE INSERT ON subscriptions "
+            "BEGIN SELECT RAISE(ABORT,'test-only subscription failure'); END"
+        )
+        connection.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="test-only subscription failure"):
+        _settle()
+
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 0
+    assert _one(payment_db, "SELECT status FROM payment_intents WHERE payload=?", (PAYLOAD,))[0] == "checkout"
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+    assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 0
+
+
+def test_mismatched_invoice_is_recorded_for_manual_review(payment_db: Path):
+    _record(amount=AMOUNT + 1)
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 1
+    assert _one(payment_db, "SELECT plan FROM payments WHERE charge_id=?", (CHARGE_FIRST,))[0] == "unmatched"
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_renewal_extends_existing_subscription_and_chain(payment_db: Path):
+    _seed_intent(payment_db, status="paid")
+    with closing(_connect(payment_db)) as connection:
+        first_expiry = EXPIRY_FIRST.isoformat()
+        connection.execute(
+            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,'paid',?)",
+            (CHARGE_FIRST,PAYLOAD,USER_ID,PLAN,"XTR",AMOUNT,NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (?,?, 'active',?,?,?,?,?,?)",
+            (USER_ID,PLAN,NOW.isoformat(),first_expiry,CHARGE_FIRST,1,CHARGE_FIRST,NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+            (CHARGE_FIRST,USER_ID,PAYLOAD,PLAN,"XTR",AMOUNT,CHARGE_FIRST,
+             NOW.isoformat(),first_expiry,NOW.isoformat(),NOW.isoformat()),
+        )
+        connection.commit()
+
+    _record(
+        charge_id=CHARGE_RENEWAL,
+        is_first_recurring=False,
+        expires_at=EXPIRY_RENEWAL,
+    )
+
+    result = _settle(charge_id=CHARGE_RENEWAL)
+
+    assert result.status is PaymentSettlementStatus.ACTIVATED
+    assert result.plan == PLAN
+    assert _one(payment_db, "SELECT last_payment_charge_id FROM subscriptions WHERE user_id=?", (USER_ID,))[0] == CHARGE_RENEWAL
+    chain = _one(
+        payment_db,
+        "SELECT last_charge_id,expires_at FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (CHARGE_FIRST,),
+    )
+    assert chain["last_charge_id"] == CHARGE_RENEWAL
+    assert datetime.fromisoformat(chain["expires_at"]) == EXPIRY_RENEWAL
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_RENEWAL,),
+    )[0] == "processed"
+
+
+def test_invalid_event_without_matching_intent_is_not_granted_entitlement(payment_db: Path):
+    _record()
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+    assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 1
