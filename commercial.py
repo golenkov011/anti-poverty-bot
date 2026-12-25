@@ -1438,32 +1438,41 @@ async def admin_refund(message: Message):
         )
         if linked_subscription_charge and payment["auto_renew"]:
             try:
-                cancelled = await message.bot.edit_user_star_subscription(
-                    user_id=user_id,
-                    telegram_payment_charge_id=payment["telegram_charge_id"],
-                    is_canceled=True,
+                from subscription_cancellation_service import (
+                    CancellationActorKind,
+                    CancellationRequest,
+                    CancellationResultStatus,
+                    execute_subscription_cancellation,
                 )
-                if not cancelled:
-                    raise RuntimeError("Telegram did not confirm subscription cancellation")
-            except Exception:
-                log_exception_safely("Could not confirm Telegram auto-renewal cancellation before refund")
-                await message.answer(
-                    "Не удалось подтвердить отключение автопродления через Telegram. "
-                    "Возврат не выполнен; сначала проверь состояние подписки."
+                cancellation = await execute_subscription_cancellation(
+                    CancellationRequest(
+                        user_id=user_id,
+                        initial_charge_id=payment["telegram_charge_id"],
+                        actor_id=message.from_user.id,
+                        actor_kind=CancellationActorKind.ADMIN,
+                    ),
+                    telegram_call=lambda uid, cid: message.bot.edit_user_star_subscription(
+                        user_id=uid,
+                        telegram_payment_charge_id=cid,
+                        is_canceled=True,
+                    ),
                 )
-                return
-            try:
-                if not mark_subscription_cancelled(user_id, payment["telegram_charge_id"]):
-                    raise RuntimeError("Local subscription no longer matches the cancelled Telegram charge")
             except Exception as exc:
                 logging.error(
-                    "Telegram confirmed auto-renewal cancellation before refund but local sync failed "
-                    "(exception_type=%s)",
+                    "Could not safely cancel subscription before refund (exception_type=%s)",
                     type(exc).__name__,
                 )
                 await message.answer(
-                    "Telegram подтвердил отключение автопродления, но локальная база не обновилась. "
-                    "Возврат пока не выполнялся. Не повторяй /refund до сверки состояния подписки."
+                    "Не удалось безопасно завершить отмену автопродления. Возврат не запускался."
+                )
+                return
+            if cancellation.status not in {
+                CancellationResultStatus.SUCCEEDED,
+                CancellationResultStatus.ALREADY_DISABLED,
+            }:
+                await message.answer(
+                    "Отмена автопродления не получила подтверждённый результат. "
+                    "Возврат не запускался; сначала требуется сверка подписки."
                 )
                 return
         try:
