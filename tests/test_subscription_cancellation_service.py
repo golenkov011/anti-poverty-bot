@@ -259,6 +259,46 @@ def test_provider_exception_is_unknown_and_never_automatically_retried(
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
 
 
+def test_needs_review_operation_returns_needs_review_without_provider_retry(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return False
+
+    first = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+    assert first.status is CancellationResultStatus.UNKNOWN
+
+    with closing(_connect(cancellation_db)) as connection:
+        updated = connection.execute(
+            "UPDATE external_operations SET status='needs_review',"
+            "updated_at=? WHERE operation_type=? AND status='unknown'",
+            (
+                NOW.isoformat(),
+                "telegram_subscription_auto_renew_cancel",
+            ),
+        )
+        assert updated.rowcount == 1
+        connection.commit()
+
+    second = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert second.status is CancellationResultStatus.NEEDS_REVIEW
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    assert _operation(cancellation_db)["status"] == "needs_review"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
 def test_cancellation_of_coroutine_records_unknown_and_reraises(
     cancellation_db: Path,
 ):
