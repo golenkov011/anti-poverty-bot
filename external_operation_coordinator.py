@@ -24,6 +24,7 @@ from external_operation import (
     expire_running_external_operation,
     finish_external_operation,
     mark_external_operation_running,
+    mark_external_operation_needs_review,
     new_external_operation,
     reconcile_external_operation,
     release_expired_claimed_external_operation,
@@ -573,6 +574,44 @@ class ExternalOperationCoordinator:
                 uow, operation_id, actor_ref_hash=actor_ref_hash,
                 context=context, allow_closing=allow_closing,
             )
+
+    def mark_needs_review_in(
+        self,
+        uow: OperationUnitOfWork,
+        operation_id: UUID,
+        *,
+        actor_ref_hash: str | None,
+        evidence_ref_hash: str | None = None,
+        context: UserDataContext | None = None,
+    ) -> ExternalOperationRecord:
+        """Quarantine an operation when target state is known but request causality is not."""
+        now = self._now()
+        current = uow.get_operation(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._lock_scope(uow, current.envelope, context)
+        if current.status is ExternalOperationStatus.NEEDS_REVIEW:
+            return current
+        predicted = mark_external_operation_needs_review(
+            current, now=now, expected_fencing_version=current.fencing_version,
+        )
+        audit = self._audit(
+            operation_id=operation_id,
+            domain=current.envelope.domain,
+            action_code="operation_target_state_confirmed_cause_unverified",
+            prior=current.status,
+            resulting=predicted.status,
+            actor_ref_hash=actor_ref_hash,
+            evidence_ref_hash=evidence_ref_hash,
+            created_at=now,
+        )
+        return uow.mark_operation_needs_review(
+            operation_id=operation_id,
+            expected_status=current.status,
+            expected_fencing_version=current.fencing_version,
+            now=now,
+            audit_event=audit,
+        )
 
     def reconcile_in(
         self,
