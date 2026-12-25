@@ -739,16 +739,18 @@ class SQLiteSubscriptionUpdateApplicationCapability:
 
         now_text = _dump_dt(now)
         if state == "canceled":
-            self._connection.execute(
+            chain_update = self._connection.execute(
                 "UPDATE telegram_subscription_chains SET auto_renew='disabled',updated_at=? "
                 "WHERE initial_charge_id=? AND user_id=?",
                 (now_text, chain_initial_charge_id, user_id),
             )
-            self._connection.execute(
+            subscription_update = self._connection.execute(
                 "UPDATE subscriptions SET auto_renew=0,updated_at=? "
                 "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
                 (now_text, user_id, chain_initial_charge_id),
             )
+            if chain_update.rowcount != 1 or subscription_update.rowcount != 1:
+                raise RuntimeError("subscription cancellation sync lost its exact chain match")
         elif state == "active":
             if self._order.fence_dispatch_blocked is not False:
                 self.mark_update_review(
@@ -757,22 +759,26 @@ class SQLiteSubscriptionUpdateApplicationCapability:
                     chain_initial_charge_id=chain_initial_charge_id, now=now,
                 )
                 return "needs_review"
-            self._connection.execute(
+            chain_update = self._connection.execute(
                 "UPDATE telegram_subscription_chains SET auto_renew='enabled',updated_at=? "
                 "WHERE initial_charge_id=? AND user_id=?",
                 (now_text, chain_initial_charge_id, user_id),
             )
-            self._connection.execute(
+            subscription_update = self._connection.execute(
                 "UPDATE subscriptions SET auto_renew=1,updated_at=? "
                 "WHERE user_id=? AND telegram_charge_id=? AND status='active'",
                 (now_text, user_id, chain_initial_charge_id),
             )
-        self._connection.execute(
+            if chain_update.rowcount != 1 or subscription_update.rowcount != 1:
+                raise RuntimeError("subscription activation sync lost its exact chain match")
+        processed = self._connection.execute(
             "UPDATE telegram_subscription_update_inbox SET status='processed',"
             "chain_initial_charge_id=?,sequence_epoch=?,processed_at=?,failure_reason=NULL "
             "WHERE bot_identity=? AND update_id=? AND status='received'",
             (chain_initial_charge_id, epoch, now_text, bot_identity, update_id),
         )
+        if processed.rowcount != 1:
+            raise RuntimeError("subscription update receipt changed during application")
         return "processed"
 
 
