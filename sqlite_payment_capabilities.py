@@ -1731,6 +1731,10 @@ def sqlite_capability_builder(
             SQLiteSubscriptionCancellationCapability(connection, order)
             if purpose is TransactionPurpose.SUBSCRIPTION_CANCELLATION else None
         ),
+        subscription_update_application=(
+            SQLiteSubscriptionUpdateApplicationCapability(connection, order)
+            if purpose is TransactionPurpose.SUBSCRIPTION_CANCELLATION else None
+        ),
     )
 
 
