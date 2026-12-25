@@ -2417,6 +2417,7 @@ def test_postgres_reminder_interval_is_persistent_and_controls_repeat(postgres_u
         ).fetchone()
     assert datetime.fromisoformat(row["next_at"]).astimezone(ZoneInfo("UTC")).strftime("%H:%M") == "09:00"
     with storage.get_db() as conn:
+    with storage.get_db() as conn:
             conn.execute(
                 "INSERT INTO action_tasks (task_id,user_id,title,due_at,status,created_at) "
                 "VALUES (?,?,?,?,?,?)",
