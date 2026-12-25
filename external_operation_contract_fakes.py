@@ -15,7 +15,8 @@ from external_operation import (
     ClaimNotStartedProof, VerifiedExternalOperationEvidence,
     claim_external_operation, expire_running_external_operation,
     finish_external_operation, mark_external_operation_running,
-    reconcile_external_operation, release_expired_claimed_external_operation,
+    reconcile_external_operation, mark_external_operation_needs_review,
+    release_expired_claimed_external_operation,
 )
 from external_operation_repository import (
     ExternalOperationAuditEvent, ExternalOperationLease,
@@ -212,6 +213,24 @@ class InMemoryExternalOperationUnitOfWork:
         updated = expire_running_external_operation(
             current, now=now, expected_lease_token=expected_lease_token,
             expected_fencing_version=expected_fencing_version,
+        )
+        self._check_audit(
+            audit_event, operation_id=operation_id, domain=current.envelope.domain,
+            prior=current.status, resulting=updated.status,
+        )
+        self.operations[operation_id] = updated
+        self._append_audit(audit_event)
+        return updated
+
+    def mark_operation_needs_review(
+        self, *, operation_id, expected_status, expected_fencing_version,
+        now, audit_event,
+    ):
+        current = self.operations[operation_id]
+        if current.status is not expected_status:
+            raise ExternalOperationLeaseError("operation review status CAS conflict")
+        updated = mark_external_operation_needs_review(
+            current, now=now, expected_fencing_version=expected_fencing_version,
         )
         self._check_audit(
             audit_event, operation_id=operation_id, domain=current.envelope.domain,
