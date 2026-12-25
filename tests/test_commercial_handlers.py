@@ -1212,24 +1212,82 @@ def test_precheckout_normalizes_legacy_utc_and_rejects_stale_or_future_dates(mon
     assert [query.answers[0]["ok"] for query in queries] == [True, False, False]
 
 
-def test_telegram_subscription_update_handler_syncs_supported_states(monkeypatch):
-    changes = []
+def test_telegram_subscription_update_handler_persists_then_applies_supported_states(monkeypatch):
+    calls = []
+
+    def record_update(**kwargs):
+        calls.append(("record", kwargs))
+        return "inserted"
+
+    def apply_update(**kwargs):
+        calls.append(("apply", kwargs))
+        return "processed"
+
+    def reconcile_canceled(**kwargs):
+        calls.append(("reconcile", kwargs))
+        return "reconciled"
+
+    monkeypatch.setattr(commercial, "record_subscription_update", record_update)
+    monkeypatch.setattr(commercial, "apply_subscription_update", apply_update)
     monkeypatch.setattr(
         commercial,
-        "sync_subscription_auto_renew",
-        lambda payload, user_id, enabled: changes.append((payload, user_id, enabled)) or True,
+        "reconcile_canceled_subscription_operation",
+        reconcile_canceled,
     )
-    for state in ("canceled", "failed", "active"):
+
+    bot = SimpleNamespace(id=123456)
+    for update_id, state in enumerate(("canceled", "failed", "active"), start=501):
         event = SimpleNamespace(
             state=state,
             invoice_payload="invoice-123",
             user=SimpleNamespace(id=9001),
         )
-        asyncio.run(commercial.subscription_updated(event))
+        event_update = SimpleNamespace(update_id=update_id)
+        asyncio.run(commercial.subscription_updated(event, event_update, bot))
 
-    assert changes == [
-        ("invoice-123", 9001, False),
-        ("invoice-123", 9001, True),
+    expected_identity = {"bot_identity": "123456"}
+    assert calls == [
+        ("record", {
+            **expected_identity,
+            "update_id": 501,
+            "user_id": 9001,
+            "invoice_payload": "invoice-123",
+            "state": "canceled",
+        }),
+        ("apply", {
+            **expected_identity,
+            "update_id": 501,
+            "user_id": 9001,
+        }),
+        ("reconcile", {
+            **expected_identity,
+            "update_id": 501,
+            "user_id": 9001,
+        }),
+        ("record", {
+            **expected_identity,
+            "update_id": 502,
+            "user_id": 9001,
+            "invoice_payload": "invoice-123",
+            "state": "failed",
+        }),
+        ("apply", {
+            **expected_identity,
+            "update_id": 502,
+            "user_id": 9001,
+        }),
+        ("record", {
+            **expected_identity,
+            "update_id": 503,
+            "user_id": 9001,
+            "invoice_payload": "invoice-123",
+            "state": "active",
+        }),
+        ("apply", {
+            **expected_identity,
+            "update_id": 503,
+            "user_id": 9001,
+        }),
     ]
 
 
