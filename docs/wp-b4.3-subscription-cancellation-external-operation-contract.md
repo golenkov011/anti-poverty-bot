@@ -1,6 +1,6 @@
 # WP-B4.3 — контракт отмены автопродления через ExternalOperation
 
-Статус: **проектное предложение; решения владельца не утверждены**.
+Статус: **архитектурный контракт утверждён владельцем проекта 25.12.2026 (решения C1–C6)**.
 Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`.
 
 Документ фиксирует проектирование WP-B4.3. Он не разрешает изменение исходного кода, тестов, SQL/DDL, миграций, БД/Neon/Infrlo, secrets, production, Telegram live state, deployment, restart или merge.
@@ -130,14 +130,18 @@
 
 Для администратора сохраняется двухшаговое подтверждение и проверка ADMIN_TELEGRAM_ID. Старый `subscription_cancel_confirmations` не должен оставаться вторым независимым механизмом блокировки после перехода на ExternalOperation; его удаление/DDL не входит в WP-B4.3 source scope и требует отдельной миграции/решения.
 
-## 8. Открытые решения перед реализацией
+## 8. Реестр утверждённых архитектурных решений
 
-1. **C1 — один общий сервис:** подтвердить, что пользовательская и административная отмены используют один cancellation service, а различаются только authorization/actor context.
-2. **C2 — false response:** принять консервативное правило: Telegram `False` => UNKNOWN, пока отдельный контракт API не докажет отсутствие эффекта.
-3. **C3 — повтор после UNKNOWN:** только verifier-issued `NO_EFFECT_CONFIRMED`; никогда не повторять по тайм-ауту, generic exception, отсутствию update или истечению lease.
-4. **C4 — update-to-operation reconciliation:** подтвердить отдельный узкий verifier + purpose-bound reconciliation UoW; не расширять T1 inbox capability и не давать handler право конструировать evidence.
-5. **C5 — старое admin confirmation:** сохранять двухшаговое подтверждение и права администратора; legacy confirmation storage не использовать как второй operation state machine. Физическое удаление/DDL — отдельно.
-6. **C6 — actor audit:** хранить только необратимый hash actor reference; не писать Telegram user/admin IDs в audit actor field.
+| ID | Утверждённое решение | Статус |
+|---|---|---|
+| C1 | Пользовательская и административная отмены используют один общий cancellation service; различаются только проверка полномочий и actor context | **Утверждено** |
+| C2 | Ответ Telegram `False` трактуется как `UNKNOWN`, пока отдельный подтверждённый контракт не докажет отсутствие эффекта | **Утверждено** |
+| C3 | Повтор после `UNKNOWN` разрешён только после verifier-issued `NO_EFFECT_CONFIRMED`; timeout, generic exception, отсутствие update и истечение lease сами по себе не разрешают повтор | **Утверждено** |
+| C4 | Incoming `canceled` → operation reconciliation выполняется отдельным узким verifier и purpose-bound reconciliation UoW; handler не конструирует evidence, T1 inbox capability не расширяется | **Утверждено** |
+| C5 | Сохраняются двухшаговое административное подтверждение и проверка полномочий; legacy confirmation storage не остаётся второй state machine отмены. Его физическое удаление/DDL рассматривается отдельно | **Утверждено** |
+| C6 | В audit actor reference хранится только необратимый hash; открытые Telegram user/admin ID в actor field не записываются | **Утверждено** |
+
+Эти решения утверждают архитектурный контракт, но не разрешают реализацию или изменение работающего окружения.
 
 ## 9. Предлагаемая декомпозиция
 
@@ -150,4 +154,4 @@
 
 ## 10. Разрешение
 
-До отдельного утверждения решений C1–C6 и отдельного разрешения владельца не менять source code, tests, SQL/DDL, migrations, database, secrets, production, Telegram state, deployment, restart or merge.
+Решения C1–C6 утверждены 25.12.2026. Они не являются разрешением на реализацию. Изменять source code, tests, SQL/DDL, migrations, database/Neon/Infrlo, secrets, production, Telegram state, deployment, restart или merge можно только после отдельного явного разрешения владельца с указанной границей работ.
