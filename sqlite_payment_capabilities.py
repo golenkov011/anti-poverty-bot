@@ -863,11 +863,21 @@ class SQLiteSubscriptionCancellationCapability:
             user_id=snapshot.user_id, initial_charge_id=snapshot.initial_charge_id,
             allow_blocked_after_confirmed_effect=allow_blocked_after_confirmed_effect,
         )
-        if current != snapshot:
+        if current is None or (
+            current.user_id != snapshot.user_id
+            or current.initial_charge_id != snapshot.initial_charge_id
+            or current.plan != snapshot.plan
+            or current.currency != snapshot.currency
+            or current.amount != snapshot.amount
+            or current.last_charge_id != snapshot.last_charge_id
+            or current.invoice_payload != snapshot.invoice_payload
+            or current.expires_at != snapshot.expires_at
+            or current.chain_state != snapshot.chain_state
+        ):
             raise RuntimeError("subscription cancellation snapshot changed before finalization")
-        if not snapshot.subscription_auto_renew and snapshot.chain_auto_renew == "disabled":
+        if not current.subscription_auto_renew and current.chain_auto_renew == "disabled":
             return True
-        if not snapshot.subscription_auto_renew or snapshot.chain_auto_renew != "enabled":
+        if not current.subscription_auto_renew or current.chain_auto_renew != "enabled":
             return False
         now_text = _dump_dt(now)
         chain = self._connection.execute(
