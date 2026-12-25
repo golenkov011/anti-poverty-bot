@@ -275,6 +275,142 @@ class SQLitePaymentTransactionCapability:
         self._order.payment_user_id = user_id
 
 
+class SQLitePaymentIntentCapability:
+    """Legacy payment_intents rows, mutated only inside the shared payment UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+
+    @staticmethod
+    def _timestamp(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    def reserve_payment_intent(
+        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
+    ) -> bool:
+        self._require_payment_lock(user_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(plan, str) or not plan or len(plan) > 40:
+            raise ValueError("plan must be a bounded non-empty string")
+        if type(amount) is not int or not 1 <= amount <= 1_000_000:
+            raise ValueError("amount must be a positive bounded integer")
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        now_text = self._timestamp(now)
+        cutoff = self._timestamp(now - __import__("datetime").timedelta(minutes=30))
+        checkout_cutoff = self._timestamp(now - __import__("datetime").timedelta(minutes=10))
+        self._connection.execute(
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='pending' AND created_at<=?",
+            (user_id, cutoff),
+        )
+        self._connection.execute(
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
+            (user_id, checkout_cutoff),
+        )
+        pending = self._connection.execute(
+            "SELECT payload FROM payment_intents "
+            "WHERE user_id=? AND status IN ('pending','checkout') LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if pending is not None:
+            return False
+        self._connection.execute(
+            "INSERT INTO payment_intents "
+            "(payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,'pending',?)",
+            (payload, user_id, plan, "XTR", amount, now_text),
+        )
+        return True
+
+    def claim_payment_intent_for_checkout(
+        self, *, payload: str, user_id: int, currency: str, amount: int,
+        query_id: str, allowed_plans: tuple[str, ...], now: datetime,
+    ) -> bool:
+        self._require_payment_lock(user_id)
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(currency, str) or len(currency) != 3:
+            raise ValueError("currency must be a three-character code")
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if not isinstance(query_id, str) or not query_id or len(query_id) > 256:
+            raise ValueError("query_id must be a bounded non-empty string")
+        if not isinstance(allowed_plans, tuple) or not allowed_plans:
+            raise ValueError("allowed_plans must be a non-empty tuple")
+        now_text = self._timestamp(now)
+        checkout_cutoff = self._timestamp(now - __import__("datetime").timedelta(minutes=10))
+        self._connection.execute(
+            "UPDATE payment_intents SET status='expired' "
+            "WHERE user_id=? AND status='checkout' AND checkout_claimed_at<=?",
+            (user_id, checkout_cutoff),
+        )
+        intent = self._connection.execute(
+            "SELECT status,created_at,checkout_claimed_at,checkout_query_id,plan "
+            "FROM payment_intents WHERE payload=? AND user_id=? AND currency=? AND amount=?",
+            (payload, user_id, currency, amount),
+        ).fetchone()
+        if intent is None or intent["plan"] not in allowed_plans:
+            return False
+        if intent["status"] == "checkout" and intent["checkout_query_id"] == query_id:
+            return True
+        created_at = datetime.fromisoformat(intent["created_at"])
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        invoice_age = now - created_at.astimezone(timezone.utc)
+        from datetime import timedelta
+        if not timedelta(0) <= invoice_age <= timedelta(minutes=30):
+            return False
+        reusable_expired_claim = (
+            intent["status"] == "expired"
+            and intent["checkout_claimed_at"] is not None
+            and intent["checkout_claimed_at"] <= checkout_cutoff
+        )
+        if intent["status"] != "pending" and not reusable_expired_claim:
+            return False
+        other_live_intent = self._connection.execute(
+            "SELECT payload FROM payment_intents WHERE user_id=? "
+            "AND payload<>? AND status IN ('pending','checkout') LIMIT 1",
+            (user_id, payload),
+        ).fetchone()
+        if other_live_intent is not None:
+            return False
+        current_subscription = self._connection.execute(
+            "SELECT user_id FROM subscriptions WHERE user_id=? AND status='active' "
+            "AND (auto_renew=1 OR expires_at>?)",
+            (user_id, now_text),
+        ).fetchone()
+        if current_subscription is not None:
+            return False
+        updated = self._connection.execute(
+            "UPDATE payment_intents SET status='checkout',checkout_claimed_at=?,"
+            "checkout_query_id=? WHERE payload=? AND user_id=?",
+            (now_text, now_text, query_id, payload, user_id),
+        )
+        return updated.rowcount == 1
+
+    def mark_payment_intent_failed(self, *, payload: str, user_id: int) -> bool:
+        self._require_payment_lock(user_id)
+        updated = self._connection.execute(
+            "UPDATE payment_intents SET status='failed' "
+            "WHERE payload=? AND user_id=? AND status='pending'",
+            (payload, user_id),
+        )
+        return updated.rowcount == 1
+
+
 class SQLiteExternalOperationRepository:
     """Payment-only ExternalOperation capability bound to the caller's connection."""
 
@@ -755,6 +891,7 @@ def sqlite_capability_builder(
     return PaymentCapabilitySet(
         authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
         payment=SQLitePaymentTransactionCapability(connection, order),
+        payment_intents=SQLitePaymentIntentCapability(connection, order),
         external_operations=SQLiteExternalOperationRepository(connection, order),
     )
 
