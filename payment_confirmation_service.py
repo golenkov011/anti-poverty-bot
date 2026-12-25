@@ -65,6 +65,8 @@ def review_telegram_payment_event(
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
         uow.authorization_fence.lock_authorization_fence(user_id)
         uow.payment.lock_payment_scope(user_id)
+        if uow.settlement is None:
+            raise RuntimeError("payment-settlement capability is unavailable")
         return uow.settlement.record_confirmed_payment_review(
             charge_id=charge_id, user_id=user_id, reason=reason, now=now,
         )
@@ -78,6 +80,8 @@ def settle_telegram_payment_event(
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
         fence = uow.authorization_fence.lock_authorization_fence(user_id)
         uow.payment.lock_payment_scope(user_id)
+        if uow.settlement is None:
+            raise RuntimeError("payment-settlement capability is unavailable")
         if fence.dispatch_blocked:
             recorded = uow.settlement.record_confirmed_payment_review(
                 charge_id=charge_id,
