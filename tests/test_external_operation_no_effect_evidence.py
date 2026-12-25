@@ -10,6 +10,7 @@ from external_operation import (
     ExternalOperationEnvelope,
     ExternalOperationStatus,
     ExternalOperationLeaseError,
+    ExternalOperationUnknown,
     _issue_verified_external_operation_evidence,
     build_external_reference_digest,
     claim_external_operation,
@@ -152,7 +153,7 @@ def test_stale_fencing_version_cannot_use_no_effect_evidence():
 def test_unknown_without_no_effect_evidence_remains_non_claimable():
     _envelope, unknown = make_unknown_operation()
 
-    with pytest.raises(Exception, match="unknown outcome requires reconciliation"):
+    with pytest.raises(ExternalOperationUnknown, match="unknown outcome requires reconciliation"):
         claim_external_operation(
             unknown,
             now=NOW + timedelta(seconds=6),
