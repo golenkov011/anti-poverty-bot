@@ -278,7 +278,8 @@ class SubscriptionCancellationCapability(Protocol):
     """Exact-chain cancellation reads and local finalization in caller-owned UoW."""
 
     def get_cancellation_snapshot(
-        self, *, user_id: int, initial_charge_id: str
+        self, *, user_id: int, initial_charge_id: str,
+        allow_blocked_after_confirmed_effect: bool = False,
     ) -> SubscriptionCancellationSnapshot | None:
         ...
 
@@ -412,6 +413,7 @@ class SubscriptionCancellationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     payment: PaymentTransactionCapability
     external_operations: PaymentExternalOperationCapability
     subscription_cancellation: SubscriptionCancellationCapability
+    subscription_updates: SubscriptionUpdateApplicationCapability
 
 
 @runtime_checkable
@@ -467,6 +469,7 @@ class PaymentCapabilitySet:
     external_operations: PaymentExternalOperationCapability
     settlement: PaymentSettlementCapability | None = None
     subscription_cancellation: SubscriptionCancellationCapability | None = None
+    subscription_update_application: SubscriptionUpdateApplicationCapability | None = None
 
 
 @runtime_checkable
