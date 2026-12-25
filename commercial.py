@@ -20,6 +20,8 @@ from aiogram.types import (
     PreCheckoutQuery,
     BotSubscriptionUpdated,
     CallbackQuery,
+    Update,
+    Bot,
 )
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -32,6 +34,10 @@ from payment_confirmation_service import (
     settle_telegram_payment_event,
 )
 from transaction_uow import PaymentSettlementStatus
+from subscription_update_service import (
+    record_subscription_update,
+    apply_subscription_update,
+)
 from payment_intent_service import (
     reserve_payment_invoice_operation,
     start_payment_invoice_operation,
@@ -100,7 +106,6 @@ from commercial_storage import (
     list_chain_cancel_confirmations,
     mark_telegram_subscription_chain_cancelled,
     mark_subscription_cancelled,
-    sync_subscription_auto_renew,
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
@@ -827,32 +832,51 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
 
 
 @router.subscription()
-async def subscription_updated(event: BotSubscriptionUpdated):
-    """Keep local auto-renewal state aligned with authoritative Telegram states."""
-    if event.state == "failed":
-        # Telegram defines this as a failed renewal payment, not a user cancellation.
-        # It does not prove that future renewal has been disabled.
-        logging.warning(
-            "Telegram reported a failed subscription payment; local auto-renew state was preserved"
-        )
-        return
-    if event.state not in {"canceled", "active"}:
+async def subscription_updated(
+    event: BotSubscriptionUpdated,
+    event_update: Update,
+    bot: Bot,
+):
+    """Persist the provider update first, then apply its local state in a fenced UoW."""
+    if event.state not in {"canceled", "active", "failed"}:
         logging.warning("Unknown Telegram subscription state received")
         return
+    bot_identity = str(bot.id)
     try:
-        updated = sync_subscription_auto_renew(
-            event.invoice_payload,
-            event.user.id,
-            enabled=(event.state == "active"),
+        record_subscription_update(
+            bot_identity=bot_identity,
+            update_id=event_update.update_id,
+            user_id=event.user.id,
+            invoice_payload=event.invoice_payload,
+            state=event.state,
         )
-        if not updated:
-            logging.info(
-                "Ignored unmatched Telegram subscription update (state=%s)",
+    except Exception as exc:
+        logging.error(
+            "Could not persist Telegram subscription update receipt (exception_type=%s)",
+            type(exc).__name__,
+        )
+        return
+
+    try:
+        result = apply_subscription_update(
+            bot_identity=bot_identity,
+            update_id=event_update.update_id,
+            user_id=event.user.id,
+        )
+        if result == "needs_review":
+            logging.warning(
+                "Telegram subscription update was retained for manual review (state=%s)",
                 event.state,
+            )
+        elif result == "already_processed":
+            logging.info("Duplicate Telegram subscription update was ignored")
+        elif event.state == "failed":
+            logging.info(
+                "Telegram reported a failed renewal payment; local auto-renew state was preserved"
             )
     except Exception as exc:
         logging.error(
-            "Could not sync Telegram subscription update (exception_type=%s)",
+            "Could not apply Telegram subscription update (exception_type=%s)",
             type(exc).__name__,
         )
 
