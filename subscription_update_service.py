@@ -55,17 +55,22 @@ def record_subscription_update(
     if not isinstance(invoice_payload, str) or not invoice_payload or len(invoice_payload) > 512:
         raise ValueError("Telegram invoice payload is invalid")
     keyring = load_payment_hmac_keyring()
-    digest = _payload_digest(
-        invoice_payload, key=keyring.active_key, version=keyring.active_version
-    )
     with _manager().subscription_update_inbox_unit_of_work() as uow:
+        existing = uow.subscription_updates.get_update_receipt(
+            bot_identity=bot_identity, update_id=update_id
+        )
+        version = existing.digest_key_version if existing is not None else keyring.active_version
+        key = dict(keyring.keys).get(version)
+        if key is None:
+            raise RuntimeError("HMAC key version for the existing subscription receipt is unavailable")
+        digest = _payload_digest(invoice_payload, key=key, version=version)
         return uow.subscription_updates.record_update(
             bot_identity=bot_identity,
             update_id=update_id,
             user_id=user_id,
             payload_digest=digest,
             digest_algorithm_version="hmac-sha256-v1",
-            digest_key_version=keyring.active_version,
+            digest_key_version=version,
             state=state,
             received_at=_now(),
         )
