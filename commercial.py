@@ -103,9 +103,6 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
-    list_chain_cancel_confirmations,
-    mark_telegram_subscription_chain_cancelled,
-    mark_subscription_cancelled,
     revoke_ai_consent,
     set_ai_consent,
     set_reminders,
@@ -3857,67 +3854,17 @@ async def admin_confirm_payment_renewal_recovery(message: Message):
 
 @router.message(Command("reconcile_chain_cancel"))
 async def admin_reconcile_chain_cancellation(message: Message):
-    """Manually reconcile an uncertain cancellation after checking Telegram itself."""
+    """Reject manual assertions; only the durable canceled-update verifier may reconcile."""
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
     if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
         await message.answer("Команда доступна только администратору.")
         return
-    parts = (message.text or "").split()
-    if len(parts) != 3 or parts[2].lower() != "disabled":
-        await message.answer(
-            "Формат: /reconcile_chain_cancel ORIGINAL_CHARGE_ID disabled\n"
-            "Используй только после самостоятельной проверки, что автопродление этой "
-            "точной подписки уже отключено в Telegram."
-        )
-        return
-    charge_id = parts[1].strip()
-    admin_id = message.from_user.id
-    try:
-        pending = list_chain_cancel_confirmations(limit=500)
-        confirmation = next(
-            (
-                row for row in pending
-                if row["initial_charge_id"] == charge_id
-                and row["admin_id"] == admin_id
-                and row["status"] == "processing"
-            ),
-            None,
-        )
-        if confirmation is None:
-            await message.answer(
-                "Не найдена неопределённая отмена, принадлежащая этому администратору. "
-                "Данные не изменены."
-            )
-            return
-        chain = get_telegram_subscription_chain(charge_id)
-        if chain is None or chain["user_id"] != confirmation["user_id"]:
-            await message.answer("Цепочка не совпадает с записью отмены. Данные не изменены.")
-            return
-        if chain["auto_renew"] == "enabled":
-            if not mark_telegram_subscription_chain_cancelled(
-                charge_id, confirmation["user_id"]
-            ):
-                raise RuntimeError("Could not reconcile disabled Telegram chain")
-        elif chain["auto_renew"] != "disabled":
-            await message.answer(
-                "Локальное состояние автопродления неизвестно. Автоматическая сверка запрещена."
-            )
-            return
-        if not finish_chain_cancel_confirmation(charge_id, admin_id):
-            raise RuntimeError("Could not close the uncertain cancellation record")
-    except Exception as exc:
-        logging.error(
-            "Could not reconcile Telegram chain cancellation (exception_type=%s)",
-            type(exc).__name__,
-        )
-        await message.answer(
-            "Не удалось завершить локальную сверку. Повторно проверь точную подписку в Telegram; "
-            "срок оплаченного доступа не изменён."
-        )
-        return
     await message.answer(
-        "Локальная запись автопродления синхронизирована как disabled по твоей проверке Telegram. "
-        "Срок оплаченного доступа не сокращён; новый запрос отмены в Telegram не отправлялся."
+        "Ручное подтверждение статуса командой больше не принимается: оно не является "
+        "проверяемым доказательством Telegram. Никакие записи не изменены. "
+        "Подтверждённое событие Telegram со state=canceled будет обработано отдельным "
+        "верификатором автоматически. До получения такого доказательства повторная отмена "
+        "для операции UNKNOWN заблокирована."
     )
 
 
