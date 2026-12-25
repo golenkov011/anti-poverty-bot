@@ -19,6 +19,7 @@ from external_operation import (
     ExternalOperationStatus,
     ExternalOperationUnknown,
 )
+from user_authorization_fence import AuthorizationFenceConflict
 
 
 USER_ID = 731
@@ -246,7 +247,7 @@ def test_missing_authorization_fence_prevents_payment_reservation(payment_db: Pa
         )
         connection.commit()
 
-    with pytest.raises((LookupError, RuntimeError, ValueError)):
+    with pytest.raises(AuthorizationFenceConflict, match="authorization fence is missing"):
         _reserve(payment_db)
 
     assert _payment_intent(payment_db) is None
