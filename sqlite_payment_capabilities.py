@@ -64,6 +64,7 @@ _PAYMENT_PURPOSES = frozenset({
     TransactionPurpose.CLAIM,
     TransactionPurpose.FINALIZE,
     TransactionPurpose.RECONCILE,
+    TransactionPurpose.SUBSCRIPTION_CANCELLATION,
 })
 _REQUIRED_TABLES = (
     "schema_migrations",
