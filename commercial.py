@@ -843,13 +843,16 @@ async def subscription_updated(
         return
     bot_identity = str(bot.id)
     try:
-        record_subscription_update(
+        receipt_result = record_subscription_update(
             bot_identity=bot_identity,
             update_id=event_update.update_id,
             user_id=event.user.id,
             invoice_payload=event.invoice_payload,
             state=event.state,
         )
+        if receipt_result == "conflict":
+            logging.warning("Conflicting Telegram subscription update identity was retained for review")
+            return
     except Exception as exc:
         logging.error(
             "Could not persist Telegram subscription update receipt (exception_type=%s)",
