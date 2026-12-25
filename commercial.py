@@ -814,6 +814,7 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
                 amount=query.total_amount,
                 query_id=query.id,
                 allowed_plans=tuple(PLANS),
+                subscription_period_days=SUBSCRIPTION_PERIOD_SECONDS // (24 * 60 * 60),
             )
     except Exception:
         log_exception_safely("Could not validate Telegram pre-checkout query")
