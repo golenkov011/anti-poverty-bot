@@ -226,3 +226,24 @@ C1–C6 утверждены владельцем проекта 25.12.2026. **�
 - Не выполнялись SQL/DDL, миграции, доступ к БД/Neon/Infrlo, настройка secrets, production/deployment/restart, merge или реальные Telegram-вызовы.
 
 Отдельное разрешение от 25.12.2026 касается только WP-B4.3.1–3.4 и исходного кода. Подготовка/запуск тестов, SQL/DDL, инфраструктура и deployment по-прежнему требуют самостоятельного разрешения.
+
+
+## 9. WP-B4.3.5: результат проверки источника NO_EFFECT_CONFIRMED
+
+25.12.2026 проверена актуальная официальная документация Telegram Bot API и MTProto.
+
+Результат: Telegram Bot API документирует команду `editUserStarSubscription`, историю Stars-транзакций `getStarTransactions` и входящие события `BotSubscriptionUpdated`, но не документирует bot-scoped метод чтения текущего флага автопродления точной подписки после неоднозначного вызова. MTProto `payments.getStarsSubscriptions` использует пользовательский `inputPeerSelf`; он не является методом Bot API бота.
+
+Следствие: реализовать надёжный Telegram Bot API `NO_EFFECT_CONFIRMED` verifier сейчас нельзя. Отсутствие update, транзакции, локального изменения или ответ `False` не доказывают отсутствие эффекта. Нельзя подменять отсутствие API предположением или выдуманным verifier.
+
+Создан отдельный контракт:
+- `docs/wp-b4.3.5-no-effect-verification-contract.md`
+
+Подготовлены изолированные модельные тесты:
+- `tests/test_external_operation_no_effect_evidence.py`
+- проверяют только нижний уровень ExternalOperation: exact identity, полное typed evidence, переход `UNKNOWN → RETRYABLE_FAILURE`, retry только после такого evidence, несовпадение operation/provider/reference, stale fencing и запрет claim из UNKNOWN без evidence.
+- тесты НЕ реализуют и НЕ подтверждают наличие Telegram provider verifier.
+
+Текущая безопасная политика сохраняется: Telegram cancellation operation с результатом `UNKNOWN` остаётся заблокированной от повторной отправки до появления официального авторитетного источника доказательства отсутствия эффекта.
+
+Тесты подготовлены, но не запускались. Реальные Telegram вызовы, SQL/DDL, БД, secrets, production и deployment не затрагивались.
