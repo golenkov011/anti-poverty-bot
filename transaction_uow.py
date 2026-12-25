@@ -41,6 +41,7 @@ class TransactionPurpose(StrEnum):
     FINALIZE = "finalize"
     RECONCILE = "reconcile"
     READINESS = "readiness"
+    INBOX_RECEIVE = "inbox_receive"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -101,6 +102,39 @@ class PaymentIntentCapability(Protocol):
         ...
 
     def mark_payment_intent_failed(self, *, payload: str, user_id: int) -> bool:
+        ...
+
+
+@runtime_checkable
+class PaymentEventCapability(Protocol):
+    """Minimal durable Telegram inbox receipt; deliberately no entitlement writes."""
+
+    def record_event(
+        self, *, charge_id: str, user_id: int, payload: str, currency: str,
+        amount: int, is_recurring: bool, is_first_recurring: bool | None,
+        expires_at: datetime | None, received_at: datetime,
+    ) -> bool:
+        """Insert if absent; compare immutable fields on duplicate; return inserted."""
+        ...
+
+    def get_event_status(self, charge_id: str) -> str | None:
+        ...
+
+
+@runtime_checkable
+class PaymentSettlementCapability(Protocol):
+    """Fenced payment settlement and review writes inside one payment UoW."""
+
+    def settle_confirmed_payment(
+        self, *, charge_id: str, user_id: int, now: datetime,
+    ) -> tuple[str, str | None]:
+        """Return (ACTIVATED|ALREADY_PROCESSED|REVIEW_REQUIRED, plan)."""
+        ...
+
+    def record_confirmed_payment_review(
+        self, *, charge_id: str, user_id: int, reason: str, now: datetime,
+    ) -> bool:
+        """Atomically persist review ledger and mark its inbox event needs_review."""
         ...
 
 
@@ -216,6 +250,14 @@ class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     payment: PaymentTransactionCapability
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
+    settlement: PaymentSettlementCapability
+
+
+@runtime_checkable
+class PaymentInboxComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """T1 write transaction with only the durable Telegram event inbox capability."""
+
+    payment_events: PaymentEventCapability
 
 
 @runtime_checkable
@@ -250,6 +292,7 @@ class PaymentCapabilitySet:
     payment: PaymentTransactionCapability
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
+    settlement: PaymentSettlementCapability
 
 
 @runtime_checkable
@@ -269,6 +312,10 @@ class TransactionBackendSession(Protocol):
         self, *, purpose: TransactionPurpose
     ) -> PaymentCapabilitySet:
         """Return only the capabilities allowed for this payment purpose."""
+        ...
+
+    def payment_inbox_capability(self) -> PaymentEventCapability:
+        """Return only the durable Telegram inbox receipt capability."""
         ...
 
     def readiness_capability(self) -> ReadinessQueryCapability:
@@ -304,6 +351,12 @@ class TransactionManager(Protocol):
         self, *, purpose: TransactionPurpose
     ) -> AbstractContextManager[FencedPaymentComposedUnitOfWork]:
         """Accept PREPARE/CLAIM/FINALIZE/RECONCILE only; commit or rollback once."""
+        ...
+
+    def payment_inbox_unit_of_work(
+        self,
+    ) -> AbstractContextManager[PaymentInboxComposedUnitOfWork]:
+        """Open a write transaction exposing only PaymentEventCapability."""
         ...
 
     def readiness_unit_of_work(
