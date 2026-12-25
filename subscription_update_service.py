@@ -73,7 +73,7 @@ def record_subscription_update(
     keyring = load_payment_hmac_keyring()
     with _manager().subscription_update_inbox_unit_of_work() as uow:
         existing = uow.subscription_updates.get_update_receipt(
-            bot_identity=bot_identity, update_id=update_id
+            bot_identity=bot_identity, update_id=update_id, user_id=user_id
         )
         version = existing.digest_key_version if existing is not None else keyring.active_version
         key = dict(keyring.keys).get(version)
@@ -103,7 +103,7 @@ def apply_subscription_update(
         uow.payment.lock_payment_scope(user_id)
         capability = uow.subscription_updates
         receipt = capability.get_update_receipt(
-            bot_identity=bot_identity, update_id=update_id
+            bot_identity=bot_identity, update_id=update_id, user_id=user_id
         )
         if receipt is None or receipt.user_id != user_id:
             raise LookupError("durable subscription update receipt is unavailable")
@@ -115,7 +115,7 @@ def apply_subscription_update(
         key = dict(keyring.keys).get(receipt.digest_key_version)
         if key is None or receipt.digest_algorithm_version != "hmac-sha256-v1":
             capability.mark_update_review(
-                bot_identity=bot_identity, update_id=update_id,
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                 reason="The HMAC key version needed to resolve this receipt is unavailable",
                 now=now,
             )
@@ -135,7 +135,7 @@ def apply_subscription_update(
         if len(matched) != 1:
             capability.mark_update_review(
                 bot_identity=bot_identity,
-                update_id=update_id,
+                update_id=update_id, user_id=user_id,
                 reason=(
                     "No confirmed active subscription chain matches this invoice reference"
                     if not matched
@@ -158,7 +158,7 @@ def apply_subscription_update(
             pending_key = dict(keyring.keys).get(pending.digest_key_version)
             if pending_key is None:
                 capability.mark_update_review(
-                    bot_identity=bot_identity, update_id=update_id,
+                    bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                     reason="An earlier pending receipt cannot be resolved with retained HMAC keys",
                     chain_initial_charge_id=chain.initial_charge_id, now=now,
                 )
@@ -172,7 +172,7 @@ def apply_subscription_update(
                 and pending.received_at <= receipt.received_at
             ):
                 capability.mark_update_review(
-                    bot_identity=bot_identity, update_id=update_id,
+                    bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                     reason="An earlier receipt for this subscription chain is still pending",
                     chain_initial_charge_id=chain.initial_charge_id, now=now,
                 )
@@ -181,7 +181,7 @@ def apply_subscription_update(
         if fence.dispatch_blocked and receipt.state != "canceled":
             capability.mark_update_review(
                 bot_identity=bot_identity,
-                update_id=update_id,
+                update_id=update_id, user_id=user_id,
                 reason="Authorization fence blocks this subscription update state",
                 chain_initial_charge_id=chain.initial_charge_id,
                 now=now,
@@ -227,7 +227,7 @@ def reconcile_canceled_subscription_operation(
         uow.authorization_fence.lock_authorization_fence(user_id)
         uow.payment.lock_payment_scope(user_id)
         receipt = uow.subscription_updates.get_update_receipt(
-            bot_identity=bot_identity, update_id=update_id
+            bot_identity=bot_identity, update_id=update_id, user_id=user_id
         )
         if receipt is None or receipt.user_id != user_id:
             return "receipt_mismatch"
