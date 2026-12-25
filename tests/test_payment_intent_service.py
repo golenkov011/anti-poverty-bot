@@ -6,6 +6,7 @@ No production, developer, or configured application database is opened.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
@@ -13,7 +14,11 @@ from uuid import UUID
 import pytest
 
 import payment_intent_service as payment_service
-from external_operation import ExternalOperationStatus
+from external_operation import (
+    ExternalOperationLeaseError,
+    ExternalOperationStatus,
+    ExternalOperationUnknown,
+)
 
 
 USER_ID = 731
@@ -91,7 +96,7 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 
 def _operation(path: Path, operation_id: UUID) -> sqlite3.Row:
-    with _connect(path) as connection:
+    with closing(_connect(path)) as connection:
         row = connection.execute(
             "SELECT * FROM external_operations WHERE operation_id=?",
             (str(operation_id),),
@@ -101,7 +106,7 @@ def _operation(path: Path, operation_id: UUID) -> sqlite3.Row:
 
 
 def _payment_intent(path: Path, payload: str = PAYLOAD) -> sqlite3.Row | None:
-    with _connect(path) as connection:
+    with closing(_connect(path)) as connection:
         return connection.execute(
             "SELECT * FROM payment_intents WHERE payload=?", (payload,)
         ).fetchone()
@@ -191,7 +196,7 @@ def test_reservation_rolls_back_intent_when_operation_prepare_fails(
         _reserve(payment_db)
 
     assert _payment_intent(payment_db) is None
-    with _connect(payment_db) as connection:
+    with closing(_connect(payment_db)) as connection:
         count = connection.execute(
             "SELECT COUNT(*) FROM external_operations"
         ).fetchone()[0]
@@ -210,7 +215,7 @@ def test_second_live_intent_is_not_reserved(payment_db: Path):
 
     assert isinstance(first_operation, UUID)
     assert second is None
-    with _connect(payment_db) as connection:
+    with closing(_connect(payment_db)) as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM payment_intents"
         ).fetchone()[0] == 1
@@ -277,7 +282,7 @@ def test_unknown_provider_outcome_is_not_automatically_retried_or_checked_out(
     assert _operation(payment_db, operation_id)["status"] == "unknown"
     assert _payment_intent(payment_db)["status"] == "pending"
     assert _checkout() is False
-    with pytest.raises(ValueError):
+    with pytest.raises(ExternalOperationUnknown):
         _start(operation_id)
 
 
@@ -300,7 +305,7 @@ def test_stale_lease_cannot_finalize_invoice_operation(payment_db: Path):
     operation_id = _reserve(payment_db)
     lease = _start(operation_id)
 
-    with pytest.raises(Exception):
+    with pytest.raises(ExternalOperationLeaseError):
         _finish(
             operation_id,
             (lease[0], lease[1] + 1),
