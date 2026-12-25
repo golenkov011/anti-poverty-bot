@@ -36,6 +36,7 @@ from transaction_uow import PaymentSettlementStatus
 from subscription_update_service import (
     record_subscription_update,
     apply_subscription_update,
+    reconcile_canceled_subscription_operation,
 )
 from payment_intent_service import (
     reserve_payment_invoice_operation,
@@ -865,6 +866,17 @@ async def subscription_updated(
             update_id=event_update.update_id,
             user_id=event.user.id,
         )
+        if event.state == "canceled" and result in {"processed", "already_processed"}:
+            reconciliation = reconcile_canceled_subscription_operation(
+                bot_identity=bot_identity,
+                update_id=event_update.update_id,
+                user_id=event.user.id,
+            )
+            if reconciliation not in {"reconciled", "already_reconciled", "no_matching_cancellation_operation"}:
+                logging.warning(
+                    "Telegram canceled update did not reconcile a cancellation operation (result=%s)",
+                    reconciliation,
+                )
         if result == "needs_review":
             logging.warning(
                 "Telegram subscription update was retained for manual review (state=%s)",
