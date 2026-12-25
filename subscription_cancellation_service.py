@@ -102,8 +102,12 @@ def _manager():
     return create_sqlite_transaction_manager(_connection_factory)
 
 
-def _actor_ref_hash(actor_id: int, keyring: PaymentHMACKeyring) -> str:
-    payload = b"antibednost:subscription-cancellation-actor:v1:" + str(actor_id).encode("ascii")
+def _actor_ref_hash(request: CancellationRequest, keyring: PaymentHMACKeyring) -> str:
+    payload = (
+        b"antibednost:subscription-cancellation-actor:v1:"
+        + request.actor_kind.value.encode("ascii") + b":"
+        + str(request.actor_id).encode("ascii")
+    )
     return hmac.new(keyring.active_key, payload, hashlib.sha256).hexdigest()
 
 
@@ -162,7 +166,7 @@ def _coordinator(uow) -> ExternalOperationCoordinator:
 
 def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
     aliases = _identity_aliases(keyring, request)
-    actor_hash = _actor_ref_hash(request.actor_id, keyring)
+    actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
         _lock_user(uow, request.user_id, require_dispatch_allowed=True)
         snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
@@ -333,9 +337,10 @@ async def execute_subscription_cancellation(
                 request, keyring, snapshot, record.envelope.operation_id,
                 lease.lease_token, lease.fencing_version, confirmed_success=False,
             )
-        finally:
-            raise
-    except BaseException:
+        except Exception:
+            pass
+        raise
+    except Exception:
         _finalize(
             request, keyring, snapshot, record.envelope.operation_id,
             lease.lease_token, lease.fencing_version, confirmed_success=False,
