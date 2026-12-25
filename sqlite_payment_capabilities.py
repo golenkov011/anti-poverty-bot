@@ -580,7 +580,7 @@ class SQLitePaymentSettlementCapability:
 
     def settle_confirmed_payment(
         self, *, charge_id: str, user_id: int, now: datetime,
-    ) -> tuple[str, str | None]:
+    ) -> PaymentSettlementResult:
         self._require_payment_lock(user_id)
         event = self._connection.execute(
             "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
@@ -1265,7 +1265,7 @@ class SQLiteExternalOperationReadinessCapability:
 
 def sqlite_capability_builder(
     connection: sqlite3.Connection, purpose: TransactionPurpose
-) -> PaymentCapabilitySet | SQLiteExternalOperationReadinessCapability:
+) -> PaymentCapabilitySet | SQLitePaymentEventCapability | SQLiteExternalOperationReadinessCapability:
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
