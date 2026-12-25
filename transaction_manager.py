@@ -14,8 +14,11 @@ from typing import Callable, Iterator, TypeVar
 from transaction_uow import (
     AuthorizationFenceCapability,
     FencedPaymentComposedUnitOfWork,
+    PaymentEventCapability,
+    PaymentInboxComposedUnitOfWork,
     PaymentExternalOperationCapability,
     PaymentIntentCapability,
+    PaymentSettlementCapability,
     PaymentTransactionCapability,
     ReadinessComposedUnitOfWork,
     ReadinessQueryCapability,
@@ -39,6 +42,13 @@ class _PaymentUnitOfWork:
     payment: PaymentTransactionCapability
     payment_intents: PaymentIntentCapability
     external_operations: PaymentExternalOperationCapability
+    settlement: PaymentSettlementCapability
+
+
+@dataclass(frozen=True, slots=True)
+class _PaymentInboxUnitOfWork:
+    purpose: TransactionPurpose
+    payment_events: PaymentEventCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,12 +132,30 @@ class DefaultTransactionManager:
                 capabilities.external_operations, PaymentExternalOperationCapability
             ):
                 raise TypeError("backend did not provide a payment ExternalOperation capability")
+            if not isinstance(capabilities.settlement, PaymentSettlementCapability):
+                raise TypeError("backend did not provide a payment-settlement capability")
             return _PaymentUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
                 payment=capabilities.payment,
                 payment_intents=capabilities.payment_intents,
                 external_operations=capabilities.external_operations,
+                settlement=capabilities.settlement,
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+    def payment_inbox_unit_of_work(self):
+        """Open T1 with only the durable inbox capability and no authorization fence."""
+        purpose = TransactionPurpose.INBOX_RECEIVE
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> PaymentInboxComposedUnitOfWork:
+            capability = session.payment_inbox_capability()
+            if not isinstance(capability, PaymentEventCapability):
+                raise TypeError("backend did not provide a payment-event capability")
+            return _PaymentInboxUnitOfWork(
+                purpose=purpose, payment_events=capability
             )
 
         return self._unit_of_work(read_only=False, build=build)
