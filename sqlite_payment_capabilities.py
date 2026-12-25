@@ -593,7 +593,7 @@ class SQLitePaymentSettlementCapability:
         self._require_payment_lock(user_id)
         event = self._connection.execute(
             "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
-            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            "expires_at,status,failure_reason FROM telegram_payment_events WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
         if event is None or event["user_id"] != user_id:
@@ -601,6 +601,11 @@ class SQLitePaymentSettlementCapability:
         if event["status"] == "processed":
             return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED)
         if event["status"] == "needs_review":
+            self._review(
+                event,
+                reason=event["failure_reason"] or "Payment event already requires manual review",
+                now=now,
+            )
             return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
 
         intent = self._connection.execute(
