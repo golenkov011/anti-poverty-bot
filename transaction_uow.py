@@ -42,6 +42,8 @@ class TransactionPurpose(StrEnum):
     RECONCILE = "reconcile"
     READINESS = "readiness"
     INBOX_RECEIVE = "inbox_receive"
+    SUBSCRIPTION_UPDATE_RECEIVE = "subscription_update_receive"
+    SUBSCRIPTION_UPDATE_APPLY = "subscription_update_apply"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -60,8 +62,8 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
-    if purpose is TransactionPurpose.INBOX_RECEIVE and not write:
-        raise ValueError("INBOX_RECEIVE requires a write-capable transaction")
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY} and not write:
+        raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
 
@@ -133,6 +135,84 @@ class PaymentSettlementStatus(StrEnum):
 class PaymentSettlementResult:
     status: PaymentSettlementStatus
     plan: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionUpdateReceipt:
+    bot_identity: str
+    update_id: int
+    user_id: int
+    payload_digest: str
+    digest_algorithm_version: str
+    digest_key_version: str
+    state: str
+    received_at: datetime
+    status: str
+    chain_initial_charge_id: str | None = None
+    sequence_epoch: int | None = None
+    failure_reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionChainCandidate:
+    initial_charge_id: str
+    invoice_payload: str
+    user_id: int
+    plan: str
+    currency: str
+    amount: int
+    last_charge_id: str
+    auto_renew: str
+    state: str
+
+
+@runtime_checkable
+class SubscriptionUpdateInboxCapability(Protocol):
+    """T1 receipt-only capability; no fence, payment, or entitlement access."""
+
+    def record_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        payload_digest: str, digest_algorithm_version: str,
+        digest_key_version: str, state: str, received_at: datetime,
+    ) -> bool:
+        ...
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        ...
+
+    def record_conflict(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        incoming_fingerprint: str, received_at: datetime,
+    ) -> None:
+        ...
+
+
+@runtime_checkable
+class SubscriptionUpdateApplicationCapability(Protocol):
+    """T2 narrow subscription synchronization surface inside a fenced UoW."""
+
+    def get_update_receipt(
+        self, *, bot_identity: str, update_id: int
+    ) -> SubscriptionUpdateReceipt | None:
+        ...
+
+    def list_chain_candidates(self, *, user_id: int) -> tuple[SubscriptionChainCandidate, ...]:
+        ...
+
+    def apply_update(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        chain_initial_charge_id: str, state: str, sequence_epoch: int,
+        now: datetime, allow_blocked_cancellation: bool = False,
+    ) -> str:
+        ...
+
+    def mark_update_review(
+        self, *, bot_identity: str, update_id: int, reason: str,
+        chain_initial_charge_id: str | None = None, now: datetime,
+    ) -> None:
+        ...
 
 
 @runtime_checkable
@@ -282,6 +362,18 @@ class FencedPaymentComposedUnitOfWork(PaymentComposedUnitOfWork, Protocol):
 
 
 @runtime_checkable
+class SubscriptionUpdateInboxComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    subscription_updates: SubscriptionUpdateInboxCapability
+
+
+@runtime_checkable
+class FencedSubscriptionUpdateApplicationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    subscription_updates: SubscriptionUpdateApplicationCapability
+
+
+@runtime_checkable
 class ReadinessQueryCapability(Protocol):
     """Read-only readiness projection; no insert/update/delete/DDL methods exist."""
 
@@ -332,6 +424,12 @@ class TransactionBackendSession(Protocol):
         """Return only the durable Telegram inbox receipt capability."""
         ...
 
+    def subscription_update_inbox_capability(self) -> SubscriptionUpdateInboxCapability:
+        ...
+
+    def subscription_update_application_capabilities(self) -> tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability]:
+        ...
+
     def readiness_capability(self) -> ReadinessQueryCapability:
         """Return a strictly read-only readiness projection."""
         ...
@@ -371,6 +469,12 @@ class TransactionManager(Protocol):
         self,
     ) -> AbstractContextManager[PaymentInboxComposedUnitOfWork]:
         """Open a write transaction exposing only PaymentEventCapability."""
+        ...
+
+    def subscription_update_inbox_unit_of_work(self) -> AbstractContextManager[SubscriptionUpdateInboxComposedUnitOfWork]:
+        ...
+
+    def subscription_update_application_unit_of_work(self) -> AbstractContextManager[FencedSubscriptionUpdateApplicationComposedUnitOfWork]:
         ...
 
     def readiness_unit_of_work(
