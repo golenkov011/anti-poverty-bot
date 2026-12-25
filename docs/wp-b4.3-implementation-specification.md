@@ -188,3 +188,41 @@ Reconciliation выполняется отдельным purpose-bound UoW с Ex
 ## 7. Разрешение
 
 C1–C6 утверждены владельцем проекта 25.12.2026. **Реализация WP-B4.3, подготовка/запуск тестов, SQL/DDL и любые изменения окружения требуют отдельных явных разрешений с определённой границей.**
+
+
+## 8. Дополнение: утверждённая capability и ход реализации
+
+25.12.2026 владелец отдельно утвердил узкое архитектурное дополнение: `SubscriptionCancellationCapability`.
+
+Контракт:
+- `get_cancellation_snapshot(user_id, initial_charge_id)` возвращает только одну согласованную активную paid-chain вместе с точной активной subscription;
+- `disable_auto_renew(snapshot, now)` атомарно отключает только `telegram_subscription_chains.auto_renew` и `subscriptions.auto_renew`;
+- `expires_at`, статус доступа, entitlement, платежи и история не изменяются;
+- capability доступна через отдельный purpose-bound `SUBSCRIPTION_CANCELLATION` UoW;
+- lock order остаётся AuthorizationFence → Payment scope;
+- для T3 разрешена локальная финализация ранее подтверждённого внешнего эффекта при blocked fence; отсутствие AuthorizationFence по-прежнему fail closed;
+- тот же UoW получает узкую subscription-update capability, чтобы verifier мог сверить durable canceled receipt и ExternalOperation в одной локальной reconciliation-транзакции.
+- DDL, миграции и изменение схемы не требуются.
+
+### Зафиксированная реализация WP-B4.3.1–3.4
+
+После отдельного разрешения владельца от 25.12.2026 внесены изменения исходного кода только в ветку `integration/final-diagnostic-polling-postgres-2026-12-21`:
+
+- добавлены типизированные request/result/snapshot contracts, HMAC identity aliases и fingerprint для точной цепочки;
+- добавлен единый `subscription_cancellation_service.py` с фазами T1 reserve → T2 claim/RUNNING → внешний вызов вне транзакции → T3 atomic finalize;
+- user `/cancel_subscription`, admin `/confirm_cancel_chain` и pre-refund cancellation используют общий сервис;
+- Telegram `False`, timeout, disconnect, coroutine cancellation и неопределённые исключения не трактуются как отсутствие эффекта: операция остаётся `UNKNOWN`, локальный auto-renew не меняется;
+- T3 при подтверждённом успехе меняет только два auto-renew поля и завершает ExternalOperation в одной транзакции;
+- добавлен verifier для уже обработанного durable `state=canceled`: exact bot/update/user, HMAC invoice reference, chain, sequence eligibility, cancellation identity и fingerprint проверяются до typed evidence;
+- verifier может завершить текущую `RUNNING` операцию или reconciliate `UNKNOWN/NEEDS_REVIEW`; сетевых вызовов в reconciliation нет;
+- ручная команда `/reconcile_chain_cancel ... disabled` больше не меняет локальные записи: ручное утверждение администратора не считается verifier-issued evidence;
+- инициатор для ExternalOperation audit записывается только как HMAC-SHA-256 hash с разделением user/admin actor context.
+
+### Ограничения проверки
+
+- Это статическая проверка исходников; тесты не подготовлены и не запускались.
+- Python compile, runtime, Telegram API и реальные подписки не проверялись.
+- `NO_EFFECT_CONFIRMED` verifier ещё не реализован. Поэтому операция `UNKNOWN` не может автоматически повторно отправляться; до появления отдельного проверяемого доказательства она остаётся заблокированной.
+- Не выполнялись SQL/DDL, миграции, доступ к БД/Neon/Infrlo, настройка secrets, production/deployment/restart, merge или реальные Telegram-вызовы.
+
+Отдельное разрешение от 25.12.2026 касается только WP-B4.3.1–3.4 и исходного кода. Подготовка/запуск тестов, SQL/DDL, инфраструктура и deployment по-прежнему требуют самостоятельного разрешения.
