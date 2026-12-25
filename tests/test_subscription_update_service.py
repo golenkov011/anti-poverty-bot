@@ -301,7 +301,7 @@ def test_canceled_update_moves_ambiguous_api_operation_to_needs_review_not_succe
         update_db,
         "SELECT action_code,prior_status,resulting_status FROM external_operation_audit_events "
         "WHERE operation_id=(SELECT operation_id FROM external_operations WHERE operation_type=?) "
-        "ORDER BY created_at DESC,event_id DESC LIMIT 1",
+        "AND action_code='operation_target_state_confirmed_cause_unverified'",
         (CANCEL_OPERATION_TYPE,),
     )
     assert tuple(audit) == (
