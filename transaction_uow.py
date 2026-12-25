@@ -60,6 +60,8 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
+    if purpose is TransactionPurpose.INBOX_RECEIVE and not write:
+        raise ValueError("INBOX_RECEIVE requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
 
