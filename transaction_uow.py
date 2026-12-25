@@ -283,7 +283,8 @@ class SubscriptionCancellationCapability(Protocol):
         ...
 
     def disable_auto_renew(
-        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime
+        self, *, snapshot: SubscriptionCancellationSnapshot, now: datetime,
+        allow_blocked_after_confirmed_effect: bool = False,
     ) -> bool:
         ...
 
