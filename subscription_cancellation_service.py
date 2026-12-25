@@ -330,10 +330,9 @@ async def execute_subscription_cancellation(
             CancellationResultStatus.NEEDS_REVIEW,
             snapshot.expires_at if snapshot else None,
         )
-    if record.status in {
-        ExternalOperationStatus.UNKNOWN,
-        ExternalOperationStatus.NEEDS_REVIEW,
-    }:
+    if record.status is ExternalOperationStatus.NEEDS_REVIEW:
+        return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
+    if record.status is ExternalOperationStatus.UNKNOWN:
         return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
     if record.status in {ExternalOperationStatus.RUNNING, ExternalOperationStatus.CLAIMED}:
         return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
@@ -352,7 +351,9 @@ async def execute_subscription_cancellation(
             return CancellationResult(CancellationResultStatus.ALREADY_DISABLED, snapshot.expires_at)
         if current.status is ExternalOperationStatus.SUCCEEDED:
             return CancellationResult(CancellationResultStatus.ALREADY_DISABLED, snapshot.expires_at)
-        if current.status in {ExternalOperationStatus.UNKNOWN, ExternalOperationStatus.NEEDS_REVIEW}:
+        if current.status is ExternalOperationStatus.NEEDS_REVIEW:
+            return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
+        if current.status is ExternalOperationStatus.UNKNOWN:
             return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
         return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
 
