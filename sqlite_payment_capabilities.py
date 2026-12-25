@@ -629,6 +629,13 @@ class SQLitePaymentSettlementCapability:
                     "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
                     (user_id,event["payload"]),
                 ).fetchall()
+                event_expiry = datetime.fromisoformat(event["expires_at"])
+                chain_expiry = datetime.fromisoformat(chain[0]["expires_at"]) if len(chain) == 1 and chain[0]["expires_at"] else None
+                if event_expiry.tzinfo is None:
+                    event_expiry = event_expiry.replace(tzinfo=timezone.utc)
+                if chain_expiry is not None and chain_expiry.tzinfo is None:
+                    chain_expiry = chain_expiry.replace(tzinfo=timezone.utc)
+                is_first = event["is_first_recurring"] == 1
                 if (
                     sub is not None and sub["status"] == "active" and sub["plan"] == plan
                     and sub["last_payment_charge_id"] and len(chain) == 1
@@ -638,12 +645,17 @@ class SQLitePaymentSettlementCapability:
                     and chain[0]["plan"] == plan and chain[0]["currency"] == event["currency"]
                     and chain[0]["amount"] == event["amount"]
                     and chain[0]["expires_at"] == sub["expires_at"]
+                    and chain_expiry is not None and event_expiry <= chain_expiry
+                    and ((is_first and chain[0]["initial_charge_id"] == charge_id)
+                         or (not is_first and chain[0]["initial_charge_id"] != charge_id))
                 ):
-                    self._connection.execute(
+                    finalized = self._connection.execute(
                         "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
-                        "WHERE charge_id=? AND status IN ('received','needs_review')",
+                        "WHERE charge_id=? AND status='received'",
                         (self._timestamp(now), charge_id),
                     )
+                    if finalized.rowcount != 1:
+                        raise RuntimeError("Telegram payment event could not be finalized")
                     return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED, plan)
             self._review(event, reason="Charge exists locally but exact entitlement could not be verified", now=now)
             return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
