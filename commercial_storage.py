@@ -3882,7 +3882,7 @@ def _renewal_recovery_state(conn, candidate):
 
     latest_payment = _execute(
         conn,
-        "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+        "SELECT charge_id,plan,currency,amount FROM payments WHERE charge_id=? AND payload=? "
         "AND user_id=? AND status='paid'",
         (
             current["last_payment_charge_id"],
@@ -3890,7 +3890,12 @@ def _renewal_recovery_state(conn, candidate):
             candidate["user_id"],
         ),
     ).fetchone()
-    if latest_payment is None:
+    if (
+        latest_payment is None
+        or latest_payment["plan"] != candidate["intent_plan"]
+        or latest_payment["currency"] != candidate["currency"]
+        or latest_payment["amount"] != candidate["amount"]
+    ):
         return None
 
     original = _execute(
@@ -3909,8 +3914,8 @@ def _renewal_recovery_state(conn, candidate):
 
     chain_rows = _execute(
         conn,
-        "SELECT initial_charge_id,last_charge_id,state FROM telegram_subscription_chains "
-        "WHERE user_id=? AND invoice_payload=?",
+        "SELECT initial_charge_id,last_charge_id,state,plan,currency,amount "
+        "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
         (candidate["user_id"], candidate["payload"]),
     ).fetchall()
     if (
@@ -3921,6 +3926,9 @@ def _renewal_recovery_state(conn, candidate):
                 chain_rows[0]["initial_charge_id"] != current["telegram_charge_id"]
                 or chain_rows[0]["last_charge_id"] != current["last_payment_charge_id"]
                 or chain_rows[0]["state"] != "active"
+                or chain_rows[0]["plan"] != candidate["intent_plan"]
+                or chain_rows[0]["currency"] != candidate["currency"]
+                or chain_rows[0]["amount"] != candidate["amount"]
             )
         )
         or candidate["charge_id"] == current["telegram_charge_id"]
