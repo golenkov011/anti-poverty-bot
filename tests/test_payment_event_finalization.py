@@ -8,6 +8,7 @@ import pytest
 
 import storage
 import commercial_storage as cs
+import payment_confirmation_service as payment_confirmation
 
 
 @pytest.fixture
@@ -1195,7 +1196,14 @@ def test_renewal_settlement_rejects_mismatched_latest_payment_identity(payment_d
         )
         conn.commit()
 
-    assert cs.mark_telegram_payment_event_processed(candidate_charge_id) is False
+    # Exercise the fenced T1/T2 settlement service used by the bot handler,
+    # not the legacy storage finalizer.
+    monkeypatch.setenv("SQLITE_DB_PATH", storage.DB_PATH)
+    result = payment_confirmation.settle_telegram_payment_event(
+        charge_id=candidate_charge_id,
+        user_id=7027,
+    )
+    assert result.status.value == "review_required"
     assert cs.get_telegram_payment_event_status(candidate_charge_id) == "needs_review"
     subscription = cs.get_subscription(7027)
     assert subscription["last_payment_charge_id"] == latest_charge_id
