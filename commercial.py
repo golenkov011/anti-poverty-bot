@@ -1327,36 +1327,6 @@ async def _find_telegram_invoice_payment_for_refund(
     raise RuntimeError("Telegram Stars payment history reached its safety page limit")
 
 
-async def _telegram_refund_confirmed(
-    bot, user_id: int, charge_id: str, *, max_pages: int = 100
-) -> bool:
-    """Verify an uncertain refund against a bounded, paginated Telegram Stars ledger."""
-    offset = 0
-    seen = set()
-    for _ in range(max_pages):
-        history = await bot.get_star_transactions(offset=offset, limit=100)
-        transactions = list(getattr(history, "transactions", []) or [])
-        if not transactions:
-            return False
-        for transaction in transactions:
-            transaction_id = getattr(transaction, "id", None)
-            if not transaction_id or transaction_id in seen:
-                continue
-            seen.add(transaction_id)
-            receiver = getattr(transaction, "receiver", None)
-            receiver_user = getattr(receiver, "user", None)
-            if (
-                transaction_id == charge_id
-                and getattr(receiver, "type", None) == "user"
-                and getattr(receiver_user, "id", None) == user_id
-            ):
-                return True
-        offset += len(transactions)
-        if len(transactions) < 100:
-            return False
-    raise RuntimeError("Telegram Stars refund history reached its safety page limit")
-
-
 async def _telegram_refund_effect_evidence(
     bot, user_id: int, charge_id: str, *, max_pages: int = 100
 ) -> dict | None:
