@@ -798,3 +798,49 @@ def test_refund_is_blocked_by_legacy_cancellation_alias_without_workflow_id(
     assert _one(
         refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
     )["status"] == "paid"
+
+
+def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Path):
+    from payment_hmac_keyring import load_payment_hmac_keyring
+
+    workflow_id = load_payment_hmac_keyring().workflow_id(
+        key_version="V1",
+        purpose="subscription-chain",
+        user_id=USER_ID,
+        reference=CHARGE_ID,
+    )
+    operation_id = str(uuid4())
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) "
+            "VALUES (?,'payment','telegram_subscription_auto_renew_cancel','telegram',?,"
+            "NULL,?,'hmac-sha256-v1','V1',?,1,?,'succeeded',1,1,NULL,NULL,NULL,?,?,?,?)",
+            (
+                operation_id, USER_ID, "f" * 64, "a" * 64, str(workflow_id),
+                NOW.isoformat(), NOW.isoformat(), NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def successful_telegram_call(user_id, charge_id):
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(
+            _request(), telegram_call=successful_telegram_call
+        )
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert calls == [(USER_ID, CHARGE_ID)]
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refunded"
