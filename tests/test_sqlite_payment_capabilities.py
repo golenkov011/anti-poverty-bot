@@ -371,3 +371,71 @@ def test_refunded_reconciliation_resolves_only_review_and_inbox_records():
 
     connection.rollback()
     connection.close()
+
+
+
+def test_review_capability_consumes_exact_late_event_for_refunded_payment():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refunded")
+    _lock_refund_scope(capabilities)
+    connection.execute("DELETE FROM confirmed_payment_reviews WHERE charge_id='charge-1'")
+    settlement = sqlite_caps.SQLitePaymentSettlementCapability(
+        connection, capabilities.authorization_fence._order
+    )
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert settlement.record_confirmed_payment_review(
+        charge_id="charge-1", user_id=1, reason="late exact event", now=now
+    ) is True
+
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "processed"
+    assert connection.execute(
+        "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT status FROM subscriptions WHERE user_id=1"
+    ).fetchone()[0] == "active"
+
+    connection.rollback()
+    connection.close()
+
+
+def test_review_capability_keeps_conflicting_late_event_for_refunded_payment_in_inbox():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refunded")
+    _lock_refund_scope(capabilities)
+    connection.execute("DELETE FROM confirmed_payment_reviews WHERE charge_id='charge-1'")
+    connection.execute(
+        "UPDATE telegram_payment_events SET payload='conflicting-payload' WHERE charge_id='charge-1'"
+    )
+    settlement = sqlite_caps.SQLitePaymentSettlementCapability(
+        connection, capabilities.authorization_fence._order
+    )
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert settlement.record_confirmed_payment_review(
+        charge_id="charge-1", user_id=1, reason="conflicting late event", now=now
+    ) is False
+
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "needs_review"
+    assert connection.execute(
+        "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == 0
+    assert connection.execute(
+        "SELECT status FROM subscriptions WHERE user_id=1"
+    ).fetchone()[0] == "active"
+
+    connection.rollback()
+    connection.close()
