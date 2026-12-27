@@ -684,7 +684,7 @@ def test_chain_identity_change_between_reservation_and_claim_blocks_telegram_dis
     original_claim = cancellation._claim
     calls = []
 
-    def mutate_chain_then_claim(request, keyring, operation_id):
+    def mutate_chain_then_claim(request, keyring, operation_id, expected_snapshot):
         with closing(_connect(cancellation_db)) as connection:
             connection.execute(
                 "UPDATE telegram_subscription_chains SET last_charge_id=? "
@@ -696,7 +696,7 @@ def test_chain_identity_change_between_reservation_and_claim_blocks_telegram_dis
                 ("renewed-charge-after-reservation", USER_ID),
             )
             connection.commit()
-        return original_claim(request, keyring, operation_id)
+        return original_claim(request, keyring, operation_id, expected_snapshot)
 
     monkeypatch.setattr(cancellation, "_claim", mutate_chain_then_claim)
 
@@ -735,7 +735,7 @@ def test_expired_running_cancellation_becomes_unknown_without_redispatch(
     record, snapshot = cancellation._reserve(_request(), keyring)
     assert record is not None
     assert snapshot is not None
-    claimed = cancellation._claim(_request(), keyring, record.envelope.operation_id)
+    claimed = cancellation._claim(_request(), keyring, record.envelope.operation_id, snapshot)
     assert claimed is not None
     current, lease = claimed
     assert lease is not None
@@ -770,7 +770,7 @@ def test_running_cancellation_without_lease_expiry_is_quarantined(
     record, snapshot = cancellation._reserve(_request(), keyring)
     assert record is not None
     assert snapshot is not None
-    claimed = cancellation._claim(_request(), keyring, record.envelope.operation_id)
+    claimed = cancellation._claim(_request(), keyring, record.envelope.operation_id, snapshot)
     assert claimed is not None
     current, lease = claimed
     assert lease is not None
