@@ -620,6 +620,7 @@ def test_refund_service_fails_closed_when_postgres_adapter_is_not_available(monk
     ):
         refunds._connection_factory()
 
+
 def test_expired_running_refund_recovers_from_exact_history_after_review_write_failure(
     refund_db: Path, monkeypatch: pytest.MonkeyPatch,
 ):
@@ -672,6 +673,7 @@ def test_expired_running_refund_recovers_from_exact_history_after_review_write_f
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
     )["status"] == "SUCCEEDED"
+
 
 def test_exact_history_does_not_expire_a_live_running_refund_lease(refund_db: Path):
     keyring = refunds.load_payment_hmac_keyring()
