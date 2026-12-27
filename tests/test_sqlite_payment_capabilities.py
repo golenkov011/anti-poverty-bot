@@ -110,3 +110,198 @@ def test_begin_immediate_serializes_writers_and_rollback_releases_the_lock(tmp_p
     finally:
         first.close()
         second.close()
+
+
+def _refund_capabilities(connection, *, payment_status="paid"):
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY, authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE payments (
+            charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id INTEGER NOT NULL,
+            plan TEXT NOT NULL, currency TEXT NOT NULL, amount INTEGER NOT NULL,
+            status TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE subscriptions (
+            user_id INTEGER PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
+            starts_at TEXT NOT NULL, expires_at TEXT NOT NULL, telegram_charge_id TEXT NOT NULL,
+            auto_renew INTEGER NOT NULL, last_payment_charge_id TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE confirmed_payment_reviews (
+            charge_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, payload TEXT NOT NULL,
+            currency TEXT NOT NULL, amount INTEGER NOT NULL, is_recurring INTEGER NOT NULL,
+            is_first_recurring INTEGER, expires_at TEXT, reason TEXT NOT NULL,
+            status TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT
+        );
+        CREATE TABLE telegram_payment_events (
+            charge_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, payload TEXT NOT NULL,
+            currency TEXT NOT NULL, amount INTEGER NOT NULL, is_recurring INTEGER NOT NULL,
+            is_first_recurring INTEGER, expires_at TEXT, status TEXT NOT NULL,
+            failure_reason TEXT, received_at TEXT NOT NULL, processed_at TEXT
+        );
+        CREATE TABLE telegram_subscription_chains (
+            initial_charge_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            invoice_payload TEXT NOT NULL, plan TEXT NOT NULL, currency TEXT NOT NULL,
+            amount INTEGER NOT NULL, last_charge_id TEXT NOT NULL, starts_at TEXT NOT NULL,
+            expires_at TEXT, auto_renew TEXT NOT NULL, state TEXT NOT NULL,
+            review_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO user_authorization_fences VALUES
+            (1, 0, 0, NULL, '2026-12-24T00:00:00.000000Z');
+        INSERT INTO payments VALUES
+            ('charge-1','payload-1',1,'helper','XTR',100,'PAID_STATUS','2026-12-24T00:00:00.000000Z');
+        INSERT INTO subscriptions VALUES
+            (1,'helper','active','2026-12-24T00:00:00Z','2027-01-24T00:00:00Z',
+             'charge-1',1,'charge-1','2026-12-24T00:00:00Z');
+        INSERT INTO confirmed_payment_reviews VALUES
+            ('charge-1',1,'payload-1','XTR',100,0,NULL,NULL,'review','needs_review',
+             '2026-12-24T00:00:00Z',NULL);
+        INSERT INTO telegram_payment_events VALUES
+            ('charge-1',1,'payload-1','XTR',100,0,NULL,NULL,'received',NULL,
+             '2026-12-24T00:00:00Z',NULL);
+        INSERT INTO telegram_subscription_chains VALUES
+            ('charge-1',1,'payload-1','helper','XTR',100,'charge-1',
+             '2026-12-24T00:00:00Z','2027-01-24T00:00:00Z','enabled','active',NULL,
+             '2026-12-24T00:00:00Z','2026-12-24T00:00:00Z');
+        """.replace("PAID_STATUS", payment_status)
+    )
+    connection.commit()
+    connection.execute("BEGIN IMMEDIATE")
+    return sqlite_caps.sqlite_capability_builder(connection, TransactionPurpose.REFUND)
+
+
+def _lock_refund_scope(capabilities, user_id=1):
+    capabilities.authorization_fence.lock_authorization_fence(user_id)
+    capabilities.payment.lock_payment_scope(user_id)
+
+
+def _refund_snapshot(capabilities, status=None):
+    snapshot = capabilities.refund.get_payment_for_refund(
+        user_id=1, charge_id="charge-1"
+    )
+    assert snapshot is not None
+    if status is not None:
+        assert snapshot.status == status
+    return snapshot
+
+
+def test_refund_builder_shares_fence_payment_and_external_operation_lock_order():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection)
+
+    with pytest.raises(RuntimeError, match="authorization fence must lock this user first"):
+        capabilities.payment.lock_payment_scope(1)
+    _lock_refund_scope(capabilities)
+    assert capabilities.refund.get_payment_for_refund(
+        user_id=1, charge_id="charge-1"
+    ).status == "paid"
+
+    connection.rollback()
+    connection.close()
+
+
+def test_refund_reservation_only_transitions_paid_once():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection)
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "paid")
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert capabilities.refund.mark_refund_pending(snapshot=snapshot, now=now) is True
+    assert capabilities.refund.mark_refund_pending(snapshot=snapshot, now=now) is False
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refund_pending"
+
+    connection.rollback()
+    connection.close()
+
+
+def test_refund_finalization_preserves_all_legacy_side_effects_atomically():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refund_pending")
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "refund_pending")
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert capabilities.refund.finalize_refund(snapshot=snapshot, now=now) is True
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    assert connection.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
+    ).fetchone() == ("cancelled", 0)
+    assert connection.execute(
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "resolved"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "processed"
+    assert connection.execute(
+        "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
+    ).fetchone()[0] == "review_required"
+
+    connection.rollback()
+    connection.close()
+
+
+def test_refund_finalization_failure_rolls_back_every_side_effect():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refund_pending")
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "refund_pending")
+    connection.execute(
+        "CREATE TRIGGER reject_chain_review BEFORE UPDATE ON telegram_subscription_chains "
+        "BEGIN SELECT RAISE(ABORT, 'injected chain failure'); END"
+    )
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    with pytest.raises(sqlite3.IntegrityError, match="injected chain failure"):
+        capabilities.refund.finalize_refund(snapshot=snapshot, now=now)
+    connection.rollback()
+
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refund_pending"
+    assert connection.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
+    ).fetchone() == ("active", 1)
+    assert connection.execute(
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "needs_review"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "received"
+
+    connection.close()
+
+
+def test_refunded_reconciliation_resolves_only_review_and_inbox_records():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refunded")
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "refunded")
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert capabilities.refund.reconcile_refunded_payment(snapshot=snapshot, now=now) is True
+    assert connection.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
+    ).fetchone() == ("active", 1)
+    assert connection.execute(
+        "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
+    ).fetchone()[0] == "active"
+    assert connection.execute(
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "resolved"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "processed"
+
+    connection.rollback()
+    connection.close()
