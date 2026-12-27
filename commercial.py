@@ -3082,11 +3082,10 @@ async def show_plan_history(message: Message):
             lines.append(f"   Уровень риска: {plan_value('diagnostic_risk_level')}.")
         revision_source = plan["next_revision_source"]
         if revision_source:
-            reason = (
-                "новая финансовая диагностика"
-                if revision_source == "diagnostic_refresh"
-                else "ручное обновление плана"
-            )
+            reason = {
+                "diagnostic_refresh": "новая финансовая диагностика",
+                "premium_purchase": "покупка тарифа Премиум",
+            }.get(revision_source, "ручное обновление плана")
             open_before = int(plan["previous_open_count"] or 0)
             done_before = int(plan["previous_done_count"] or 0)
             new_count = int(plan["new_task_count"] or 0)
