@@ -2109,7 +2109,7 @@ async def admin_payment_event_review(message: Message):
             datetime.fromisoformat(event["expires_at"])
             if event["expires_at"] else None
         )
-        record_confirmed_payment_for_review(
+        review_recorded = record_confirmed_payment_for_review(
             charge_id=event["charge_id"],
             payload=event["payload"],
             user_id=event["user_id"],
@@ -2123,6 +2123,23 @@ async def admin_payment_event_review(message: Message):
             expires_at=expiry,
             reason="Promoted from durable Telegram payment inbox by administrator",
         )
+        if not review_recorded:
+            current_status = get_telegram_payment_event_status(charge_id)
+            if current_status == "processed":
+                await message.answer(
+                    "Этот платёж уже возвращён. Позднее событие закрыто без повторной активации "
+                    "и без создания записи ручного подтверждения."
+                )
+                return
+            mark_telegram_payment_event_review(
+                charge_id,
+                "Telegram payment event remains in the operator review inbox",
+            )
+            await message.answer(
+                "Новая запись в журнал подтверждённых платежей не создана. "
+                "Событие оставлено в очереди ручной проверки; доступ не активирован."
+            )
+            return
         mark_telegram_payment_event_review(
             charge_id,
             "Promoted to confirmed payment review by administrator",
