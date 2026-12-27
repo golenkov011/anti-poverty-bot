@@ -1268,6 +1268,118 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert "refund-charge-renewal" in chain["review_reason"]
 
 
+
+def test_existing_confirmed_review_conflict_is_not_reused_for_different_event(commercial_db):
+    user_id = 7793
+    charge_id = "review-row-conflict-charge"
+    payload = "review-row-conflict-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert record_telegram_payment_event(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?)",
+            (
+                charge_id, 7993, "different-review-payload", "XTR", 300,
+                1, 1, expiry.isoformat(), "old conflicting row", utc_now().isoformat(),
+            ),
+        )
+        conn.commit()
+
+    assert record_confirmed_payment_for_review(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="new event review",
+    ) is False
+
+    assert get_telegram_payment_event_status(charge_id) == "needs_review"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT user_id,payload,reason,status FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        event = conn.execute(
+            "SELECT failure_reason FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+    assert tuple(review) == (7993, "different-review-payload", "old conflicting row", "needs_review")
+    assert "identity conflicts" in event["failure_reason"].lower()
+
+
+def test_duplicate_confirmed_review_reopens_matching_review_and_event(commercial_db):
+    user_id = 7794
+    charge_id = "review-row-reopen-charge"
+    payload = "review-row-reopen-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert record_confirmed_payment_for_review(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="initial review",
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=?",
+            (utc_now().isoformat(), charge_id),
+        )
+        conn.execute(
+            "UPDATE telegram_payment_events SET status='received',failure_reason=NULL "
+            "WHERE charge_id=?",
+            (charge_id,),
+        )
+        conn.commit()
+
+    assert record_confirmed_payment_for_review(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="retry after interrupted review",
+    ) is False
+
+    assert get_telegram_payment_event_status(charge_id) == "needs_review"
+    review = list_confirmed_payment_reviews(user_id)[0]
+    assert review["charge_id"] == charge_id
+    assert review["reason"] == "retry after interrupted review"
+
 def test_confirmed_review_rechecks_durable_event_identity_under_user_lock(commercial_db):
     user_id = 7790
     payload = "confirmed-review-event-identity"
