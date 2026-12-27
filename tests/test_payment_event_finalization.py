@@ -541,11 +541,13 @@ def test_repeated_exact_payment_review_is_idempotent(payment_db):
             ("review-idempotent-charge",),
         ).fetchone()[0]
         review = conn.execute(
-            "SELECT user_id,payload,status FROM confirmed_payment_reviews WHERE charge_id=?",
+            "SELECT user_id,payload,status,reason FROM confirmed_payment_reviews WHERE charge_id=?",
             ("review-idempotent-charge",),
         ).fetchone()
     assert rows == 1
-    assert tuple(review) == (7102, "review-idempotent-payload", "needs_review")
+    assert tuple(review) == (
+        7102, "review-idempotent-payload", "needs_review", "manual review retry"
+    )
     assert cs.get_telegram_payment_event_status("review-idempotent-charge") == "needs_review"
 
 
