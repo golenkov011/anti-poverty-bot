@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -619,3 +619,58 @@ def test_refund_service_fails_closed_when_postgres_adapter_is_not_available(monk
         match="payment refund currently requires the approved SQLite adapter",
     ):
         refunds._connection_factory()
+
+def test_expired_running_refund_recovers_from_exact_history_after_review_write_failure(
+    refund_db: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    async def telegram_call(user_id, charge_id):
+        with closing(sqlite3.connect(refund_db)) as connection:
+            connection.executescript(
+                """
+                CREATE TRIGGER reject_refund_chain BEFORE UPDATE ON telegram_subscription_chains
+                BEGIN SELECT RAISE(ABORT, 'injected chain update failure'); END;
+                CREATE TRIGGER reject_refund_needs_review
+                BEFORE UPDATE OF status ON external_operations
+                WHEN NEW.status='NEEDS_REVIEW'
+                BEGIN SELECT RAISE(ABORT, 'injected review write failure'); END;
+                """
+            )
+            connection.commit()
+        return True
+
+    first = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+    assert first.status is RefundResultStatus.NEEDS_REVIEW
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "RUNNING"
+
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.executescript(
+            "DROP TRIGGER reject_refund_chain; DROP TRIGGER reject_refund_needs_review;"
+        )
+        connection.commit()
+
+    from datetime import timedelta
+    monkeypatch.setattr(refunds, "_now", lambda: NOW + timedelta(minutes=6))
+    result = refunds.reconcile_confirmed_payment_refund(
+        _request(),
+        transaction_id=CHARGE_ID,
+        receiver_user_id=USER_ID,
+        pages_fetched=1,
+        query_complete=True,
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refunded"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "SUCCEEDED"
+
