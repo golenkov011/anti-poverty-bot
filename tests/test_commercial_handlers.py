@@ -1446,7 +1446,7 @@ def test_uncertain_refund_reconciliation_scans_second_telegram_history_page():
     )
 
 
-def test_refund_pending_does_not_repeat_api_call_when_history_is_unavailable(monkeypatch):
+def test_refund_pending_without_operation_stays_manual_when_history_is_unavailable(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     payment = _payment(
         charge_id="uncertain-refund",
@@ -1456,26 +1456,25 @@ def test_refund_pending_does_not_repeat_api_call_when_history_is_unavailable(mon
     )
     payment["status"] = "refund_pending"
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    finalized = []
-    monkeypatch.setattr(
-        commercial, "mark_payment_refunded",
-        lambda charge: finalized.append(charge) or True,
+    refunds = _stub_refund_service(
+        monkeypatch, status=refund_service.RefundResultStatus.NEEDS_REVIEW,
+        call_provider=False,
     )
 
     class UnavailableHistoryBot(FakeBot):
         async def get_star_transactions(self, **kwargs):
-            raise RuntimeError("history unavailable")
+            raise AssertionError("legacy pending rows must not be reconciled automatically")
 
     bot = UnavailableHistoryBot()
     message = FakeMessage("/refund 777 uncertain-refund", bot, user_id=9001)
     asyncio.run(commercial.admin_refund(message))
 
+    assert refunds["execute"][0].charge_id == "uncertain-refund"
+    assert refunds["provider"] == []
     assert bot.refunds == []
-    assert finalized == []
-    assert "повторный запрос возврата не отправлялся" in message.answers[-1].lower()
+    assert "ручной проверки" in message.answers[-1].lower()
 
-
-def test_refund_pending_with_completed_empty_history_never_repeats_provider_call(monkeypatch):
+def test_refund_pending_with_empty_history_is_not_adopted_or_retried(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     payment = _payment(
         charge_id="uncertain-refund-empty-history",
@@ -1485,12 +1484,10 @@ def test_refund_pending_with_completed_empty_history_never_repeats_provider_call
     )
     payment["status"] = "refund_pending"
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    finalized = []
-    monkeypatch.setattr(
-        commercial, "mark_payment_refunded",
-        lambda charge: finalized.append(charge) or True,
+    refunds = _stub_refund_service(
+        monkeypatch, status=refund_service.RefundResultStatus.NEEDS_REVIEW,
+        call_provider=False,
     )
-
     bot = FakeBot(transactions=[])
     message = FakeMessage(
         "/refund 777 uncertain-refund-empty-history", bot, user_id=9001
@@ -1498,11 +1495,9 @@ def test_refund_pending_with_completed_empty_history_never_repeats_provider_call
 
     asyncio.run(commercial.admin_refund(message))
 
+    assert refunds["provider"] == []
     assert bot.refunds == []
-    assert finalized == []
-    assert "подтверждение возврата не найдено" in message.answers[-1].lower()
-    assert "повторный запрос не отправлялся" in message.answers[-1].lower()
-
+    assert "ручной проверки" in message.answers[-1].lower()
 
 def test_buy_blocks_checkout_while_payment_review_is_unresolved(monkeypatch):
     monkeypatch.setenv("PAYMENTS_ENABLED", "1")
@@ -1592,19 +1587,18 @@ def test_already_refunded_command_only_reconciles_local_review_records(monkeypat
     )
     payment["status"] = "refunded"
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    reconciled = []
-    monkeypatch.setattr(
-        commercial, "mark_payment_refunded",
-        lambda charge: reconciled.append(charge) or True,
+    refunds = _stub_refund_service(
+        monkeypatch, status=refund_service.RefundResultStatus.ALREADY_REFUNDED,
+        call_provider=False,
     )
     bot = FakeBot()
     message = FakeMessage("/refund 777 already-refunded", bot, user_id=9001)
     asyncio.run(commercial.admin_refund(message))
 
-    assert reconciled == ["already-refunded"]
+    assert len(refunds["execute"]) == 1
+    assert refunds["provider"] == []
     assert bot.refunds == []
-    assert "связанные записи журнала сверены" in message.answers[-1].lower()
-
+    assert "уже возвращён" in message.answers[-1].lower()
 
 def test_admin_refund_can_recover_orphan_stars_payment_from_exact_telegram_history(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
@@ -1626,8 +1620,7 @@ def test_admin_refund_can_recover_orphan_stars_payment_from_exact_telegram_histo
         commercial, "record_orphan_star_payment_for_refund",
         lambda *args: recorded.append(args) or True,
     )
-    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda _: True)
-    monkeypatch.setattr(commercial, "mark_payment_refunded", lambda _: True)
+    refunds = _stub_refund_service(monkeypatch)
     transaction = SimpleNamespace(
         id=charge,
         amount=777,
@@ -1643,29 +1636,30 @@ def test_admin_refund_can_recover_orphan_stars_payment_from_exact_telegram_histo
     asyncio.run(commercial.admin_refund(message))
 
     assert recorded == [(charge, 777, payload, 777)]
+    assert refunds["execute"][0].charge_id == charge
     assert bot.refunds == [{
         "user_id": 777,
         "telegram_payment_charge_id": charge,
     }]
-    assert "возврат stars подтверждён" in message.answers[-1].lower()
-
+    assert "возврат подтверждён" in message.answers[-1].lower()
 
 def test_admin_refund_rejects_orphan_charge_not_found_in_telegram_history(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: None)
     recorded = []
     monkeypatch.setattr(
         commercial, "record_orphan_star_payment_for_refund",
         lambda *args: recorded.append(args) or True,
     )
+    refunds = _stub_refund_service(monkeypatch)
     bot = FakeBot(transactions=[])
     message = FakeMessage("/refund 777 missing-orphan-charge", bot, user_id=9001)
     asyncio.run(commercial.admin_refund(message))
 
     assert recorded == []
+    assert refunds["execute"] == []
     assert bot.refunds == []
     assert "не найден" in message.answers[-1].lower()
-
 
 def test_payment_event_reconcile_command_is_admin_only_and_does_not_grant_access(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
@@ -2495,7 +2489,7 @@ def test_cancel_subscription_does_not_repeat_telegram_call_when_local_sync_fails
     assert "Не повторяй команду" in message.answers[-1]
 
 
-def test_refund_does_not_repeat_cancel_when_local_sync_fails(monkeypatch):
+def test_refund_stops_if_subscription_cancellation_finalization_fails(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     payment = _payment(
         charge_id="initial-charge",
@@ -2503,22 +2497,35 @@ def test_refund_does_not_repeat_cancel_when_local_sync_fails(monkeypatch):
         original_charge="initial-charge",
     )
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    monkeypatch.setattr(
-        commercial, "mark_subscription_cancelled",
-        lambda *_: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+    calls = []
+
+    async def fail_after_provider(request, *, telegram_call):
+        calls.append(request)
+        await telegram_call(request.user_id, request.initial_charge_id)
+        raise RuntimeError("database unavailable during cancellation finalization")
+
+    fake = SimpleNamespace(
+        CancellationActorKind=cancellation_service.CancellationActorKind,
+        CancellationRequest=cancellation_service.CancellationRequest,
+        CancellationResultStatus=cancellation_service.CancellationResultStatus,
+        execute_subscription_cancellation=fail_after_provider,
     )
-    monkeypatch.setattr(commercial, "mark_payment_refund_pending", lambda _: True)
+    monkeypatch.setitem(sys.modules, "subscription_cancellation_service", fake)
+    refunds = _stub_refund_service(monkeypatch)
     bot = FakeBot(cancellation_result=True)
     message = FakeMessage("/refund 777 initial-charge", bot, user_id=9001)
 
     asyncio.run(commercial.admin_refund(message))
 
-    assert len(bot.cancellations) == 1
+    assert len(calls) == 1
+    assert bot.cancellations == [{
+        "user_id": 777,
+        "telegram_payment_charge_id": "initial-charge",
+        "is_canceled": True,
+    }]
+    assert refunds["execute"] == []
     assert bot.refunds == []
-    assert "Telegram подтвердил отключение автопродления" in message.answers[-1]
-    assert "Не повторяй /refund" in message.answers[-1]
-
-
+    assert any("отмену автопродления" in answer.lower() for answer in message.answers)
 
 def test_ai_pending_queue_command_is_admin_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
