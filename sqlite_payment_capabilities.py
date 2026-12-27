@@ -45,6 +45,7 @@ from transaction_uow import (
     PaymentCapabilitySet,
     PaymentRefundCapabilitySet,
     RefundPaymentSnapshot,
+    RefundChainCandidate,
     PaymentSettlementResult,
     PaymentSettlementStatus,
     TransactionPurpose,
@@ -331,6 +332,39 @@ class SQLitePaymentRefundCapability:
             user_id=row["user_id"], charge_id=row["charge_id"],
             payload=row["payload"], plan=row["plan"], currency=row["currency"],
             amount=row["amount"], status=row["status"],
+        )
+
+    def list_refund_chain_candidates(
+        self, *, snapshot: RefundPaymentSnapshot
+    ) -> tuple[RefundChainCandidate, ...]:
+        self._validate_snapshot(snapshot)
+        self._require_payment_lock(snapshot.user_id)
+        cursor = self._connection.execute(
+            "SELECT c.initial_charge_id,c.user_id,c.invoice_payload,c.plan,c.currency,"
+            "c.amount,c.last_charge_id,c.state,"
+            "CASE WHEN p.charge_id IS NOT NULL AND p.payload=c.invoice_payload "
+            "AND p.plan=c.plan AND p.currency=c.currency AND p.amount=c.amount "
+            "THEN 1 ELSE 0 END AS original_payment_matches "
+            "FROM telegram_subscription_chains c "
+            "LEFT JOIN payments p ON p.charge_id=c.initial_charge_id AND p.user_id=c.user_id "
+            "WHERE c.user_id=? AND c.invoice_payload=? "
+            "ORDER BY c.initial_charge_id",
+            (snapshot.user_id, snapshot.payload),
+        )
+        rows = cursor.fetchall()
+        return tuple(
+            RefundChainCandidate(
+                initial_charge_id=row["initial_charge_id"],
+                user_id=row["user_id"],
+                invoice_payload=row["invoice_payload"],
+                plan=row["plan"],
+                currency=row["currency"],
+                amount=row["amount"],
+                last_charge_id=row["last_charge_id"],
+                state=row["state"],
+                original_payment_matches=bool(row["original_payment_matches"]),
+            )
+            for row in rows
         )
 
     def _current_status(self, snapshot: RefundPaymentSnapshot) -> str | None:
