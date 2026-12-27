@@ -636,8 +636,11 @@ def test_refund_finalization_rolls_back_when_chain_immutable_identity_changes():
         "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
     ).fetchone()[0] == "received"
     assert connection.execute(
-        "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
-    ).fetchone()[0] == "active"
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "needs_review"
+    assert connection.execute(
+        "SELECT state,review_reason FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
+    ).fetchone() == ("active", None)
 
     connection.close()
 
