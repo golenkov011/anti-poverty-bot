@@ -71,6 +71,23 @@ def _coordinator(uow) -> ExternalOperationCoordinator:
     )
 
 
+def _require_owned_payment_operation(uow, operation_id: UUID, user_id: int):
+    """Fail closed unless this operation belongs to this exact Telegram payment scope."""
+    operation = uow.external_operations.get_operation(operation_id)
+    if (
+        operation is None
+        or operation.envelope.domain is not ExternalOperationDomain.PAYMENT
+        or operation.envelope.user_id != user_id
+        or operation.envelope.provider != _PAYMENT_PROVIDER
+        or operation.envelope.operation_type != _PAYMENT_OPERATION_TYPE
+        or operation.envelope.fingerprint_schema_version != 2
+    ):
+        raise ExternalOperationIdentityConflict(
+            "payment operation does not belong to the requested user/payment scope"
+        )
+    return operation
+
+
 def reserve_payment_invoice_operation(
     *, user_id: int, plan: str, amount: int, payload: str,
     subscription_period_days: int,
@@ -143,6 +160,7 @@ def start_payment_invoice_operation(
     """Claim and mark RUNNING before invoking Telegram, in one local transaction."""
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.CLAIM) as uow:
         _lock_payment_user(uow, user_id)
+        _require_owned_payment_operation(uow, operation_id, user_id)
         coordinator = _coordinator(uow)
         _record, lease = coordinator.claim_in(
             uow.external_operations,
@@ -174,6 +192,7 @@ def finish_payment_invoice_operation(
         raise ValueError("unsupported invoice-link completion state")
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
         _lock_payment_user(uow, user_id, require_dispatch_allowed=False)
+        _require_owned_payment_operation(uow, operation_id, user_id)
         _coordinator(uow).finish_in(
             uow.external_operations,
             operation_id,
