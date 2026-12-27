@@ -428,6 +428,8 @@ async def execute_subscription_cancellation(
             CancellationResultStatus.NEEDS_REVIEW,
             snapshot.expires_at if snapshot else None,
         )
+    if snapshot is None:
+        return CancellationResult(CancellationResultStatus.NEEDS_REVIEW)
     if record.status is ExternalOperationStatus.NEEDS_REVIEW:
         return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
     if record.status is ExternalOperationStatus.UNKNOWN:
@@ -446,8 +448,6 @@ async def execute_subscription_cancellation(
         return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
     if record.status is ExternalOperationStatus.CLAIMED:
         return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
-    if snapshot is None:
-        return CancellationResult(CancellationResultStatus.NEEDS_REVIEW)
 
     claimed = _claim(request, keyring, record.envelope.operation_id)
     if claimed is None:
