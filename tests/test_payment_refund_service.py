@@ -654,7 +654,6 @@ def test_expired_running_refund_recovers_from_exact_history_after_review_write_f
         )
         connection.commit()
 
-    from datetime import timedelta
     monkeypatch.setattr(refunds, "_now", lambda: NOW + timedelta(minutes=6))
     result = refunds.reconcile_confirmed_payment_refund(
         _request(),
