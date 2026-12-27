@@ -387,15 +387,15 @@ def _expire_stale_running(
         if current is None or current.status is not ExternalOperationStatus.RUNNING:
             return current
         now = _now()
-        if current.lease_expires_at is None or current.lease_expires_at > now:
-            return current
-        if current.lease_token is None:
+        if current.lease_expires_at is None or current.lease_token is None:
             _coordinator(uow).mark_needs_review_in(
                 uow.external_operations,
                 operation_id,
                 actor_ref_hash=actor_hash,
             )
             return uow.external_operations.get_operation(operation_id)
+        if current.lease_expires_at > now:
+            return current
         return _coordinator(uow).expire_running_in(
             uow.external_operations,
             operation_id,
