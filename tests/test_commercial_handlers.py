@@ -309,6 +309,13 @@ def test_uncertain_refund_without_positive_history_is_never_retried(monkeypatch)
     assert all("Повторный запрос" in answer or "не отправлялся" in answer for answer in message.answers)
 
 def test_cancel_subscription_works_after_access_expired(monkeypatch):
+    from subscription_cancellation_service import (
+        CancellationActorKind,
+        CancellationResult,
+        CancellationResultStatus,
+    )
+    import subscription_cancellation_service as cancellation_service
+
     expired = {
         "plan": "helper",
         "expires_at": "2026-01-01T00:00:00+00:00",
@@ -316,23 +323,35 @@ def test_cancel_subscription_works_after_access_expired(monkeypatch):
         "auto_renew": 1,
     }
     monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda _: expired)
-    synced = []
+    calls = []
+
+    async def execute(request, *, telegram_call):
+        calls.append(request)
+        assert await telegram_call(request.user_id, request.initial_charge_id) is True
+        return CancellationResult(
+            CancellationResultStatus.SUCCEEDED,
+            expires_at="2026-01-01T00:00:00+00:00",
+        )
+
     monkeypatch.setattr(
-        commercial, "mark_subscription_cancelled",
-        lambda user_id, charge: synced.append((user_id, charge)) or True,
+        cancellation_service, "execute_subscription_cancellation", execute
     )
     bot = FakeBot()
     message = FakeMessage("/cancel_subscription", bot, user_id=9001)
 
     asyncio.run(commercial.cancel_subscription(message))
 
+    assert len(calls) == 1
+    assert calls[0].user_id == 9001
+    assert calls[0].initial_charge_id == "original-charge"
+    assert calls[0].actor_id == 9001
+    assert calls[0].actor_kind is CancellationActorKind.USER
     assert bot.cancellations == [{
         "user_id": 9001,
         "telegram_payment_charge_id": "original-charge",
         "is_canceled": True,
     }]
     assert any("Автопродление отключено" in answer for answer in message.answers)
-    assert synced == [(9001, "original-charge")]
 
 
 def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
