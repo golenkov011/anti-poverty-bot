@@ -331,6 +331,25 @@ def _finalize(
         )
 
 
+def _mark_needs_review(
+    request: CancellationRequest,
+    keyring: PaymentHMACKeyring,
+    operation_id: UUID,
+) -> None:
+    """Quarantine a confirmed provider effect when atomic local finalization fails."""
+    actor_hash = _actor_ref_hash(request, keyring)
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
+        current = uow.external_operations.get_operation(operation_id)
+        if current is None or current.status is not ExternalOperationStatus.RUNNING:
+            return
+        _coordinator(uow).mark_needs_review_in(
+            uow.external_operations,
+            operation_id,
+            actor_ref_hash=actor_hash,
+        )
+
+
 async def execute_subscription_cancellation(
     request: CancellationRequest,
     *,
@@ -409,8 +428,20 @@ async def execute_subscription_cancellation(
         )
         return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
 
-    _finalize(
-        request, keyring, snapshot, record.envelope.operation_id,
-        lease.lease_token, lease.fencing_version, confirmed_success=True,
-    )
+    try:
+        _finalize(
+            request, keyring, snapshot, record.envelope.operation_id,
+            lease.lease_token, lease.fencing_version, confirmed_success=True,
+        )
+    except Exception:
+        # Telegram confirmed the effect. Never dispatch the cancellation again:
+        # preserve the failed local transaction and quarantine the operation.
+        try:
+            _mark_needs_review(
+                request, keyring, record.envelope.operation_id,
+            )
+        except Exception:
+            # If storage is unavailable, RUNNING remains a safe no-retry fence.
+            pass
+        raise
     return CancellationResult(CancellationResultStatus.SUCCEEDED, snapshot.expires_at)
