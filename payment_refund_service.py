@@ -282,6 +282,19 @@ def _reserve(
                 reference=request.charge_id,
             )
 
+        if chain_resolution.status is RefundChainResolutionStatus.FOUND:
+            cancellation = uow.external_operations.get_operation_by_workflow(
+                user_id=request.user_id,
+                workflow_id=workflow_id,
+                operation_type="telegram_subscription_auto_renew_cancel",
+            )
+            if cancellation is not None and (
+                cancellation.envelope.provider != _PROVIDER
+                or cancellation.envelope.fingerprint_schema_version != 1
+                or cancellation.status is not ExternalOperationStatus.SUCCEEDED
+            ):
+                return RefundResultStatus.NEEDS_REVIEW, None
+
         existing = _find_existing(uow, aliases)
         expected_fingerprint = _fingerprint(snapshot)
         if existing is not None:
