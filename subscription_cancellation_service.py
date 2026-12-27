@@ -187,14 +187,18 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
         existing = _find_existing(uow, aliases)
         expected_fingerprint = _fingerprint(snapshot)
         if existing is not None:
-            expected_workflow_id = None
-            if existing.envelope.workflow_id is not None:
-                expected_workflow_id = keyring.workflow_id(
-                    key_version=load_payment_workflow_key_version(),
-                    purpose="subscription-chain",
-                    user_id=request.user_id,
-                    reference=request.initial_charge_id,
+            # Legacy cancellation rows without workflow correlation cannot be
+            # rebound safely: a PREPARED row is not proof of our current chain.
+            if existing.envelope.workflow_id is None:
+                raise ExternalOperationIdentityConflict(
+                    "legacy cancellation operation has no workflow correlation and requires manual review"
                 )
+            expected_workflow_id = keyring.workflow_id(
+                key_version=load_payment_workflow_key_version(),
+                purpose="subscription-chain",
+                user_id=request.user_id,
+                reference=request.initial_charge_id,
+            )
             if (
                 existing.envelope.domain is not ExternalOperationDomain.PAYMENT
                 or existing.envelope.user_id != request.user_id
