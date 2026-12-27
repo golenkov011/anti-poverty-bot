@@ -200,6 +200,19 @@ def _reserve(
             return RefundResultStatus.NOT_FOUND, None
 
         if snapshot.status == "refunded":
+            existing_refund = _find_existing(uow, aliases)
+            if existing_refund is not None:
+                if existing_refund.status is ExternalOperationStatus.UNKNOWN:
+                    if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
+                        return RefundResultStatus.NEEDS_REVIEW, None
+                    return RefundResultStatus.UNKNOWN, None
+                if existing_refund.status in {
+                    ExternalOperationStatus.RUNNING,
+                    ExternalOperationStatus.CLAIMED,
+                }:
+                    return RefundResultStatus.IN_PROGRESS, None
+                if existing_refund.status is not ExternalOperationStatus.SUCCEEDED:
+                    return RefundResultStatus.NEEDS_REVIEW, None
             if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
                 return RefundResultStatus.NEEDS_REVIEW, None
             return RefundResultStatus.ALREADY_REFUNDED, None
