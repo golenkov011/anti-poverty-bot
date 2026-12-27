@@ -844,3 +844,67 @@ def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Pa
     assert _one(
         refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
     )["status"] == "refunded"
+
+
+def test_refund_rejects_succeeded_cancellation_with_conflicting_fingerprint(
+    refund_db: Path,
+):
+    from payment_hmac_keyring import load_payment_hmac_keyring
+
+    keyring = load_payment_hmac_keyring()
+    workflow_id = keyring.workflow_id(
+        key_version="V1",
+        purpose="subscription-chain",
+        user_id=USER_ID,
+        reference=CHARGE_ID,
+    )
+    aliases = keyring.payment_identity_aliases(
+        user_id=USER_ID,
+        provider="telegram",
+        operation_type="telegram_subscription_auto_renew_cancel",
+        reference_kind="telegram_subscription_chain_cancel",
+        provider_reference=CHARGE_ID,
+    )
+    alias = aliases[0]
+    operation_id = str(uuid4())
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) "
+            "VALUES (?,'payment','telegram_subscription_auto_renew_cancel','telegram',?,"
+            "NULL,?,?,?,?,1,?,'succeeded',1,1,NULL,NULL,NULL,?,?,?,?)",
+            (
+                operation_id, USER_ID, alias.external_reference_hash,
+                alias.reference_algorithm_version, alias.reference_key_version,
+                "e" * 64, str(workflow_id), NOW.isoformat(), NOW.isoformat(),
+                NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO external_operation_identity_aliases "
+            "(domain,user_id,provider,operation_type,external_reference_hash,"
+            "reference_algorithm_version,reference_key_version,operation_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                alias.external_reference_hash, alias.reference_algorithm_version,
+                alias.reference_key_version, operation_id, NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+
+    async def forbidden_telegram_call(_user_id, _charge_id):
+        pytest.fail("refund must not trust a succeeded operation with a conflicting fingerprint")
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=forbidden_telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.NEEDS_REVIEW
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "paid"
