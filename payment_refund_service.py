@@ -179,16 +179,6 @@ def _lock_user(uow, user_id: int) -> None:
     uow.payment.lock_payment_scope(user_id)
 
 
-def _workflow_id(
-    keyring: PaymentHMACKeyring, request: RefundRequest, snapshot: RefundPaymentSnapshot
-) -> UUID:
-    resolution = resolve_refund_chain(
-        snapshot=snapshot,
-        candidates=uow_candidates_placeholder,
-    )
-    raise RuntimeError("unreachable")
-
-
 def _reserve(
     request: RefundRequest, keyring: PaymentHMACKeyring
 ) -> tuple[RefundResultStatus, _Reservation | None]:
