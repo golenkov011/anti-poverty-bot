@@ -832,10 +832,50 @@ def record_confirmed_payment_for_review(
             return False
 
         existing = _execute(
-            conn, "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM confirmed_payment_reviews WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
         if existing is not None:
+            exact_review_identity = (
+                existing["user_id"] == user_id
+                and existing["payload"] == payload
+                and existing["currency"] == currency
+                and existing["amount"] == amount
+                and existing["is_recurring"] == (1 if is_recurring else 0)
+                and existing["is_first_recurring"] == (
+                    None if is_first_recurring is None else (1 if is_first_recurring else 0)
+                )
+                and existing["expires_at"] == expiry_text
+            )
+            if not exact_review_identity:
+                if durable_event is not None:
+                    _execute(
+                        conn,
+                        "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                        "WHERE charge_id=? AND status IN ('received','needs_review')",
+                        (
+                            "Existing confirmed payment review identity conflicts with durable Telegram event",
+                            charge_id,
+                        ),
+                    )
+                conn.commit()
+                return False
+
+            _execute(
+                conn,
+                "UPDATE confirmed_payment_reviews SET status='needs_review',reason=?,resolved_at=NULL "
+                "WHERE charge_id=?",
+                (reason[:500], charge_id),
+            )
+            if durable_event is not None:
+                _execute(
+                    conn,
+                    "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                    "WHERE charge_id=? AND status IN ('received','needs_review')",
+                    (reason[:500], charge_id),
+                )
             conn.commit()
             return False
 
