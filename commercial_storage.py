@@ -2203,7 +2203,7 @@ def add_plan_tasks(
             latest_subscription = _execute(
                 conn,
                 "UPDATE subscriptions SET updated_at=updated_at "
-                "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
+                "WHERE user_id=? AND status='active' AND plan='premium' AND last_payment_charge_id=?",
                 (user_id, idempotency_key),
             )
             if latest_subscription.rowcount != 1:
