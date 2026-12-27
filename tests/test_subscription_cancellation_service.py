@@ -675,3 +675,53 @@ def test_actor_identity_is_not_stored_as_plaintext_in_operation_audit(
     assert audit is not None
     assert audit["actor_ref_hash"] is not None
     assert str(ADMIN_ID) not in audit["actor_ref_hash"]
+
+
+
+def test_chain_identity_change_between_reservation_and_claim_blocks_telegram_dispatch(
+    cancellation_db: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    original_claim = cancellation._claim
+    calls = []
+
+    def mutate_chain_then_claim(request, keyring, operation_id):
+        with closing(_connect(cancellation_db)) as connection:
+            connection.execute(
+                "UPDATE telegram_subscription_chains SET last_charge_id=? "
+                "WHERE initial_charge_id=?",
+                ("renewed-charge-after-reservation", INITIAL_CHARGE_ID),
+            )
+            connection.execute(
+                "UPDATE subscriptions SET last_payment_charge_id=? WHERE user_id=?",
+                ("renewed-charge-after-reservation", USER_ID),
+            )
+            connection.commit()
+        return original_claim(request, keyring, operation_id)
+
+    monkeypatch.setattr(cancellation, "_claim", mutate_chain_then_claim)
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    from external_operation import ExternalOperationIdentityConflict
+
+    with pytest.raises(
+        ExternalOperationIdentityConflict,
+        match="changed between cancellation reservation and claim",
+    ):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=telegram_call,
+            )
+        )
+
+    assert calls == []
+    assert _operation(cancellation_db)["status"] == "prepared"
+    subscription = _one(
+        cancellation_db,
+        "SELECT auto_renew,last_payment_charge_id FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )
+    assert subscription["auto_renew"] == 1
+    assert subscription["last_payment_charge_id"] == "renewed-charge-after-reservation"
