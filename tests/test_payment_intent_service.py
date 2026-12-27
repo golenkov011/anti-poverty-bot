@@ -507,3 +507,22 @@ def test_finish_rejects_operation_owned_by_another_user(payment_db: Path):
 
     assert _operation(payment_db, operation_id)["status"] == "running"
     assert _payment_intent(payment_db)["status"] == "pending"
+
+
+
+def test_start_rejects_expired_prepared_invoice_operation(
+    payment_db: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    operation_id = _reserve(payment_db)
+    monkeypatch.setattr(
+        payment_service, "_now", lambda: NOW + timedelta(minutes=31)
+    )
+
+    with pytest.raises(ExternalOperationLeaseError, match="invoice operation is expired"):
+        payment_service.start_payment_invoice_operation(
+            user_id=USER_ID,
+            operation_id=operation_id,
+        )
+
+    assert _operation(payment_db, operation_id)["status"] == "prepared"
+    assert _payment_intent(payment_db)["status"] == "pending"
