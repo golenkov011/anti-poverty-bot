@@ -548,6 +548,57 @@ def test_repeated_exact_payment_review_is_idempotent(payment_db):
     assert tuple(review) == (7102, "review-idempotent-payload", "needs_review")
     assert cs.get_telegram_payment_event_status("review-idempotent-charge") == "needs_review"
 
+
+def test_review_reopens_matching_resolved_row_when_event_still_needs_review(payment_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.create_payment_intent(
+        7103, "helper", 300, "review-reopen-payload"
+    )
+    assert cs.record_telegram_payment_event(
+        charge_id="review-reopen-charge",
+        payload="review-reopen-payload",
+        user_id=7103,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    assert cs.record_confirmed_payment_for_review(
+        charge_id="review-reopen-charge",
+        payload="review-reopen-payload",
+        user_id=7103,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="initial review",
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=?",
+            (datetime.now(timezone.utc).isoformat(), "review-reopen-charge"),
+        )
+        conn.commit()
+
+    assert payment_confirmation.review_telegram_payment_event(
+        charge_id="review-reopen-charge",
+        user_id=7103,
+        reason="event remains unresolved",
+    ) is True
+
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT status,resolved_at,reason FROM confirmed_payment_reviews "
+            "WHERE charge_id=?",
+            ("review-reopen-charge",),
+        ).fetchone()
+    assert review["status"] == "needs_review"
+    assert review["resolved_at"] is None
+    assert review["reason"] == "event remains unresolved"
+
 def test_admin_reconciliation_uses_exact_evidence_and_resolves_review(payment_db):
     _seed_confirmed_first_payment()
     assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
