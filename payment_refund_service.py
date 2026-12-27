@@ -14,10 +14,12 @@ from uuid import UUID, uuid4
 
 from external_operation import (
     ExternalOperationDomain,
+    ExternalOperationEvidenceOutcome,
     ExternalOperationEnvelope,
     ExternalOperationIdentity,
     ExternalOperationIdentityConflict,
     ExternalOperationStatus,
+    _issue_verified_external_operation_evidence,
     PaymentFingerprintSchema,
     build_payment_operation_fingerprint,
 )
@@ -421,3 +423,124 @@ async def execute_payment_refund(
     return RefundResult(
         RefundResultStatus.SUCCEEDED if finalized else RefundResultStatus.NEEDS_REVIEW
     )
+
+
+def reconcile_confirmed_payment_refund(
+    request: RefundRequest,
+    *,
+    transaction_id: str,
+    receiver_user_id: int,
+    pages_fetched: int,
+    query_complete: bool,
+) -> RefundResult:
+    """Finalize UNKNOWN only from exact positive Telegram transaction evidence."""
+    if transaction_id != request.charge_id or receiver_user_id != request.user_id:
+        return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+    if type(pages_fetched) is not int or pages_fetched < 1 or query_complete is not True:
+        return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+
+    keyring = load_payment_hmac_keyring()
+    actor_hash = _actor_ref_hash(request, keyring)
+    aliases = _identity_aliases(keyring, request)
+    key_version = load_payment_workflow_key_version()
+
+    with _manager().payment_refund_unit_of_work() as uow:
+        _lock_user(uow, request.user_id)
+        snapshot = uow.refund.get_payment_for_refund(
+            user_id=request.user_id, charge_id=request.charge_id
+        )
+        if snapshot is None:
+            return RefundResult(RefundResultStatus.NOT_FOUND)
+
+        chain_resolution = resolve_refund_chain(
+            snapshot=snapshot,
+            candidates=uow.refund.list_refund_chain_candidates(snapshot=snapshot),
+        )
+        if chain_resolution.status is RefundChainResolutionStatus.FOUND:
+            assert chain_resolution.candidate is not None
+            workflow_id = keyring.workflow_id(
+                key_version=key_version,
+                purpose="subscription-chain",
+                user_id=request.user_id,
+                reference=chain_resolution.candidate.initial_charge_id,
+            )
+        elif chain_resolution.status is RefundChainResolutionStatus.UNMATCHED:
+            workflow_id = keyring.workflow_id(
+                key_version=key_version,
+                purpose="unmatched-refund",
+                user_id=request.user_id,
+                reference=request.charge_id,
+            )
+        else:
+            return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+
+        operation = _find_existing(uow, aliases)
+        if operation is None or (
+            operation.envelope.domain is not ExternalOperationDomain.PAYMENT
+            or operation.envelope.user_id != request.user_id
+            or operation.envelope.provider != _PROVIDER
+            or operation.envelope.operation_type != _OPERATION_TYPE
+            or operation.envelope.fingerprint != _fingerprint(snapshot)
+            or operation.envelope.workflow_id != workflow_id
+        ):
+            return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+        if operation.status is not ExternalOperationStatus.UNKNOWN:
+            if operation.status in {
+                ExternalOperationStatus.RUNNING,
+                ExternalOperationStatus.CLAIMED,
+            }:
+                return RefundResult(RefundResultStatus.IN_PROGRESS)
+            if operation.status is ExternalOperationStatus.SUCCEEDED and snapshot.status == "refunded":
+                if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
+                    return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+                return RefundResult(RefundResultStatus.ALREADY_REFUNDED)
+            return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+
+        if snapshot.status == "refund_pending":
+            finalized = uow.refund.finalize_refund(snapshot=snapshot, now=_now())
+        elif snapshot.status == "refunded":
+            finalized = uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now())
+        else:
+            finalized = False
+        if not finalized:
+            _coordinator(uow).mark_needs_review_in(
+                uow.external_operations,
+                operation.envelope.operation_id,
+                actor_ref_hash=actor_hash,
+            )
+            return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+
+        evidence_ref_hash = hmac.new(
+            keyring.active_key,
+            b"antibednost:telegram-refund-evidence:v1:"
+            + transaction_id.encode("utf-8")
+            + b":"
+            + str(receiver_user_id).encode("ascii"),
+            hashlib.sha256,
+        ).hexdigest()
+        query_scope_hash = hmac.new(
+            keyring.active_key,
+            b"antibednost:telegram-refund-query:v1:"
+            + str(request.user_id).encode("ascii")
+            + b":"
+            + request.charge_id.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        evidence = _issue_verified_external_operation_evidence(
+            operation_id=operation.envelope.operation_id,
+            provider=_PROVIDER,
+            external_reference_hash=operation.envelope.external_reference_hash,
+            outcome=ExternalOperationEvidenceOutcome.EFFECT_CONFIRMED,
+            evidence_ref_hash=evidence_ref_hash,
+            query_scope_hash=query_scope_hash,
+            pages_fetched=pages_fetched,
+            observed_at=_now(),
+            query_complete=True,
+        )
+        _coordinator(uow).reconcile_in(
+            uow.external_operations,
+            operation.envelope.operation_id,
+            evidence=evidence,
+            actor_ref_hash=actor_hash,
+        )
+        return RefundResult(RefundResultStatus.SUCCEEDED)
