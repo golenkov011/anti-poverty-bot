@@ -566,3 +566,42 @@ def test_refund_reconciliation_does_not_resolve_conflicting_inbox_identity():
 
     connection.rollback()
     connection.close()
+
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("user_id", 2),
+        ("currency", "USD"),
+        ("amount", 999),
+        ("payload", "different-invoice"),
+    ],
+)
+def test_refund_finalization_quarantines_each_conflicting_event_identity_field(
+    column, value,
+):
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refund_pending")
+    _lock_refund_scope(capabilities)
+    connection.execute(
+        f"UPDATE telegram_payment_events SET {column}=? WHERE charge_id='charge-1'",
+        (value,),
+    )
+    snapshot = _refund_snapshot(capabilities, "refund_pending")
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert capabilities.refund.finalize_refund(snapshot=snapshot, now=now) is True
+
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    event = connection.execute(
+        "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()
+    assert event[0] == "needs_review"
+    assert "immutable fields conflict" in event[1]
+
+    connection.rollback()
+    connection.close()
