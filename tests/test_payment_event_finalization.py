@@ -479,6 +479,75 @@ def _insert_pending_payment_review(charge_id, user_id, payload):
         conn.commit()
 
 
+
+def test_existing_confirmed_review_identity_conflict_is_not_reported_as_recorded(payment_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id="review-identity-collision",
+        payload="review-identity-collision-payload",
+        user_id=7101,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    _insert_pending_payment_review(
+        "review-identity-collision", 7999, "different-review-payload"
+    )
+
+    result = payment_confirmation.review_telegram_payment_event(
+        charge_id="review-identity-collision",
+        user_id=7101,
+        reason="durable event requires review",
+    )
+
+    assert result is False
+    assert cs.get_telegram_payment_event_status("review-identity-collision") == "needs_review"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT user_id,payload,status FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("review-identity-collision",),
+        ).fetchone()
+        event = conn.execute(
+            "SELECT failure_reason FROM telegram_payment_events WHERE charge_id=?",
+            ("review-identity-collision",),
+        ).fetchone()
+    assert tuple(review) == (7999, "different-review-payload", "needs_review")
+    assert "identity conflicts" in event["failure_reason"].lower()
+
+
+def test_repeated_exact_payment_review_is_idempotent(payment_db):
+    expiry = _seed_confirmed_first_payment(
+        user_id=7102,
+        charge_id="review-idempotent-charge",
+        payload="review-idempotent-payload",
+    )
+
+    assert payment_confirmation.review_telegram_payment_event(
+        charge_id="review-idempotent-charge",
+        user_id=7102,
+        reason="manual review",
+    ) is True
+    assert payment_confirmation.review_telegram_payment_event(
+        charge_id="review-idempotent-charge",
+        user_id=7102,
+        reason="manual review retry",
+    ) is True
+
+    with storage.get_db() as conn:
+        rows = conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("review-idempotent-charge",),
+        ).fetchone()[0]
+        review = conn.execute(
+            "SELECT user_id,payload,status FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("review-idempotent-charge",),
+        ).fetchone()
+    assert rows == 1
+    assert tuple(review) == (7102, "review-idempotent-payload", "needs_review")
+    assert cs.get_telegram_payment_event_status("review-idempotent-charge") == "needs_review"
+
 def test_admin_reconciliation_uses_exact_evidence_and_resolves_review(payment_db):
     _seed_confirmed_first_payment()
     assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
