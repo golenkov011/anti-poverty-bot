@@ -218,6 +218,40 @@ def test_refund_chain_candidates_require_exact_original_payment_fields():
     connection.close()
 
 
+def test_refund_renewal_resolves_chain_by_immutable_fields_not_last_charge_id():
+    from refund_chain_resolver import (
+        RefundChainResolutionStatus,
+        resolve_refund_chain,
+    )
+
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection)
+    connection.execute(
+        "UPDATE telegram_subscription_chains "
+        "SET initial_charge_id='initial-charge',last_charge_id='later-charge' "
+        "WHERE initial_charge_id='charge-1'"
+    )
+    connection.execute(
+        "INSERT INTO payments VALUES "
+        "('initial-charge','payload-1',1,'helper','XTR',100,'paid','2026-12-24T00:00:00Z')"
+    )
+    connection.commit()
+    connection.execute("BEGIN IMMEDIATE")
+    # The refund target is the intermediate charge; the chain's last charge is newer.
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "paid")
+    candidates = capabilities.refund.list_refund_chain_candidates(snapshot=snapshot)
+
+    result = resolve_refund_chain(snapshot=snapshot, candidates=candidates)
+
+    assert result.status is RefundChainResolutionStatus.FOUND
+    assert result.candidate.initial_charge_id == "initial-charge"
+    assert result.candidate.last_charge_id == "later-charge"
+
+    connection.rollback()
+    connection.close()
+
+
 def test_refund_chain_candidate_flags_original_payment_immutable_mismatch():
     connection = sqlite3.connect(":memory:")
     capabilities = _refund_capabilities(connection)
