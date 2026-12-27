@@ -325,6 +325,7 @@ def test_pre_checkout_rejects_stale_or_future_invoice_age(
     assert _checkout() is False
     assert _payment_intent(payment_db)["status"] == "pending"
 
+
 def test_pre_checkout_rejects_unconfirmed_invoice_operation(payment_db: Path):
     _reserve(payment_db)
 
