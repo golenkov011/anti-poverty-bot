@@ -1066,7 +1066,15 @@ class SQLiteSubscriptionCancellationCapability:
             "AND s.telegram_charge_id=c.initial_charge_id AND s.status='active' "
             "JOIN payments p ON p.charge_id=c.initial_charge_id AND p.user_id=c.user_id "
             "AND p.status='paid' "
-            "WHERE c.user_id=? AND c.initial_charge_id=?",
+            "WHERE c.user_id=? AND c.initial_charge_id=? "
+            "AND NOT EXISTS ("
+            "SELECT 1 FROM payments pending_refund "
+            "WHERE pending_refund.user_id=c.user_id "
+            "AND pending_refund.payload=c.invoice_payload "
+            "AND pending_refund.plan=c.plan "
+            "AND pending_refund.currency=c.currency "
+            "AND pending_refund.amount=c.amount "
+            "AND pending_refund.status IN ('refund_pending','refunded'))",
             (user_id, initial_charge_id),
         ).fetchall()
         if len(rows) != 1:
