@@ -1439,6 +1439,35 @@ def test_refund_pending_does_not_repeat_api_call_when_history_is_unavailable(mon
     assert "повторный запрос возврата не отправлялся" in message.answers[-1].lower()
 
 
+def test_refund_pending_with_completed_empty_history_never_repeats_provider_call(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="uncertain-refund-empty-history",
+        last_charge="uncertain-refund-empty-history",
+        original_charge="uncertain-refund-empty-history",
+        auto_renew=False,
+    )
+    payment["status"] = "refund_pending"
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    finalized = []
+    monkeypatch.setattr(
+        commercial, "mark_payment_refunded",
+        lambda charge: finalized.append(charge) or True,
+    )
+
+    bot = FakeBot(transactions=[])
+    message = FakeMessage(
+        "/refund 777 uncertain-refund-empty-history", bot, user_id=9001
+    )
+
+    asyncio.run(commercial.admin_refund(message))
+
+    assert bot.refunds == []
+    assert finalized == []
+    assert "не найдено подтверждение" in message.answers[-1].lower()
+    assert "повторный запрос не отправлялся" in message.answers[-1].lower()
+
+
 def test_buy_blocks_checkout_while_payment_review_is_unresolved(monkeypatch):
     monkeypatch.setenv("PAYMENTS_ENABLED", "1")
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
