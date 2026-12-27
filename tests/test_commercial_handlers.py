@@ -466,25 +466,24 @@ def test_unrecorded_paid_stars_scan_reports_incomplete_at_page_limit():
 
 def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    transaction = SimpleNamespace(
-        id="admin-orphan-charge",
-        amount=300,
-        date=1797897600,
-        source=SimpleNamespace(
-            type="user",
-            transaction_type="invoice_payment",
-            user=SimpleNamespace(id=777),
-            invoice_payload="admin-orphan-payload",
-        ),
-    )
-    bot = FakeBot(transactions=[transaction])
-    message = FakeMessage("/payment_reconcile", bot, user_id=9001)
+
+    async def scan_history(_bot):
+        return ([{
+            "charge_id": "admin-orphan-charge",
+            "user_id": 777,
+            "plan": "helper",
+            "amount": 300,
+            "date": datetime(2026, 12, 21, tzinfo=timezone.utc),
+            "payload": "admin-orphan-payload",
+        }], True)
+
+    monkeypatch.setattr(commercial, "_scan_unrecorded_paid_invoices", scan_history)
+    message = FakeMessage("/payment_reconcile", FakeBot(), user_id=9001)
 
     asyncio.run(commercial.admin_payment_reconcile(message))
 
     assert any("admin-orphan-charge" in answer for answer in message.answers)
     assert any("Автоматическая активация не выполнялась" in answer for answer in message.answers)
-
 
 def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch):
     recorded = []
