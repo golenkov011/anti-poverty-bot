@@ -2127,7 +2127,7 @@ async def admin_payment_event_review(message: Message):
             current_status = get_telegram_payment_event_status(charge_id)
             if current_status == "processed":
                 payment = get_payment_by_charge_id(charge_id)
-                if payment is not None and payment.get("status") == "refunded":
+                if payment is not None and payment["status"] == "refunded":
                     await message.answer(
                         "Этот платёж уже возвращён. Позднее событие закрыто без повторной активации "
                         "и без создания записи ручного подтверждения."
