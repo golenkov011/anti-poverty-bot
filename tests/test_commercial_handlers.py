@@ -506,26 +506,18 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
 
 
 def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch):
+    recorded = []
+    settlements = []
     monkeypatch.setattr(
-        commercial, "record_telegram_payment_event", lambda **kwargs: True,
+        commercial, "record_durable_telegram_payment_event",
+        lambda **kwargs: recorded.append(kwargs) or True,
     )
     monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_review", lambda *args: True,
-    )
-    monkeypatch.setattr(
-        commercial, "get_payment_intent",
-        lambda payload: {
-            "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
-        },
-    )
-    monkeypatch.setattr(
-        commercial, "activate_subscription",
-        lambda **kwargs: (_ for _ in ()).throw(ValueError("already active")),
-    )
-    saved = []
-    monkeypatch.setattr(
-        commercial, "record_confirmed_payment_for_review",
-        lambda **kwargs: saved.append(kwargs) or True,
+        commercial, "settle_telegram_payment_event",
+        lambda **kwargs: settlements.append(kwargs) or SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.REVIEW_REQUIRED,
+            plan=None,
+        ),
     )
     payment = SimpleNamespace(
         invoice_payload="confirmed-conflict-payload",
@@ -536,18 +528,17 @@ def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch)
         is_first_recurring=True,
         subscription_expiration_date=1800000000,
     )
-    bot = FakeBot()
-    message = FakeMessage("payment", bot, user_id=9001)
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
     message.successful_payment = payment
 
     asyncio.run(commercial.successful_payment(message))
 
-    assert len(saved) == 1
-    assert saved[0]["charge_id"] == "confirmed-conflict-charge"
-    assert saved[0]["is_first_recurring"] is True
-    assert "Не оплачивай повторно" in message.answers[-1]
-
-
+    assert len(recorded) == 1
+    assert recorded[0]["charge_id"] == "confirmed-conflict-charge"
+    assert recorded[0]["is_first_recurring"] is True
+    assert settlements == [{"charge_id": "confirmed-conflict-charge", "user_id": 9001}]
+    assert "ручную сверку" in message.answers[-1].lower()
+    assert "не оплачивай повторно" in message.answers[-1].lower()
 def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
@@ -580,25 +571,18 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
 
 
 
-def test_successful_payment_persists_event_before_lookup_and_marks_processed(monkeypatch):
+def test_successful_payment_persists_event_before_fenced_settlement(monkeypatch):
     calls = []
     monkeypatch.setattr(
-        commercial, "record_telegram_payment_event",
+        commercial, "record_durable_telegram_payment_event",
         lambda **kwargs: calls.append(("inbox", kwargs)) or True,
     )
     monkeypatch.setattr(
-        commercial, "get_payment_intent",
-        lambda payload: calls.append(("intent", payload)) or {
-            "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
-        },
-    )
-    monkeypatch.setattr(
-        commercial, "activate_subscription",
-        lambda **kwargs: calls.append(("activate", kwargs)) or True,
-    )
-    monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_processed",
-        lambda charge: calls.append(("processed", charge)) or True,
+        commercial, "settle_telegram_payment_event",
+        lambda **kwargs: calls.append(("settle", kwargs)) or SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.ACTIVATED,
+            plan="helper",
+        ),
     )
     payment = SimpleNamespace(
         invoice_payload="durable-payload",
@@ -614,28 +598,24 @@ def test_successful_payment_persists_event_before_lookup_and_marks_processed(mon
 
     asyncio.run(commercial.successful_payment(message))
 
-    assert [item[0] for item in calls] == [
-        "inbox", "intent", "activate", "processed"
-    ]
+    assert [item[0] for item in calls] == ["inbox", "settle"]
     assert calls[0][1]["charge_id"] == "durable-charge"
-    assert calls[2][1]["charge_id"] == "durable-charge"
+    assert calls[1][1] == {"charge_id": "durable-charge", "user_id": 9001}
     assert "активен до" in message.answers[-1]
 
 
-def test_successful_payment_keeps_inbox_event_when_intent_lookup_fails(monkeypatch):
-    recorded = []
+def test_successful_payment_keeps_durable_event_when_settlement_fails(monkeypatch):
+    calls = []
     monkeypatch.setattr(
-        commercial, "record_telegram_payment_event",
-        lambda **kwargs: recorded.append(kwargs) or True,
+        commercial, "record_durable_telegram_payment_event",
+        lambda **kwargs: calls.append(("inbox", kwargs)) or True,
     )
-    def unavailable(_):
+
+    def fail_settlement(**kwargs):
+        calls.append(("settle", kwargs))
         raise RuntimeError("database temporarily unavailable")
-    monkeypatch.setattr(commercial, "get_payment_intent", unavailable)
-    processed = []
-    monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_processed",
-        lambda charge: processed.append(charge) or True,
-    )
+
+    monkeypatch.setattr(commercial, "settle_telegram_payment_event", fail_settlement)
     payment = SimpleNamespace(
         invoice_payload="pending-payload",
         telegram_payment_charge_id="pending-charge",
@@ -650,27 +630,24 @@ def test_successful_payment_keeps_inbox_event_when_intent_lookup_fails(monkeypat
 
     asyncio.run(commercial.successful_payment(message))
 
-    assert len(recorded) == 1
-    assert recorded[0]["charge_id"] == "pending-charge"
-    assert processed == []
+    assert [item[0] for item in calls] == ["inbox", "settle"]
+    assert calls[0][1]["charge_id"] == "pending-charge"
     assert "событие сохранено" in message.answers[-1].lower()
+    assert "не оплачивай повторно" in message.answers[-1].lower()
 
 
-def test_duplicate_payment_already_in_review_is_not_marked_processed(monkeypatch):
-    monkeypatch.setattr(commercial, "record_telegram_payment_event", lambda **kwargs: False)
-    monkeypatch.setattr(commercial, "get_payment_intent", lambda _: {
-        "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
-    })
-    monkeypatch.setattr(commercial, "activate_subscription", lambda **kwargs: False)
-    monkeypatch.setattr(commercial, "get_telegram_payment_event_status", lambda _: "needs_review")
-    reviewed = []
+def test_duplicate_payment_already_in_review_is_not_activated(monkeypatch):
+    calls = []
     monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_review",
-        lambda *args: reviewed.append(args) or True,
+        commercial, "record_durable_telegram_payment_event",
+        lambda **kwargs: calls.append(("inbox", kwargs)) or False,
     )
     monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_processed",
-        lambda _: (_ for _ in ()).throw(AssertionError("review event must not be processed")),
+        commercial, "settle_telegram_payment_event",
+        lambda **kwargs: calls.append(("settle", kwargs)) or SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.REVIEW_REQUIRED,
+            plan=None,
+        ),
     )
     payment = SimpleNamespace(
         invoice_payload="review-duplicate-payload",
@@ -686,21 +663,23 @@ def test_duplicate_payment_already_in_review_is_not_marked_processed(monkeypatch
 
     asyncio.run(commercial.successful_payment(message))
 
-    assert len(reviewed) == 1
+    assert [item[0] for item in calls] == ["inbox", "settle"]
     assert "ручную сверку" in message.answers[-1].lower()
     assert "не оплачивай повторно" in message.answers[-1].lower()
 
 
 def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
-    monkeypatch.setattr(commercial, "record_telegram_payment_event", lambda **kwargs: False)
-    monkeypatch.setattr(commercial, "get_payment_intent", lambda _: {
-        "user_id": 9001, "currency": "XTR", "amount": 300, "plan": "helper",
-    })
-    monkeypatch.setattr(commercial, "activate_subscription", lambda **kwargs: False)
-    monkeypatch.setattr(commercial, "get_telegram_payment_event_status", lambda _: "processed")
+    calls = []
     monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_review",
-        lambda *args: (_ for _ in ()).throw(AssertionError("processed event must not be downgraded")),
+        commercial, "record_durable_telegram_payment_event",
+        lambda **kwargs: calls.append(("inbox", kwargs)) or False,
+    )
+    monkeypatch.setattr(
+        commercial, "settle_telegram_payment_event",
+        lambda **kwargs: calls.append(("settle", kwargs)) or SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.ALREADY_PROCESSED,
+            plan=None,
+        ),
     )
     payment = SimpleNamespace(
         invoice_payload="processed-duplicate-payload",
@@ -716,9 +695,8 @@ def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
 
     asyncio.run(commercial.successful_payment(message))
 
+    assert [item[0] for item in calls] == ["inbox", "settle"]
     assert "уже обработан" in message.answers[-1].lower()
-
-
 def test_payment_recovery_pending_command_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
