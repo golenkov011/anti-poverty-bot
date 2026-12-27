@@ -1212,9 +1212,17 @@ def test_cancel_paid_financial_wizard_preserves_saved_diagnostic_progress(
     run(scenario())
 
 
-def test_delete_me_cancels_exact_telegram_subscription_before_deleting_records(monkeypatch):
+def test_delete_me_uses_unified_cancellation_service_before_deleting_records(monkeypatch):
+    from subscription_cancellation_service import (
+        CancellationActorKind,
+        CancellationResult,
+        CancellationResultStatus,
+    )
+    import subscription_cancellation_service as cancellation_service
+
     deleted = []
-    synced = []
+    service_calls = []
+    provider_calls = []
     subscription = {
         "telegram_charge_id": "original-charge",
         "expires_at": "2027-01-21T00:00:00+00:00",
@@ -1223,14 +1231,20 @@ def test_delete_me_cancels_exact_telegram_subscription_before_deleting_records(m
     monkeypatch.setattr(
         bot_module, "get_subscription_for_cancellation", lambda _: subscription
     )
-    monkeypatch.setattr(
-        bot_module, "mark_subscription_cancelled",
-        lambda user_id, charge: synced.append((user_id, charge)) or True,
-    )
     monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
 
     async def cancel_subscription(**kwargs):
+        provider_calls.append(kwargs)
         return True
+
+    async def execute(request, *, telegram_call):
+        service_calls.append(request)
+        assert await telegram_call(request.user_id, request.initial_charge_id) is True
+        return CancellationResult(CancellationResultStatus.SUCCEEDED)
+
+    monkeypatch.setattr(
+        cancellation_service, "execute_subscription_cancellation", execute
+    )
 
     async def scenario():
         state = make_state()
@@ -1240,7 +1254,16 @@ def test_delete_me_cancels_exact_telegram_subscription_before_deleting_records(m
 
         await confirm_delete_me(msg, state)
 
-        assert synced == [(101, "original-charge")]
+        assert len(service_calls) == 1
+        assert service_calls[0].user_id == 101
+        assert service_calls[0].initial_charge_id == "original-charge"
+        assert service_calls[0].actor_id == 101
+        assert service_calls[0].actor_kind is CancellationActorKind.USER
+        assert provider_calls == [{
+            "user_id": 101,
+            "telegram_payment_charge_id": "original-charge",
+            "is_canceled": True,
+        }]
         assert deleted == [101]
         assert await state.get_state() is None
         assert "удалены" in msg.answers[-1][0].lower()
@@ -1248,8 +1271,16 @@ def test_delete_me_cancels_exact_telegram_subscription_before_deleting_records(m
     run(scenario())
 
 
-def test_delete_me_does_not_delete_records_when_exact_charge_sync_fails(monkeypatch):
+def test_delete_me_keeps_records_when_cancellation_service_is_uncertain(monkeypatch):
+    from subscription_cancellation_service import (
+        CancellationResult,
+        CancellationResultStatus,
+    )
+    import subscription_cancellation_service as cancellation_service
+
     deleted = []
+    service_calls = []
+    provider_calls = []
     subscription = {
         "telegram_charge_id": "original-charge",
         "expires_at": "2027-01-21T00:00:00+00:00",
@@ -1258,16 +1289,19 @@ def test_delete_me_does_not_delete_records_when_exact_charge_sync_fails(monkeypa
     monkeypatch.setattr(
         bot_module, "get_subscription_for_cancellation", lambda _: subscription
     )
-    monkeypatch.setattr(
-        bot_module, "mark_subscription_cancelled",
-        lambda *_: (_ for _ in ()).throw(RuntimeError("database unavailable")),
-    )
     monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
-    cancellation_calls = []
 
     async def cancel_subscription(**kwargs):
-        cancellation_calls.append(kwargs)
+        provider_calls.append(kwargs)
         return True
+
+    async def execute(request, *, telegram_call):
+        service_calls.append(request)
+        return CancellationResult(CancellationResultStatus.UNKNOWN)
+
+    monkeypatch.setattr(
+        cancellation_service, "execute_subscription_cancellation", execute
+    )
 
     async def scenario():
         state = make_state()
@@ -1277,8 +1311,8 @@ def test_delete_me_does_not_delete_records_when_exact_charge_sync_fails(monkeypa
 
         await confirm_delete_me(msg, state)
 
-        assert len(cancellation_calls) == 1
-        assert cancellation_calls[0]["telegram_payment_charge_id"] == "original-charge"
+        assert len(service_calls) == 1
+        assert provider_calls == []
         assert deleted == []
         assert await state.get_state() == AccountActions.delete_confirmation.state
         assert "удаление в базе не подтверждено" in msg.answers[-1][0].lower()
