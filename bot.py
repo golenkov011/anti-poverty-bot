@@ -29,7 +29,6 @@ from commercial_storage import (
     delete_account_data,
     get_subscription,
     get_subscription_for_cancellation,
-    mark_subscription_cancelled,
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
@@ -716,21 +715,32 @@ async def confirm_delete_me(message: Message, state: FSMContext):
     try:
         subscription = get_subscription_for_cancellation(message.from_user.id)
         if subscription:
-            cancelled = await message.bot.edit_user_star_subscription(
-                user_id=message.from_user.id,
-                telegram_payment_charge_id=subscription["telegram_charge_id"],
-                is_canceled=True,
+            from subscription_cancellation_service import (
+                CancellationActorKind,
+                CancellationRequest,
+                CancellationResultStatus,
+                execute_subscription_cancellation,
             )
-            if not cancelled:
-                raise RuntimeError("Telegram did not confirm subscription cancellation")
-            # Persist the external cancellation against the exact Telegram charge
-            # before deleting the account's remaining application data.
-            synced = mark_subscription_cancelled(
-                message.from_user.id, subscription["telegram_charge_id"]
+
+            cancellation = await execute_subscription_cancellation(
+                CancellationRequest(
+                    user_id=message.from_user.id,
+                    initial_charge_id=subscription["telegram_charge_id"],
+                    actor_id=message.from_user.id,
+                    actor_kind=CancellationActorKind.USER,
+                ),
+                telegram_call=lambda uid, charge_id: message.bot.edit_user_star_subscription(
+                    user_id=uid,
+                    telegram_payment_charge_id=charge_id,
+                    is_canceled=True,
+                ),
             )
-            if not synced:
+            if cancellation.status not in {
+                CancellationResultStatus.SUCCEEDED,
+                CancellationResultStatus.ALREADY_DISABLED,
+            }:
                 raise RuntimeError(
-                    "Local subscription does not match the Telegram charge being cancelled"
+                    "Unified cancellation service did not confirm a safe terminal result"
                 )
         delete_account_data(message.from_user.id)
     except Exception:
