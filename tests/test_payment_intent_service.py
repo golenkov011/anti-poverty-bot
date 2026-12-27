@@ -15,6 +15,7 @@ import pytest
 
 import payment_intent_service as payment_service
 from external_operation import (
+    ExternalOperationIdentityConflict,
     ExternalOperationLeaseError,
     ExternalOperationStatus,
     ExternalOperationUnknown,
@@ -470,7 +471,7 @@ def test_start_rejects_operation_owned_by_another_user(payment_db: Path):
     )
     assert isinstance(operation_id, UUID)
 
-    with pytest.raises((PermissionError, RuntimeError), match="owner|user|scope"):
+    with pytest.raises(ExternalOperationIdentityConflict, match="user/payment scope"):
         payment_service.start_payment_invoice_operation(
             user_id=USER_ID,
             operation_id=operation_id,
@@ -495,7 +496,7 @@ def test_finish_rejects_operation_owned_by_another_user(payment_db: Path):
         )
         connection.commit()
 
-    with pytest.raises((PermissionError, RuntimeError), match="owner|user|scope"):
+    with pytest.raises(ExternalOperationIdentityConflict, match="user/payment scope"):
         payment_service.finish_payment_invoice_operation(
             user_id=USER_ID + 1,
             operation_id=operation_id,
