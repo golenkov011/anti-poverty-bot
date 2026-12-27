@@ -1467,7 +1467,7 @@ class SQLitePaymentSettlementCapability:
                         and latest_payment["status"] == "paid"
                         and existing_created_at is not None
                         and latest_created_at is not None
-                        and latest_created_at >= existing_created_at
+                        and latest_created_at > existing_created_at
                     )
                 if is_current_charge or is_earlier_charge_in_same_chain:
                     finalized = self._connection.execute(
