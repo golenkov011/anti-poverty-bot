@@ -457,6 +457,12 @@ def test_earlier_event_rejects_mismatched_latest_payment_evidence(
 
 def _insert_pending_payment_review(charge_id, user_id, payload):
     with storage.get_db() as conn:
+        event = conn.execute(
+            "SELECT currency,amount,is_recurring,is_first_recurring,expires_at "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        assert event is not None
         conn.execute(
             "INSERT INTO confirmed_payment_reviews "
             "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
@@ -466,18 +472,17 @@ def _insert_pending_payment_review(charge_id, user_id, payload):
                 charge_id,
                 user_id,
                 payload,
-                "XTR",
-                300,
-                1,
-                1,
-                (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+                event["currency"],
+                event["amount"],
+                event["is_recurring"],
+                event["is_first_recurring"],
+                event["expires_at"],
                 "test review",
                 "needs_review",
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
         conn.commit()
-
 
 
 def test_existing_confirmed_review_identity_conflict_is_not_reported_as_recorded(payment_db):
@@ -600,6 +605,23 @@ def test_review_reopens_matching_resolved_row_when_event_still_needs_review(paym
     assert review["status"] == "needs_review"
     assert review["resolved_at"] is None
     assert review["reason"] == "event remains unresolved"
+
+
+def test_admin_reconciliation_rejects_conflicting_review_row_identity(payment_db):
+    _seed_confirmed_first_payment()
+    assert cs.mark_telegram_payment_event_review("charge-exact-1", "manual review")
+    _insert_pending_payment_review(
+        "charge-exact-1", 7999, "different-review-payload"
+    )
+
+    assert cs.reconcile_payment_event_as_processed("charge-exact-1") is False
+    assert cs.get_telegram_payment_event_status("charge-exact-1") == "needs_review"
+    with storage.get_db() as conn:
+        review = conn.execute(
+            "SELECT user_id,payload,status FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-exact-1",),
+        ).fetchone()
+    assert tuple(review) == (7999, "different-review-payload", "needs_review")
 
 def test_admin_reconciliation_uses_exact_evidence_and_resolves_review(payment_db):
     _seed_confirmed_first_payment()
