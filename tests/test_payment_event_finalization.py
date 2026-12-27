@@ -1208,3 +1208,6 @@ def test_renewal_settlement_rejects_mismatched_latest_payment_identity(payment_d
     subscription = cs.get_subscription(7027)
     assert subscription["last_payment_charge_id"] == latest_charge_id
     assert subscription["expires_at"] == latest_expiry.isoformat()
+    chain = cs.get_telegram_subscription_chain(first_charge_id)
+    assert chain["last_charge_id"] == latest_charge_id
+    assert chain["expires_at"] == latest_expiry.isoformat()
