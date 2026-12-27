@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
@@ -300,6 +300,31 @@ def test_pre_checkout_rejects_amount_mismatch(payment_db: Path):
     assert _checkout(amount=AMOUNT + 1) is False
     assert _payment_intent(payment_db)["status"] == "pending"
 
+
+
+@pytest.mark.parametrize(
+    "created_at",
+    [
+        (NOW - timedelta(minutes=31)).isoformat(),
+        (NOW + timedelta(minutes=2)).isoformat(),
+    ],
+)
+def test_pre_checkout_rejects_stale_or_future_invoice_age(
+    payment_db: Path, created_at: str,
+):
+    operation_id = _reserve(payment_db)
+    lease = _start(operation_id)
+    _finish(operation_id, lease, ExternalOperationStatus.SUCCEEDED)
+
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE payment_intents SET created_at=? WHERE payload=?",
+            (created_at, PAYLOAD),
+        )
+        connection.commit()
+
+    assert _checkout() is False
+    assert _payment_intent(payment_db)["status"] == "pending"
 
 def test_pre_checkout_rejects_unconfirmed_invoice_operation(payment_db: Path):
     _reserve(payment_db)
