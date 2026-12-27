@@ -301,7 +301,6 @@ def test_pre_checkout_rejects_amount_mismatch(payment_db: Path):
     assert _payment_intent(payment_db)["status"] == "pending"
 
 
-
 @pytest.mark.parametrize(
     "created_at",
     [
