@@ -209,6 +209,62 @@ def test_uncertain_provider_result_is_unknown_and_never_retried(
     )["status"] == "UNKNOWN"
 
 
+def test_unknown_refund_reconciles_only_from_exact_positive_history_evidence(
+    refund_db: Path,
+):
+    async def telegram_call(user_id, charge_id):
+        return False
+
+    first = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+    assert first.status is RefundResultStatus.UNKNOWN
+
+    result = refunds.reconcile_confirmed_payment_refund(
+        _request(),
+        transaction_id=CHARGE_ID,
+        receiver_user_id=USER_ID,
+        pages_fetched=1,
+        query_complete=True,
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert _one(refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,))["status"] == "refunded"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "SUCCEEDED"
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"transaction_id": "different-charge", "receiver_user_id": USER_ID, "pages_fetched": 1, "query_complete": True},
+        {"transaction_id": CHARGE_ID, "receiver_user_id": USER_ID + 1, "pages_fetched": 1, "query_complete": True},
+        {"transaction_id": CHARGE_ID, "receiver_user_id": USER_ID, "pages_fetched": 1, "query_complete": False},
+    ],
+)
+def test_inexact_or_incomplete_history_cannot_confirm_refund(
+    refund_db: Path, evidence,
+):
+    async def telegram_call(user_id, charge_id):
+        return False
+
+    asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+    result = refunds.reconcile_confirmed_payment_refund(_request(), **evidence)
+
+    assert result.status is RefundResultStatus.NEEDS_REVIEW
+    assert _one(refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,))["status"] == "refund_pending"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "UNKNOWN"
+
+
 def test_legacy_refund_pending_without_operation_is_manual_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):
