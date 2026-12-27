@@ -41,6 +41,9 @@ class _Refund:
     def get_payment_for_refund(self, **kwargs):
         return None
 
+    def list_refund_chain_candidates(self, **kwargs):
+        return ()
+
     def mark_refund_pending(self, **kwargs):
         return False
 
