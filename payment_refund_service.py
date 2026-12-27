@@ -202,6 +202,38 @@ def _reserve(
         if snapshot.status == "refunded":
             existing_refund = _find_existing(uow, aliases)
             if existing_refund is not None:
+                chain_resolution = resolve_refund_chain(
+                    snapshot=snapshot,
+                    candidates=uow.refund.list_refund_chain_candidates(snapshot=snapshot),
+                )
+                if chain_resolution.status is RefundChainResolutionStatus.FOUND:
+                    assert chain_resolution.candidate is not None
+                    expected_workflow_id = keyring.workflow_id(
+                        key_version=key_version,
+                        purpose="subscription-chain",
+                        user_id=request.user_id,
+                        reference=chain_resolution.candidate.initial_charge_id,
+                    )
+                elif chain_resolution.status is RefundChainResolutionStatus.UNMATCHED:
+                    expected_workflow_id = keyring.workflow_id(
+                        key_version=key_version,
+                        purpose="unmatched-refund",
+                        user_id=request.user_id,
+                        reference=request.charge_id,
+                    )
+                else:
+                    return RefundResultStatus.NEEDS_REVIEW, None
+
+                if (
+                    existing_refund.envelope.domain is not ExternalOperationDomain.PAYMENT
+                    or existing_refund.envelope.user_id != request.user_id
+                    or existing_refund.envelope.provider != _PROVIDER
+                    or existing_refund.envelope.operation_type != _OPERATION_TYPE
+                    or existing_refund.envelope.fingerprint_schema_version != 1
+                    or existing_refund.envelope.fingerprint != _fingerprint(snapshot)
+                    or existing_refund.envelope.workflow_id != expected_workflow_id
+                ):
+                    return RefundResultStatus.NEEDS_REVIEW, None
                 if existing_refund.status is ExternalOperationStatus.UNKNOWN:
                     if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
                         return RefundResultStatus.NEEDS_REVIEW, None
@@ -211,6 +243,10 @@ def _reserve(
                     ExternalOperationStatus.CLAIMED,
                 }:
                     return RefundResultStatus.IN_PROGRESS, None
+                if existing_refund.status is ExternalOperationStatus.NEEDS_REVIEW:
+                    if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
+                        return RefundResultStatus.NEEDS_REVIEW, None
+                    return RefundResultStatus.NEEDS_REVIEW, None
                 if existing_refund.status is not ExternalOperationStatus.SUCCEEDED:
                     return RefundResultStatus.NEEDS_REVIEW, None
             if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
@@ -521,6 +557,7 @@ def reconcile_confirmed_payment_refund(
             or operation.envelope.user_id != request.user_id
             or operation.envelope.provider != _PROVIDER
             or operation.envelope.operation_type != _OPERATION_TYPE
+            or operation.envelope.fingerprint_schema_version != 1
             or operation.envelope.fingerprint != _fingerprint(snapshot)
             or operation.envelope.workflow_id != workflow_id
         ):
