@@ -105,6 +105,21 @@ class RefundPaymentSnapshot:
     status: str
 
 
+@dataclass(frozen=True, slots=True)
+class RefundChainCandidate:
+    """One subscription chain considered for exact refund correlation."""
+
+    initial_charge_id: str
+    user_id: int
+    invoice_payload: str
+    plan: str
+    currency: str
+    amount: int
+    last_charge_id: str
+    state: str
+    original_payment_matches: bool
+
+
 @runtime_checkable
 class PaymentRefundCapability(Protocol):
     """Narrow payment-ledger mutations for a caller-owned refund UoW."""
@@ -112,6 +127,11 @@ class PaymentRefundCapability(Protocol):
     def get_payment_for_refund(
         self, *, user_id: int, charge_id: str
     ) -> RefundPaymentSnapshot | None:
+        ...
+
+    def list_refund_chain_candidates(
+        self, *, snapshot: RefundPaymentSnapshot
+    ) -> tuple[RefundChainCandidate, ...]:
         ...
 
     def mark_refund_pending(
