@@ -2186,9 +2186,30 @@ def add_plan_tasks(
         revision_source = "manual_rebuild"
 
     now = utc_now()
+    now_text = _iso(now)
     created = 0
     with get_db() as conn:
         if idempotency_key is not None:
+            paid_charge = _execute(
+                conn,
+                "UPDATE payments SET status=status WHERE charge_id=? AND user_id=? "
+                "AND plan='premium' AND status='paid'",
+                (idempotency_key, user_id),
+            )
+            if paid_charge.rowcount != 1:
+                conn.commit()
+                return 0
+
+            latest_subscription = _execute(
+                conn,
+                "UPDATE subscriptions SET updated_at=updated_at "
+                "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
+                (user_id, idempotency_key),
+            )
+            if latest_subscription.rowcount != 1:
+                conn.commit()
+                return 0
+
             existing_revision = _execute(
                 conn,
                 "SELECT user_id,source,new_task_count FROM action_plan_revisions "
@@ -2259,7 +2280,7 @@ def add_plan_tasks(
                 "INSERT INTO action_tasks "
                 "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
                 "VALUES (?,?,?,?, 'open',?,NULL,?)",
-                (task_id, user_id, title, due_at_iso, _iso(now), plan_id),
+                (task_id, user_id, title, due_at_iso, now_text, plan_id),
             )
             _execute(
                 conn,
@@ -2274,7 +2295,7 @@ def add_plan_tasks(
             "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
             "previous_done_count,new_task_count) VALUES (?,?,?,?,?,?,?,?)",
             (
-                plan_id, user_id, previous_plan_id, revision_source, _iso(now),
+                plan_id, user_id, previous_plan_id, revision_source, now_text,
                 previous_open_count, previous_done_count, created,
             ),
         )
