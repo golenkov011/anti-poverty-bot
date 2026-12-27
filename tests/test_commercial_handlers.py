@@ -237,7 +237,16 @@ def test_refund_retry_reconciles_telegram_history_without_second_refund(monkeypa
     }
     assert any("Возврат подтверждён" in answer for answer in message.answers)
 
-def test_admin_refund_reconciles_needs_review_from_exact_telegram_history(monkeypatch):
+@pytest.mark.parametrize(
+    "initial_status",
+    [
+        refund_service.RefundResultStatus.NEEDS_REVIEW,
+        refund_service.RefundResultStatus.IN_PROGRESS,
+    ],
+)
+def test_admin_refund_reconciles_nonterminal_operation_from_exact_telegram_history(
+    monkeypatch, initial_status,
+):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     payment = _payment(
         charge_id="initial-charge",
@@ -248,7 +257,7 @@ def test_admin_refund_reconciles_needs_review_from_exact_telegram_history(monkey
     monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
     refunds = _stub_refund_service(
         monkeypatch,
-        status=refund_service.RefundResultStatus.NEEDS_REVIEW,
+        status=initial_status,
         reconcile_status=refund_service.RefundResultStatus.SUCCEEDED,
         call_provider=False,
     )
