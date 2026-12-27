@@ -1343,7 +1343,7 @@ async def _telegram_refund_effect_evidence(
             return {
                 "transaction_id": matched_transaction_id,
                 "receiver_user_id": user_id,
-                "pages_fetched": page_number - 1,
+                "pages_fetched": page_number,
                 "query_complete": True,
             }
         for transaction in transactions:
