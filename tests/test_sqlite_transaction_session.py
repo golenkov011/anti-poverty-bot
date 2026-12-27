@@ -82,6 +82,9 @@ class _ExternalOperations:
     def reconcile_unknown(self, *args, **kwargs):
         return None
 
+    def mark_operation_needs_review(self, *args, **kwargs):
+        return None
+
 
 class _Readiness:
     def get_external_operation_readiness(self, context):
