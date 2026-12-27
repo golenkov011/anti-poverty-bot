@@ -770,6 +770,37 @@ def record_confirmed_payment_for_review(
             lock_query += " FOR UPDATE"
         _execute(conn, lock_query, (user_id,)).fetchone()
 
+        durable_event = _execute(
+            conn,
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if durable_event is not None:
+            exact_event_identity = (
+                durable_event["user_id"] == user_id
+                and durable_event["payload"] == payload
+                and durable_event["currency"] == currency
+                and durable_event["amount"] == amount
+                and durable_event["is_recurring"] == (1 if is_recurring else 0)
+                and durable_event["is_first_recurring"] == (
+                    None if is_first_recurring is None else (1 if is_first_recurring else 0)
+                )
+                and durable_event["expires_at"] == expiry_text
+            )
+            if durable_event["status"] == "processed":
+                conn.commit()
+                return False
+            if not exact_event_identity:
+                _execute(
+                    conn,
+                    "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                    "WHERE charge_id=? AND user_id=? AND status IN ('received','needs_review')",
+                    (reason[:500], charge_id, user_id),
+                )
+                conn.commit()
+                return False
+
         refunded_payment = _execute(
             conn,
             "SELECT payload,user_id,currency,amount,status FROM payments WHERE charge_id=?",
