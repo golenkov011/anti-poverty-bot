@@ -605,3 +605,38 @@ def test_refund_finalization_quarantines_each_conflicting_event_identity_field(
 
     connection.rollback()
     connection.close()
+
+
+
+def test_refund_finalization_rolls_back_when_chain_immutable_identity_changes():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refund_pending")
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "refund_pending")
+    connection.execute(
+        "UPDATE telegram_subscription_chains SET plan='premium' "
+        "WHERE initial_charge_id='charge-1'"
+    )
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    with pytest.raises(RuntimeError, match="exact subscription chain changed"):
+        capabilities.refund.finalize_refund(snapshot=snapshot, now=now)
+
+    # The capability is inside a caller-owned UoW: its caller rolls back the
+    # whole payment, subscription, inbox and chain transition on invariant loss.
+    connection.rollback()
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refund_pending"
+    assert connection.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
+    ).fetchone() == ("active", 1)
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "received"
+    assert connection.execute(
+        "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
+    ).fetchone()[0] == "active"
+
+    connection.close()
