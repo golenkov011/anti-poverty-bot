@@ -1166,7 +1166,7 @@ def test_renewal_recovery_rejects_mismatched_latest_payment_identity(payment_db)
     ) is None
 
 
-def test_renewal_settlement_rejects_mismatched_latest_payment_identity(payment_db):
+def test_renewal_settlement_rejects_mismatched_latest_payment_identity(payment_db, monkeypatch):
     first_charge_id = "charge-settlement-identity-first"
     latest_charge_id = "charge-settlement-identity-latest"
     candidate_charge_id = "charge-settlement-identity-candidate"
