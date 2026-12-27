@@ -1071,3 +1071,43 @@ def test_failed_intent_recovery_rejects_expired_telegram_period(payment_db):
         )
         conn.commit()
     assert cs.prepare_payment_recovery_confirmation(charge_id, 9001) is None
+
+
+
+def test_renewal_recovery_rejects_initial_charge_relabelled_as_renewal(payment_db):
+    first_charge_id = "charge-recovery-original"
+    renewal_charge_id = "charge-recovery-later"
+    payload = "payload-recovery-chain"
+    first_expiry, renewal_expiry = _seed_confirmed_renewal(
+        user_id=7025,
+        first_charge_id=first_charge_id,
+        renewal_charge_id=renewal_charge_id,
+        payload=payload,
+    )
+    forged_expiry = renewal_expiry + timedelta(days=30)
+
+    # Simulate inconsistent legacy evidence: the original charge is now
+    # labelled as a subsequent renewal, although the chain records it as
+    # initial_charge_id and already has a later paid renewal.
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_payment_events SET is_first_recurring=0,expires_at=? "
+            "WHERE charge_id=?",
+            (forged_expiry.isoformat(), first_charge_id),
+        )
+        conn.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at) "
+            "VALUES (?,?,?,?,?,?,0,?,?,?,?)",
+            (
+                first_charge_id, 7025, payload, "XTR", 300, 1,
+                forged_expiry.isoformat(), "inconsistent renewal identity",
+                "needs_review", datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        conn.commit()
+
+    assert cs.prepare_payment_renewal_recovery_confirmation(
+        first_charge_id, 9001
+    ) is None
