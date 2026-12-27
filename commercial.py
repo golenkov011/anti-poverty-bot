@@ -890,6 +890,42 @@ async def subscription_updated(
         )
 
 
+def _ensure_premium_plan_for_payment(user_id: int, charge_id: str) -> int:
+    """Create the 90-day plan once for the exact latest paid Premium charge."""
+    payment_record = get_payment_by_charge_id(charge_id)
+    if (
+        payment_record is None
+        or payment_record["user_id"] != user_id
+        or payment_record["plan"] != "premium"
+        or payment_record["status"] != "paid"
+    ):
+        return 0
+
+    subscription = get_subscription(user_id)
+    if (
+        subscription is None
+        or subscription["last_payment_charge_id"] != charge_id
+    ):
+        return 0
+
+    profile = get_user(user_id)
+    if profile is None or profile.current_step != "complete":
+        return 0
+
+    diagnostic = diagnose(profile)
+    titles = list(diagnostic.plan) + [
+        "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+        "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+        "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+    ]
+    return add_plan_tasks(
+        user_id,
+        titles,
+        horizon_days=90,
+        idempotency_key=charge_id,
+    )
+
+
 @router.message(F.successful_payment)
 async def successful_payment(message: Message):
     payment = message.successful_payment
@@ -976,6 +1012,10 @@ async def successful_payment(message: Message):
         return
 
     if result.status is PaymentSettlementStatus.ALREADY_PROCESSED:
+        try:
+            _ensure_premium_plan_for_payment(user_id, charge_id)
+        except Exception:
+            log_exception_safely("Could not recover Premium plan creation after duplicate payment")
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
         return
 
@@ -994,15 +1034,7 @@ async def successful_payment(message: Message):
     plan = result.plan
     if plan == "premium":
         try:
-            profile = get_user(user_id)
-            if profile.current_step == "complete":
-                diagnostic = diagnose(profile)
-                titles = list(diagnostic.plan) + [
-                    "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
-                    "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
-                    "Контрольная точка 90 дней: повтори диагностику и обнови план.",
-                ]
-                add_plan_tasks(user_id, titles, horizon_days=90)
+            _ensure_premium_plan_for_payment(user_id, charge_id)
         except Exception:
             log_exception_safely("Could not expand the action plan after premium purchase")
 
