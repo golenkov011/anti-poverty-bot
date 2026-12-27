@@ -298,6 +298,54 @@ def test_inexact_or_incomplete_history_cannot_confirm_refund(
     )["status"] == "UNKNOWN"
 
 
+def test_exact_history_evidence_can_resolve_needs_review_after_atomic_finalize_failure(
+    refund_db: Path,
+):
+    async def telegram_call(user_id, charge_id):
+        with closing(sqlite3.connect(refund_db)) as connection:
+            connection.execute(
+                "CREATE TRIGGER reject_refund_chain BEFORE UPDATE ON telegram_subscription_chains "
+                "BEGIN SELECT RAISE(ABORT, 'injected chain update failure'); END"
+            )
+            connection.commit()
+        return True
+
+    first = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+    assert first.status is RefundResultStatus.NEEDS_REVIEW
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refund_pending"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "NEEDS_REVIEW"
+
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.execute("DROP TRIGGER reject_refund_chain")
+        connection.commit()
+
+    result = refunds.reconcile_confirmed_payment_refund(
+        _request(),
+        transaction_id=CHARGE_ID,
+        receiver_user_id=USER_ID,
+        pages_fetched=1,
+        query_complete=True,
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refunded"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "SUCCEEDED"
+
+
 def test_legacy_refund_pending_without_operation_is_manual_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):
