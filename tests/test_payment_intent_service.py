@@ -444,3 +444,65 @@ def test_keyring_rejects_missing_or_invalid_active_secret(environment: dict[str,
 
     with pytest.raises(ValueError):
         load_payment_hmac_keyring(environment)
+
+
+
+def test_start_rejects_operation_owned_by_another_user(payment_db: Path):
+    other_user_id = USER_ID + 1
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,?,?,?,?)",
+            (
+                other_user_id, 1, 0, "authorized_restore",
+                "2026-12-24T12:00:00.000000Z",
+            ),
+        )
+        connection.commit()
+
+    operation_id = payment_service.reserve_payment_invoice_operation(
+        user_id=other_user_id,
+        plan=PLAN,
+        amount=AMOUNT,
+        payload="ab:premium:732:foreign-start-operation",
+        subscription_period_days=PERIOD_DAYS,
+    )
+    assert isinstance(operation_id, UUID)
+
+    with pytest.raises((PermissionError, RuntimeError), match="owner|user|scope"):
+        payment_service.start_payment_invoice_operation(
+            user_id=USER_ID,
+            operation_id=operation_id,
+        )
+
+    assert _operation(payment_db, operation_id)["status"] == "prepared"
+
+
+def test_finish_rejects_operation_owned_by_another_user(payment_db: Path):
+    operation_id = _reserve(payment_db)
+    lease = _start(operation_id)
+
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,?,?,?,?)",
+            (
+                USER_ID + 1, 1, 0, "authorized_restore",
+                "2026-12-24T12:00:00.000000Z",
+            ),
+        )
+        connection.commit()
+
+    with pytest.raises((PermissionError, RuntimeError), match="owner|user|scope"):
+        payment_service.finish_payment_invoice_operation(
+            user_id=USER_ID + 1,
+            operation_id=operation_id,
+            lease_token=lease[0],
+            fencing_version=lease[1],
+            target=ExternalOperationStatus.UNKNOWN,
+        )
+
+    assert _operation(payment_db, operation_id)["status"] == "running"
+    assert _payment_intent(payment_db)["status"] == "pending"
