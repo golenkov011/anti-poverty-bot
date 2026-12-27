@@ -348,6 +348,15 @@ def test_refund_capability_route_rejects_wrong_builder_type():
     session.close()
 
 
+def test_generic_payment_manager_rejects_refund_purpose_before_opening_session():
+    manager = DefaultTransactionManager(
+        lambda: pytest.fail("generic payment UoW must reject REFUND before opening a session")
+    )
+
+    with pytest.raises(ValueError, match="does not accept READINESS"):
+        manager.payment_unit_of_work(purpose=TransactionPurpose.REFUND)
+
+
 def test_manager_refund_uow_exposes_only_refund_capability_set():
     connection = _connection()
     manager = DefaultTransactionManager(_factory(connection))
