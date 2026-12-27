@@ -304,6 +304,14 @@ def _claim(
                 "subscription chain changed between cancellation reservation and claim"
             )
 
+        refund = uow.external_operations.get_operation_by_workflow(
+            user_id=request.user_id,
+            workflow_id=expected_workflow_id,
+            operation_type="telegram_star_payment_refund",
+        )
+        if refund is not None:
+            return None
+
         if not snapshot.subscription_auto_renew and snapshot.chain_auto_renew == "disabled":
             return current, None
         if current.status in {
