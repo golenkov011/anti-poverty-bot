@@ -741,3 +741,60 @@ def test_refund_is_blocked_while_same_chain_cancellation_is_unknown(
     assert _one(
         refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
     )["status"] == "paid"
+
+
+def test_refund_is_blocked_by_legacy_cancellation_alias_without_workflow_id(
+    refund_db: Path,
+):
+    from payment_hmac_keyring import load_payment_hmac_keyring
+
+    keyring = load_payment_hmac_keyring()
+    aliases = keyring.payment_identity_aliases(
+        user_id=USER_ID,
+        provider="telegram",
+        operation_type="telegram_subscription_auto_renew_cancel",
+        reference_kind="telegram_subscription_chain_cancel",
+        provider_reference=CHARGE_ID,
+    )
+    operation_id = str(uuid4())
+    alias = aliases[0]
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) "
+            "VALUES (?,'payment','telegram_subscription_auto_renew_cancel','telegram',?,"
+            "NULL,?,?,?,?,1,NULL,'prepared',0,0,NULL,NULL,NULL,?,?,?,NULL)",
+            (
+                operation_id, USER_ID, alias.external_reference_hash,
+                alias.reference_algorithm_version, alias.reference_key_version,
+                "e" * 64, NOW.isoformat(), NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO external_operation_identity_aliases "
+            "(domain,user_id,provider,operation_type,external_reference_hash,"
+            "reference_algorithm_version,reference_key_version,operation_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                alias.domain.value, alias.user_id, alias.provider, alias.operation_type,
+                alias.external_reference_hash, alias.reference_algorithm_version,
+                alias.reference_key_version, operation_id, NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+
+    async def forbidden_telegram_call(_user_id, _charge_id):
+        pytest.fail("refund must not dispatch around a legacy cancellation operation")
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=forbidden_telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.NEEDS_REVIEW
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "paid"
