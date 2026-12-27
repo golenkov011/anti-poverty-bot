@@ -476,3 +476,41 @@ def test_invalid_event_without_matching_intent_is_not_granted_entitlement(paymen
     assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
     assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
     assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 1
+
+
+
+def test_failed_settlement_can_be_retried_from_durable_receipt(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_subscription_insert BEFORE INSERT ON subscriptions "
+            "BEGIN SELECT RAISE(ABORT,'test-only subscription failure'); END"
+        )
+        connection.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="test-only subscription failure"):
+        _settle()
+
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 0
+    assert _one(payment_db, "SELECT status FROM payment_intents WHERE payload=?", (PAYLOAD,))[0] == "checkout"
+
+    with closing(_connect(payment_db)) as connection:
+        connection.execute("DROP TRIGGER reject_subscription_insert")
+        connection.commit()
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.ACTIVATED
+    assert _one(payment_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_FIRST,))[0] == "paid"
+    assert _one(payment_db, "SELECT status FROM subscriptions WHERE user_id=?", (USER_ID,))[0] == "active"
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"
