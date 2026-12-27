@@ -318,6 +318,50 @@ def test_legacy_refund_pending_without_operation_is_manual_review(
     assert _one(path, "SELECT COUNT(*) AS n FROM external_operations")["n"] == 0
 
 
+def test_refunding_intermediate_renewal_preserves_newer_active_entitlement(
+    refund_db: Path,
+):
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.execute(
+            "UPDATE telegram_subscription_chains "
+            "SET initial_charge_id='initial-charge',last_charge_id='latest-charge' "
+            "WHERE initial_charge_id=?",
+            (CHARGE_ID,),
+        )
+        connection.execute(
+            "INSERT INTO payments VALUES "
+            "('initial-charge',?,731,'helper','XTR',100,'paid',?)",
+            (PAYLOAD, NOW.isoformat()),
+        )
+        connection.execute(
+            "UPDATE subscriptions SET last_payment_charge_id='latest-charge' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    async def telegram_call(user_id, charge_id):
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    subscription = _one(
+        refund_db, "SELECT status,auto_renew,last_payment_charge_id FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )
+    assert subscription["status"] == "active"
+    assert subscription["auto_renew"] == 1
+    assert subscription["last_payment_charge_id"] == "latest-charge"
+    chain = _one(
+        refund_db,
+        "SELECT state,last_charge_id FROM telegram_subscription_chains WHERE initial_charge_id='initial-charge'",
+    )
+    assert chain["state"] == "review_required"
+    assert chain["last_charge_id"] == "latest-charge"
+
+
 def test_unmatched_payment_uses_refund_only_workflow_and_never_creates_entitlement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ):
