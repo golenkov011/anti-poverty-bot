@@ -1005,6 +1005,34 @@ def _first_payment_recovery_mode(candidate):
     return None
 
 
+def _first_payment_recovery_chain_matches(conn, candidate) -> bool:
+    """Require any existing first-payment chain to match its exact immutable receipt."""
+    chain_rows = _execute(
+        conn,
+        "SELECT initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+        "last_charge_id,expires_at,state FROM telegram_subscription_chains "
+        "WHERE user_id=? AND invoice_payload=?",
+        (candidate["user_id"], candidate["payload"]),
+    ).fetchall()
+    if not chain_rows:
+        return True
+    if len(chain_rows) != 1:
+        return False
+
+    chain = chain_rows[0]
+    return (
+        chain["initial_charge_id"] == candidate["charge_id"]
+        and chain["user_id"] == candidate["user_id"]
+        and chain["invoice_payload"] == candidate["payload"]
+        and chain["plan"] == candidate["intent_plan"]
+        and chain["currency"] == candidate["currency"]
+        and chain["amount"] == candidate["amount"]
+        and chain["last_charge_id"] == candidate["charge_id"]
+        and chain["expires_at"] == candidate["expires_at"]
+        and chain["state"] in {"review_required", "active"}
+    )
+
+
 def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact first-recurring recovery from a verified payment event."""
     if not charge_id or type(admin_id) is not int:
@@ -1042,15 +1070,7 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
                     and current["expires_at"] == candidate["expires_at"]
                 ):
                     return None
-        chain_rows = _execute(
-            conn,
-            "SELECT initial_charge_id FROM telegram_subscription_chains "
-            "WHERE user_id=? AND invoice_payload=?",
-            (candidate["user_id"], candidate["payload"]),
-        ).fetchall()
-        if len(chain_rows) > 1 or (
-            chain_rows and chain_rows[0]["initial_charge_id"] != charge_id
-        ):
+        if not _first_payment_recovery_chain_matches(conn, candidate):
             return None
         stale_cutoff = _iso(utc_now() - timedelta(minutes=10))
         _execute(
@@ -1217,16 +1237,8 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             ):
                 raise ValueError("User already has another active or auto-renewing subscription")
 
-        chain_rows = _execute(
-            conn,
-            "SELECT initial_charge_id FROM telegram_subscription_chains "
-            "WHERE user_id=? AND invoice_payload=?",
-            (user_id, candidate["payload"]),
-        ).fetchall()
-        if len(chain_rows) > 1 or (
-            chain_rows and chain_rows[0]["initial_charge_id"] != charge_id
-        ):
-            raise ValueError("Invoice payload maps to another or multiple subscription chains")
+        if not _first_payment_recovery_chain_matches(conn, candidate):
+            raise ValueError("First payment recovery chain identity is inconsistent")
 
         now = _iso(utc_now())
         if recovery_mode == "missing_payment_record":
