@@ -815,6 +815,48 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
+def test_first_payment_recovery_rejects_mismatched_existing_chain_identity(commercial_db):
+    user_id = 8830
+    payload = "recovery-chain-identity-payload"
+    charge = "recovery-chain-identity-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_subscription_chains SET plan='premium' WHERE initial_charge_id=?",
+            (charge,),
+        )
+        conn.commit()
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+    assert list_payment_recovery_confirmations() == []
+    assert get_subscription(user_id) is None
+
+
+def test_first_payment_recovery_revalidates_chain_after_claim(commercial_db):
+    user_id = 8831
+    payload = "recovery-chain-race-payload"
+    charge = "recovery-chain-race-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE telegram_subscription_chains SET amount=301 WHERE initial_charge_id=?",
+            (charge,),
+        )
+        conn.commit()
+
+    with pytest.raises(ValueError, match="chain identity"):
+        recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id) is None
+    assert get_telegram_payment_event_status(charge) == "needs_review"
+    assert release_payment_recovery_confirmation(charge, 9001)
+
+
 def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(commercial_db):
     user_id = 8820
     payload = "orphan-recovery-payload"
