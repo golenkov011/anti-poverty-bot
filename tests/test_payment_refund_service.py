@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -187,6 +188,45 @@ def test_confirmed_provider_refund_finalizes_ledger_and_operation_atomically(
         reference=CHARGE_ID,
     )
     assert operation["workflow_id"] == str(expected_workflow_id)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("fingerprint_schema_version", 2),
+        ("workflow_id", str(uuid4())),
+    ],
+)
+def test_refunded_replay_requires_exact_operation_fingerprint_and_workflow(
+    refund_db: Path, column: str, value,
+):
+    async def successful_call(_user_id, _charge_id):
+        return True
+
+    first = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=successful_call)
+    )
+    assert first.status is RefundResultStatus.SUCCEEDED
+
+    with closing(sqlite3.connect(refund_db)) as connection:
+        connection.execute(
+            f"UPDATE external_operations SET {column}=? WHERE operation_type=?",
+            (value, "telegram_star_payment_refund"),
+        )
+        connection.commit()
+
+    async def forbidden_provider_call(_user_id, _charge_id):
+        pytest.fail("refunded replay must never call Telegram again")
+
+    replay = asyncio.run(
+        refunds.execute_payment_refund(
+            _request(), telegram_call=forbidden_provider_call
+        )
+    )
+    assert replay.status is RefundResultStatus.NEEDS_REVIEW
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refunded"
 
 
 def test_concurrent_refund_commands_share_one_running_external_operation(
