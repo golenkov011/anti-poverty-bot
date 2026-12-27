@@ -182,6 +182,32 @@ def test_confirmed_provider_refund_finalizes_ledger_and_operation_atomically(
     assert operation["workflow_id"] is not None
 
 
+def test_confirmed_refund_finalizes_even_if_dispatch_fence_blocks_after_provider_success(
+    refund_db: Path,
+):
+    async def telegram_call(user_id, charge_id):
+        with closing(sqlite3.connect(refund_db)) as connection:
+            connection.execute(
+                "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+                (user_id,),
+            )
+            connection.commit()
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refunded"
+    assert _one(
+        refund_db, "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+        (USER_ID,),
+    )["dispatch_blocked"] == 1
+
+
 def test_uncertain_provider_result_is_unknown_and_never_retried(
     refund_db: Path,
 ):
