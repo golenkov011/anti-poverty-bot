@@ -1392,7 +1392,8 @@ class SQLitePaymentSettlementCapability:
 
         plan = intent["plan"]
         existing = self._connection.execute(
-            "SELECT payload,user_id,plan,currency,amount,status FROM payments WHERE charge_id=?",
+            "SELECT payload,user_id,plan,currency,amount,status,created_at "
+            "FROM payments WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
         if existing is not None:
@@ -1410,14 +1411,17 @@ class SQLitePaymentSettlementCapability:
                     "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
                     (user_id,event["payload"]),
                 ).fetchall()
-                event_expiry = datetime.fromisoformat(event["expires_at"])
-                chain_expiry = datetime.fromisoformat(chain[0]["expires_at"]) if len(chain) == 1 and chain[0]["expires_at"] else None
-                if event_expiry.tzinfo is None:
+                event_expiry = _load_dt(event["expires_at"])
+                chain_expiry = (
+                    _load_dt(chain[0]["expires_at"])
+                    if len(chain) == 1 else None
+                )
+                if event_expiry is not None and event_expiry.tzinfo is None:
                     event_expiry = event_expiry.replace(tzinfo=timezone.utc)
                 if chain_expiry is not None and chain_expiry.tzinfo is None:
                     chain_expiry = chain_expiry.replace(tzinfo=timezone.utc)
                 is_first = event["is_first_recurring"] == 1
-                if (
+                exact_current_chain = (
                     sub is not None and sub["status"] == "active" and sub["plan"] == plan
                     and sub["last_payment_charge_id"] and len(chain) == 1
                     and chain[0]["state"] == "active"
@@ -1426,11 +1430,46 @@ class SQLitePaymentSettlementCapability:
                     and chain[0]["plan"] == plan and chain[0]["currency"] == event["currency"]
                     and chain[0]["amount"] == event["amount"]
                     and chain[0]["expires_at"] == sub["expires_at"]
-                    and chain_expiry is not None and event_expiry == chain_expiry
-                    and chain[0]["last_charge_id"] == charge_id
+                    and chain_expiry is not None and event_expiry is not None
                     and ((is_first and chain[0]["initial_charge_id"] == charge_id)
                          or (not is_first and chain[0]["initial_charge_id"] != charge_id))
+                )
+                is_current_charge = (
+                    exact_current_chain
+                    and chain[0]["last_charge_id"] == charge_id
+                    and event_expiry == chain_expiry
+                )
+                is_earlier_charge_in_same_chain = False
+                if (
+                    exact_current_chain
+                    and chain[0]["last_charge_id"] != charge_id
+                    and event_expiry is not None
+                    and chain_expiry is not None
+                    and event_expiry < chain_expiry
                 ):
+                    latest_payment = self._connection.execute(
+                        "SELECT user_id,payload,plan,currency,amount,status,created_at "
+                        "FROM payments WHERE charge_id=?",
+                        (chain[0]["last_charge_id"],),
+                    ).fetchone()
+                    existing_created_at = _load_dt(existing["created_at"])
+                    latest_created_at = (
+                        _load_dt(latest_payment["created_at"])
+                        if latest_payment is not None else None
+                    )
+                    is_earlier_charge_in_same_chain = (
+                        latest_payment is not None
+                        and latest_payment["user_id"] == user_id
+                        and latest_payment["payload"] == event["payload"]
+                        and latest_payment["plan"] == plan
+                        and latest_payment["currency"] == event["currency"]
+                        and latest_payment["amount"] == event["amount"]
+                        and latest_payment["status"] == "paid"
+                        and existing_created_at is not None
+                        and latest_created_at is not None
+                        and latest_created_at >= existing_created_at
+                    )
+                if is_current_charge or is_earlier_charge_in_same_chain:
                     finalized = self._connection.execute(
                         "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
                         "WHERE charge_id=? AND status='received'",
