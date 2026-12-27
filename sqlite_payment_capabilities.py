@@ -1228,9 +1228,36 @@ class SQLitePaymentSettlementCapability:
 
         charge_id = event["charge_id"]
         existing = self._connection.execute(
-            "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM confirmed_payment_reviews WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
+        if existing is not None:
+            exact_review_identity = (
+                existing["user_id"] == event["user_id"]
+                and existing["payload"] == event["payload"]
+                and existing["currency"] == event["currency"]
+                and existing["amount"] == event["amount"]
+                and existing["is_recurring"] == event["is_recurring"]
+                and existing["is_first_recurring"] == event["is_first_recurring"]
+                and existing["expires_at"] == event["expires_at"]
+            )
+            if not exact_review_identity:
+                conflict_reason = (
+                    "Existing confirmed payment review identity conflicts with durable Telegram event"
+                )
+                self._connection.execute(
+                    "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                    "WHERE charge_id=? AND status IN ('received','needs_review')",
+                    (conflict_reason, charge_id),
+                )
+                return False
+            if existing["status"] != "needs_review":
+                self._connection.execute(
+                    "UPDATE confirmed_payment_reviews SET status='needs_review',"
+                    "reason=?,resolved_at=NULL WHERE charge_id=?",
+                    (reason[:500], charge_id),
+                )
         if existing is None:
             intent = self._connection.execute(
                 "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
