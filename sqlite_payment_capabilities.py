@@ -1444,8 +1444,9 @@ class SQLitePaymentSettlementCapability:
             if current_expiry.tzinfo is None:
                 current_expiry = current_expiry.replace(tzinfo=timezone.utc)
             chains = self._connection.execute(
-                "SELECT initial_charge_id,last_charge_id,state,auto_renew FROM telegram_subscription_chains "
-                "WHERE user_id=? AND invoice_payload=?", (user_id,event["payload"])
+                "SELECT initial_charge_id,last_charge_id,state,auto_renew,expires_at "
+                "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
+                (user_id,event["payload"]),
             ).fetchall()
             initial = self._connection.execute(
                 "SELECT initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,state "
@@ -1457,6 +1458,12 @@ class SQLitePaymentSettlementCapability:
                 or latest["plan"] != plan or latest["currency"] != event["currency"]
                 or latest["amount"] != event["amount"]
                 or expiry <= current_expiry or len(chains) > 1
+                or (chains and (
+                    chains[0]["expires_at"] != current["expires_at"]
+                    or chains[0]["auto_renew"] != (
+                        "enabled" if current["auto_renew"] else "disabled"
+                    )
+                ))
                 or (initial is not None and (
                     initial["user_id"] != user_id or initial["invoice_payload"] != event["payload"]
                     or initial["plan"] != plan or initial["currency"] != event["currency"]
