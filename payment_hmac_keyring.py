@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import os
 import re
+import hmac
+import hashlib
 from dataclasses import dataclass, field
 from typing import Mapping
+from uuid import UUID
 
 from external_operation import (
     ExternalOperationDomain,
@@ -47,6 +50,35 @@ class PaymentHMACKeyring:
     @property
     def active_key(self) -> bytes:
         return dict(self.keys)[self.active_version]
+
+    def key_for_version(self, version: str) -> bytes:
+        """Return a retained key by explicit version; never silently fall back."""
+        if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
+            raise ValueError("workflow HMAC key version is invalid")
+        try:
+            return dict(self.keys)[version]
+        except KeyError:
+            raise ValueError("pinned workflow HMAC key version is not retained") from None
+
+    def workflow_id(
+        self, *, key_version: str, purpose: str, user_id: int, reference: str
+    ) -> UUID:
+        """Create a stable opaque workflow UUID using a pinned retained key."""
+        if purpose not in {"subscription-chain", "unmatched-refund"}:
+            raise ValueError("workflow purpose is not supported")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("workflow user_id must be positive")
+        if not isinstance(reference, str) or not reference or len(reference) > 512:
+            raise ValueError("workflow reference must be bounded and non-empty")
+        key = self.key_for_version(key_version)
+        message = (
+            b"antibednost:payment-workflow:v1:"
+            + purpose.encode("ascii") + b":"
+            + str(user_id).encode("ascii") + b":"
+            + reference.encode("utf-8")
+        )
+        digest = hmac.new(key, message, hashlib.sha256).digest()
+        return UUID(bytes=digest[:16], version=5)
 
     def payment_identity_aliases(
         self, *, user_id: int, provider: str, operation_type: str,
@@ -92,6 +124,17 @@ class PaymentHMACKeyring:
             reference_algorithm_version=digest.algorithm_version,
             reference_key_version=digest.key_version,
         )
+
+
+def load_payment_workflow_key_version(
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Load the explicitly pinned workflow key version; no active-key fallback."""
+    source = os.environ if environ is None else environ
+    version = source.get("PAYMENT_WORKFLOW_KEY_VERSION", "").strip()
+    if not version or not _VERSION_RE.fullmatch(version):
+        raise ValueError("PAYMENT_WORKFLOW_KEY_VERSION must name a retained HMAC key version")
+    return version
 
 
 def load_payment_hmac_keyring(
