@@ -1130,7 +1130,54 @@ class SQLitePaymentSettlementCapability:
             raise ValueError("payment timestamp must be timezone-aware")
         return value.astimezone(timezone.utc).isoformat()
 
+    def _consume_refunded_payment_event(
+        self, event, *, reason: str, now: datetime
+    ) -> bool | None:
+        """Consume an exact late event for a refunded charge without restoring entitlement.
+
+        Returns None when the charge is not refunded, True when the immutable
+        payment identity matches, and False when the event conflicts.
+        """
+        payment = self._connection.execute(
+            "SELECT payload,user_id,currency,amount,status FROM payments WHERE charge_id=?",
+            (event["charge_id"],),
+        ).fetchone()
+        if payment is None or payment["status"] != "refunded":
+            return None
+
+        matches = (
+            payment["payload"] == event["payload"]
+            and payment["user_id"] == event["user_id"]
+            and payment["currency"] == event["currency"]
+            and payment["amount"] == event["amount"]
+        )
+        if matches:
+            self._connection.execute(
+                "UPDATE telegram_payment_events SET status='processed',"
+                "failure_reason=NULL,processed_at=? "
+                "WHERE charge_id=? AND status IN ('received','needs_review')",
+                (self._timestamp(now), event["charge_id"]),
+            )
+            current = self._connection.execute(
+                "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+                (event["charge_id"],),
+            ).fetchone()
+            return current is not None and current["status"] == "processed"
+
+        self._connection.execute(
+            "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (reason[:500], event["charge_id"]),
+        )
+        return False
+
     def _review(self, event, *, reason: str, now: datetime) -> bool:
+        refunded = self._consume_refunded_payment_event(
+            event, reason=reason, now=now,
+        )
+        if refunded is not None:
+            return refunded
+
         charge_id = event["charge_id"]
         existing = self._connection.execute(
             "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
@@ -1224,6 +1271,15 @@ class SQLitePaymentSettlementCapability:
             raise LookupError("durable Telegram payment event not found for this user")
         if event["status"] == "processed":
             return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED)
+        refunded = self._consume_refunded_payment_event(
+            event,
+            reason="Late Telegram event conflicts with an already refunded charge",
+            now=now,
+        )
+        if refunded is True:
+            return PaymentSettlementResult(PaymentSettlementStatus.ALREADY_PROCESSED)
+        if refunded is False:
+            return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
         if event["status"] == "needs_review":
             self._review(
                 event,
