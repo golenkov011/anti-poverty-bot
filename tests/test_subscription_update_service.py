@@ -435,6 +435,36 @@ def test_conflicting_duplicate_update_id_is_quarantined_without_overwriting_rece
     )[0] == 1
 
 
+def test_conflicting_delivery_after_processed_update_does_not_rewrite_applied_receipt(
+    update_db: Path,
+):
+    assert _record_update(update_id=1004, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1004, user_id=USER_ID,
+    ) == "processed"
+
+    assert _record_update(
+        update_id=1004,
+        state="active",
+        user_id=OTHER_USER_ID,
+        invoice_payload="different-invoice-payload",
+    ) == "conflict"
+
+    receipt = _one(
+        update_db,
+        "SELECT user_id,state,status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1004),
+    )
+    assert tuple(receipt) == (USER_ID, "canceled", "processed")
+    assert _one(
+        update_db,
+        "SELECT COUNT(*) FROM telegram_subscription_update_conflicts "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1004),
+    )[0] == 1
+
+
 def test_blocked_authorization_fence_allows_only_canceled_local_update(update_db: Path):
     with closing(_connect(update_db)) as connection:
         connection.execute(
