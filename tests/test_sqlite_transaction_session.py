@@ -342,6 +342,23 @@ def test_refund_capability_route_rejects_wrong_builder_type():
     session.close()
 
 
+def test_manager_refund_uow_exposes_only_refund_capability_set():
+    connection = _connection()
+    manager = DefaultTransactionManager(_factory(connection))
+
+    with manager.payment_refund_unit_of_work() as uow:
+        assert uow.purpose is TransactionPurpose.REFUND
+        assert isinstance(uow.refund, _Refund)
+        assert isinstance(uow.payment, _Payment)
+        assert isinstance(uow.external_operations, _ExternalOperations)
+        assert not hasattr(uow, "payment_intents")
+        assert not hasattr(uow, "settlement")
+
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert connection.close_calls == 1
+
+
 def test_manager_clean_exit_commits_once_and_closes_once():
     connection = _connection()
     manager = DefaultTransactionManager(_factory(connection))
