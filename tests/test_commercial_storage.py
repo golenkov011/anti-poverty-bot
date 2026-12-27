@@ -1568,6 +1568,53 @@ def test_premium_plan_supports_90_day_horizon(commercial_db):
 
 
 
+
+def test_premium_plan_creation_is_idempotent_for_same_payment_charge(commercial_db):
+    user_id = 3211
+    charge_id = "telegram-premium-charge-unique"
+    titles = [
+        "Проверить бюджет",
+        "Контрольная точка 30 дней: пересмотри бюджет",
+        "Контрольная точка 60 дней: проверь долги",
+        "Контрольная точка 90 дней: повтори диагностику",
+    ]
+
+    assert add_plan_tasks(
+        user_id, titles, horizon_days=90, idempotency_key=charge_id
+    ) == len(titles)
+    original_tasks = [tuple(row) for row in list_tasks(user_id)]
+
+    assert add_plan_tasks(
+        user_id, titles, horizon_days=90, idempotency_key=charge_id
+    ) == 0
+    assert [tuple(row) for row in list_tasks(user_id)] == original_tasks
+
+    with storage.get_db() as conn:
+        revisions = conn.execute(
+            "SELECT COUNT(*) FROM action_plan_revisions "
+            "WHERE user_id=? AND source='premium_purchase'",
+            (user_id,),
+        ).fetchone()[0]
+    assert revisions == 1
+
+
+def test_premium_plan_idempotency_key_rejects_different_plan_content(commercial_db):
+    user_id = 3212
+    charge_id = "telegram-premium-charge-conflict"
+    assert add_plan_tasks(
+        user_id, ["Первоначальный план"], horizon_days=90,
+        idempotency_key=charge_id,
+    ) == 1
+    original_tasks = [tuple(row) for row in list_tasks(user_id)]
+
+    with pytest.raises(storage.StorageError, match="idempotency key"):
+        add_plan_tasks(
+            user_id, ["Подменённый план"], horizon_days=90,
+            idempotency_key=charge_id,
+        )
+
+    assert [tuple(row) for row in list_tasks(user_id)] == original_tasks
+
 def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, monkeypatch):
     import sqlite3
 
