@@ -174,11 +174,12 @@ def _coordinator(uow) -> ExternalOperationCoordinator:
     )
 
 
-def _lock_user(uow, user_id: int) -> None:
+def _lock_user(uow, user_id: int, *, require_dispatch_allowed: bool):
     fence = uow.authorization_fence.lock_authorization_fence(user_id)
-    if fence.dispatch_blocked:
+    if require_dispatch_allowed and fence.dispatch_blocked:
         raise PermissionError("authorization fence blocks refund dispatch")
     uow.payment.lock_payment_scope(user_id)
+    return fence
 
 
 def _reserve(
@@ -189,7 +190,9 @@ def _reserve(
     key_version = load_payment_workflow_key_version()
 
     with _manager().payment_refund_unit_of_work() as uow:
-        _lock_user(uow, request.user_id)
+        fence = _lock_user(
+            uow, request.user_id, require_dispatch_allowed=False
+        )
         snapshot = uow.refund.get_payment_for_refund(
             user_id=request.user_id, charge_id=request.charge_id
         )
@@ -200,6 +203,8 @@ def _reserve(
             if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
                 return RefundResultStatus.NEEDS_REVIEW, None
             return RefundResultStatus.ALREADY_REFUNDED, None
+        if fence.dispatch_blocked:
+            raise PermissionError("authorization fence blocks refund dispatch")
 
         chain_resolution = resolve_refund_chain(
             snapshot=snapshot,
@@ -329,7 +334,7 @@ def _finish_unknown(
 ) -> None:
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().payment_refund_unit_of_work() as uow:
-        _lock_user(uow, request.user_id)
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
         _coordinator(uow).finish_in(
             uow.external_operations,
             reservation.operation_id,
