@@ -486,6 +486,7 @@ def test_manager_rejects_wrong_capability_composition_and_cleans_up():
         return PaymentCapabilitySet(
             authorization_fence=object(),
             payment=_Payment(),
+            payment_intents=_PaymentIntents(),
             external_operations=_ExternalOperations(),
         )
 
