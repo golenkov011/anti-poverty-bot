@@ -239,6 +239,48 @@ def _seed_running_cancellation_operation(path: Path) -> None:
         )
 
 
+def test_late_active_update_cannot_reenable_review_required_chain(update_db: Path):
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            "UPDATE telegram_subscription_chains "
+            "SET state='review_required',auto_renew='disabled' "
+            "WHERE initial_charge_id=?",
+            (INITIAL_CHARGE_ID,),
+        )
+        connection.execute(
+            "UPDATE subscriptions SET auto_renew=0 WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    assert _record_update(update_id=1000, state="active") == "inserted"
+
+    result = update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1000, user_id=USER_ID,
+    )
+
+    assert result == "needs_review"
+    subscription = _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )
+    chain = _one(
+        update_db,
+        "SELECT auto_renew,state FROM telegram_subscription_chains "
+        "WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )
+    receipt = _one(
+        update_db,
+        "SELECT status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1000),
+    )
+    assert subscription["auto_renew"] == 0
+    assert chain["auto_renew"] == "disabled"
+    assert chain["state"] == "review_required"
+    assert receipt["status"] == "needs_review"
+
+
 def test_canceled_update_disables_only_auto_renew_and_preserves_paid_entitlement(
     update_db: Path,
 ):
