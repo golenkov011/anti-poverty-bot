@@ -393,7 +393,7 @@ class SQLitePaymentRefundCapability:
         self._validate_snapshot(snapshot)
         self._require_payment_lock(snapshot.user_id)
         _dump_dt(now)
-        if self._current_status(snapshot) != "paid":
+        if snapshot.status != "paid" or self._current_status(snapshot) != "paid":
             return False
         cursor = self._connection.execute(
             "UPDATE payments SET status='refund_pending' "
@@ -410,7 +410,7 @@ class SQLitePaymentRefundCapability:
         self._validate_snapshot(snapshot)
         self._require_payment_lock(snapshot.user_id)
         now_text = _dump_dt(now)
-        if self._current_status(snapshot) != "refund_pending":
+        if snapshot.status != "refund_pending" or self._current_status(snapshot) != "refund_pending":
             return False
         cursor = self._connection.execute(
             "UPDATE payments SET status='refunded' "
@@ -453,7 +453,7 @@ class SQLitePaymentRefundCapability:
         self._validate_snapshot(snapshot)
         self._require_payment_lock(snapshot.user_id)
         now_text = _dump_dt(now)
-        if self._current_status(snapshot) != "refunded":
+        if snapshot.status != "refunded" or self._current_status(snapshot) != "refunded":
             return False
         self._connection.execute(
             "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
