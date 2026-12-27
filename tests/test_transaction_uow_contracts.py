@@ -60,6 +60,30 @@ def test_payment_external_operation_surface_has_no_product_or_general_queue_api(
     assert "schema_ready" not in names
 
 
+def test_refund_has_a_separate_purpose_and_cannot_use_generic_payment_uow():
+    purpose = TransactionPurpose.REFUND
+    validate_transaction_request(purpose=purpose, write=True)
+    with pytest.raises(ValueError, match="write-capable"):
+        validate_transaction_request(purpose=purpose, write=False)
+    with pytest.raises(ValueError, match="does not accept READINESS"):
+        validate_payment_transaction_purpose(purpose)
+
+
+def test_refund_capability_is_narrow_and_does_not_expose_raw_connection():
+    from transaction_uow import PaymentRefundCapability
+
+    methods = {
+        name for name in dir(PaymentRefundCapability)
+        if not name.startswith("_")
+    }
+    assert methods == {
+        "get_payment_for_refund",
+        "mark_refund_pending",
+        "finalize_refund",
+        "reconcile_refunded_payment",
+    }
+
+
 def test_transaction_purpose_type_is_mandatory():
     with pytest.raises(TypeError, match="TransactionPurpose"):
         validate_transaction_request(purpose="readiness", write=False)
