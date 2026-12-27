@@ -362,7 +362,7 @@ def test_unmatched_refund_never_mutates_a_subscription_with_colliding_payload(
         connection.execute(
             "INSERT INTO subscriptions VALUES "
             "(731,'helper','active',?,?, 'initial-helper-charge',1,"
-            "'initial-helper-charge',?)",
+            "'telegram-refund-test-charge',?)",
             (NOW.isoformat(), "2027-01-27T12:00:00+00:00", NOW.isoformat()),
         )
         connection.execute(
