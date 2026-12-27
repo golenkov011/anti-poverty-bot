@@ -47,6 +47,14 @@ _FINGERPRINT_SCHEMA = PaymentFingerprintSchema(
     allowed_fields=frozenset({"plan_code", "currency_code", "amount_units"}),
 )
 
+_CANCEL_OPERATION_TYPE = "telegram_subscription_auto_renew_cancel"
+_CANCEL_REFERENCE_KIND = "telegram_subscription_chain_cancel"
+_CANCEL_FINGERPRINT_SCHEMA = PaymentFingerprintSchema(
+    operation_type=_CANCEL_OPERATION_TYPE,
+    version=1,
+    allowed_fields=frozenset({"plan_code", "currency_code", "amount_units"}),
+)
+
 
 class RefundActorKind(StrEnum):
     ADMIN = "admin"
@@ -287,15 +295,15 @@ def _reserve(
             cancellation_aliases = keyring.payment_identity_aliases(
                 user_id=request.user_id,
                 provider=_PROVIDER,
-                operation_type="telegram_subscription_auto_renew_cancel",
-                reference_kind="telegram_subscription_chain_cancel",
+                operation_type=_CANCEL_OPERATION_TYPE,
+                reference_kind=_CANCEL_REFERENCE_KIND,
                 provider_reference=chain_resolution.candidate.initial_charge_id,
             )
             cancellation_by_identity = _find_existing(uow, cancellation_aliases)
             cancellation_by_workflow = uow.external_operations.get_operation_by_workflow(
                 user_id=request.user_id,
                 workflow_id=workflow_id,
-                operation_type="telegram_subscription_auto_renew_cancel",
+                operation_type=_CANCEL_OPERATION_TYPE,
             )
             if (
                 cancellation_by_identity is not None
@@ -307,10 +315,26 @@ def _reserve(
                     "subscription cancellation identity and workflow resolve to different operations"
                 )
             cancellation = cancellation_by_identity or cancellation_by_workflow
+            expected_cancellation_fingerprint = build_payment_operation_fingerprint(
+                schema=_CANCEL_FINGERPRINT_SCHEMA,
+                operation_type=_CANCEL_OPERATION_TYPE,
+                user_id=request.user_id,
+                provider=_PROVIDER,
+                parameters={
+                    "plan_code": chain_resolution.candidate.plan,
+                    "currency_code": chain_resolution.candidate.currency,
+                    "amount_units": chain_resolution.candidate.amount,
+                },
+            )
             if cancellation is not None and (
-                cancellation.envelope.provider != _PROVIDER
+                cancellation.envelope.domain is not ExternalOperationDomain.PAYMENT
+                or cancellation.envelope.user_id != request.user_id
+                or cancellation.envelope.provider != _PROVIDER
+                or cancellation.envelope.operation_type != _CANCEL_OPERATION_TYPE
                 or cancellation.envelope.fingerprint_schema_version != 1
+                or cancellation.envelope.fingerprint != expected_cancellation_fingerprint
                 or cancellation.envelope.workflow_id != workflow_id
+                or cancellation.envelope.canonical_identity not in cancellation_aliases
                 or cancellation.status is not ExternalOperationStatus.SUCCEEDED
             ):
                 return RefundResultStatus.NEEDS_REVIEW, None
