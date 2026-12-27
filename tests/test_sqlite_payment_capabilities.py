@@ -191,7 +191,7 @@ def test_refund_builder_shares_fence_payment_and_external_operation_lock_order()
     connection = sqlite3.connect(":memory:")
     capabilities = _refund_capabilities(connection)
 
-    with pytest.raises(RuntimeError, match="authorization fence must lock this user first"):
+    with pytest.raises(RuntimeError, match="same user's authorization fence before payment scope"):
         capabilities.payment.lock_payment_scope(1)
     _lock_refund_scope(capabilities)
     assert capabilities.refund.get_payment_for_refund(
