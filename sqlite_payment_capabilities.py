@@ -404,6 +404,57 @@ class SQLitePaymentRefundCapability:
         )
         return cursor.rowcount == 1
 
+    def _reconcile_refund_inbox(
+        self, *, snapshot: RefundPaymentSnapshot, now_text: str
+    ) -> None:
+        # Resolve only records whose immutable identity matches the refunded
+        # payment. A reused/corrupted charge ID must remain visible for review.
+        identity = (
+            snapshot.charge_id, snapshot.user_id, snapshot.payload,
+            snapshot.currency, snapshot.amount,
+        )
+        self._connection.execute(
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND user_id=? AND payload=? AND currency=? "
+            "AND amount=? AND status='needs_review'",
+            (now_text, *identity),
+        )
+
+        event_cursor = self._connection.execute(
+            "SELECT user_id,payload,currency,amount,status "
+            "FROM telegram_payment_events WHERE charge_id=?",
+            (snapshot.charge_id,),
+        )
+        event = _row_dict(event_cursor, event_cursor.fetchone())
+        if event is None or event["status"] not in {"received", "needs_review"}:
+            return
+
+        matches = (
+            event["user_id"] == snapshot.user_id
+            and event["payload"] == snapshot.payload
+            and event["currency"] == snapshot.currency
+            and event["amount"] == snapshot.amount
+        )
+        if matches:
+            self._connection.execute(
+                "UPDATE telegram_payment_events SET status='processed',"
+                "failure_reason=NULL,processed_at=? "
+                "WHERE charge_id=? AND user_id=? AND payload=? AND currency=? "
+                "AND amount=? AND status IN ('received','needs_review')",
+                (now_text, *identity),
+            )
+            return
+
+        self._connection.execute(
+            "UPDATE telegram_payment_events SET status='needs_review',"
+            "failure_reason=? WHERE charge_id=? AND status IN ('received','needs_review')",
+            (
+                "Refund confirmed, but Telegram event immutable fields conflict "
+                "with the refunded payment",
+                snapshot.charge_id,
+            ),
+        )
+
     def finalize_refund(
         self, *, snapshot: RefundPaymentSnapshot, now: datetime
     ) -> bool:
@@ -428,16 +479,7 @@ class SQLitePaymentRefundCapability:
                 "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
                 (now_text, snapshot.user_id, snapshot.charge_id),
             )
-        self._connection.execute(
-            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
-            "WHERE charge_id=? AND status='needs_review'",
-            (now_text, snapshot.charge_id),
-        )
-        self._connection.execute(
-            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
-            "WHERE charge_id=? AND status IN ('received','needs_review')",
-            (now_text, snapshot.charge_id),
-        )
+        self._reconcile_refund_inbox(snapshot=snapshot, now_text=now_text)
         if snapshot.plan != "unmatched":
             reason = f"Refund confirmed for Telegram charge {snapshot.charge_id}"
             self._connection.execute(
