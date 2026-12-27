@@ -5,6 +5,10 @@ from types import SimpleNamespace
 import commercial
 import bot as bot_module
 import pytest
+import sys
+
+import payment_refund_service as refund_service
+import subscription_cancellation_service as cancellation_service
 
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -74,6 +78,55 @@ def _payment(*, charge_id, last_charge, original_charge, auto_renew=True):
         "telegram_charge_id": original_charge,
         "auto_renew": int(auto_renew),
     }
+
+
+def _stub_refund_service(
+    monkeypatch, *, status=refund_service.RefundResultStatus.SUCCEEDED,
+    reconcile_status=refund_service.RefundResultStatus.SUCCEEDED,
+    call_provider=True,
+):
+    calls = {"execute": [], "reconcile": [], "provider": []}
+
+    async def execute(request, *, telegram_call):
+        calls["execute"].append(request)
+        if call_provider:
+            calls["provider"].append(
+                await telegram_call(request.user_id, request.charge_id)
+            )
+        return refund_service.RefundResult(status)
+
+    def reconcile(request, **evidence):
+        calls["reconcile"].append((request, evidence))
+        return refund_service.RefundResult(reconcile_status)
+
+    fake = SimpleNamespace(
+        RefundRequest=refund_service.RefundRequest,
+        RefundResultStatus=refund_service.RefundResultStatus,
+        execute_payment_refund=execute,
+        reconcile_confirmed_payment_refund=reconcile,
+    )
+    monkeypatch.setitem(sys.modules, "payment_refund_service", fake)
+    return calls
+
+
+def _stub_cancellation_service(
+    monkeypatch, *, status=cancellation_service.CancellationResultStatus.SUCCEEDED,
+):
+    calls = []
+
+    async def execute(request, *, telegram_call):
+        calls.append(request)
+        provider_result = await telegram_call(request.user_id, request.initial_charge_id)
+        return SimpleNamespace(status=status if provider_result else cancellation_service.CancellationResultStatus.UNKNOWN)
+
+    fake = SimpleNamespace(
+        CancellationActorKind=cancellation_service.CancellationActorKind,
+        CancellationRequest=cancellation_service.CancellationRequest,
+        CancellationResultStatus=cancellation_service.CancellationResultStatus,
+        execute_subscription_cancellation=execute,
+    )
+    monkeypatch.setitem(sys.modules, "subscription_cancellation_service", fake)
+    return calls
 
 
 def test_refunding_original_subscription_charge_disables_renewal_but_keeps_newer_period(
