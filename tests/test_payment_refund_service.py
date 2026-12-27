@@ -179,7 +179,14 @@ def test_confirmed_provider_refund_finalizes_ledger_and_operation_atomically(
         ("telegram_star_payment_refund",),
     )
     assert operation["status"] == "SUCCEEDED"
-    assert operation["workflow_id"] is not None
+    from payment_hmac_keyring import load_payment_hmac_keyring
+    expected_workflow_id = load_payment_hmac_keyring().workflow_id(
+        key_version="V1",
+        purpose="subscription-chain",
+        user_id=USER_ID,
+        reference=CHARGE_ID,
+    )
+    assert operation["workflow_id"] == str(expected_workflow_id)
 
 
 def test_confirmed_refund_finalizes_even_if_dispatch_fence_blocks_after_provider_success(
