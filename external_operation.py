@@ -54,6 +54,7 @@ class ExternalOperationUnknown(ExternalOperationError):
 _ALLOWED = {
     ExternalOperationStatus.PREPARED: frozenset({
         ExternalOperationStatus.CLAIMED,
+        ExternalOperationStatus.NEEDS_REVIEW,
         ExternalOperationStatus.CANCELLED,
     }),
     ExternalOperationStatus.CLAIMED: frozenset({
@@ -682,10 +683,13 @@ def mark_external_operation_needs_review(
     if record.status is ExternalOperationStatus.NEEDS_REVIEW:
         return record
     if record.status not in {
+        ExternalOperationStatus.PREPARED,
         ExternalOperationStatus.RUNNING,
         ExternalOperationStatus.UNKNOWN,
     }:
-        raise GenerationConflict("only RUNNING/UNKNOWN operations can be moved to NEEDS_REVIEW")
+        raise GenerationConflict(
+            "only PREPARED/RUNNING/UNKNOWN operations can be moved to NEEDS_REVIEW"
+        )
     if ExternalOperationStatus.NEEDS_REVIEW not in _ALLOWED[record.status]:
         raise GenerationConflict("operation cannot be moved to NEEDS_REVIEW")
     return replace(
