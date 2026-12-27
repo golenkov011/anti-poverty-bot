@@ -160,7 +160,7 @@ def _find_existing(uow, aliases: tuple[ExternalOperationIdentity, ...]):
             continue
         if found is not None and found.envelope.operation_id != candidate.envelope.operation_id:
             raise ExternalOperationIdentityConflict(
-                "retained refund identity aliases resolve to multiple operations"
+                "retained payment identity aliases resolve to multiple operations"
             )
         found = candidate
     return found
