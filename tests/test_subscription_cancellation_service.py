@@ -760,3 +760,41 @@ def test_expired_running_cancellation_becomes_unknown_without_redispatch(
     assert calls == []
     assert _operation(cancellation_db)["status"] == "unknown"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+
+def test_running_cancellation_without_lease_expiry_is_quarantined(
+    cancellation_db: Path,
+):
+    keyring = cancellation.load_payment_hmac_keyring()
+    record, snapshot = cancellation._reserve(_request(), keyring)
+    assert record is not None
+    assert snapshot is not None
+    claimed = cancellation._claim(_request(), keyring, record.envelope.operation_id)
+    assert claimed is not None
+    current, lease = claimed
+    assert lease is not None
+
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE external_operations SET lease_expires_at=NULL WHERE operation_type=?",
+            ("telegram_subscription_auto_renew_cancel",),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.NEEDS_REVIEW
+    assert calls == []
+    assert _operation(cancellation_db)["status"] == "needs_review"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
