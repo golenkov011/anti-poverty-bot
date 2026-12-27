@@ -374,6 +374,35 @@ def _mark_needs_review(
         )
 
 
+def _expire_stale_running(
+    request: CancellationRequest,
+    keyring: PaymentHMACKeyring,
+    operation_id: UUID,
+):
+    """Move an expired RUNNING cancellation to UNKNOWN without redispatch."""
+    actor_hash = _actor_ref_hash(request, keyring)
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
+        current = uow.external_operations.get_operation(operation_id)
+        if current is None or current.status is not ExternalOperationStatus.RUNNING:
+            return current
+        now = _now()
+        if current.lease_expires_at is None or current.lease_expires_at > now:
+            return current
+        if current.lease_token is None:
+            _coordinator(uow).mark_needs_review_in(
+                uow.external_operations,
+                operation_id,
+                actor_ref_hash=actor_hash,
+            )
+            return uow.external_operations.get_operation(operation_id)
+        return _coordinator(uow).expire_running_in(
+            uow.external_operations,
+            operation_id,
+            actor_ref_hash=actor_hash,
+        )
+
+
 async def execute_subscription_cancellation(
     request: CancellationRequest,
     *,
@@ -403,7 +432,19 @@ async def execute_subscription_cancellation(
         return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
     if record.status is ExternalOperationStatus.UNKNOWN:
         return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
-    if record.status in {ExternalOperationStatus.RUNNING, ExternalOperationStatus.CLAIMED}:
+    if record.status is ExternalOperationStatus.RUNNING:
+        if record.lease_expires_at is not None and record.lease_expires_at <= _now():
+            record = _expire_stale_running(
+                request, keyring, record.envelope.operation_id,
+            )
+            if record is None:
+                return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
+            if record.status is ExternalOperationStatus.UNKNOWN:
+                return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
+            if record.status is ExternalOperationStatus.NEEDS_REVIEW:
+                return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
+        return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
+    if record.status is ExternalOperationStatus.CLAIMED:
         return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
     if snapshot is None:
         return CancellationResult(CancellationResultStatus.NEEDS_REVIEW)
