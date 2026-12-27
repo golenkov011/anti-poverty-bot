@@ -228,6 +228,44 @@ def test_new_cancellation_operation_has_stable_subscription_workflow_id(
     assert operation["workflow_id"] is not None
 
 
+def test_legacy_prepared_cancellation_without_workflow_identity_never_dispatches_again(
+    cancellation_db: Path,
+):
+    calls = []
+
+    async def uncertain_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return False
+
+    first = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=uncertain_call
+        )
+    )
+    assert first.status is CancellationResultStatus.UNKNOWN
+
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE external_operations SET status='prepared',workflow_id=NULL,"
+            "attempt_count=0,fencing_version=0,lease_owner=NULL,lease_token=NULL,"
+            "lease_expires_at=NULL,completed_at=NULL WHERE operation_type=?",
+            ("telegram_subscription_auto_renew_cancel",),
+        )
+        connection.commit()
+
+    from external_operation import ExternalOperationIdentityConflict
+
+    with pytest.raises(ExternalOperationIdentityConflict, match="no workflow correlation"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=uncertain_call
+            )
+        )
+
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
 def test_false_provider_result_is_unknown_and_does_not_change_local_state(
     cancellation_db: Path,
 ):
