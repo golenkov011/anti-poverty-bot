@@ -562,14 +562,22 @@ def reconcile_confirmed_payment_refund(
             or operation.envelope.workflow_id != workflow_id
         ):
             return RefundResult(RefundResultStatus.NEEDS_REVIEW)
+        if operation.status is ExternalOperationStatus.RUNNING:
+            if operation.lease_expires_at is None or operation.lease_expires_at > _now():
+                return RefundResult(RefundResultStatus.IN_PROGRESS)
+            # A stale RUNNING lease is UNKNOWN, never safe to retry. Exact positive
+            # Telegram history below can then reconcile the already-issued refund.
+            operation = _coordinator(uow).expire_running_in(
+                uow.external_operations,
+                operation.envelope.operation_id,
+                actor_ref_hash=actor_hash,
+            )
+
         if operation.status not in {
             ExternalOperationStatus.UNKNOWN,
             ExternalOperationStatus.NEEDS_REVIEW,
         }:
-            if operation.status in {
-                ExternalOperationStatus.RUNNING,
-                ExternalOperationStatus.CLAIMED,
-            }:
+            if operation.status is ExternalOperationStatus.CLAIMED:
                 return RefundResult(RefundResultStatus.IN_PROGRESS)
             if operation.status is ExternalOperationStatus.SUCCEEDED and snapshot.status == "refunded":
                 if not uow.refund.reconcile_refunded_payment(snapshot=snapshot, now=_now()):
