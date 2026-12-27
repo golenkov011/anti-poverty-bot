@@ -539,6 +539,8 @@ def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch)
     assert settlements == [{"charge_id": "confirmed-conflict-charge", "user_id": 9001}]
     assert "ручную сверку" in message.answers[-1].lower()
     assert "не оплачивай повторно" in message.answers[-1].lower()
+
+
 def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
@@ -697,6 +699,8 @@ def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
 
     assert [item[0] for item in calls] == ["inbox", "settle"]
     assert "уже обработан" in message.answers[-1].lower()
+
+
 def test_payment_recovery_pending_command_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
