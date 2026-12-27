@@ -439,3 +439,68 @@ def test_review_capability_keeps_conflicting_late_event_for_refunded_payment_in_
 
     connection.rollback()
     connection.close()
+
+
+
+def test_settlement_capability_consumes_exact_late_event_for_refunded_payment():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refunded")
+    _lock_refund_scope(capabilities)
+    settlement = sqlite_caps.SQLitePaymentSettlementCapability(
+        connection, capabilities.authorization_fence._order
+    )
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    result = settlement.settle_confirmed_payment(
+        charge_id="charge-1", user_id=1, now=now
+    )
+
+    assert result.status.value == "already_processed"
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "processed"
+    assert connection.execute(
+        "SELECT status FROM subscriptions WHERE user_id=1"
+    ).fetchone()[0] == "active"
+
+    connection.rollback()
+    connection.close()
+
+
+def test_settlement_capability_keeps_conflicting_late_refund_event_in_review():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refunded")
+    _lock_refund_scope(capabilities)
+    connection.execute(
+        "UPDATE telegram_payment_events SET amount=999 WHERE charge_id='charge-1'"
+    )
+    settlement = sqlite_caps.SQLitePaymentSettlementCapability(
+        connection, capabilities.authorization_fence._order
+    )
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    result = settlement.settle_confirmed_payment(
+        charge_id="charge-1", user_id=1, now=now
+    )
+
+    assert result.status.value == "review_required"
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    assert connection.execute(
+        "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "needs_review"
+    assert connection.execute(
+        "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT status FROM subscriptions WHERE user_id=1"
+    ).fetchone()[0] == "active"
+
+    connection.rollback()
+    connection.close()
