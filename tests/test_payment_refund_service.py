@@ -392,9 +392,11 @@ def test_unmatched_refund_never_mutates_a_subscription_with_colliding_payload(
     )
 
     assert result.status is RefundResultStatus.SUCCEEDED
-    assert _one(
+    subscription = _one(
         path, "SELECT status,auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
-    )["status"] == "active"
+    )
+    assert subscription["status"] == "active"
+    assert subscription["auto_renew"] == 1
     assert _one(
         path,
         "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id=?",
