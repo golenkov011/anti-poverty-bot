@@ -1464,7 +1464,7 @@ def test_refund_pending_with_completed_empty_history_never_repeats_provider_call
 
     assert bot.refunds == []
     assert finalized == []
-    assert "не найдено подтверждение" in message.answers[-1].lower()
+    assert "подтверждение возврата не найдено" in message.answers[-1].lower()
     assert "повторный запрос не отправлялся" in message.answers[-1].lower()
 
 
