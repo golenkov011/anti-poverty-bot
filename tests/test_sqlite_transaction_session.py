@@ -7,7 +7,7 @@ from sqlite_transaction_session import (
     SQLiteTransactionSessionFactory,
 )
 from transaction_manager import DefaultTransactionManager
-from transaction_uow import PaymentCapabilitySet, TransactionPurpose
+from transaction_uow import PaymentCapabilitySet, PaymentRefundCapabilitySet, TransactionPurpose
 
 
 class _Fence:
@@ -24,6 +24,31 @@ class _Fence:
 class _Payment:
     def lock_payment_scope(self, user_id):
         return None
+
+
+class _PaymentIntents:
+    def reserve_payment_intent(self, **kwargs):
+        return True
+
+    def claim_payment_intent_for_checkout(self, **kwargs):
+        return True
+
+    def mark_payment_intent_failed(self, **kwargs):
+        return True
+
+
+class _Refund:
+    def get_payment_for_refund(self, **kwargs):
+        return None
+
+    def mark_refund_pending(self, **kwargs):
+        return False
+
+    def finalize_refund(self, **kwargs):
+        return False
+
+    def reconcile_refunded_payment(self, **kwargs):
+        return False
 
 
 class _ExternalOperations:
@@ -67,6 +92,7 @@ def _payment_capabilities():
     return PaymentCapabilitySet(
         authorization_fence=_Fence(),
         payment=_Payment(),
+        payment_intents=_PaymentIntents(),
         external_operations=_ExternalOperations(),
     )
 
@@ -117,6 +143,13 @@ def _connection():
 def _builder(connection, purpose):
     if purpose is TransactionPurpose.READINESS:
         return _Readiness()
+    if purpose is TransactionPurpose.REFUND:
+        return PaymentRefundCapabilitySet(
+            authorization_fence=_Fence(),
+            payment=_Payment(),
+            external_operations=_ExternalOperations(),
+            refund=_Refund(),
+        )
     return _payment_capabilities()
 
 
@@ -277,6 +310,34 @@ def test_capabilities_can_only_be_built_once():
     session.payment_capabilities(purpose=TransactionPurpose.PREPARE)
     with pytest.raises(RuntimeError, match="already built"):
         session.payment_capabilities(purpose=TransactionPurpose.PREPARE)
+    session.rollback()
+    session.close()
+
+
+def test_refund_capabilities_use_separate_one_shot_session_route():
+    connection = _connection()
+    session = SQLiteTransactionSession(connection, _builder)
+    session.begin(read_only=False)
+
+    capabilities = session.payment_refund_capabilities()
+
+    assert isinstance(capabilities, PaymentRefundCapabilitySet)
+    with pytest.raises(ValueError, match="reject this transaction purpose"):
+        session.payment_capabilities(purpose=TransactionPurpose.REFUND)
+    with pytest.raises(RuntimeError, match="already built"):
+        session.payment_refund_capabilities()
+
+    session.rollback()
+    session.close()
+
+
+def test_refund_capability_route_rejects_wrong_builder_type():
+    session = SQLiteTransactionSession(
+        _connection(), lambda connection, purpose: _payment_capabilities()
+    )
+    session.begin(read_only=False)
+    with pytest.raises(TypeError, match="invalid refund capability set"):
+        session.payment_refund_capabilities()
     session.rollback()
     session.close()
 
