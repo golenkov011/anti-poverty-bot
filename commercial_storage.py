@@ -1520,6 +1520,23 @@ def _has_exact_committed_payment_entitlement(
     ):
         return False
 
+    review = _execute(
+        conn,
+        "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
+        "FROM confirmed_payment_reviews WHERE charge_id=?",
+        (charge_id,),
+    ).fetchone()
+    if review is not None and (
+        review["user_id"] != event["user_id"]
+        or review["payload"] != event["payload"]
+        or review["currency"] != event["currency"]
+        or review["amount"] != event["amount"]
+        or review["is_recurring"] != event["is_recurring"]
+        or review["is_first_recurring"] != event["is_first_recurring"]
+        or review["expires_at"] != event["expires_at"]
+    ):
+        return False
+
     subscription = _execute(
         conn,
         "SELECT user_id,plan,status,telegram_charge_id,last_payment_charge_id,expires_at "
