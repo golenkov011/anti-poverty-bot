@@ -477,23 +477,6 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
             invoice_payload="admin-orphan-payload",
         ),
     )
-    monkeypatch.setattr(
-        commercial,
-        "get_payment_intent",
-        lambda _: {
-            "user_id": 777,
-            "currency": "XTR",
-            "amount": 300,
-            "plan": "helper",
-            "status": "expired",
-        },
-    )
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: True)
-    monkeypatch.setattr(
-        commercial,
-        "activate_subscription",
-        lambda **_: (_ for _ in ()).throw(AssertionError("must not auto-activate")),
-    )
     bot = FakeBot(transactions=[transaction])
     message = FakeMessage("/payment_reconcile", bot, user_id=9001)
 
@@ -501,8 +484,6 @@ def test_admin_payment_reconcile_reports_orphan_without_activating(monkeypatch):
 
     assert any("admin-orphan-charge" in answer for answer in message.answers)
     assert any("Автоматическая активация не выполнялась" in answer for answer in message.answers)
-
-
 
 
 def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch):
@@ -988,6 +969,8 @@ def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
 
 
 def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge(monkeypatch):
+    import subscription_cancellation_service as cancellation_service
+
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "exact-chain-original-charge"
     chain = {
@@ -995,8 +978,11 @@ def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge
         "auto_renew": "enabled",
         "expires_at": "2027-01-21T00:00:00+00:00",
     }
-    prepared, claimed, marked, finished = [], [], [], []
-    monkeypatch.setattr(commercial, "get_telegram_subscription_chain", lambda value: chain if value == charge else None)
+    prepared, claimed, finished, service_calls = [], [], [], []
+    monkeypatch.setattr(
+        commercial, "get_telegram_subscription_chain",
+        lambda value: chain if value == charge else None,
+    )
     monkeypatch.setattr(
         commercial, "prepare_chain_cancel_confirmation",
         lambda *args: prepared.append(args) or True,
@@ -1006,13 +992,20 @@ def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge
         lambda *args: claimed.append(args) or True,
     )
     monkeypatch.setattr(
-        commercial, "mark_telegram_subscription_chain_cancelled",
-        lambda *args: marked.append(args) or True,
-    )
-    monkeypatch.setattr(
         commercial, "finish_chain_cancel_confirmation",
         lambda *args: finished.append(args) or True,
     )
+
+    async def execute(request, *, telegram_call):
+        service_calls.append(request)
+        provider_result = await telegram_call(request.user_id, request.initial_charge_id)
+        assert provider_result is True
+        return cancellation_service.CancellationResult(
+            cancellation_service.CancellationResultStatus.SUCCEEDED,
+            datetime.fromisoformat(chain["expires_at"]),
+        )
+
+    monkeypatch.setattr(cancellation_service, "execute_subscription_cancellation", execute)
     bot = FakeBot(cancellation_result=True)
     first = FakeMessage(f"/cancel_chain {charge}", bot, user_id=9001)
     asyncio.run(commercial.admin_prepare_chain_cancellation(first))
@@ -1023,22 +1016,26 @@ def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge
     second = FakeMessage(f"/confirm_cancel_chain {charge}", bot, user_id=9001)
     asyncio.run(commercial.admin_confirm_chain_cancellation(second))
     assert claimed == [(charge, 9001)]
+    assert len(service_calls) == 1
+    assert service_calls[0].user_id == 777
+    assert service_calls[0].initial_charge_id == charge
+    assert service_calls[0].actor_id == 9001
+    assert service_calls[0].actor_kind is cancellation_service.CancellationActorKind.ADMIN
     assert bot.cancellations == [{
         "user_id": 777,
         "telegram_payment_charge_id": charge,
         "is_canceled": True,
     }]
-    assert marked == [(charge, 777)]
     assert finished == [(charge, 9001)]
     assert "Другие цепочки пользователя не затронуты" in second.answers[-1]
 
 
 def test_admin_chain_cancellation_uncertain_api_result_is_not_retried(monkeypatch):
+    import subscription_cancellation_service as cancellation_service
+
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     charge = "uncertain-chain-charge"
-    monkeypatch.setattr(
-        commercial, "claim_chain_cancel_confirmation", lambda *args: True
-    )
+    monkeypatch.setattr(commercial, "claim_chain_cancel_confirmation", lambda *args: True)
     monkeypatch.setattr(
         commercial, "get_telegram_subscription_chain",
         lambda value: {"user_id": 777, "auto_renew": "enabled", "expires_at": None},
@@ -1048,17 +1045,31 @@ def test_admin_chain_cancellation_uncertain_api_result_is_not_retried(monkeypatc
         commercial, "finish_chain_cancel_confirmation",
         lambda *args: finished.append(args) or True,
     )
-    bot = FakeBot()
+    provider_calls = []
+
     async def uncertain(**kwargs):
+        provider_calls.append(kwargs)
         raise TimeoutError("network timeout")
+
+    async def execute(request, *, telegram_call):
+        try:
+            await telegram_call(request.user_id, request.initial_charge_id)
+        except TimeoutError:
+            return cancellation_service.CancellationResult(
+                cancellation_service.CancellationResultStatus.UNKNOWN
+            )
+        raise AssertionError("provider timeout was expected")
+
+    monkeypatch.setattr(cancellation_service, "execute_subscription_cancellation", execute)
+    bot = FakeBot()
     bot.edit_user_star_subscription = uncertain
     message = FakeMessage(f"/confirm_cancel_chain {charge}", bot, user_id=9001)
 
     asyncio.run(commercial.admin_confirm_chain_cancellation(message))
 
-    assert finished == []
+    assert len(provider_calls) == 1
+    assert finished == [(charge, 9001)]
     assert "Повторный вызов заблокирован" in message.answers[-1]
-
 
 
 def test_subscription_chain_view_is_admin_only_and_read_only(monkeypatch):
@@ -1220,78 +1231,53 @@ def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_payment_intent", lambda _: {
-        "user_id": 9001,
-        "currency": "XTR",
-        "amount": 300,
-        "status": "pending",
-        "plan": "helper",
-        "created_at": commercial.datetime.now(commercial.timezone.utc).isoformat(),
-    })
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
     claims = []
     monkeypatch.setattr(
         commercial,
-        "claim_payment_intent_for_checkout",
-        lambda *args: claims.append(args) or False,
+        "claim_payment_intent_checkout",
+        lambda **kwargs: claims.append(kwargs) or False,
     )
     query = FakePreCheckoutQuery()
     asyncio.run(commercial.validate_pre_checkout(query))
 
-    assert len(claims) == 1
-    assert claims[0] == ("checkout-payload", 9001, "XTR", 300, "query-1")
+    assert claims == [{
+        "payload": "checkout-payload",
+        "user_id": 9001,
+        "currency": "XTR",
+        "amount": 300,
+        "query_id": "query-1",
+        "allowed_plans": tuple(commercial.PLANS),
+        "subscription_period_days": 30,
+    }]
     assert query.answers == [{
         "ok": False,
         "error_message": "Счёт недействителен или уже использован.",
     }]
 
 
-def test_precheckout_normalizes_legacy_utc_and_rejects_stale_or_future_dates(monkeypatch):
-    from datetime import timedelta
-
+def test_precheckout_uses_atomic_claim_for_every_provider_query(monkeypatch):
     monkeypatch.setenv("PAYMENTS_ENABLED", "1")
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
-
-    now = datetime.now(timezone.utc)
-    intents = {
-        "legacy-naive": {
-            "user_id": 9001, "currency": "XTR", "amount": 300,
-            "status": "pending", "plan": "helper",
-            "created_at": (now - timedelta(minutes=5)).replace(tzinfo=None).isoformat(),
-        },
-        "too-old": {
-            "user_id": 9001, "currency": "XTR", "amount": 300,
-            "status": "pending", "plan": "helper",
-            "created_at": (now - timedelta(minutes=31)).isoformat(),
-        },
-        "future": {
-            "user_id": 9001, "currency": "XTR", "amount": 300,
-            "status": "pending", "plan": "helper",
-            "created_at": (now + timedelta(minutes=2)).isoformat(),
-        },
-    }
-    monkeypatch.setattr(commercial, "get_payment_intent", lambda payload: intents[payload])
     claims = []
-    monkeypatch.setattr(
-        commercial,
-        "claim_payment_intent_for_checkout",
-        lambda *args: claims.append(args) or True,
-    )
 
+    def claim(**kwargs):
+        claims.append(kwargs)
+        return len(claims) == 1
+
+    monkeypatch.setattr(commercial, "claim_payment_intent_checkout", claim)
     queries = [
-        FakePreCheckoutQuery(payload="legacy-naive"),
-        FakePreCheckoutQuery(payload="too-old"),
-        FakePreCheckoutQuery(payload="future"),
+        FakePreCheckoutQuery(payload="payload-one"),
+        FakePreCheckoutQuery(payload="payload-two"),
     ]
     for query in queries:
         asyncio.run(commercial.validate_pre_checkout(query))
 
-    assert len(claims) == 1
-    assert claims[0][0] == "legacy-naive"
-    assert [query.answers[0]["ok"] for query in queries] == [True, False, False]
+    assert [item["payload"] for item in claims] == ["payload-one", "payload-two"]
+    assert [query.answers[0]["ok"] for query in queries] == [True, False]
 
 
 def test_telegram_subscription_update_handler_persists_then_applies_supported_states(monkeypatch):
@@ -1617,56 +1603,27 @@ def test_buy_blocks_checkout_while_payment_review_is_unresolved(monkeypatch):
     assert "новый счёт пока не создаётся" in message.answers[-1].lower()
 
 
-def test_chain_cancel_reconciliation_requires_verified_disabled_state(monkeypatch):
+def test_chain_cancel_reconciliation_rejects_manual_assertions(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    charge = "uncertain-chain-cancel"
-    calls = []
-    monkeypatch.setattr(
-        commercial, "list_chain_cancel_confirmations",
-        lambda **kwargs: [{
-            "initial_charge_id": charge,
-            "user_id": 777,
-            "admin_id": 9001,
-            "status": "processing",
-        }],
-    )
-    monkeypatch.setattr(
-        commercial, "get_telegram_subscription_chain",
-        lambda _: {"user_id": 777, "auto_renew": "enabled"},
-    )
-    monkeypatch.setattr(
-        commercial, "mark_telegram_subscription_chain_cancelled",
-        lambda *args: calls.append(("mark", args)) or True,
-    )
-    monkeypatch.setattr(
-        commercial, "finish_chain_cancel_confirmation",
-        lambda *args: calls.append(("finish", args)) or True,
-    )
     bot = FakeBot()
 
-    invalid = FakeMessage(
-        f"/reconcile_chain_cancel {charge} enabled", bot, user_id=9001
-    )
-    asyncio.run(commercial.admin_reconcile_chain_cancellation(invalid))
-    assert "disabled" in invalid.answers[0]
-    assert calls == []
-
     denied = FakeMessage(
-        f"/reconcile_chain_cancel {charge} disabled", bot, user_id=9002
+        "/reconcile_chain_cancel uncertain-chain-cancel disabled",
+        bot,
+        user_id=9002,
     )
     asyncio.run(commercial.admin_reconcile_chain_cancellation(denied))
     assert "только администратору" in denied.answers[0]
-    assert calls == []
+    assert bot.cancellations == []
 
     admin = FakeMessage(
-        f"/reconcile_chain_cancel {charge} disabled", bot, user_id=9001
+        "/reconcile_chain_cancel uncertain-chain-cancel disabled",
+        bot,
+        user_id=9001,
     )
     asyncio.run(commercial.admin_reconcile_chain_cancellation(admin))
-    assert calls == [
-        ("mark", (charge, 777)),
-        ("finish", (charge, 9001)),
-    ]
-    assert "новый запрос отмены" in admin.answers[0].lower()
+    assert "ручное подтверждение статуса" in admin.answers[0].lower()
+    assert "никакие записи не изменены" in admin.answers[0].lower()
     assert bot.cancellations == []
 
 
