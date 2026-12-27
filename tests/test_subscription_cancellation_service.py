@@ -518,7 +518,7 @@ def test_fence_blocked_after_provider_success_still_allows_narrow_local_finaliza
     _assert_entitlement_unchanged(cancellation_db, auto_renew=0)
 
 
-def test_t3_failure_rolls_back_local_state_and_operation_transition_together(
+def test_t3_failure_rolls_back_local_state_and_quarantines_operation_without_retry(
     cancellation_db: Path,
 ):
     with closing(_connect(cancellation_db)) as connection:
@@ -557,6 +557,53 @@ def test_t3_failure_rolls_back_local_state_and_operation_transition_together(
         )
     )
     assert replay.status is CancellationResultStatus.NEEDS_REVIEW
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+
+
+def test_quarantine_storage_failure_keeps_running_no_retry_fence(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.executescript(
+            """
+            CREATE TRIGGER reject_subscription_auto_renew_disable
+            BEFORE UPDATE OF auto_renew ON subscriptions
+            WHEN NEW.auto_renew=0
+            BEGIN
+                SELECT RAISE(ABORT, 'forced T3 failure');
+            END;
+            CREATE TRIGGER reject_operation_quarantine
+            BEFORE UPDATE OF status ON external_operations
+            WHEN NEW.status='needs_review'
+            BEGIN
+                SELECT RAISE(ABORT, 'forced quarantine failure');
+            END;
+            """
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced T3 failure"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(), telegram_call=telegram_call,
+            )
+        )
+
+    assert _operation(cancellation_db)["status"] == "running"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+    replay = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+    assert replay.status is CancellationResultStatus.IN_PROGRESS
     assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
 
 
