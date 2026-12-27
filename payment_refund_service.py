@@ -283,14 +283,34 @@ def _reserve(
             )
 
         if chain_resolution.status is RefundChainResolutionStatus.FOUND:
-            cancellation = uow.external_operations.get_operation_by_workflow(
+            assert chain_resolution.candidate is not None
+            cancellation_aliases = keyring.payment_identity_aliases(
+                user_id=request.user_id,
+                provider=_PROVIDER,
+                operation_type="telegram_subscription_auto_renew_cancel",
+                reference_kind="telegram_subscription_chain_cancel",
+                provider_reference=chain_resolution.candidate.initial_charge_id,
+            )
+            cancellation_by_identity = _find_existing(uow, cancellation_aliases)
+            cancellation_by_workflow = uow.external_operations.get_operation_by_workflow(
                 user_id=request.user_id,
                 workflow_id=workflow_id,
                 operation_type="telegram_subscription_auto_renew_cancel",
             )
+            if (
+                cancellation_by_identity is not None
+                and cancellation_by_workflow is not None
+                and cancellation_by_identity.envelope.operation_id
+                != cancellation_by_workflow.envelope.operation_id
+            ):
+                raise ExternalOperationIdentityConflict(
+                    "subscription cancellation identity and workflow resolve to different operations"
+                )
+            cancellation = cancellation_by_identity or cancellation_by_workflow
             if cancellation is not None and (
                 cancellation.envelope.provider != _PROVIDER
                 or cancellation.envelope.fingerprint_schema_version != 1
+                or cancellation.envelope.workflow_id != workflow_id
                 or cancellation.status is not ExternalOperationStatus.SUCCEEDED
             ):
                 return RefundResultStatus.NEEDS_REVIEW, None
