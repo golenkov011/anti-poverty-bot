@@ -846,3 +846,36 @@ def test_cancellation_is_blocked_while_same_chain_refund_is_unknown(
     # or call Telegram while the refund operation remains unresolved.
     assert _operation(cancellation_db)["status"] == "prepared"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_cancellation_does_not_dispatch_when_legacy_chain_payment_is_refund_pending(
+    cancellation_db: Path,
+):
+    with closing(sqlite3.connect(cancellation_db)) as connection:
+        connection.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,'refund_pending',?)",
+            (
+                "legacy-pending-renewal", PAYLOAD, USER_ID, PLAN, CURRENCY,
+                AMOUNT, NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+
+    async def forbidden_telegram_call(_user_id: int, _charge_id: str) -> bool:
+        pytest.fail("cancellation must not dispatch while a chain payment is refund_pending")
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=forbidden_telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.NOT_FOUND
+    assert _operation(cancellation_db) is None
+    assert _one(
+        cancellation_db,
+        "SELECT status FROM payments WHERE charge_id='legacy-pending-renewal'",
+    )["status"] == "refund_pending"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
