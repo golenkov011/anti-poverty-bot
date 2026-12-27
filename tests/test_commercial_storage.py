@@ -1380,6 +1380,40 @@ def test_duplicate_confirmed_review_reopens_matching_review_and_event(commercial
     assert review["charge_id"] == charge_id
     assert review["reason"] == "retry after interrupted review"
 
+
+def test_confirmed_review_promotion_updates_event_and_review_atomically(commercial_db):
+    user_id = 7795
+    charge_id = "review-atomic-promotion-charge"
+    payload = "review-atomic-promotion-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    assert record_confirmed_payment_for_review(
+        charge_id=charge_id,
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="operator review required",
+    )
+    assert get_telegram_payment_event_status(charge_id) == "needs_review"
+    review = list_confirmed_payment_reviews(user_id)[0]
+    assert review["charge_id"] == charge_id
+    assert review["reason"] == "operator review required"
+
 def test_confirmed_review_rechecks_durable_event_identity_under_user_lock(commercial_db):
     user_id = 7790
     payload = "confirmed-review-event-identity"
