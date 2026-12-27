@@ -679,6 +679,135 @@ def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
     assert "уже обработан" in message.answers[-1].lower()
 
 
+
+def test_premium_payment_plan_creation_uses_charge_id_as_idempotency_key(monkeypatch):
+    charge_id = "premium-first-charge"
+    monkeypatch.setattr(commercial, "record_durable_telegram_payment_event", lambda **_: True)
+    monkeypatch.setattr(
+        commercial, "settle_telegram_payment_event",
+        lambda **_: SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.ACTIVATED,
+            plan="premium",
+        ),
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: {
+        "user_id": 9001, "plan": "premium", "status": "paid",
+    })
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {
+        "last_payment_charge_id": charge_id,
+    })
+    monkeypatch.setattr(commercial, "get_user", lambda _: SimpleNamespace(current_step="complete"))
+    monkeypatch.setattr(commercial, "diagnose", lambda _: SimpleNamespace(plan=["Первый шаг"]))
+    created = []
+    monkeypatch.setattr(
+        commercial, "add_plan_tasks",
+        lambda *args, **kwargs: created.append((args, kwargs)) or 1,
+    )
+    payment = SimpleNamespace(
+        invoice_payload="premium-first-payload",
+        telegram_payment_charge_id=charge_id,
+        currency="XTR",
+        total_amount=500,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert len(created) == 1
+    assert created[0][0] == (9001, [
+        "Первый шаг",
+        "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
+        "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
+        "Контрольная точка 90 дней: повтори диагностику и обнови план.",
+    ])
+    assert created[0][1] == {"horizon_days": 90, "idempotency_key": charge_id}
+
+
+def test_duplicate_processed_premium_payment_retries_missing_plan_creation(monkeypatch):
+    charge_id = "premium-duplicate-charge"
+    monkeypatch.setattr(commercial, "record_durable_telegram_payment_event", lambda **_: False)
+    monkeypatch.setattr(
+        commercial, "settle_telegram_payment_event",
+        lambda **_: SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.ALREADY_PROCESSED,
+            plan=None,
+        ),
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: {
+        "user_id": 9001, "plan": "premium", "status": "paid",
+    })
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {
+        "last_payment_charge_id": charge_id,
+    })
+    monkeypatch.setattr(commercial, "get_user", lambda _: SimpleNamespace(current_step="complete"))
+    monkeypatch.setattr(commercial, "diagnose", lambda _: SimpleNamespace(plan=["Первый шаг"]))
+    created = []
+    monkeypatch.setattr(
+        commercial, "add_plan_tasks",
+        lambda *args, **kwargs: created.append((args, kwargs)) or 1,
+    )
+    payment = SimpleNamespace(
+        invoice_payload="premium-duplicate-payload",
+        telegram_payment_charge_id=charge_id,
+        currency="XTR",
+        total_amount=500,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert len(created) == 1
+    assert created[0][1]["idempotency_key"] == charge_id
+    assert "уже обработан" in message.answers[-1].lower()
+
+
+def test_duplicate_old_premium_payment_does_not_replace_newer_plan(monkeypatch):
+    old_charge_id = "premium-old-charge"
+    monkeypatch.setattr(commercial, "record_durable_telegram_payment_event", lambda **_: False)
+    monkeypatch.setattr(
+        commercial, "settle_telegram_payment_event",
+        lambda **_: SimpleNamespace(
+            status=commercial.PaymentSettlementStatus.ALREADY_PROCESSED,
+            plan=None,
+        ),
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: {
+        "user_id": 9001, "plan": "premium", "status": "paid",
+    })
+    monkeypatch.setattr(commercial, "get_subscription", lambda _: {
+        "last_payment_charge_id": "premium-newer-charge",
+    })
+    monkeypatch.setattr(commercial, "get_user", lambda _: SimpleNamespace(current_step="complete"))
+    monkeypatch.setattr(commercial, "diagnose", lambda _: SimpleNamespace(plan=["Первый шаг"]))
+    created = []
+    monkeypatch.setattr(
+        commercial, "add_plan_tasks",
+        lambda *args, **kwargs: created.append((args, kwargs)) or 1,
+    )
+    payment = SimpleNamespace(
+        invoice_payload="premium-old-payload",
+        telegram_payment_charge_id=old_charge_id,
+        currency="XTR",
+        total_amount=500,
+        is_recurring=True,
+        is_first_recurring=True,
+        subscription_expiration_date=1800000000,
+    )
+    message = FakeMessage("payment", FakeBot(), user_id=9001)
+    message.successful_payment = payment
+
+    asyncio.run(commercial.successful_payment(message))
+
+    assert created == []
+
 def test_payment_recovery_pending_command_is_admin_only_and_read_only(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     rows = [{
