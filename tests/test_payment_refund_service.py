@@ -610,3 +610,12 @@ def test_ambiguous_subscription_chain_never_dispatches_refund(
     assert _one(
         refund_db, "SELECT COUNT(*) AS n FROM external_operations"
     )["n"] == 0
+
+def test_refund_service_fails_closed_when_postgres_adapter_is_not_available(monkeypatch):
+    monkeypatch.setattr(refunds, "_backend", lambda: "postgres")
+
+    with pytest.raises(
+        RuntimeError,
+        match="payment refund currently requires the approved SQLite adapter",
+    ):
+        refunds._connection_factory()
