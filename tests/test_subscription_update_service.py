@@ -420,7 +420,13 @@ def test_conflicting_duplicate_update_id_is_quarantined_without_overwriting_rece
         "WHERE bot_identity=? AND update_id=?",
         (BOT_IDENTITY, 1002),
     )
-    assert tuple(receipt) == (USER_ID, "canceled", "received")
+    assert tuple(receipt) == (USER_ID, "canceled", "needs_review")
+    assert _one(
+        update_db,
+        "SELECT failure_reason FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1002),
+    )[0] == "Conflicting Telegram subscription update reused this bot/update identity"
     assert _one(
         update_db,
         "SELECT COUNT(*) FROM telegram_subscription_update_conflicts "
