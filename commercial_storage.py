@@ -942,6 +942,15 @@ def record_confirmed_payment_for_review(
                 expiry_text, reason[:500], _iso(now),
             ),
         )
+        if durable_event is not None:
+            event_update = _execute(
+                conn,
+                "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                "WHERE charge_id=? AND status IN ('received','needs_review')",
+                (reason[:500], charge_id),
+            )
+            if event_update.rowcount != 1:
+                raise StorageError("Durable payment event changed before review promotion")
         conn.commit()
         return True
 
