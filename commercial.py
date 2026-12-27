@@ -1488,6 +1488,7 @@ async def admin_refund(message: Message):
         if result.status in {
             RefundResultStatus.UNKNOWN,
             RefundResultStatus.NEEDS_REVIEW,
+            RefundResultStatus.IN_PROGRESS,
         }:
             try:
                 evidence = await _telegram_refund_effect_evidence(
