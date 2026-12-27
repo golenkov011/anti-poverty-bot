@@ -878,4 +878,11 @@ def test_cancellation_does_not_dispatch_when_legacy_chain_payment_is_refund_pend
         cancellation_db,
         "SELECT status FROM payments WHERE charge_id='legacy-pending-renewal'",
     )["status"] == "refund_pending"
-    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+    assert _one(
+        cancellation_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )["auto_renew"] == 1
+    assert _one(
+        cancellation_db,
+        "SELECT auto_renew,state FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )[:] == ("enabled", "active")
