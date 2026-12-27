@@ -548,8 +548,16 @@ def test_t3_failure_rolls_back_local_state_and_operation_transition_together(
         )
 
     assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
-    assert _operation(cancellation_db)["status"] == "running"
+    assert _operation(cancellation_db)["status"] == "needs_review"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+    replay = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+    assert replay.status is CancellationResultStatus.NEEDS_REVIEW
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
 
 
 def test_chain_change_between_t2_and_t3_fails_closed(
@@ -576,7 +584,7 @@ def test_chain_change_between_t2_and_t3_fails_closed(
             )
         )
 
-    assert _operation(cancellation_db)["status"] == "running"
+    assert _operation(cancellation_db)["status"] == "needs_review"
     assert _one(
         cancellation_db,
         "SELECT auto_renew FROM subscriptions WHERE user_id=?",
