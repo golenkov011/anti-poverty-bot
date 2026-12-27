@@ -170,7 +170,7 @@ def _record_update(
     )
 
 
-def _seed_running_cancellation_operation(path: Path) -> None:
+def _seed_cancellation_operation(path: Path, *, running: bool) -> None:
     keyring = load_payment_hmac_keyring()
     aliases = keyring.payment_identity_aliases(
         user_id=USER_ID,
@@ -224,19 +224,20 @@ def _seed_running_cancellation_operation(path: Path) -> None:
             actor_ref_hash=None,
             identity_aliases=aliases,
         )
-        _, lease = coordinator.claim_in(
-            uow.external_operations,
-            envelope.operation_id,
-            owner_id="wp-b43-test-worker",
-            actor_ref_hash=None,
-        )
-        coordinator.mark_running_in(
-            uow.external_operations,
-            envelope.operation_id,
-            lease_token=lease.lease_token,
-            fencing_version=lease.fencing_version,
-            actor_ref_hash=None,
-        )
+        if running:
+            _, lease = coordinator.claim_in(
+                uow.external_operations,
+                envelope.operation_id,
+                owner_id="wp-b43-test-worker",
+                actor_ref_hash=None,
+            )
+            coordinator.mark_running_in(
+                uow.external_operations,
+                envelope.operation_id,
+                lease_token=lease.lease_token,
+                fencing_version=lease.fencing_version,
+                actor_ref_hash=None,
+            )
 
 
 def test_late_active_update_cannot_reenable_review_required_chain(update_db: Path):
@@ -357,7 +358,7 @@ def test_canceled_update_disables_only_auto_renew_and_preserves_paid_entitlement
 def test_canceled_update_moves_ambiguous_api_operation_to_needs_review_not_succeeded(
     update_db: Path,
 ):
-    _seed_running_cancellation_operation(update_db)
+    _seed_cancellation_operation(update_db, running=True)
     _record_update(update_id=1002)
 
     assert update_service.apply_subscription_update(
@@ -653,15 +654,7 @@ def test_new_sequence_epoch_is_blocked_while_earlier_receipt_is_pending(
 def test_canceled_update_quarantines_prepared_cancellation_operation(
     update_db: Path,
 ):
-    _seed_running_cancellation_operation(update_db)
-    with closing(_connect(update_db)) as connection:
-        connection.execute(
-            "UPDATE external_operations SET status='prepared',attempt_count=0,"
-            "fencing_version=0,lease_owner=NULL,lease_token=NULL,"
-            "lease_expires_at=NULL,completed_at=NULL WHERE operation_type=?",
-            (CANCEL_OPERATION_TYPE,),
-        )
-        connection.commit()
+    _seed_cancellation_operation(update_db, running=False)
 
     assert _record_update(update_id=1006, state="canceled") == "inserted"
     assert update_service.apply_subscription_update(
