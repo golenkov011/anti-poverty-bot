@@ -770,6 +770,36 @@ def record_confirmed_payment_for_review(
             lock_query += " FOR UPDATE"
         _execute(conn, lock_query, (user_id,)).fetchone()
 
+        refunded_payment = _execute(
+            conn,
+            "SELECT payload,user_id,currency,amount,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if refunded_payment is not None and refunded_payment["status"] == "refunded":
+            exact_refund_identity = (
+                refunded_payment["payload"] == payload
+                and refunded_payment["user_id"] == user_id
+                and refunded_payment["currency"] == currency
+                and refunded_payment["amount"] == amount
+            )
+            if exact_refund_identity:
+                _execute(
+                    conn,
+                    "UPDATE telegram_payment_events SET status='processed',"
+                    "failure_reason=NULL,processed_at=? "
+                    "WHERE charge_id=? AND user_id=? AND status IN ('received','needs_review')",
+                    (_iso(now), charge_id, user_id),
+                )
+            else:
+                _execute(
+                    conn,
+                    "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                    "WHERE charge_id=? AND user_id=? AND status IN ('received','needs_review')",
+                    (reason[:500], charge_id, user_id),
+                )
+            conn.commit()
+            return False
+
         existing = _execute(
             conn, "SELECT charge_id FROM confirmed_payment_reviews WHERE charge_id=?",
             (charge_id,),
