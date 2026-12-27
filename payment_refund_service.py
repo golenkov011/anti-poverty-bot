@@ -259,9 +259,10 @@ def _reserve(
             if existing.status in {
                 ExternalOperationStatus.RUNNING,
                 ExternalOperationStatus.CLAIMED,
-                ExternalOperationStatus.CANCELLED,
             }:
                 return RefundResultStatus.IN_PROGRESS, None
+            if existing.status is ExternalOperationStatus.CANCELLED:
+                return RefundResultStatus.NEEDS_REVIEW, None
             if existing.status is not ExternalOperationStatus.PREPARED:
                 return RefundResultStatus.NEEDS_REVIEW, None
             record = existing
