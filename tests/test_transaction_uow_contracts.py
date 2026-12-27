@@ -78,6 +78,7 @@ def test_refund_capability_is_narrow_and_does_not_expose_raw_connection():
     }
     assert methods == {
         "get_payment_for_refund",
+        "list_refund_chain_candidates",
         "mark_refund_pending",
         "finalize_refund",
         "reconcile_refunded_payment",
