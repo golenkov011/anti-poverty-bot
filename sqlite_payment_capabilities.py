@@ -695,7 +695,7 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         if state not in {"canceled", "active", "failed"}:
             raise ValueError("unsupported subscription state")
         chain = self._connection.execute(
-            "SELECT initial_charge_id FROM telegram_subscription_chains "
+            "SELECT initial_charge_id,state FROM telegram_subscription_chains "
             "WHERE initial_charge_id=? AND user_id=?",
             (chain_initial_charge_id, user_id),
         ).fetchone()
@@ -712,6 +712,14 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             self.mark_update_review(
                 bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                 reason="Subscription chain no longer matches a confirmed active subscription",
+                chain_initial_charge_id=chain_initial_charge_id, now=now,
+            )
+            return "needs_review"
+
+        if state == "active" and chain["state"] != "active":
+            self.mark_update_review(
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
+                reason="Review-required subscription chain cannot re-enable auto-renew",
                 chain_initial_charge_id=chain_initial_charge_id, now=now,
             )
             return "needs_review"
