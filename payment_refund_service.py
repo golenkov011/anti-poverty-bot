@@ -352,7 +352,7 @@ def _finalize_success(
 ) -> bool:
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().payment_refund_unit_of_work() as uow:
-        _lock_user(uow, request.user_id)
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
         current = uow.refund.get_payment_for_refund(
             user_id=request.user_id, charge_id=request.charge_id
         )
@@ -402,7 +402,7 @@ def _mark_needs_review(
 ) -> None:
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().payment_refund_unit_of_work() as uow:
-        _lock_user(uow, request.user_id)
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
         current = uow.external_operations.get_operation(reservation.operation_id)
         if current is None or current.status is not ExternalOperationStatus.RUNNING:
             return
@@ -472,7 +472,7 @@ def reconcile_confirmed_payment_refund(
     key_version = load_payment_workflow_key_version()
 
     with _manager().payment_refund_unit_of_work() as uow:
-        _lock_user(uow, request.user_id)
+        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
         snapshot = uow.refund.get_payment_for_refund(
             user_id=request.user_id, charge_id=request.charge_id
         )
