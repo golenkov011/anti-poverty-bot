@@ -456,7 +456,7 @@ def test_settlement_capability_consumes_exact_late_event_for_refunded_payment():
         charge_id="charge-1", user_id=1, now=now
     )
 
-    assert result.status.value == "already_processed"
+    assert result.status.value == "ALREADY_PROCESSED"
     assert connection.execute(
         "SELECT status FROM payments WHERE charge_id='charge-1'"
     ).fetchone()[0] == "refunded"
@@ -488,7 +488,7 @@ def test_settlement_capability_keeps_conflicting_late_refund_event_in_review():
         charge_id="charge-1", user_id=1, now=now
     )
 
-    assert result.status.value == "review_required"
+    assert result.status.value == "REVIEW_REQUIRED"
     assert connection.execute(
         "SELECT status FROM payments WHERE charge_id='charge-1'"
     ).fetchone()[0] == "refunded"
