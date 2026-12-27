@@ -334,6 +334,7 @@ def reconcile_canceled_subscription_operation(
         if operation.status is ExternalOperationStatus.SUCCEEDED:
             return "already_reconciled"
         if operation.status not in {
+            ExternalOperationStatus.PREPARED,
             ExternalOperationStatus.RUNNING,
             ExternalOperationStatus.UNKNOWN,
             ExternalOperationStatus.NEEDS_REVIEW,
