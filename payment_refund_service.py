@@ -525,7 +525,10 @@ def reconcile_confirmed_payment_refund(
             or operation.envelope.workflow_id != workflow_id
         ):
             return RefundResult(RefundResultStatus.NEEDS_REVIEW)
-        if operation.status is not ExternalOperationStatus.UNKNOWN:
+        if operation.status not in {
+            ExternalOperationStatus.UNKNOWN,
+            ExternalOperationStatus.NEEDS_REVIEW,
+        }:
             if operation.status in {
                 ExternalOperationStatus.RUNNING,
                 ExternalOperationStatus.CLAIMED,
