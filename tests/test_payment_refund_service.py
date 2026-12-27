@@ -189,6 +189,41 @@ def test_confirmed_provider_refund_finalizes_ledger_and_operation_atomically(
     assert operation["workflow_id"] == str(expected_workflow_id)
 
 
+def test_concurrent_refund_commands_share_one_running_external_operation(
+    refund_db: Path,
+):
+    async def scenario():
+        calls = []
+        provider_started = asyncio.Event()
+        release_provider = asyncio.Event()
+
+        async def telegram_call(user_id, charge_id):
+            calls.append((user_id, charge_id))
+            provider_started.set()
+            await release_provider.wait()
+            return True
+
+        first_task = asyncio.create_task(
+            refunds.execute_payment_refund(
+                _request(), telegram_call=telegram_call
+            )
+        )
+        await provider_started.wait()
+
+        second = await refunds.execute_payment_refund(
+            _request(), telegram_call=telegram_call
+        )
+        assert second.status is RefundResultStatus.IN_PROGRESS
+        assert calls == [(USER_ID, CHARGE_ID)]
+
+        release_provider.set()
+        first = await first_task
+        assert first.status is RefundResultStatus.SUCCEEDED
+        assert calls == [(USER_ID, CHARGE_ID)]
+
+    asyncio.run(scenario())
+
+
 def test_confirmed_refund_finalizes_even_if_dispatch_fence_blocks_after_provider_success(
     refund_db: Path,
 ):
