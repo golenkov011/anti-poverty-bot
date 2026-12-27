@@ -1252,12 +1252,11 @@ class SQLitePaymentSettlementCapability:
                     (conflict_reason, charge_id),
                 )
                 return False
-            if existing["status"] != "needs_review":
-                self._connection.execute(
-                    "UPDATE confirmed_payment_reviews SET status='needs_review',"
-                    "reason=?,resolved_at=NULL WHERE charge_id=?",
-                    (reason[:500], charge_id),
-                )
+            self._connection.execute(
+                "UPDATE confirmed_payment_reviews SET status='needs_review',"
+                "reason=?,resolved_at=NULL WHERE charge_id=?",
+                (reason[:500], charge_id),
+            )
         if existing is None:
             intent = self._connection.execute(
                 "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
