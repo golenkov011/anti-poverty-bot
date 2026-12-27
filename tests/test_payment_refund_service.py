@@ -673,3 +673,27 @@ def test_expired_running_refund_recovers_from_exact_history_after_review_write_f
         ("telegram_star_payment_refund",),
     )["status"] == "SUCCEEDED"
 
+def test_exact_history_does_not_expire_a_live_running_refund_lease(refund_db: Path):
+    keyring = refunds.load_payment_hmac_keyring()
+    status, reservation = refunds._reserve(_request(), keyring)
+    assert status is RefundResultStatus.IN_PROGRESS
+    assert reservation is not None
+
+    result = refunds.reconcile_confirmed_payment_refund(
+        _request(),
+        transaction_id=CHARGE_ID,
+        receiver_user_id=USER_ID,
+        pages_fetched=1,
+        query_complete=True,
+    )
+
+    assert result.status is RefundResultStatus.IN_PROGRESS
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "refund_pending"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "RUNNING"
+
