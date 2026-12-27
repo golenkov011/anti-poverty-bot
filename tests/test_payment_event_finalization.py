@@ -523,7 +523,7 @@ def test_existing_confirmed_review_identity_conflict_is_not_reported_as_recorded
 
 
 def test_repeated_exact_payment_review_is_idempotent(payment_db):
-    expiry = _seed_confirmed_first_payment(
+    _seed_confirmed_first_payment(
         user_id=7102,
         charge_id="review-idempotent-charge",
         payload="review-idempotent-payload",
@@ -622,6 +622,7 @@ def test_admin_reconciliation_rejects_conflicting_review_row_identity(payment_db
             ("charge-exact-1",),
         ).fetchone()
     assert tuple(review) == (7999, "different-review-payload", "needs_review")
+
 
 def test_admin_reconciliation_uses_exact_evidence_and_resolves_review(payment_db):
     _seed_confirmed_first_payment()
