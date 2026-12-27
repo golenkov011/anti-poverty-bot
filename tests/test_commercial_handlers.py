@@ -551,9 +551,6 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     assert calls == [{"limit": 100}]
 
 
-
-
-
 def test_successful_payment_persists_event_before_fenced_settlement(monkeypatch):
     calls = []
     monkeypatch.setattr(
