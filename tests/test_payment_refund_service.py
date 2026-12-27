@@ -803,6 +803,17 @@ def test_refund_is_blocked_by_legacy_cancellation_alias_without_workflow_id(
 def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Path):
     from payment_hmac_keyring import load_payment_hmac_keyring
 
+    expected_cancellation_fingerprint = refunds.build_payment_operation_fingerprint(
+        schema=refunds._CANCEL_FINGERPRINT_SCHEMA,
+        operation_type=refunds._CANCEL_OPERATION_TYPE,
+        user_id=USER_ID,
+        provider="telegram",
+        parameters={
+            "plan_code": "helper",
+            "currency_code": "XTR",
+            "amount_units": 100,
+        },
+    )
     workflow_id = load_payment_hmac_keyring().workflow_id(
         key_version="V1",
         purpose="subscription-chain",
@@ -821,8 +832,9 @@ def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Pa
             "VALUES (?,'payment','telegram_subscription_auto_renew_cancel','telegram',?,"
             "NULL,?,'hmac-sha256-v1','V1',?,1,?,'succeeded',1,1,NULL,NULL,NULL,?,?,?,?)",
             (
-                operation_id, USER_ID, "f" * 64, "a" * 64, str(workflow_id),
-                NOW.isoformat(), NOW.isoformat(), NOW.isoformat(), NOW.isoformat(),
+                operation_id, USER_ID, "f" * 64, expected_cancellation_fingerprint,
+                str(workflow_id), NOW.isoformat(), NOW.isoformat(),
+                NOW.isoformat(), NOW.isoformat(),
             ),
         )
         connection.commit()
