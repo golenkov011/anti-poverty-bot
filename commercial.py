@@ -1517,9 +1517,14 @@ async def admin_refund(message: Message):
             )
             return
 
-    # Telegram rejects a second refund of the same charge. This makes retrying a
-    # refund_pending operation safe; if the API response is uncertain, reconcile
-    # against the bot's Star transaction history before changing the local ledger.
+        await message.answer(
+            "История Telegram Stars проверена, но подтверждение возврата не найдено. "
+            "Новый запрос не отправлялся; операция остаётся на ручной сверке."
+        )
+        return
+
+    # A fresh refund request is sent only after the local refund reservation.
+    # Uncertain outcomes are reconciled against Telegram history, never retried blindly.
     try:
         refunded = await message.bot.refund_star_payment(
             user_id=user_id,
