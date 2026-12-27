@@ -435,7 +435,7 @@ async def execute_subscription_cancellation(
     if record.status is ExternalOperationStatus.UNKNOWN:
         return CancellationResult(CancellationResultStatus.UNKNOWN, snapshot.expires_at)
     if record.status is ExternalOperationStatus.RUNNING:
-        if record.lease_expires_at is not None and record.lease_expires_at <= _now():
+        if record.lease_expires_at is None or record.lease_expires_at <= _now():
             record = _expire_stale_running(
                 request, keyring, record.envelope.operation_id,
             )
