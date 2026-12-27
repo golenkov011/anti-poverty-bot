@@ -3914,7 +3914,7 @@ def _renewal_recovery_state(conn, candidate):
 
     chain_rows = _execute(
         conn,
-        "SELECT initial_charge_id,last_charge_id,state,plan,currency,amount "
+        "SELECT initial_charge_id,last_charge_id,state,plan,currency,amount,expires_at,auto_renew "
         "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
         (candidate["user_id"], candidate["payload"]),
     ).fetchall()
@@ -3929,6 +3929,10 @@ def _renewal_recovery_state(conn, candidate):
                 or chain_rows[0]["plan"] != candidate["intent_plan"]
                 or chain_rows[0]["currency"] != candidate["currency"]
                 or chain_rows[0]["amount"] != candidate["amount"]
+                or chain_rows[0]["expires_at"] != current["expires_at"]
+                or chain_rows[0]["auto_renew"] != (
+                    "enabled" if current["auto_renew"] else "disabled"
+                )
             )
         )
         or candidate["charge_id"] == current["telegram_charge_id"]
