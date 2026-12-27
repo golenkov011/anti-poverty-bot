@@ -237,6 +237,42 @@ def test_refund_retry_reconciles_telegram_history_without_second_refund(monkeypa
     }
     assert any("Возврат подтверждён" in answer for answer in message.answers)
 
+def test_admin_refund_reconciles_needs_review_from_exact_telegram_history(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    payment = _payment(
+        charge_id="initial-charge",
+        last_charge="initial-charge",
+        original_charge="initial-charge",
+        auto_renew=False,
+    )
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    refunds = _stub_refund_service(
+        monkeypatch,
+        status=refund_service.RefundResultStatus.NEEDS_REVIEW,
+        reconcile_status=refund_service.RefundResultStatus.SUCCEEDED,
+        call_provider=False,
+    )
+    transaction = SimpleNamespace(
+        id="initial-charge",
+        receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=777)),
+    )
+    bot = FakeBot(transactions=[transaction])
+    message = FakeMessage("/refund 777 initial-charge", bot)
+
+    asyncio.run(commercial.admin_refund(message))
+
+    assert bot.refunds == []
+    assert refunds["execute"][0].charge_id == "initial-charge"
+    assert len(refunds["reconcile"]) == 1
+    assert refunds["reconcile"][0][1] == {
+        "transaction_id": "initial-charge",
+        "receiver_user_id": 777,
+        "pages_fetched": 1,
+        "query_complete": True,
+    }
+    assert any("Возврат подтверждён" in answer for answer in message.answers)
+
+
 def test_uncertain_refund_without_positive_history_is_never_retried(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     payment = _payment(
