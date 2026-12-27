@@ -1203,7 +1203,7 @@ def test_renewal_settlement_rejects_mismatched_latest_payment_identity(payment_d
         charge_id=candidate_charge_id,
         user_id=7027,
     )
-    assert result.status.value == "review_required"
+    assert result.status.value == "REVIEW_REQUIRED"
     assert cs.get_telegram_payment_event_status(candidate_charge_id) == "needs_review"
     subscription = cs.get_subscription(7027)
     assert subscription["last_payment_charge_id"] == latest_charge_id
