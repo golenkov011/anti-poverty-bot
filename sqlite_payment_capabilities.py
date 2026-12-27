@@ -426,7 +426,7 @@ class SQLitePaymentRefundCapability:
             (snapshot.charge_id,),
         )
         event = _row_dict(event_cursor, event_cursor.fetchone())
-        if event is None or event["status"] not in {"received", "needs_review"}:
+        if event is None or event["status"] not in {"received", "needs_review", "processed"}:
             return
 
         matches = (
@@ -440,14 +440,14 @@ class SQLitePaymentRefundCapability:
                 "UPDATE telegram_payment_events SET status='processed',"
                 "failure_reason=NULL,processed_at=? "
                 "WHERE charge_id=? AND user_id=? AND payload=? AND currency=? "
-                "AND amount=? AND status IN ('received','needs_review')",
+                "AND amount=? AND status IN ('received','needs_review','processed')",
                 (now_text, *identity),
             )
             return
 
         self._connection.execute(
             "UPDATE telegram_payment_events SET status='needs_review',"
-            "failure_reason=? WHERE charge_id=? AND status IN ('received','needs_review')",
+            "failure_reason=? WHERE charge_id=? AND status IN ('received','needs_review','processed')",
             (
                 "Refund confirmed, but Telegram event immutable fields conflict "
                 "with the refunded payment",
