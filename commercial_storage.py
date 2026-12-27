@@ -3923,6 +3923,7 @@ def _renewal_recovery_state(conn, candidate):
                 or chain_rows[0]["state"] != "active"
             )
         )
+        or candidate["charge_id"] == current["telegram_charge_id"]
         or candidate["charge_id"] == current["last_payment_charge_id"]
     ):
         return None
