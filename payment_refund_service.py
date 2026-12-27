@@ -510,7 +510,7 @@ def reconcile_confirmed_payment_refund(
     pages_fetched: int,
     query_complete: bool,
 ) -> RefundResult:
-    """Finalize UNKNOWN only from exact positive Telegram transaction evidence."""
+    """Reconcile a nonterminal refund only from exact positive Telegram evidence."""
     if transaction_id != request.charge_id or receiver_user_id != request.user_id:
         return RefundResult(RefundResultStatus.NEEDS_REVIEW)
     if type(pages_fetched) is not int or pages_fetched < 1 or query_complete is not True:
