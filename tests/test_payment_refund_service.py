@@ -348,6 +348,60 @@ def test_unmatched_payment_uses_refund_only_workflow_and_never_creates_entitleme
     assert operation["workflow_id"] is not None
 
 
+def test_unmatched_refund_never_mutates_a_subscription_with_colliding_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    path = tmp_path / "unmatched-colliding-payload.sqlite3"
+    _create_database(path, plan="unmatched", with_chain=False)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute(
+            "INSERT INTO payments VALUES "
+            "('initial-helper-charge',?,731,'helper','XTR',100,'paid',?)",
+            (PAYLOAD, NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO subscriptions VALUES "
+            "(731,'helper','active',?,?, 'initial-helper-charge',1,"
+            "'initial-helper-charge',?)",
+            (NOW.isoformat(), "2027-01-27T12:00:00+00:00", NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+            "last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES ('initial-helper-charge',731,?,'helper','XTR',100,"
+            "'initial-helper-charge',?,?,'enabled','active',?,?)",
+            (
+                PAYLOAD, NOW.isoformat(), "2027-01-27T12:00:00+00:00",
+                NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+    monkeypatch.setattr(refunds, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setenv("PAYMENT_WORKFLOW_KEY_VERSION", "V1")
+    monkeypatch.setattr(refunds, "_now", lambda: NOW)
+
+    async def telegram_call(user_id, charge_id):
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert _one(
+        path, "SELECT status,auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )["status"] == "active"
+    assert _one(
+        path,
+        "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        ("initial-helper-charge",),
+    )["state"] == "active"
+
+
 def test_ambiguous_subscription_chain_never_dispatches_refund(
     refund_db: Path,
 ):
