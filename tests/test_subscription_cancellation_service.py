@@ -119,6 +119,7 @@ def cancellation_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("SQLITE_DB_PATH", str(path))
     monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
     monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setenv("PAYMENT_WORKFLOW_KEY_VERSION", "V1")
     monkeypatch.setattr(cancellation, "_now", lambda: NOW)
     return path
 
@@ -206,6 +207,22 @@ def test_success_commits_running_before_telegram_and_finalizes_atomically(
     assert operation["completed_at"] is not None
     assert operation["lease_token"] is None
     _assert_entitlement_unchanged(cancellation_db, auto_renew=0)
+
+
+def test_new_cancellation_operation_has_stable_subscription_workflow_id(
+    cancellation_db: Path,
+):
+    asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=lambda _user, _charge: _async_true()
+        )
+    )
+    operation = _one(
+        cancellation_db,
+        "SELECT workflow_id FROM external_operations WHERE operation_type=?",
+        ("telegram_subscription_auto_renew_cancel",),
+    )
+    assert operation["workflow_id"] is not None
 
 
 def test_false_provider_result_is_unknown_and_does_not_change_local_state(
