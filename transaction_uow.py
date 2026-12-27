@@ -375,6 +375,12 @@ class PaymentExternalOperationCapability(Protocol):
     ) -> ExternalOperationRecord | None:
         ...
 
+    def get_operation_by_workflow(
+        self, *, user_id: int, workflow_id: UUID, operation_type: str
+    ) -> ExternalOperationRecord | None:
+        """Return the unique payment operation for one user/workflow/type."""
+        ...
+
     def register_identity_aliases(
         self, *, operation_id: UUID, aliases: tuple[ExternalOperationIdentity, ...],
         audit_event: ExternalOperationAuditEvent,
