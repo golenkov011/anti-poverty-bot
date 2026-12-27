@@ -43,6 +43,8 @@ from transaction_manager import DefaultTransactionManager
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
+    PaymentRefundCapabilitySet,
+    RefundPaymentSnapshot,
     PaymentSettlementResult,
     PaymentSettlementStatus,
     TransactionPurpose,
@@ -284,6 +286,150 @@ class SQLitePaymentTransactionCapability:
         # ponytail: BEGIN IMMEDIATE serializes SQLite writers globally; a per-user
         # lock table adds no safety here. Revisit if this backend gains row locks.
         self._order.payment_user_id = user_id
+
+
+class SQLitePaymentRefundCapability:
+    """Refund ledger and legacy side effects inside the caller-owned refund UoW."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_payment_lock(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("AuthorizationFenceCapability must lock this user first")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("PaymentTransactionCapability must lock this user first")
+
+    @staticmethod
+    def _validate_snapshot(snapshot: RefundPaymentSnapshot) -> None:
+        if not isinstance(snapshot, RefundPaymentSnapshot):
+            raise TypeError("snapshot must be a RefundPaymentSnapshot")
+        if type(snapshot.user_id) is not int or snapshot.user_id <= 0:
+            raise ValueError("refund snapshot user_id must be positive")
+        if not isinstance(snapshot.charge_id, str) or not snapshot.charge_id or len(snapshot.charge_id) > 512:
+            raise ValueError("refund snapshot charge_id must be bounded and non-empty")
+
+    def get_payment_for_refund(
+        self, *, user_id: int, charge_id: str
+    ) -> RefundPaymentSnapshot | None:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 512:
+            raise ValueError("charge_id must be bounded and non-empty")
+        self._require_payment_lock(user_id)
+        cursor = self._connection.execute(
+            "SELECT user_id,charge_id,payload,plan,currency,amount,status "
+            "FROM payments WHERE user_id=? AND charge_id=?",
+            (user_id, charge_id),
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            return None
+        return RefundPaymentSnapshot(
+            user_id=row["user_id"], charge_id=row["charge_id"],
+            payload=row["payload"], plan=row["plan"], currency=row["currency"],
+            amount=row["amount"], status=row["status"],
+        )
+
+    def _current_status(self, snapshot: RefundPaymentSnapshot) -> str | None:
+        self._validate_snapshot(snapshot)
+        self._require_payment_lock(snapshot.user_id)
+        cursor = self._connection.execute(
+            "SELECT payload,plan,currency,amount,status FROM payments "
+            "WHERE user_id=? AND charge_id=?",
+            (snapshot.user_id, snapshot.charge_id),
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            return None
+        if (
+            row["payload"] != snapshot.payload or row["plan"] != snapshot.plan
+            or row["currency"] != snapshot.currency or row["amount"] != snapshot.amount
+        ):
+            raise RuntimeError("refund payment immutable fields changed")
+        return row["status"]
+
+    def mark_refund_pending(
+        self, *, snapshot: RefundPaymentSnapshot, now: datetime
+    ) -> bool:
+        self._validate_snapshot(snapshot)
+        self._require_payment_lock(snapshot.user_id)
+        now_text = _dump_dt(now)
+        if self._current_status(snapshot) != "paid":
+            return False
+        cursor = self._connection.execute(
+            "UPDATE payments SET status='refund_pending' "
+            "WHERE user_id=? AND charge_id=? AND payload=? AND plan=? "
+            "AND currency=? AND amount=? AND status='paid'",
+            (snapshot.user_id, snapshot.charge_id, snapshot.payload,
+             snapshot.plan, snapshot.currency, snapshot.amount),
+        )
+        return cursor.rowcount == 1
+
+    def finalize_refund(
+        self, *, snapshot: RefundPaymentSnapshot, now: datetime
+    ) -> bool:
+        self._validate_snapshot(snapshot)
+        self._require_payment_lock(snapshot.user_id)
+        now_text = _dump_dt(now)
+        if self._current_status(snapshot) != "refund_pending":
+            return False
+        cursor = self._connection.execute(
+            "UPDATE payments SET status='refunded' "
+            "WHERE user_id=? AND charge_id=? AND payload=? AND plan=? "
+            "AND currency=? AND amount=? AND status='refund_pending'",
+            (snapshot.user_id, snapshot.charge_id, snapshot.payload,
+             snapshot.plan, snapshot.currency, snapshot.amount),
+        )
+        if cursor.rowcount != 1:
+            return False
+        # Revoke only the entitlement backed by this exact refunded charge.
+        self._connection.execute(
+            "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=? "
+            "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
+            (now_text, snapshot.user_id, snapshot.charge_id),
+        )
+        self._connection.execute(
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND status='needs_review'",
+            (now_text, snapshot.charge_id),
+        )
+        self._connection.execute(
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now_text, snapshot.charge_id),
+        )
+        reason = f"Refund confirmed for Telegram charge {snapshot.charge_id}"
+        self._connection.execute(
+            "UPDATE telegram_subscription_chains SET state='review_required',"
+            "review_reason=CASE WHEN review_reason IS NULL OR review_reason='' "
+            "THEN ? ELSE review_reason || '; ' || ? END,updated_at=? "
+            "WHERE user_id=? AND invoice_payload=?",
+            (reason, reason, now_text, snapshot.user_id, snapshot.payload),
+        )
+        return True
+
+    def reconcile_refunded_payment(
+        self, *, snapshot: RefundPaymentSnapshot, now: datetime
+    ) -> bool:
+        self._validate_snapshot(snapshot)
+        self._require_payment_lock(snapshot.user_id)
+        now_text = _dump_dt(now)
+        if self._current_status(snapshot) != "refunded":
+            return False
+        self._connection.execute(
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND status='needs_review'",
+            (now_text, snapshot.charge_id),
+        )
+        self._connection.execute(
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now_text, snapshot.charge_id),
+        )
+        return True
 
 
 class SQLitePaymentIntentCapability:
@@ -1777,6 +1923,14 @@ def sqlite_capability_builder(
             SQLiteAuthorizationFenceCapability(connection, order),
             SQLitePaymentTransactionCapability(connection, order),
             SQLiteSubscriptionUpdateApplicationCapability(connection, order),
+        )
+    if purpose is TransactionPurpose.REFUND:
+        order = _SQLiteLockOrder()
+        return PaymentRefundCapabilitySet(
+            authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
+            payment=SQLitePaymentTransactionCapability(connection, order),
+            external_operations=SQLiteExternalOperationRepository(connection, order),
+            refund=SQLitePaymentRefundCapability(connection, order),
         )
     if purpose not in _PAYMENT_PURPOSES:
         raise ValueError("unsupported SQLite transaction purpose")
