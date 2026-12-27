@@ -2572,7 +2572,9 @@ def test_cancel_subscription_fails_closed_when_subscription_storage_is_unavailab
     assert "Автопродление не менялось" in message.answers[-1]
 
 
-def test_cancel_subscription_does_not_repeat_telegram_call_when_local_sync_fails(monkeypatch):
+def test_cancel_subscription_does_not_repeat_telegram_call_when_local_finalize_fails(monkeypatch):
+    import subscription_cancellation_service as cancellation_service
+
     subscription = {
         "plan": "helper",
         "expires_at": "2027-01-21T00:00:00+00:00",
@@ -2582,22 +2584,31 @@ def test_cancel_subscription_does_not_repeat_telegram_call_when_local_sync_fails
     monkeypatch.setattr(
         commercial, "get_subscription_for_cancellation", lambda _: subscription
     )
+    calls = []
+
+    async def fail_after_provider(request, *, telegram_call):
+        calls.append(request)
+        assert await telegram_call(request.user_id, request.initial_charge_id) is True
+        raise RuntimeError("database unavailable during local finalize")
+
     monkeypatch.setattr(
-        commercial, "mark_subscription_cancelled",
-        lambda *_: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+        cancellation_service, "execute_subscription_cancellation", fail_after_provider
     )
     bot = FakeBot(cancellation_result=True)
     message = FakeMessage("/cancel_subscription", bot, user_id=9001)
 
     asyncio.run(commercial.cancel_subscription(message))
 
+    assert len(calls) == 1
+    assert calls[0].user_id == 9001
+    assert calls[0].initial_charge_id == "original-charge"
     assert bot.cancellations == [{
         "user_id": 9001,
         "telegram_payment_charge_id": "original-charge",
         "is_canceled": True,
     }]
-    assert "Telegram подтвердил отключение" in message.answers[-1]
-    assert "Не повторяй команду" in message.answers[-1]
+    assert "Не удалось подтвердить результат отмены" in message.answers[-1]
+    assert "Не повторяй команду вслепую" in message.answers[-1]
 
 
 def test_refund_stops_if_subscription_cancellation_finalization_fails(monkeypatch):
