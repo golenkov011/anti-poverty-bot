@@ -351,7 +351,9 @@ class SQLitePaymentRefundCapability:
             "ORDER BY c.initial_charge_id",
             (snapshot.user_id, snapshot.payload),
         )
-        rows = cursor.fetchall()
+        rows = tuple(
+            _row_dict(cursor, row) for row in cursor.fetchall()
+        )
         return tuple(
             RefundChainCandidate(
                 initial_charge_id=row["initial_charge_id"],
@@ -364,7 +366,7 @@ class SQLitePaymentRefundCapability:
                 state=row["state"],
                 original_payment_matches=bool(row["original_payment_matches"]),
             )
-            for row in rows
+            for row in rows if row is not None
         )
 
     def _current_status(self, snapshot: RefundPaymentSnapshot) -> str | None:
