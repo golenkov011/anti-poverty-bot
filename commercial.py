@@ -78,8 +78,6 @@ from commercial_storage import (
     carry_forward_archived_task,
     reschedule_task,
     rebalance_overdue_tasks,
-    mark_payment_refund_pending,
-    mark_payment_refunded,
     record_confirmed_payment_for_review,
     mark_telegram_payment_event_review,
     reconcile_payment_event_as_processed,
@@ -1359,6 +1357,41 @@ async def _telegram_refund_confirmed(
     raise RuntimeError("Telegram Stars refund history reached its safety page limit")
 
 
+async def _telegram_refund_effect_evidence(
+    bot, user_id: int, charge_id: str, *, max_pages: int = 100
+) -> dict | None:
+    """Return exact positive refund evidence; absence is never a no-effect proof."""
+    offset = 0
+    seen = set()
+    for page_number in range(1, max_pages + 1):
+        history = await bot.get_star_transactions(offset=offset, limit=100)
+        transactions = list(getattr(history, "transactions", []) or [])
+        if not transactions:
+            return None
+        for transaction in transactions:
+            transaction_id = getattr(transaction, "id", None)
+            if not transaction_id or transaction_id in seen:
+                continue
+            seen.add(transaction_id)
+            receiver = getattr(transaction, "receiver", None)
+            receiver_user = getattr(receiver, "user", None)
+            if (
+                transaction_id == charge_id
+                and getattr(receiver, "type", None) == "user"
+                and getattr(receiver_user, "id", None) == user_id
+            ):
+                return {
+                    "transaction_id": transaction_id,
+                    "receiver_user_id": user_id,
+                    "pages_fetched": page_number,
+                    "query_complete": True,
+                }
+        offset += len(transactions)
+        if len(transactions) < 100:
+            return None
+    raise RuntimeError("Telegram Stars refund history reached its safety page limit")
+
+
 @router.message(Command("refund"))
 async def admin_refund(message: Message):
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
@@ -1404,27 +1437,10 @@ async def admin_refund(message: Message):
     if payment is None or payment["user_id"] != user_id:
         await message.answer("Оплаченная транзакция с такими данными не найдена.")
         return
-    if payment["status"] == "refunded":
-        try:
-            mark_payment_refunded(charge_id)
-        except Exception as exc:
-            logging.error(
-                "Could not reconcile already-refunded payment records (exception_type=%s)",
-                type(exc).__name__,
-            )
-            await message.answer(
-                "Возврат уже отмечен, но связанные review/inbox записи не удалось сверить. "
-                "Повтори /refund позже; новый запрос к Telegram не отправлялся."
-            )
-            return
-        await message.answer("Этот платёж уже возвращён; связанные записи журнала сверены.")
-        return
-    if payment["status"] not in {"paid", "refund_pending"}:
+    if payment["status"] not in {"paid", "refund_pending", "refunded"}:
         await message.answer("Платёж находится в неподдерживаемом состоянии. Нужна ручная проверка.")
         return
 
-    # A pending refund means the previous request may have succeeded at Telegram
-    # even if the local database write failed. Do not repeat subscription cancellation.
     if payment["status"] == "paid":
         linked_subscription_charge = (
             payment["subscription_status"] == "active"
@@ -1472,106 +1488,91 @@ async def admin_refund(message: Message):
                     "Возврат не запускался; сначала требуется сверка подписки."
                 )
                 return
-        try:
-            if not mark_payment_refund_pending(charge_id):
-                await message.answer(
-                    "Не удалось зафиксировать начало возврата в базе. "
-                    "Возврат в Telegram не запускался."
-                )
-                return
-        except Exception:
-            log_exception_safely("Could not reserve refund in local ledger")
-            await message.answer(
-                "База временно недоступна. Возврат в Telegram не запускался; повтори позже."
-            )
-            return
 
-    # First reconcile a previously uncertain request. If Telegram already
-    # recorded the outgoing refund, finalize locally without calling refund again.
-    if payment["status"] == "refund_pending":
-        try:
-            already_refunded = await _telegram_refund_confirmed(
-                message.bot, user_id, charge_id
-            )
-        except Exception:
-            log_exception_safely("Could not reconcile pending refund before retry")
-            await message.answer(
-                "Не удалось полностью проверить историю Telegram Stars. "
-                "Повторный запрос возврата не отправлялся; запись остаётся в состоянии "
-                "«ожидает сверки». Повтори проверку позже."
-            )
-            return
-        if already_refunded:
-            try:
-                if not mark_payment_refunded(charge_id):
-                    raise RuntimeError("Could not finalize reconciled refund")
-            except Exception:
-                log_exception_safely("Telegram refund is confirmed but local finalization failed")
-                await message.answer(
-                    "Telegram подтвердил возврат, но журнал не обновился. "
-                    "Повтори сверку позже; второй запрос возврата не отправлялся."
-                )
-                return
-            await message.answer(
-                "Возврат уже подтверждён историей Telegram Stars; журнал синхронизирован."
-            )
-            return
-
-        await message.answer(
-            "История Telegram Stars проверена, но подтверждение возврата не найдено. "
-            "Новый запрос не отправлялся; операция остаётся на ручной сверке."
-        )
-        return
-
-    # A fresh refund request is sent only after the local refund reservation.
-    # Uncertain outcomes are reconciled against Telegram history, never retried blindly.
     try:
-        refunded = await message.bot.refund_star_payment(
+        from payment_refund_service import (
+            RefundRequest,
+            RefundResultStatus,
+            execute_payment_refund,
+            reconcile_confirmed_payment_refund,
+        )
+
+        request = RefundRequest(
             user_id=user_id,
-            telegram_payment_charge_id=charge_id,
+            charge_id=charge_id,
+            actor_id=message.from_user.id,
         )
-        if not refunded:
-            raise RuntimeError("Telegram did not confirm the Stars refund")
-    except Exception:
-        log_exception_safely("Telegram Stars refund response was unsuccessful or uncertain")
-        try:
-            confirmed = await _telegram_refund_confirmed(
-                message.bot, user_id, charge_id
+        if payment["status"] == "refunded":
+            async def no_provider_call(_uid, _charge):
+                raise RuntimeError("provider call forbidden for an already-refunded payment")
+            result = await execute_payment_refund(request, telegram_call=no_provider_call)
+        else:
+            result = await execute_payment_refund(
+                request,
+                telegram_call=lambda uid, cid: message.bot.refund_star_payment(
+                    user_id=uid,
+                    telegram_payment_charge_id=cid,
+                ),
             )
-        except Exception:
-            log_exception_safely("Could not reconcile uncertain refund against Telegram history")
-            confirmed = False
-        if not confirmed:
+
+        if result.status is RefundResultStatus.UNKNOWN:
+            try:
+                evidence = await _telegram_refund_effect_evidence(
+                    message.bot, user_id, charge_id
+                )
+            except Exception:
+                log_exception_safely(
+                    "Could not verify uncertain refund against Telegram Stars history"
+                )
+                evidence = None
+            if evidence is not None:
+                result = reconcile_confirmed_payment_refund(request, **evidence)
+
+        if result.status is RefundResultStatus.SUCCEEDED:
+            try:
+                await message.bot.send_message(
+                    user_id,
+                    "Возврат подтверждён Telegram Stars. Если платёж относился к текущему "
+                    "периоду, доступ по нему прекращён; более поздняя активная подписка сохранена.",
+                )
+            except Exception:
+                log_exception_safely("Could not notify user about refund")
             await message.answer(
-                "Результат возврата пока не подтверждён. Операция сохранена в состоянии "
-                "«ожидает сверки». Повторная команда безопасна: Telegram не вернёт один "
-                "платёж дважды; при необходимости проверь историю Stars вручную."
+                "Возврат подтверждён и записан в единый журнал внешних операций."
             )
             return
-
-    try:
-        if not mark_payment_refunded(charge_id):
-            raise RuntimeError("Could not finalize reserved refund in local ledger")
-    except Exception:
-        log_exception_safely("Telegram refund succeeded but local ledger finalization failed")
+        if result.status is RefundResultStatus.ALREADY_REFUNDED:
+            await message.answer(
+                "Этот платёж уже возвращён. Связанные review/inbox записи сверены; "
+                "новый запрос к Telegram не отправлялся."
+            )
+            return
+        if result.status is RefundResultStatus.UNKNOWN:
+            await message.answer(
+                "Telegram пока не дал подтверждённого результата. Операция сохранена "
+                "для сверки. Повторный запрос возврата не отправлялся."
+            )
+            return
+        if result.status is RefundResultStatus.IN_PROGRESS:
+            await message.answer(
+                "По этому возврату уже есть выполняющаяся операция. Второй запрос не отправлялся; "
+                "требуется дождаться сверки."
+            )
+            return
+        if result.status is RefundResultStatus.NOT_FOUND:
+            await message.answer("Платёж не найден в локальном журнале. Возврат не запускался.")
+            return
         await message.answer(
-            "Telegram подтвердил возврат, но журнал не обновился. "
-            "Операция сохранена для сверки; повтори /refund с теми же данными. "
-            "Повторного списания/возврата одного платежа Telegram не допускает."
+            "Операция требует ручной проверки. Повторный запрос возврата не отправлялся."
         )
-        return
-    try:
-        await message.bot.send_message(
-            user_id,
-            "Платёж возвращён в Telegram Stars. Если он оплачивал текущий период, "
-            "доступ по нему прекращён; более поздняя активная подписка сохранена.",
+    except Exception as exc:
+        logging.error(
+            "Payment refund workflow failed (exception_type=%s)", type(exc).__name__
         )
-    except Exception:
-        log_exception_safely("Could not notify user about refund")
-    await message.answer(
-        "Возврат Stars подтверждён Telegram и записан в журнал. "
-        "Текущая подписка затронута только если возвращён её последний оплаченный платёж."
-    )
+        await message.answer(
+            "Не удалось безопасно завершить возврат. Повторный запрос к Telegram не отправлялся; "
+            "проверь операцию вручную."
+        )
 
 
 @router.message(Command("ops_status"))
