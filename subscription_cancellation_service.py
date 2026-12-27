@@ -26,7 +26,10 @@ from external_operation import (
     build_payment_operation_fingerprint,
 )
 from external_operation_coordinator import ExternalOperationCoordinator
-from payment_hmac_keyring import PaymentHMACKeyring, load_payment_hmac_keyring
+from payment_hmac_keyring import (
+    PaymentHMACKeyring, load_payment_hmac_keyring,
+    load_payment_workflow_key_version,
+)
 from sqlite_payment_capabilities import create_sqlite_transaction_manager
 from storage import _backend
 from transaction_uow import SubscriptionCancellationSnapshot
@@ -184,6 +187,14 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
         existing = _find_existing(uow, aliases)
         expected_fingerprint = _fingerprint(snapshot)
         if existing is not None:
+            expected_workflow_id = None
+            if existing.envelope.workflow_id is not None:
+                expected_workflow_id = keyring.workflow_id(
+                    key_version=load_payment_workflow_key_version(),
+                    purpose="subscription-chain",
+                    user_id=request.user_id,
+                    reference=request.initial_charge_id,
+                )
             if (
                 existing.envelope.domain is not ExternalOperationDomain.PAYMENT
                 or existing.envelope.user_id != request.user_id
@@ -191,6 +202,10 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
                 or existing.envelope.operation_type != _OPERATION_TYPE
                 or existing.envelope.fingerprint_schema_version != 1
                 or existing.envelope.fingerprint != expected_fingerprint
+                or (
+                    expected_workflow_id is not None
+                    and existing.envelope.workflow_id != expected_workflow_id
+                )
             ):
                 raise ExternalOperationIdentityConflict(
                     "existing cancellation operation does not match the exact subscription chain"
@@ -200,6 +215,12 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
             return None, snapshot
 
         now = _now()
+        workflow_id = keyring.workflow_id(
+            key_version=load_payment_workflow_key_version(),
+            purpose="subscription-chain",
+            user_id=request.user_id,
+            reference=request.initial_charge_id,
+        )
         identity = keyring.active_payment_identity(
             user_id=request.user_id,
             provider=_PROVIDER,
@@ -219,6 +240,7 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
             reference_algorithm_version=identity.reference_algorithm_version,
             reference_key_version=identity.reference_key_version,
             fingerprint_schema_version=1,
+            workflow_id=workflow_id,
         )
         record = _coordinator(uow).prepare_in(
             uow.external_operations,
