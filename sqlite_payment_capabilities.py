@@ -786,6 +786,19 @@ class SQLiteSubscriptionUpdateInboxCapability:
                 bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                 incoming_fingerprint=fingerprint, received_at=received_at,
             )
+            # A conflicting delivery before T2 must quarantine the original
+            # receipt too; otherwise a later retry could apply an identity
+            # whose provider payload is no longer unambiguous.
+            self._connection.execute(
+                "UPDATE telegram_subscription_update_inbox "
+                "SET status='needs_review',failure_reason=? "
+                "WHERE bot_identity=? AND update_id=? AND status='received'",
+                (
+                    "Conflicting Telegram subscription update reused this bot/update identity",
+                    bot_identity,
+                    update_id,
+                ),
+            )
             return "conflict"
         return "duplicate"
 
