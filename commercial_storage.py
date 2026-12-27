@@ -2148,9 +2148,17 @@ def get_financial_snapshots(user_id: int, limit: int = 2):
         ).fetchall()
 
 
-def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> int:
+def add_plan_tasks(
+    user_id: int,
+    titles: list[str],
+    horizon_days: int = 30,
+    *,
+    idempotency_key: str | None = None,
+) -> int:
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
         raise ValueError("Plan horizon must be between 1 and 90 days")
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
     if not isinstance(titles, (list, tuple)) or not titles:
         raise ValueError("An action plan must contain at least one task")
     selected_titles = []
@@ -2158,12 +2166,65 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
         if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
             raise ValueError("Every action-plan task must be a non-empty title of at most 500 characters")
         selected_titles.append(title.strip())
-    selected_titles = [title.strip() for title in selected_titles]
     due_days_by_task = _plan_task_due_days(selected_titles, horizon_days)
+
+    if idempotency_key is not None:
+        if (
+            not isinstance(idempotency_key, str)
+            or not idempotency_key
+            or idempotency_key != idempotency_key.strip()
+            or len(idempotency_key) > 512
+        ):
+            raise ValueError("idempotency_key must be canonical and bounded")
+        plan_id = uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"antibednost:premium-purchase-plan:v1:{user_id}:{idempotency_key}",
+        ).hex
+        revision_source = "premium_purchase"
+    else:
+        plan_id = uuid.uuid4().hex
+        revision_source = "manual_rebuild"
+
     now = utc_now()
-    plan_id = uuid.uuid4().hex
     created = 0
     with get_db() as conn:
+        if idempotency_key is not None:
+            existing_revision = _execute(
+                conn,
+                "SELECT user_id,source,new_task_count FROM action_plan_revisions "
+                "WHERE plan_id=?",
+                (plan_id,),
+            ).fetchone()
+            if existing_revision is not None:
+                existing_titles = [
+                    row["title"] for row in _execute(
+                        conn,
+                        "SELECT title FROM action_tasks WHERE plan_id=? ORDER BY title,task_id",
+                        (plan_id,),
+                    ).fetchall()
+                ]
+                if (
+                    existing_revision["user_id"] != user_id
+                    or existing_revision["source"] != revision_source
+                    or existing_revision["new_task_count"] != len(selected_titles)
+                    or sorted(existing_titles) != sorted(selected_titles)
+                ):
+                    raise StorageError(
+                        "Premium plan idempotency key is already bound to different plan content"
+                    )
+                conn.commit()
+                return 0
+
+            orphan_tasks = _execute(
+                conn,
+                "SELECT COUNT(*) AS count FROM action_tasks WHERE plan_id=?",
+                (plan_id,),
+            ).fetchone()
+            if orphan_tasks is not None and orphan_tasks["count"]:
+                raise StorageError(
+                    "Premium plan idempotency key has task rows without a revision"
+                )
+
         # Capture the previous generation before archiving it.
         previous_plan = _execute(
             conn,
@@ -2213,13 +2274,12 @@ def add_plan_tasks(user_id: int, titles: list[str], horizon_days: int = 30) -> i
             "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
             "previous_done_count,new_task_count) VALUES (?,?,?,?,?,?,?,?)",
             (
-                plan_id, user_id, previous_plan_id, "manual_rebuild", _iso(now),
+                plan_id, user_id, previous_plan_id, revision_source, _iso(now),
                 previous_open_count, previous_done_count, created,
             ),
         )
         conn.commit()
     return created
-
 
 def list_tasks(user_id: int):
     with get_db() as conn:
