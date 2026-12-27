@@ -269,6 +269,30 @@ def _claim(request: CancellationRequest, keyring: PaymentHMACKeyring, operation_
         )
         if snapshot is None:
             return None
+
+        # T1 reservation and T2 claim are separate transactions. Revalidate the
+        # exact immutable subscription-chain identity under the T2 lock so a
+        # renewal or chain mutation between them cannot reuse a stale operation.
+        expected_workflow_id = keyring.workflow_id(
+            key_version=load_payment_workflow_key_version(),
+            purpose="subscription-chain",
+            user_id=request.user_id,
+            reference=request.initial_charge_id,
+        )
+        envelope = current.envelope
+        if (
+            envelope.domain is not ExternalOperationDomain.PAYMENT
+            or envelope.user_id != request.user_id
+            or envelope.provider != _PROVIDER
+            or envelope.operation_type != _OPERATION_TYPE
+            or envelope.fingerprint_schema_version != 1
+            or envelope.fingerprint != _fingerprint(snapshot)
+            or envelope.workflow_id != expected_workflow_id
+        ):
+            raise ExternalOperationIdentityConflict(
+                "subscription chain changed between cancellation reservation and claim"
+            )
+
         if not snapshot.subscription_auto_renew and snapshot.chain_auto_renew == "disabled":
             return current, None
         if current.status in {
