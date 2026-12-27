@@ -504,3 +504,65 @@ def test_settlement_capability_keeps_conflicting_late_refund_event_in_review():
 
     connection.rollback()
     connection.close()
+
+
+
+def test_refund_finalization_keeps_conflicting_inbox_event_in_manual_review():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refund_pending")
+    _lock_refund_scope(capabilities)
+    connection.execute(
+        "UPDATE telegram_payment_events SET payload='conflicting-payload' "
+        "WHERE charge_id='charge-1'"
+    )
+    connection.execute(
+        "UPDATE confirmed_payment_reviews SET amount=999 WHERE charge_id='charge-1'"
+    )
+    snapshot = _refund_snapshot(capabilities, "refund_pending")
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert capabilities.refund.finalize_refund(snapshot=snapshot, now=now) is True
+
+    assert connection.execute(
+        "SELECT status FROM payments WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "refunded"
+    event = connection.execute(
+        "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()
+    assert event[0] == "needs_review"
+    assert "immutable fields conflict" in event[1]
+    assert connection.execute(
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "needs_review"
+
+    connection.rollback()
+    connection.close()
+
+
+def test_refund_reconciliation_does_not_resolve_conflicting_inbox_identity():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection, payment_status="refunded")
+    _lock_refund_scope(capabilities)
+    connection.execute(
+        "UPDATE telegram_payment_events SET amount=999 WHERE charge_id='charge-1'"
+    )
+    snapshot = _refund_snapshot(capabilities, "refunded")
+
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 27, tzinfo=timezone.utc)
+    assert capabilities.refund.reconcile_refunded_payment(
+        snapshot=snapshot, now=now
+    ) is True
+
+    event = connection.execute(
+        "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id='charge-1'"
+    ).fetchone()
+    assert event[0] == "needs_review"
+    assert "immutable fields conflict" in event[1]
+    assert connection.execute(
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
+    ).fetchone()[0] == "resolved"
+
+    connection.rollback()
+    connection.close()
