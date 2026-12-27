@@ -1,0 +1,300 @@
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+import payment_refund_service as refunds
+from payment_refund_service import (
+    RefundRequest,
+    RefundResultStatus,
+)
+
+
+USER_ID = 731
+ADMIN_ID = 9001
+CHARGE_ID = "telegram-refund-test-charge"
+PAYLOAD = "ab:helper:731:wp-b442-test"
+NOW = datetime(2026, 12, 27, 12, 0, tzinfo=timezone.utc)
+KEY_HEX = "33" * 32
+
+
+def _create_database(path: Path, *, payment_status="paid", plan="helper", with_chain=True):
+    connection = sqlite3.connect(path)
+    try:
+        schema = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "sqlite_external_operation_schema_v1.sql"
+        )
+        connection.executescript(schema.read_text(encoding="utf-8"))
+        connection.executescript(
+            """
+            CREATE TABLE payments (
+                charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
+                user_id BIGINT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL
+            );
+            CREATE TABLE subscriptions (
+                user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL,
+                status TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL, telegram_charge_id TEXT NOT NULL,
+                auto_renew INTEGER NOT NULL DEFAULT 1,
+                last_payment_charge_id TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE telegram_subscription_chains (
+                initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                invoice_payload TEXT NOT NULL, plan TEXT NOT NULL,
+                currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                last_charge_id TEXT NOT NULL, starts_at TEXT NOT NULL,
+                expires_at TEXT, auto_renew TEXT NOT NULL DEFAULT 'unknown',
+                state TEXT NOT NULL DEFAULT 'unknown', review_reason TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE confirmed_payment_reviews (
+                charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                payload TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                is_recurring INTEGER NOT NULL, is_first_recurring INTEGER,
+                expires_at TEXT, reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'needs_review', created_at TEXT NOT NULL,
+                resolved_at TEXT
+            );
+            CREATE TABLE telegram_payment_events (
+                charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                payload TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL,
+                is_recurring INTEGER NOT NULL, is_first_recurring INTEGER,
+                expires_at TEXT, status TEXT NOT NULL DEFAULT 'received',
+                failure_reason TEXT, received_at TEXT NOT NULL, processed_at TEXT
+            );
+            INSERT INTO user_authorization_fences
+                (user_id,authorization_version,dispatch_blocked,reason,updated_at)
+            VALUES (731,1,0,'authorized_restore','2026-12-27T12:00:00+00:00');
+            """
+        )
+        connection.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                CHARGE_ID, PAYLOAD, USER_ID, plan, "XTR", 100,
+                payment_status, NOW.isoformat(),
+            ),
+        )
+        if with_chain:
+            connection.execute(
+                "INSERT INTO subscriptions "
+                "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,"
+                "auto_renew,last_payment_charge_id,updated_at) "
+                "VALUES (?,?, 'active',?,?,?,?,?,?)",
+                (
+                    USER_ID, plan, NOW.isoformat(), "2027-01-27T12:00:00+00:00",
+                    CHARGE_ID, 1, CHARGE_ID, NOW.isoformat(),
+                ),
+            )
+            connection.execute(
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+                "last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+                (
+                    CHARGE_ID, USER_ID, PAYLOAD, plan, "XTR", 100, CHARGE_ID,
+                    NOW.isoformat(), "2027-01-27T12:00:00+00:00",
+                    NOW.isoformat(), NOW.isoformat(),
+                ),
+            )
+        connection.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,reason,created_at) "
+            "VALUES (?,?,?,?,?,0,'test review',?)",
+            (CHARGE_ID, USER_ID, PAYLOAD, "XTR", 100, NOW.isoformat()),
+        )
+        connection.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,received_at) "
+            "VALUES (?,?,?,?,?,0,?)",
+            (CHARGE_ID, USER_ID, PAYLOAD, "XTR", 100, NOW.isoformat()),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def refund_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "wp-b442-payment-refund.sqlite3"
+    _create_database(path)
+    monkeypatch.setattr(refunds, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setenv("PAYMENT_WORKFLOW_KEY_VERSION", "V1")
+    monkeypatch.setattr(refunds, "_now", lambda: NOW)
+    return path
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _one(path: Path, query: str, args: tuple = ()):
+    with closing(_connect(path)) as connection:
+        return connection.execute(query, args).fetchone()
+
+
+def _request() -> RefundRequest:
+    return RefundRequest(user_id=USER_ID, charge_id=CHARGE_ID, actor_id=ADMIN_ID)
+
+
+def test_confirmed_provider_refund_finalizes_ledger_and_operation_atomically(
+    refund_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id, charge_id):
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert calls == [(USER_ID, CHARGE_ID)]
+    assert _one(refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,))["status"] == "refunded"
+    assert _one(refund_db, "SELECT status,auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,))["status"] == "cancelled"
+    assert _one(refund_db, "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?", (CHARGE_ID,))["status"] == "resolved"
+    assert _one(refund_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?", (CHARGE_ID,))["status"] == "processed"
+    assert _one(refund_db, "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id=?", (CHARGE_ID,))["state"] == "review_required"
+    operation = _one(
+        refund_db,
+        "SELECT status,workflow_id FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )
+    assert operation["status"] == "SUCCEEDED"
+    assert operation["workflow_id"] is not None
+
+
+def test_uncertain_provider_result_is_unknown_and_never_retried(
+    refund_db: Path,
+):
+    calls = []
+
+    async def telegram_call(user_id, charge_id):
+        calls.append((user_id, charge_id))
+        return False
+
+    first = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+    second = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert first.status is RefundResultStatus.UNKNOWN
+    assert second.status is RefundResultStatus.UNKNOWN
+    assert calls == [(USER_ID, CHARGE_ID)]
+    assert _one(refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,))["status"] == "refund_pending"
+    assert _one(
+        refund_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )["status"] == "UNKNOWN"
+
+
+def test_legacy_refund_pending_without_operation_is_manual_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    path = tmp_path / "legacy-refund-pending.sqlite3"
+    _create_database(path, payment_status="refund_pending")
+    monkeypatch.setattr(refunds, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setenv("PAYMENT_WORKFLOW_KEY_VERSION", "V1")
+    monkeypatch.setattr(refunds, "_now", lambda: NOW)
+    calls = []
+
+    async def telegram_call(user_id, charge_id):
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.NEEDS_REVIEW
+    assert calls == []
+    assert _one(path, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,))["status"] == "refund_pending"
+    assert _one(path, "SELECT COUNT(*) AS n FROM external_operations")["n"] == 0
+
+
+def test_unmatched_payment_uses_refund_only_workflow_and_never_creates_entitlement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    path = tmp_path / "unmatched-refund.sqlite3"
+    _create_database(path, plan="unmatched", with_chain=False)
+    monkeypatch.setattr(refunds, "_backend", lambda: "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", str(path))
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", KEY_HEX)
+    monkeypatch.setenv("PAYMENT_WORKFLOW_KEY_VERSION", "V1")
+    monkeypatch.setattr(refunds, "_now", lambda: NOW)
+
+    async def telegram_call(user_id, charge_id):
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.SUCCEEDED
+    assert _one(path, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,))["status"] == "refunded"
+    assert _one(path, "SELECT COUNT(*) AS n FROM subscriptions")["n"] == 0
+    operation = _one(
+        path,
+        "SELECT workflow_id FROM external_operations WHERE operation_type=?",
+        ("telegram_star_payment_refund",),
+    )
+    assert operation["workflow_id"] is not None
+
+
+def test_ambiguous_subscription_chain_never_dispatches_refund(
+    refund_db: Path,
+):
+    with closing(_connect(refund_db)) as connection:
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+            "last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+            (
+                "another-initial", USER_ID, PAYLOAD, "helper", "XTR", 100,
+                "another-initial", NOW.isoformat(), "2027-01-27T12:00:00+00:00",
+                NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id, charge_id):
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.NEEDS_REVIEW
+    assert calls == []
+    assert _one(
+        refund_db, "SELECT COUNT(*) AS n FROM external_operations"
+    )["n"] == 0
