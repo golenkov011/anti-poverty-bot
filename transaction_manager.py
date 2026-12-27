@@ -19,6 +19,9 @@ from transaction_uow import (
     PaymentExternalOperationCapability,
     PaymentIntentCapability,
     PaymentSettlementCapability,
+    PaymentRefundCapability,
+    PaymentRefundCapabilitySet,
+    PaymentRefundComposedUnitOfWork,
     PaymentTransactionCapability,
     SubscriptionCancellationCapability,
     SubscriptionCancellationComposedUnitOfWork,
@@ -50,6 +53,17 @@ class _PaymentUnitOfWork:
     external_operations: PaymentExternalOperationCapability
     settlement: PaymentSettlementCapability | None
 
+
+
+@dataclass(frozen=True, slots=True)
+class _PaymentRefundUnitOfWork:
+    """Refund-only composition; checkout and settlement capabilities are absent."""
+
+    purpose: TransactionPurpose
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+    refund: PaymentRefundCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,6 +188,36 @@ class DefaultTransactionManager:
                 payment_intents=capabilities.payment_intents,
                 external_operations=capabilities.external_operations,
                 settlement=capabilities.settlement,
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+
+    def payment_refund_unit_of_work(
+        self,
+    ) -> AbstractContextManager[PaymentRefundComposedUnitOfWork]:
+        """Open a narrow refund transaction without widening generic payment access."""
+        purpose = TransactionPurpose.REFUND
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> PaymentRefundComposedUnitOfWork:
+            capabilities = session.payment_refund_capabilities()
+            if not isinstance(capabilities, PaymentRefundCapabilitySet):
+                raise TypeError("backend did not provide a dedicated refund capability set")
+            if not isinstance(capabilities.authorization_fence, AuthorizationFenceCapability):
+                raise TypeError("backend did not provide an authorization-fence capability for refund")
+            if not isinstance(capabilities.payment, PaymentTransactionCapability):
+                raise TypeError("backend did not provide a payment lock capability for refund")
+            if not isinstance(capabilities.external_operations, PaymentExternalOperationCapability):
+                raise TypeError("backend did not provide an ExternalOperation capability for refund")
+            if not isinstance(capabilities.refund, PaymentRefundCapability):
+                raise TypeError("backend did not provide a payment-refund capability")
+            return _PaymentRefundUnitOfWork(
+                purpose=purpose,
+                authorization_fence=capabilities.authorization_fence,
+                payment=capabilities.payment,
+                external_operations=capabilities.external_operations,
+                refund=capabilities.refund,
             )
 
         return self._unit_of_work(read_only=False, build=build)
