@@ -842,5 +842,7 @@ def test_cancellation_is_blocked_while_same_chain_refund_is_unknown(
     )
 
     assert result.status is CancellationResultStatus.NEEDS_REVIEW
-    assert _operation(cancellation_db) is None
+    # T1 may leave a PREPARED cancellation record, but T2 must not claim it
+    # or call Telegram while the refund operation remains unresolved.
+    assert _operation(cancellation_db)["status"] == "prepared"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
