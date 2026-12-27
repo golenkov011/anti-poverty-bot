@@ -255,7 +255,12 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
         return record, snapshot
 
 
-def _claim(request: CancellationRequest, keyring: PaymentHMACKeyring, operation_id: UUID):
+def _claim(
+    request: CancellationRequest,
+    keyring: PaymentHMACKeyring,
+    operation_id: UUID,
+    expected_snapshot: SubscriptionCancellationSnapshot,
+):
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
         _lock_user(uow, request.user_id, require_dispatch_allowed=True)
@@ -269,6 +274,12 @@ def _claim(request: CancellationRequest, keyring: PaymentHMACKeyring, operation_
         )
         if snapshot is None:
             return None
+        if not isinstance(expected_snapshot, SubscriptionCancellationSnapshot):
+            raise TypeError("expected_snapshot must be a SubscriptionCancellationSnapshot")
+        if snapshot != expected_snapshot:
+            raise ExternalOperationIdentityConflict(
+                "subscription chain changed between cancellation reservation and claim"
+            )
 
         # T1 reservation and T2 claim are separate transactions. Revalidate the
         # exact immutable subscription-chain identity under the T2 lock so a
@@ -449,7 +460,7 @@ async def execute_subscription_cancellation(
     if record.status is ExternalOperationStatus.CLAIMED:
         return CancellationResult(CancellationResultStatus.IN_PROGRESS, snapshot.expires_at)
 
-    claimed = _claim(request, keyring, record.envelope.operation_id)
+    claimed = _claim(request, keyring, record.envelope.operation_id, snapshot)
     if claimed is None:
         return CancellationResult(CancellationResultStatus.NEEDS_REVIEW, snapshot.expires_at)
     current, lease = claimed
