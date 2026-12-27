@@ -1569,9 +1569,33 @@ def test_premium_plan_supports_90_day_horizon(commercial_db):
 
 
 
+def _seed_premium_plan_payment(user_id, charge_id, *, latest_charge_id=None):
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(days=30)).isoformat()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,'premium','XTR',500,'paid',?)",
+            (charge_id, f"payload-{charge_id}", user_id, now.isoformat()),
+        )
+        conn.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,"
+            "auto_renew,last_payment_charge_id,updated_at) "
+            "VALUES (?,'premium','active',?,?,?,?,?,?)",
+            (
+                user_id, now.isoformat(), expires_at, charge_id, 0,
+                latest_charge_id or charge_id, now.isoformat(),
+            ),
+        )
+        conn.commit()
+
+
 def test_premium_plan_creation_is_idempotent_for_same_payment_charge(commercial_db):
     user_id = 3211
     charge_id = "telegram-premium-charge-unique"
+    _seed_premium_plan_payment(user_id, charge_id)
     titles = [
         "Проверить бюджет",
         "Контрольная точка 30 дней: пересмотри бюджет",
@@ -1601,6 +1625,7 @@ def test_premium_plan_creation_is_idempotent_for_same_payment_charge(commercial_
 def test_premium_plan_idempotency_key_rejects_different_plan_content(commercial_db):
     user_id = 3212
     charge_id = "telegram-premium-charge-conflict"
+    _seed_premium_plan_payment(user_id, charge_id)
     assert add_plan_tasks(
         user_id, ["Первоначальный план"], horizon_days=90,
         idempotency_key=charge_id,
@@ -1614,6 +1639,23 @@ def test_premium_plan_idempotency_key_rejects_different_plan_content(commercial_
         )
 
     assert [tuple(row) for row in list_tasks(user_id)] == original_tasks
+
+
+
+def test_premium_plan_creation_skips_charge_that_is_not_subscription_latest(commercial_db):
+    user_id = 3213
+    charge_id = "telegram-premium-old-charge"
+    _seed_premium_plan_payment(
+        user_id, charge_id, latest_charge_id="telegram-premium-newer-charge"
+    )
+
+    assert add_plan_tasks(
+        user_id,
+        ["Старый план"],
+        horizon_days=90,
+        idempotency_key=charge_id,
+    ) == 0
+    assert list_tasks(user_id) == []
 
 def test_commercial_schema_additive_migrations_preserve_existing_rows(tmp_path, monkeypatch):
     import sqlite3
