@@ -1433,7 +1433,10 @@ def test_payment_renewal_recovery_requires_explicit_auto_renew(monkeypatch):
 
 def test_uncertain_refund_reconciliation_scans_second_telegram_history_page():
     noise = [
-        SimpleNamespace(id=f"unrelated-{index}", receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=1)))
+        SimpleNamespace(
+            id=f"unrelated-{index}",
+            receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=1)),
+        )
         for index in range(100)
     ]
     target = SimpleNamespace(
@@ -1441,9 +1444,23 @@ def test_uncertain_refund_reconciliation_scans_second_telegram_history_page():
         receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=777)),
     )
     bot = FakeBot(transactions=noise + [target])
-    assert asyncio.run(
-        commercial._telegram_refund_confirmed(bot, 777, "refund-on-page-two")
+    evidence = asyncio.run(
+        commercial._telegram_refund_effect_evidence(bot, 777, "refund-on-page-two")
     )
+    assert evidence == {
+        "transaction_id": "refund-on-page-two",
+        "receiver_user_id": 777,
+        "pages_fetched": 2,
+        "query_complete": True,
+    }
+
+
+def test_refund_history_absence_never_becomes_no_effect_evidence():
+    bot = FakeBot(transactions=[])
+    evidence = asyncio.run(
+        commercial._telegram_refund_effect_evidence(bot, 777, "missing-refund")
+    )
+    assert evidence is None
 
 
 def test_refund_pending_without_operation_stays_manual_when_history_is_unavailable(monkeypatch):
