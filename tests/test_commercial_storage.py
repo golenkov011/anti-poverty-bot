@@ -1226,6 +1226,104 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert "refund-charge-renewal" in chain["review_reason"]
 
 
+def test_confirmed_review_replay_for_refunded_charge_does_not_reopen_payment(commercial_db):
+    user_id = 7791
+    payload = "refunded-review-replay"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id="refunded-review-charge",
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert mark_payment_refund_pending("refunded-review-charge")
+    assert mark_payment_refunded("refunded-review-charge")
+    assert record_telegram_payment_event(
+        charge_id="refunded-review-charge",
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    assert record_confirmed_payment_for_review(
+        charge_id="refunded-review-charge",
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="late confirmed event",
+    ) is False
+
+    assert get_payment_by_charge_id("refunded-review-charge")["status"] == "refunded"
+    assert get_subscription(user_id) is None
+    assert get_telegram_payment_event_status("refunded-review-charge") == "processed"
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("refunded-review-charge",),
+        ).fetchone()[0] == 0
+
+
+def test_conflicting_confirmed_review_for_refunded_charge_stays_in_inbox(commercial_db):
+    user_id = 7792
+    payload = "refunded-review-conflict"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id="refunded-review-conflict-charge",
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert mark_payment_refund_pending("refunded-review-conflict-charge")
+    assert mark_payment_refunded("refunded-review-conflict-charge")
+    assert record_telegram_payment_event(
+        charge_id="refunded-review-conflict-charge",
+        payload=payload + "-wrong",
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    assert record_confirmed_payment_for_review(
+        charge_id="refunded-review-conflict-charge",
+        payload=payload + "-wrong",
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="conflicting late event",
+    ) is False
+
+    assert get_payment_by_charge_id("refunded-review-conflict-charge")["status"] == "refunded"
+    assert get_subscription(user_id) is None
+    assert get_telegram_payment_event_status("refunded-review-conflict-charge") == "needs_review"
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("refunded-review-conflict-charge",),
+        ).fetchone()[0] == 0
+
+
 def test_refunding_intermediate_renewal_flags_its_chain_and_preserves_latest_access(commercial_db):
     user_id = 778
     payload = "three-payment-chain"
