@@ -13,6 +13,7 @@ from typing import Callable
 
 from transaction_uow import (
     PaymentCapabilitySet,
+    PaymentRefundCapabilitySet,
     PaymentEventCapability,
     ReadinessQueryCapability,
     TransactionBackendSession,
@@ -35,7 +36,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability,
+    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability,
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -139,6 +140,22 @@ class SQLiteTransactionSession:
         capabilities = self._capability_builder(self._connection, purpose)
         if not isinstance(capabilities, PaymentCapabilitySet):
             raise TypeError("SQLite capability builder returned an invalid payment capability set")
+        self._capabilities_built = True
+        return capabilities
+
+    def payment_refund_capabilities(self) -> PaymentRefundCapabilitySet:
+        """Build only the dedicated refund capability set for REFUND."""
+        self._require_active()
+        if self._read_only is not False:
+            raise RuntimeError("Payment-refund capabilities require a write transaction")
+        if self._capabilities_built:
+            raise RuntimeError("SQLite transaction capabilities were already built")
+
+        capabilities = self._capability_builder(
+            self._connection, TransactionPurpose.REFUND
+        )
+        if not isinstance(capabilities, PaymentRefundCapabilitySet):
+            raise TypeError("SQLite capability builder returned an invalid refund capability set")
         self._capabilities_built = True
         return capabilities
 
