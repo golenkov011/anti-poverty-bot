@@ -1567,8 +1567,6 @@ def test_premium_plan_supports_90_day_horizon(commercial_db):
         add_plan_tasks(321, ["bad"], horizon_days=120)
 
 
-
-
 def _seed_premium_plan_payment(user_id, charge_id, *, latest_charge_id=None):
     now = datetime.now(timezone.utc)
     expires_at = (now + timedelta(days=30)).isoformat()
@@ -1639,7 +1637,6 @@ def test_premium_plan_idempotency_key_rejects_different_plan_content(commercial_
         )
 
     assert [tuple(row) for row in list_tasks(user_id)] == original_tasks
-
 
 
 def test_premium_plan_creation_skips_charge_that_is_not_subscription_latest(commercial_db):
