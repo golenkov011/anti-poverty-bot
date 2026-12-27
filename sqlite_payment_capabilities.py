@@ -1641,6 +1641,45 @@ class SQLiteExternalOperationRepository:
             raise TypeError("operation_id must be a UUID")
         return self._read(operation_id)
 
+    def get_operation_by_workflow(
+        self, *, user_id: int, workflow_id: UUID, operation_type: str
+    ) -> ExternalOperationRecord | None:
+        self._require_payment_lock(user_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(workflow_id, UUID):
+            raise TypeError("workflow_id must be a UUID")
+        if (
+            not isinstance(operation_type, str)
+            or not operation_type
+            or operation_type != operation_type.strip()
+            or len(operation_type) > 100
+        ):
+            raise ValueError("operation_type must be canonical and bounded")
+        cursor = self._connection.execute(
+            "SELECT operation_id FROM external_operations "
+            "WHERE domain='payment' AND user_id=? AND workflow_id=? "
+            "AND operation_type=? ORDER BY created_at,operation_id LIMIT 2",
+            (user_id, str(workflow_id), operation_type),
+        )
+        rows = cursor.fetchall()
+        if len(rows) > 1:
+            raise ExternalOperationIdentityConflict(
+                "multiple payment operations share the same workflow and operation type"
+            )
+        if not rows:
+            return None
+        record = self._read(UUID(rows[0][0]))
+        if record is None or (
+            record.envelope.user_id != user_id
+            or record.envelope.workflow_id != workflow_id
+            or record.envelope.operation_type != operation_type
+        ):
+            raise ExternalOperationIdentityConflict(
+                "workflow lookup returned an inconsistent payment operation"
+            )
+        return record
+
     def get_operation_by_identity(
         self, identity: ExternalOperationIdentity
     ) -> ExternalOperationRecord | None:
