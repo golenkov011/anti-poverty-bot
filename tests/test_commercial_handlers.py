@@ -1500,6 +1500,36 @@ def test_uncertain_refund_reconciliation_scans_second_telegram_history_page():
     }
 
 
+def test_refund_effect_on_full_page_waits_for_terminal_page_before_complete_evidence():
+    target = SimpleNamespace(
+        id="refund-on-full-page",
+        receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=777)),
+    )
+    first_page = [
+        SimpleNamespace(
+            id=f"unrelated-{index}",
+            receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=1)),
+        )
+        for index in range(99)
+    ] + [target]
+    terminal_page = [
+        SimpleNamespace(
+            id="unrelated-terminal",
+            receiver=SimpleNamespace(type="user", user=SimpleNamespace(id=1)),
+        )
+    ]
+    bot = FakeBot(transactions=first_page + terminal_page)
+    evidence = asyncio.run(
+        commercial._telegram_refund_effect_evidence(bot, 777, "refund-on-full-page")
+    )
+    assert evidence == {
+        "transaction_id": "refund-on-full-page",
+        "receiver_user_id": 777,
+        "pages_fetched": 2,
+        "query_complete": True,
+    }
+
+
 def test_refund_history_absence_never_becomes_no_effect_evidence():
     bot = FakeBot(transactions=[])
     evidence = asyncio.run(
