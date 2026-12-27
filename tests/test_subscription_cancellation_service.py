@@ -776,6 +776,8 @@ def test_running_cancellation_without_lease_expiry_is_quarantined(
     assert lease is not None
 
     with closing(_connect(cancellation_db)) as connection:
+        # Simulate damaged persisted metadata despite the production CHECK constraint.
+        connection.execute("PRAGMA ignore_check_constraints=ON")
         connection.execute(
             "UPDATE external_operations SET lease_expires_at=NULL WHERE operation_type=?",
             ("telegram_subscription_auto_renew_cancel",),
