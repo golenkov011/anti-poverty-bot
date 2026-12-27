@@ -390,6 +390,24 @@ def _finalize_success(
         return True
 
 
+def _mark_needs_review(
+    request: RefundRequest,
+    keyring: PaymentHMACKeyring,
+    reservation: _Reservation,
+) -> None:
+    actor_hash = _actor_ref_hash(request, keyring)
+    with _manager().payment_refund_unit_of_work() as uow:
+        _lock_user(uow, request.user_id)
+        current = uow.external_operations.get_operation(reservation.operation_id)
+        if current is None or current.status is not ExternalOperationStatus.RUNNING:
+            return
+        _coordinator(uow).mark_needs_review_in(
+            uow.external_operations,
+            reservation.operation_id,
+            actor_ref_hash=actor_hash,
+        )
+
+
 async def execute_payment_refund(
     request: RefundRequest,
     *,
@@ -419,6 +437,10 @@ async def execute_payment_refund(
     try:
         finalized = _finalize_success(request, keyring, reservation)
     except Exception:
+        try:
+            _mark_needs_review(request, keyring, reservation)
+        except Exception:
+            pass
         return RefundResult(RefundResultStatus.NEEDS_REVIEW)
     return RefundResult(
         RefundResultStatus.SUCCEEDED if finalized else RefundResultStatus.NEEDS_REVIEW
