@@ -725,3 +725,38 @@ def test_chain_identity_change_between_reservation_and_claim_blocks_telegram_dis
     )
     assert subscription["auto_renew"] == 1
     assert subscription["last_payment_charge_id"] == "renewed-charge-after-reservation"
+
+
+
+def test_expired_running_cancellation_becomes_unknown_without_redispatch(
+    cancellation_db: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    keyring = cancellation.load_payment_hmac_keyring()
+    record, snapshot = cancellation._reserve(_request(), keyring)
+    assert record is not None
+    assert snapshot is not None
+    claimed = cancellation._claim(_request(), keyring, record.envelope.operation_id)
+    assert claimed is not None
+    current, lease = claimed
+    assert lease is not None
+    assert current.status.value == "RUNNING"
+
+    monkeypatch.setattr(
+        cancellation, "_now", lambda: NOW + timedelta(minutes=6)
+    )
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.UNKNOWN
+    assert calls == []
+    assert _operation(cancellation_db)["status"] == "unknown"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
