@@ -212,9 +212,12 @@ def test_success_commits_running_before_telegram_and_finalizes_atomically(
 def test_new_cancellation_operation_has_stable_subscription_workflow_id(
     cancellation_db: Path,
 ):
+    async def telegram_call(_user, _charge):
+        return True
+
     asyncio.run(
         cancellation.execute_subscription_cancellation(
-            _request(), telegram_call=lambda _user, _charge: _async_true()
+            _request(), telegram_call=telegram_call
         )
     )
     operation = _one(
