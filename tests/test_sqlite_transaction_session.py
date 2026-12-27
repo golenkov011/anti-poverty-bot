@@ -64,6 +64,9 @@ class _ExternalOperations:
     def get_operation_by_identity(self, identity):
         return None
 
+    def get_operation_by_workflow(self, **kwargs):
+        return None
+
     def register_identity_aliases(self, **kwargs):
         return None
 
