@@ -160,7 +160,11 @@ def start_payment_invoice_operation(
     """Claim and mark RUNNING before invoking Telegram, in one local transaction."""
     with _manager().payment_unit_of_work(purpose=TransactionPurpose.CLAIM) as uow:
         _lock_payment_user(uow, user_id)
-        _require_owned_payment_operation(uow, operation_id, user_id)
+        operation = _require_owned_payment_operation(uow, operation_id, user_id)
+        if operation.status is ExternalOperationStatus.PREPARED:
+            operation_age = _now() - operation.envelope.created_at
+            if operation_age < timedelta(0) or operation_age >= timedelta(minutes=30):
+                raise ExternalOperationLeaseError("invoice operation is expired")
         coordinator = _coordinator(uow)
         _record, lease = coordinator.claim_in(
             uow.external_operations,
