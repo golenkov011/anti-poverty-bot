@@ -1163,3 +1163,40 @@ def test_renewal_recovery_rejects_mismatched_latest_payment_identity(payment_db)
     assert cs.prepare_payment_renewal_recovery_confirmation(
         candidate_charge_id, 9001
     ) is None
+
+
+def test_renewal_settlement_rejects_mismatched_latest_payment_identity(payment_db):
+    first_charge_id = "charge-settlement-identity-first"
+    latest_charge_id = "charge-settlement-identity-latest"
+    candidate_charge_id = "charge-settlement-identity-candidate"
+    payload = "payload-settlement-identity"
+    _first_expiry, latest_expiry = _seed_confirmed_renewal(
+        user_id=7027,
+        first_charge_id=first_charge_id,
+        renewal_charge_id=latest_charge_id,
+        payload=payload,
+    )
+    candidate_expiry = latest_expiry + timedelta(days=30)
+
+    assert cs.record_telegram_payment_event(
+        charge_id=candidate_charge_id,
+        payload=payload,
+        user_id=7027,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=candidate_expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payments SET plan='premium' WHERE charge_id=?",
+            (latest_charge_id,),
+        )
+        conn.commit()
+
+    assert cs.mark_telegram_payment_event_processed(candidate_charge_id) is False
+    assert cs.get_telegram_payment_event_status(candidate_charge_id) == "needs_review"
+    subscription = cs.get_subscription(7027)
+    assert subscription["last_payment_charge_id"] == latest_charge_id
+    assert subscription["expires_at"] == latest_expiry.isoformat()
