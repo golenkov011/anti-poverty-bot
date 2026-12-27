@@ -514,3 +514,76 @@ def test_failed_settlement_can_be_retried_from_durable_receipt(payment_db: Path)
         "SELECT status FROM telegram_payment_events WHERE charge_id=?",
         (CHARGE_FIRST,),
     )[0] == "processed"
+
+
+
+def test_late_exact_renewal_event_is_processed_after_a_later_renewal(
+    payment_db: Path,
+):
+    _seed_intent(payment_db, status="paid")
+    later_charge = "telegram-charge-later-renewal-wpb3"
+    later_expiry = NOW + timedelta(days=90)
+    intermediate_created_at = EXPIRY_FIRST.isoformat()
+    later_created_at = EXPIRY_RENEWAL.isoformat()
+
+    with closing(_connect(payment_db)) as connection:
+        connection.executemany(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,'paid',?)",
+            [
+                (CHARGE_FIRST, PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, NOW.isoformat()),
+                (CHARGE_RENEWAL, PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, intermediate_created_at),
+                (later_charge, PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, later_created_at),
+            ],
+        )
+        connection.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+            "last_payment_charge_id,updated_at) VALUES (?,?, 'active',?,?,?,?,?,?)",
+            (
+                USER_ID, PLAN, NOW.isoformat(), later_expiry.isoformat(),
+                CHARGE_FIRST, 1, later_charge, later_created_at,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+            (
+                CHARGE_FIRST, USER_ID, PAYLOAD, PLAN, "XTR", AMOUNT,
+                later_charge, NOW.isoformat(), later_expiry.isoformat(),
+                NOW.isoformat(), later_created_at,
+            ),
+        )
+        connection.commit()
+
+    _record(
+        charge_id=CHARGE_RENEWAL,
+        is_first_recurring=False,
+        expires_at=EXPIRY_RENEWAL,
+    )
+
+    result = _settle(charge_id=CHARGE_RENEWAL)
+
+    assert result.status is PaymentSettlementStatus.ALREADY_PROCESSED
+    assert _one(
+        payment_db,
+        "SELECT last_payment_charge_id,expires_at FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )[:] == (later_charge, later_expiry.isoformat())
+    assert _one(
+        payment_db,
+        "SELECT last_charge_id,expires_at FROM telegram_subscription_chains "
+        "WHERE initial_charge_id=?",
+        (CHARGE_FIRST,),
+    )[:] == (later_charge, later_expiry.isoformat())
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_RENEWAL,),
+    )[0] == "processed"
+    assert _one(
+        payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews"
+    )[0] == 0
