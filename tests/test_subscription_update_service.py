@@ -648,3 +648,45 @@ def test_new_sequence_epoch_is_blocked_while_earlier_receipt_is_pending(
     assert _one(
         update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
     )[0] == 1
+
+
+def test_canceled_update_quarantines_prepared_cancellation_operation(
+    update_db: Path,
+):
+    _seed_running_cancellation_operation(update_db)
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            "UPDATE external_operations SET status='prepared',attempt_count=0,"
+            "fencing_version=0,lease_owner=NULL,lease_token=NULL,"
+            "lease_expires_at=NULL,completed_at=NULL WHERE operation_type=?",
+            (CANCEL_OPERATION_TYPE,),
+        )
+        connection.commit()
+
+    assert _record_update(update_id=1006, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1006, user_id=USER_ID,
+    ) == "processed"
+
+    assert update_service.reconcile_canceled_subscription_operation(
+        bot_identity=BOT_IDENTITY, update_id=1006, user_id=USER_ID,
+    ) == "needs_review"
+
+    operation = _one(
+        update_db,
+        "SELECT status,completed_at,lease_token FROM external_operations "
+        "WHERE operation_type=?",
+        (CANCEL_OPERATION_TYPE,),
+    )
+    assert tuple(operation) == ("needs_review", None, None)
+    audit = _one(
+        update_db,
+        "SELECT action_code,prior_status,resulting_status FROM external_operation_audit_events "
+        "WHERE operation_id=(SELECT operation_id FROM external_operations WHERE operation_type=?) "
+        "AND action_code='operation_target_state_confirmed_cause_unverified' "
+        "ORDER BY created_at DESC LIMIT 1",
+        (CANCEL_OPERATION_TYPE,),
+    )
+    assert tuple(audit) == (
+        "operation_target_state_confirmed_cause_unverified", "prepared", "needs_review",
+    )
