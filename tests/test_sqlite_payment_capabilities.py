@@ -202,6 +202,38 @@ def test_refund_builder_shares_fence_payment_and_external_operation_lock_order()
     connection.close()
 
 
+def test_refund_chain_candidates_require_exact_original_payment_fields():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection)
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "paid")
+
+    candidates = capabilities.refund.list_refund_chain_candidates(snapshot=snapshot)
+
+    assert len(candidates) == 1
+    assert candidates[0].initial_charge_id == "charge-1"
+    assert candidates[0].original_payment_matches is True
+
+    connection.rollback()
+    connection.close()
+
+
+def test_refund_chain_candidate_flags_original_payment_immutable_mismatch():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _refund_capabilities(connection)
+    connection.execute("UPDATE payments SET amount=101 WHERE charge_id='charge-1'")
+    _lock_refund_scope(capabilities)
+    snapshot = _refund_snapshot(capabilities, "paid")
+
+    candidates = capabilities.refund.list_refund_chain_candidates(snapshot=snapshot)
+
+    assert len(candidates) == 1
+    assert candidates[0].original_payment_matches is False
+
+    connection.rollback()
+    connection.close()
+
+
 def test_refund_reservation_only_transitions_paid_once():
     connection = sqlite3.connect(":memory:")
     capabilities = _refund_capabilities(connection)
