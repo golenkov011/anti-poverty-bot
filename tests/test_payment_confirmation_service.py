@@ -217,6 +217,78 @@ def test_first_recurring_payment_activates_entitlement_atomically(payment_db: Pa
     )[0] == "processed"
 
 
+def test_late_exact_event_for_refunded_charge_cannot_restore_entitlement(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    assert _settle().status is PaymentSettlementStatus.ACTIVATED
+
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE payments SET status='refunded' WHERE charge_id=?",
+            (CHARGE_FIRST,),
+        )
+        connection.execute(
+            "UPDATE subscriptions SET status='cancelled',auto_renew=0 WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.execute(
+            "UPDATE telegram_subscription_chains SET state='review_required',"
+            "auto_renew='disabled' WHERE initial_charge_id=?",
+            (CHARGE_FIRST,),
+        )
+        connection.execute(
+            "UPDATE telegram_payment_events SET status='received',failure_reason=NULL,"
+            "processed_at=NULL WHERE charge_id=?",
+            (CHARGE_FIRST,),
+        )
+        connection.commit()
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.ALREADY_PROCESSED
+    assert _one(payment_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_FIRST,))[0] == "refunded"
+    assert _one(payment_db, "SELECT status,auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,))[:] == ("cancelled", 0)
+    assert _one(payment_db, "SELECT state,auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?", (CHARGE_FIRST,))[:] == ("review_required", "disabled")
+    assert _one(payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?", (CHARGE_FIRST,))[0] == "processed"
+    assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 0
+
+
+def test_late_conflicting_event_for_refunded_charge_stays_review_only(payment_db: Path):
+    _seed_intent(payment_db)
+    _record()
+    assert _settle().status is PaymentSettlementStatus.ACTIVATED
+
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE payments SET status='refunded' WHERE charge_id=?",
+            (CHARGE_FIRST,),
+        )
+        connection.execute(
+            "UPDATE subscriptions SET status='cancelled',auto_renew=0 WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.execute(
+            "UPDATE telegram_subscription_chains SET state='review_required',"
+            "auto_renew='disabled' WHERE initial_charge_id=?",
+            (CHARGE_FIRST,),
+        )
+        connection.execute(
+            "UPDATE telegram_payment_events SET payload=?,status='received',"
+            "failure_reason=NULL,processed_at=NULL WHERE charge_id=?",
+            (PAYLOAD + ':conflict', CHARGE_FIRST),
+        )
+        connection.commit()
+
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
+    assert _one(payment_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_FIRST,))[0] == "refunded"
+    assert _one(payment_db, "SELECT status,auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,))[:] == ("cancelled", 0)
+    assert _one(payment_db, "SELECT state,auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?", (CHARGE_FIRST,))[:] == ("review_required", "disabled")
+    assert _one(payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?", (CHARGE_FIRST,))[0] == "needs_review"
+    assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 0
+
+
 def test_repeated_settlement_does_not_duplicate_payment_or_subscription(payment_db: Path):
     _seed_intent(payment_db)
     _record()
