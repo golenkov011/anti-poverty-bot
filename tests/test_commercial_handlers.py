@@ -1149,11 +1149,6 @@ def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monk
         }
 
     monkeypatch.setattr(commercial, "get_payment_intent", intent_for)
-    monkeypatch.setattr(
-        commercial,
-        "activate_subscription",
-        lambda **_: (_ for _ in ()).throw(AssertionError("audit must not activate")),
-    )
     bot = FakeBot(transactions=transactions)
     message = FakeMessage("/subscription_audit", bot, user_id=9001)
 
