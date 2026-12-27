@@ -482,13 +482,20 @@ class SQLitePaymentRefundCapability:
         self._reconcile_refund_inbox(snapshot=snapshot, now_text=now_text)
         if snapshot.plan != "unmatched":
             reason = f"Refund confirmed for Telegram charge {snapshot.charge_id}"
-            self._connection.execute(
+            chain_update = self._connection.execute(
                 "UPDATE telegram_subscription_chains SET state='review_required',"
                 "review_reason=CASE WHEN review_reason IS NULL OR review_reason='' "
                 "THEN ? ELSE review_reason || '; ' || ? END,updated_at=? "
-                "WHERE user_id=? AND invoice_payload=?",
-                (reason, reason, now_text, snapshot.user_id, snapshot.payload),
+                "WHERE user_id=? AND invoice_payload=? AND plan=? AND currency=? AND amount=?",
+                (
+                    reason, reason, now_text, snapshot.user_id, snapshot.payload,
+                    snapshot.plan, snapshot.currency, snapshot.amount,
+                ),
             )
+            if chain_update.rowcount != 1:
+                raise RuntimeError(
+                    "exact subscription chain changed or became ambiguous during refund finalization"
+                )
         return True
 
     def reconcile_refunded_payment(
