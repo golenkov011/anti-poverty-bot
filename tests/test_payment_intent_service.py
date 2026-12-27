@@ -517,6 +517,15 @@ def test_start_rejects_expired_prepared_invoice_operation(
     monkeypatch.setattr(
         payment_service, "_now", lambda: NOW + timedelta(minutes=31)
     )
+    replacement_operation_id = payment_service.reserve_payment_invoice_operation(
+        user_id=USER_ID,
+        plan=PLAN,
+        amount=AMOUNT,
+        payload="ab:premium:731:replacement-operation",
+        subscription_period_days=PERIOD_DAYS,
+    )
+    assert isinstance(replacement_operation_id, UUID)
+    assert _payment_intent(payment_db)["status"] == "expired"
 
     with pytest.raises(ExternalOperationLeaseError, match="invoice operation is expired"):
         payment_service.start_payment_invoice_operation(
