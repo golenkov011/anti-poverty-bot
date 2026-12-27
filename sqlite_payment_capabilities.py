@@ -1436,7 +1436,7 @@ class SQLitePaymentSettlementCapability:
                 (current["telegram_charge_id"],event["payload"],user_id),
             ).fetchone()
             latest = self._connection.execute(
-                "SELECT charge_id FROM payments WHERE charge_id=? AND payload=? "
+                "SELECT charge_id,plan,currency,amount FROM payments WHERE charge_id=? AND payload=? "
                 "AND user_id=? AND status='paid'",
                 (current["last_payment_charge_id"],event["payload"],user_id),
             ).fetchone()
@@ -1453,7 +1453,10 @@ class SQLitePaymentSettlementCapability:
                 (current["telegram_charge_id"],),
             ).fetchone()
             if (
-                original is None or latest is None or expiry <= current_expiry or len(chains) > 1
+                original is None or latest is None
+                or latest["plan"] != plan or latest["currency"] != event["currency"]
+                or latest["amount"] != event["amount"]
+                or expiry <= current_expiry or len(chains) > 1
                 or (initial is not None and (
                     initial["user_id"] != user_id or initial["invoice_payload"] != event["payload"]
                     or initial["plan"] != plan or initial["currency"] != event["currency"]
