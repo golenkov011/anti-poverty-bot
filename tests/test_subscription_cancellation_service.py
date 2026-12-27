@@ -739,7 +739,7 @@ def test_expired_running_cancellation_becomes_unknown_without_redispatch(
     assert claimed is not None
     current, lease = claimed
     assert lease is not None
-    assert current.status.value == "running"
+    assert _operation(cancellation_db)["status"] == "running"
 
     monkeypatch.setattr(
         cancellation, "_now", lambda: NOW + timedelta(minutes=6)
