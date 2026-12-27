@@ -45,6 +45,7 @@ class TransactionPurpose(StrEnum):
     SUBSCRIPTION_UPDATE_RECEIVE = "subscription_update_receive"
     SUBSCRIPTION_UPDATE_APPLY = "subscription_update_apply"
     SUBSCRIPTION_CANCELLATION = "subscription_cancellation"
+    REFUND = "refund"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -63,7 +64,7 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
-    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION} and not write:
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND} and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
@@ -89,6 +90,54 @@ class PaymentTransactionCapability(Protocol):
     def lock_payment_scope(self, user_id: int) -> None:
         """Acquire the payment mutex before touching payment or operation rows."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class RefundPaymentSnapshot:
+    """Immutable payment facts revalidated inside the refund transaction."""
+
+    user_id: int
+    charge_id: str
+    payload: str
+    plan: str
+    currency: str
+    amount: int
+    status: str
+
+
+@runtime_checkable
+class PaymentRefundCapability(Protocol):
+    """Narrow payment-ledger mutations for a caller-owned refund UoW."""
+
+    def get_payment_for_refund(
+        self, *, user_id: int, charge_id: str
+    ) -> RefundPaymentSnapshot | None:
+        ...
+
+    def mark_refund_pending(
+        self, *, snapshot: RefundPaymentSnapshot, now: datetime
+    ) -> bool:
+        ...
+
+    def finalize_refund(
+        self, *, snapshot: RefundPaymentSnapshot, now: datetime
+    ) -> bool:
+        ...
+
+    def reconcile_refunded_payment(
+        self, *, snapshot: RefundPaymentSnapshot, now: datetime
+    ) -> bool:
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentRefundCapabilitySet:
+    """Exact capabilities exposed only to the REFUND transaction purpose."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+    refund: PaymentRefundCapability
 
 
 @runtime_checkable
@@ -424,6 +473,16 @@ class SubscriptionCancellationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
 
 @runtime_checkable
+class PaymentRefundComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Refund-only composition; no checkout, settlement or general payment writes."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    external_operations: PaymentExternalOperationCapability
+    refund: PaymentRefundCapability
+
+
+@runtime_checkable
 class PaymentInboxComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """T1 write transaction with only the durable Telegram event inbox capability."""
 
@@ -498,6 +557,10 @@ class TransactionBackendSession(Protocol):
         """Return only the capabilities allowed for this payment purpose."""
         ...
 
+    def payment_refund_capabilities(self) -> PaymentRefundCapabilitySet:
+        """Return only the dedicated refund capability set for REFUND."""
+        ...
+
     def payment_inbox_capability(self) -> PaymentEventCapability:
         """Return only the durable Telegram inbox receipt capability."""
         ...
@@ -541,6 +604,10 @@ class TransactionManager(Protocol):
         self, *, purpose: TransactionPurpose
     ) -> AbstractContextManager[FencedPaymentComposedUnitOfWork]:
         """Accept PREPARE/CLAIM/FINALIZE/RECONCILE only; commit or rollback once."""
+        ...
+
+    def payment_refund_unit_of_work(self) -> AbstractContextManager[PaymentRefundComposedUnitOfWork]:
+        """Open a narrow, fenced refund transaction, separate from generic payment UoWs."""
         ...
 
     def subscription_cancellation_unit_of_work(self) -> AbstractContextManager[SubscriptionCancellationComposedUnitOfWork]:
