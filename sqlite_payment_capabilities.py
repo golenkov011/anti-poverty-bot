@@ -506,16 +506,7 @@ class SQLitePaymentRefundCapability:
         now_text = _dump_dt(now)
         if snapshot.status != "refunded" or self._current_status(snapshot) != "refunded":
             return False
-        self._connection.execute(
-            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
-            "WHERE charge_id=? AND status='needs_review'",
-            (now_text, snapshot.charge_id),
-        )
-        self._connection.execute(
-            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
-            "WHERE charge_id=? AND status IN ('received','needs_review')",
-            (now_text, snapshot.charge_id),
-        )
+        self._reconcile_refund_inbox(snapshot=snapshot, now_text=now_text)
         return True
 
 
