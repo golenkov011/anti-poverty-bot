@@ -1333,11 +1333,19 @@ async def _telegram_refund_effect_evidence(
     """Return exact positive refund evidence; absence is never a no-effect proof."""
     offset = 0
     seen = set()
+    matched_transaction_id = None
     for page_number in range(1, max_pages + 1):
         history = await bot.get_star_transactions(offset=offset, limit=100)
         transactions = list(getattr(history, "transactions", []) or [])
         if not transactions:
-            return None
+            if matched_transaction_id is None:
+                return None
+            return {
+                "transaction_id": matched_transaction_id,
+                "receiver_user_id": user_id,
+                "pages_fetched": page_number - 1,
+                "query_complete": True,
+            }
         for transaction in transactions:
             transaction_id = getattr(transaction, "id", None)
             if not transaction_id or transaction_id in seen:
@@ -1350,15 +1358,17 @@ async def _telegram_refund_effect_evidence(
                 and getattr(receiver, "type", None) == "user"
                 and getattr(receiver_user, "id", None) == user_id
             ):
-                return {
-                    "transaction_id": transaction_id,
-                    "receiver_user_id": user_id,
-                    "pages_fetched": page_number,
-                    "query_complete": True,
-                }
+                matched_transaction_id = transaction_id
         offset += len(transactions)
         if len(transactions) < 100:
-            return None
+            if matched_transaction_id is None:
+                return None
+            return {
+                "transaction_id": matched_transaction_id,
+                "receiver_user_id": user_id,
+                "pages_fetched": page_number,
+                "query_complete": True,
+            }
     raise RuntimeError("Telegram Stars refund history reached its safety page limit")
 
 
