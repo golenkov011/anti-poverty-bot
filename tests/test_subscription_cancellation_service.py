@@ -800,3 +800,47 @@ def test_running_cancellation_without_lease_expiry_is_quarantined(
     assert calls == []
     assert _operation(cancellation_db)["status"] == "needs_review"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_cancellation_is_blocked_while_same_chain_refund_is_unknown(
+    cancellation_db: Path,
+):
+    from payment_hmac_keyring import load_payment_hmac_keyring
+    from uuid import uuid4
+
+    workflow_id = load_payment_hmac_keyring().workflow_id(
+        key_version="V1",
+        purpose="subscription-chain",
+        user_id=USER_ID,
+        reference=INITIAL_CHARGE_ID,
+    )
+    operation_id = str(uuid4())
+    with closing(sqlite3.connect(cancellation_db)) as connection:
+        connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) "
+            "VALUES (?,'payment','telegram_star_payment_refund','telegram',?,"
+            "NULL,?,'hmac-sha256-v1','V1',?,1,?,'unknown',1,1,NULL,NULL,NULL,?,?,?,NULL)",
+            (
+                operation_id, USER_ID, "c" * 64, "d" * 64, str(workflow_id),
+                NOW.isoformat(), NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        connection.commit()
+
+    async def forbidden_telegram_call(_user_id: int, _charge_id: str) -> bool:
+        pytest.fail("cancellation must not dispatch while refund is unresolved")
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(), telegram_call=forbidden_telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.NEEDS_REVIEW
+    assert _operation(cancellation_db) is None
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
