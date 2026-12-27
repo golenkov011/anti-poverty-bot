@@ -650,6 +650,7 @@ def test_duplicate_payment_already_in_review_is_not_activated(monkeypatch):
 
 def test_duplicate_processed_payment_is_reported_as_processed(monkeypatch):
     calls = []
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: None)
     monkeypatch.setattr(
         commercial, "record_durable_telegram_payment_event",
         lambda **kwargs: calls.append(("inbox", kwargs)) or False,
