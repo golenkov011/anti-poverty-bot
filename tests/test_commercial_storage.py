@@ -1226,6 +1226,42 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert "refund-charge-renewal" in chain["review_reason"]
 
 
+def test_confirmed_review_rechecks_durable_event_identity_under_user_lock(commercial_db):
+    user_id = 7790
+    payload = "confirmed-review-event-identity"
+    expiry = utc_now() + timedelta(days=30)
+    assert record_telegram_payment_event(
+        charge_id="confirmed-review-event-identity-charge",
+        payload=payload,
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    assert record_confirmed_payment_for_review(
+        charge_id="confirmed-review-event-identity-charge",
+        payload=payload + "-stale",
+        user_id=user_id,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+        reason="stale event snapshot",
+    ) is False
+
+    assert get_telegram_payment_event_status("confirmed-review-event-identity-charge") == "needs_review"
+    assert get_payment_by_charge_id("confirmed-review-event-identity-charge") is None
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("confirmed-review-event-identity-charge",),
+        ).fetchone()[0] == 0
+
+
 def test_confirmed_review_replay_for_refunded_charge_does_not_reopen_payment(commercial_db):
     user_id = 7791
     payload = "refunded-review-replay"
