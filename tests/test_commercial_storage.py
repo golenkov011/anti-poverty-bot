@@ -1268,7 +1268,6 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert "refund-charge-renewal" in chain["review_reason"]
 
 
-
 def test_existing_confirmed_review_conflict_is_not_reused_for_different_event(commercial_db):
     user_id = 7793
     charge_id = "review-row-conflict-charge"
