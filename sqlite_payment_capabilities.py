@@ -421,12 +421,13 @@ class SQLitePaymentRefundCapability:
         )
         if cursor.rowcount != 1:
             return False
-        # Revoke only the entitlement backed by this exact refunded charge.
-        self._connection.execute(
-            "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=? "
-            "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
-            (now_text, snapshot.user_id, snapshot.charge_id),
-        )
+        # An orphan payment is refund-only and must never mutate subscription state.
+        if snapshot.plan != "unmatched":
+            self._connection.execute(
+                "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=? "
+                "WHERE user_id=? AND status='active' AND last_payment_charge_id=?",
+                (now_text, snapshot.user_id, snapshot.charge_id),
+            )
         self._connection.execute(
             "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
             "WHERE charge_id=? AND status='needs_review'",
@@ -437,14 +438,15 @@ class SQLitePaymentRefundCapability:
             "WHERE charge_id=? AND status IN ('received','needs_review')",
             (now_text, snapshot.charge_id),
         )
-        reason = f"Refund confirmed for Telegram charge {snapshot.charge_id}"
-        self._connection.execute(
-            "UPDATE telegram_subscription_chains SET state='review_required',"
-            "review_reason=CASE WHEN review_reason IS NULL OR review_reason='' "
-            "THEN ? ELSE review_reason || '; ' || ? END,updated_at=? "
-            "WHERE user_id=? AND invoice_payload=?",
-            (reason, reason, now_text, snapshot.user_id, snapshot.payload),
-        )
+        if snapshot.plan != "unmatched":
+            reason = f"Refund confirmed for Telegram charge {snapshot.charge_id}"
+            self._connection.execute(
+                "UPDATE telegram_subscription_chains SET state='review_required',"
+                "review_reason=CASE WHEN review_reason IS NULL OR review_reason='' "
+                "THEN ? ELSE review_reason || '; ' || ? END,updated_at=? "
+                "WHERE user_id=? AND invoice_payload=?",
+                (reason, reason, now_text, snapshot.user_id, snapshot.payload),
+            )
         return True
 
     def reconcile_refunded_payment(
