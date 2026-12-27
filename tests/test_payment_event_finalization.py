@@ -1111,3 +1111,55 @@ def test_renewal_recovery_rejects_initial_charge_relabelled_as_renewal(payment_d
     assert cs.prepare_payment_renewal_recovery_confirmation(
         first_charge_id, 9001
     ) is None
+
+
+def test_renewal_recovery_rejects_mismatched_latest_payment_identity(payment_db):
+    first_charge_id = "charge-recovery-identity-first"
+    latest_charge_id = "charge-recovery-identity-latest"
+    candidate_charge_id = "charge-recovery-identity-candidate"
+    payload = "payload-recovery-identity"
+    _first_expiry, latest_expiry = _seed_confirmed_renewal(
+        user_id=7026,
+        first_charge_id=first_charge_id,
+        renewal_charge_id=latest_charge_id,
+        payload=payload,
+    )
+    candidate_expiry = latest_expiry + timedelta(days=30)
+
+    assert cs.record_telegram_payment_event(
+        charge_id=candidate_charge_id,
+        payload=payload,
+        user_id=7026,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=candidate_expiry,
+    )
+    assert cs.mark_telegram_payment_event_review(
+        candidate_charge_id, "simulated interrupted renewal"
+    )
+    assert cs.record_confirmed_payment_for_review(
+        charge_id=candidate_charge_id,
+        payload=payload,
+        user_id=7026,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=False,
+        expires_at=candidate_expiry,
+        reason="Simulated interrupted renewal",
+    )
+
+    # The current subscription points to this latest charge, so its immutable
+    # payment identity must agree with the original invoice and active chain.
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payments SET plan='premium' WHERE charge_id=?",
+            (latest_charge_id,),
+        )
+        conn.commit()
+
+    assert cs.prepare_payment_renewal_recovery_confirmation(
+        candidate_charge_id, 9001
+    ) is None
