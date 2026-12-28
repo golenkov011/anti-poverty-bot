@@ -500,6 +500,32 @@ class UserDataPrivacyConsentCapability(Protocol):
         ...
 
 
+class AccountCloseCancellationOutcome(StrEnum):
+    SUCCEEDED = "succeeded"
+    ALREADY_DISABLED = "already_disabled"
+
+
+@dataclass(frozen=True, slots=True)
+class AccountCloseCancellationReceipt:
+    """Typed terminal result required before local account-close finalization."""
+
+    user_id: int
+    outcome: AccountCloseCancellationOutcome
+    verified_at: datetime
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("account-close cancellation user_id must be positive")
+        if not isinstance(self.outcome, AccountCloseCancellationOutcome):
+            raise TypeError("outcome must be an AccountCloseCancellationOutcome")
+        if (
+            not isinstance(self.verified_at, datetime)
+            or self.verified_at.tzinfo is None
+            or self.verified_at.utcoffset() is None
+        ):
+            raise ValueError("cancellation receipt timestamp must be timezone-aware")
+
+
 @runtime_checkable
 class UserDataLifecycleCapability(Protocol):
     """Atomic privacy revoke/account-close mutations inside the caller-owned UoW."""
@@ -511,7 +537,8 @@ class UserDataLifecycleCapability(Protocol):
         ...
 
     def close_account(
-        self, *, transition: AuthorizationFenceTransition, now: datetime
+        self, *, transition: AuthorizationFenceTransition,
+        cancellation: AccountCloseCancellationReceipt, now: datetime
     ) -> None:
         """Block the fence, erase account data and close local entitlement atomically."""
         ...
