@@ -24,6 +24,7 @@ class _FakeConnection:
         self.fail_rollback = False
         self.fail_close = False
         self.fail_begin = False
+        self.fail_begin_after_start = False
 
     def execute(self, sql):
         self.commands.append(sql)
@@ -31,6 +32,8 @@ class _FakeConnection:
             if self.fail_begin:
                 raise OSError("private begin detail")
             self.info.transaction_status = _Status.INTRANS
+            if self.fail_begin_after_start:
+                raise OSError("private begin-after-start detail")
 
     def commit(self):
         self.commit_calls += 1
@@ -407,4 +410,20 @@ def test_commit_rejects_transaction_that_is_no_longer_active(fake_driver):
         session.commit()
 
     assert connection.commit_calls == 0
+    session.close()
+
+
+
+def test_begin_failure_after_server_start_rolls_back_before_returning(fake_driver):
+    connection = _FakeConnection()
+    connection.fail_begin_after_start = True
+    session = _factory(connection)()
+
+    with pytest.raises(fake_driver.PostgresTransactionError):
+        session.begin(read_only=False)
+
+    assert connection.rollback_calls == 1
+    assert connection.info.transaction_status == _Status.IDLE
+    with pytest.raises(RuntimeError, match="more than once"):
+        session.begin(read_only=False)
     session.close()
