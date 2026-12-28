@@ -401,7 +401,7 @@ def _mark_needs_review(
     """Quarantine a confirmed provider effect when atomic local finalization fails."""
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
-        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
+        _lock_user(uow, request, require_dispatch_allowed=False)
         current = uow.external_operations.get_operation(operation_id)
         if current is None or current.status is not ExternalOperationStatus.RUNNING:
             return
@@ -420,7 +420,7 @@ def _expire_stale_running(
     """Move an expired RUNNING cancellation to UNKNOWN without redispatch."""
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
-        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
+        _lock_user(uow, request, require_dispatch_allowed=False)
         current = uow.external_operations.get_operation(operation_id)
         if current is None or current.status is not ExternalOperationStatus.RUNNING:
             return current
