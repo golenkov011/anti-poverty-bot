@@ -3034,7 +3034,7 @@ async def show_plan(message: Message):
     for index, task in enumerate(tasks, 1):
         marker = "✅" if task.status == "done" else "▫️"
         blocks.append(
-            f"{marker} {index}. {task.title}\\n"
+            f"{marker} {index}. {task.title}\n"
             f"ID: {task.task_id} · срок: {datetime.fromisoformat(task.due_at).strftime('%d.%m.%Y')}"
         )
     blocks.append("Чтобы отметить задачу: /done ID_ЗАДАЧИ")
