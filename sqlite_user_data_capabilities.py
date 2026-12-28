@@ -188,7 +188,14 @@ class SQLiteUserDataLifecycleCapability:
             dispatch_blocked=True,
             updated_at=now,
         )
-        return self._authorization_fence.transition_authorization_fence(transition)
+        updated = self._authorization_fence.transition_authorization_fence(transition)
+        # The user has explicitly requested account closure. Withdraw the
+        # processing consent immediately while retaining data for safe finalization.
+        self._connection.execute(
+            "DELETE FROM privacy_acceptances WHERE user_id=?",
+            (user_id,),
+        )
+        return updated
 
     def _delete_product_rows(self, *, user_id: int, tables: tuple[str, ...]) -> None:
         # This fixed allowlist intentionally excludes payments, subscriptions,
