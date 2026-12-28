@@ -1677,7 +1677,7 @@ async def admin_ops_status(message: Message):
         f"Очередей с записями: {attention}. Это сигнал для проверки, а не доказательство ошибки: "
         "некоторые статусы требуют ручного подтверждения по данным Telegram или провайдера."
     )
-    lines.append("Для детализации используй профильные команды: /payment_events, /payment_review, /payment_recovery_pending, /chain_cancel_pending, /ai_requests_pending.")
+    lines.append("Для детализации используй профильные команды: /payment_events, /payment_review, /payment_recovery_pending, /chain_cancel_pending, /ai_requests_pending, /ops_external_pending.")
     await message.answer("\n".join(lines)[:3900])
 
 @router.message(Command("ops_external_pending"))
@@ -1705,7 +1705,7 @@ async def admin_external_operations_pending(message: Message):
         "Только чтение. Команда не вызывает провайдеров и не меняет статусы.",
         f"Всего неопределённых операций: {result['count']}.",
     ]
-    for item in items[:25]:
+    for item in items[:12]:
         operation_id = str(item["operation_id"])
         lines.append(
             f"ID: {operation_id}\n"
@@ -1713,9 +1713,9 @@ async def admin_external_operations_pending(message: Message):
             f"Провайдер: {item['provider']} · статус: {item['status']}\n"
             f"Создана: {item['created_at']} · обновлена: {item['updated_at']}"
         )
-    if result["count"] > len(items):
+    if result["count"] > min(len(items), 12):
         lines.append(
-            f"Показано {len(items)} из {result['count']} записей; "
+            f"Показано {min(len(items), 12)} из {result['count']} записей; "
             "увеличивать лимит этой команды нельзя."
         )
     lines.append(
