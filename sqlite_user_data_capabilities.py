@@ -16,6 +16,7 @@ from transaction_uow import (
     PaidFollowupProgressSnapshot,
     PaidFollowupTaskCompletionResult,
     DiagnosticProgressRecord,
+    DiagnosticProfileSnapshot,
     FinancialHistorySnapshot,
     UserTaskSnapshot,
     ArchivedTaskSnapshot,
@@ -200,6 +201,40 @@ class SQLiteUserDataDiagnosticProgressCapability:
             return None
         return DiagnosticProgressRecord(
             user_id=user_id, answers_json=str(row[0]), current_step=str(row[1])
+        )
+
+    def get_completed_profile(
+        self, *, user_id: int, privacy_version: str
+    ) -> DiagnosticProfileSnapshot | None:
+        """Read only the completed profile under the same-user consent fence."""
+        self._require_user_transaction(user_id)
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not self._has_current_consent(user_id, privacy_version):
+            return None
+        row = self._connection.execute(
+            "SELECT user_id,income_kopecks,essential_expenses_kopecks,"
+            "discretionary_expenses_kopecks,debt_payment_kopecks,savings_kopecks,"
+            "has_overdue,tracks_expenses,has_budget,impulse_spending,"
+            "income_stability,current_step FROM user_answers "
+            "WHERE user_id=? AND current_step='complete'",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return DiagnosticProfileSnapshot(
+            user_id=int(row[0]),
+            income_kopecks=int(row[1] or 0),
+            essential_expenses_kopecks=int(row[2] or 0),
+            discretionary_expenses_kopecks=int(row[3] or 0),
+            debt_payment_kopecks=int(row[4] or 0),
+            savings_kopecks=int(row[5] or 0),
+            has_overdue=bool(row[6]),
+            tracks_expenses=bool(row[7]),
+            has_budget=bool(row[8]),
+            impulse_spending=bool(row[9]),
+            income_stability=str(row[10] or "stable"),
+            current_step=str(row[11] or "start"),
         )
 
     def delete_progress_record(self, *, user_id: int) -> bool:
