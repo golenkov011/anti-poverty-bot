@@ -572,6 +572,7 @@ def test_account_close_fence_is_committed_before_any_provider_cancellation(tmp_p
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone()
     assert fence == (2, 1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 0
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     observer.close()
 
