@@ -98,3 +98,26 @@ def settle_telegram_payment_event(
             user_id=user_id,
             now=now,
         )
+
+
+def create_premium_plan_for_payment(
+    *, user_id: int, charge_id: str, privacy_version: str,
+    task_titles: tuple[str, ...], due_days: tuple[int, ...],
+) -> int:
+    """Create the premium plan only under the exact paid-charge and consent proof."""
+    now = _now()
+    with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        uow.payment.lock_payment_scope(user_id)
+        if fence.dispatch_blocked:
+            return 0
+        if uow.settlement is None:
+            raise RuntimeError("payment-settlement capability is unavailable")
+        return uow.settlement.create_premium_plan(
+            user_id=user_id,
+            charge_id=charge_id,
+            privacy_version=privacy_version,
+            task_titles=task_titles,
+            due_days=due_days,
+            now=now,
+        )
