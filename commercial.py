@@ -2377,7 +2377,26 @@ async def payment_support(message: Message):
 
 
 async def _require_paid_followup(message: Message, feature: str) -> bool:
-    """Require a currently active paid plan; deny access if entitlement cannot be checked."""
+    """Require current privacy consent and active paid entitlement."""
+    try:
+        consented = has_privacy_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Paid follow-up consent check failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось проверить согласие на обработку данных. "
+            "Платная функция временно недоступна; попробуй позже."
+        )
+        return False
+    if not consented:
+        await message.answer(
+            "Для доступа к платным финансовым функциям необходимо действующее согласие. "
+            "Открой /privacy и при необходимости /accept_privacy."
+        )
+        return False
+
     try:
         subscription = get_subscription(message.from_user.id)
     except Exception as exc:
@@ -2396,8 +2415,6 @@ async def _require_paid_followup(message: Message, feature: str) -> bool:
         )
         return False
     return True
-
-
 
 
 async def _require_expense_privacy_consent(message: Message, state: FSMContext) -> bool:
