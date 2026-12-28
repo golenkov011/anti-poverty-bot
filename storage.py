@@ -448,12 +448,12 @@ def complete_diagnostic(answers: UserAnswers):
         conn.commit()
 
 
-def save_progress(
+def serialize_progress_payload(
     answers: UserAnswers,
     current_step: str,
     last_message_id: int | None = None,
-):
-    """Persist an unfinished diagnostic and the last accepted Telegram message ID."""
+) -> str:
+    """Build the canonical versioned progress JSON without opening a database."""
     if last_message_id is not None and (
         type(last_message_id) is not int or last_message_id <= 0
     ):
@@ -462,6 +462,38 @@ def save_progress(
     payload["schema_version"] = SCHEMA_VERSION
     payload["current_step"] = current_step
     payload["last_message_id"] = last_message_id
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def deserialize_progress_record(user_id: int, answers_json: str, current_step: str):
+    """Validate a versioned progress record and rebuild UserAnswers without database I/O."""
+    try:
+        payload = json.loads(answers_json)
+        if not isinstance(payload, dict):
+            raise ValueError("Progress payload must be a JSON object")
+        _validate_progress_payload(payload, user_id, current_step)
+        last_message_id = payload.pop("last_message_id", None)
+        if last_message_id is not None and (
+            type(last_message_id) is not int or last_message_id <= 0
+        ):
+            raise ValueError("Progress last_message_id is invalid")
+        payload["current_step"] = current_step
+        answers = UserAnswers(**payload)
+        answers.last_message_id = last_message_id
+        return answers
+    except (json.JSONDecodeError, TypeError, ValueError, KeyError, OverflowError) as exc:
+        raise ProgressDataError(
+            "Saved diagnostic progress is invalid"
+        ) from exc
+
+
+def save_progress(
+    answers: UserAnswers,
+    current_step: str,
+    last_message_id: int | None = None,
+):
+    """Legacy storage wrapper; runtime diagnostic writes use the USER_DATA UoW."""
+    answers_json = serialize_progress_payload(answers, current_step, last_message_id)
     with get_db() as conn:
         _execute(
             conn,
@@ -469,7 +501,7 @@ def save_progress(
             "(user_id, answers_json, current_step) VALUES (?, ?, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET "
             "answers_json=excluded.answers_json, current_step=excluded.current_step",
-            (answers.user_id, json.dumps(payload, ensure_ascii=False), current_step),
+            (answers.user_id, answers_json, current_step),
         )
         conn.commit()
 
@@ -486,26 +518,9 @@ def get_progress(user_id: int):
     if row is None:
         return None
 
-    try:
-        payload = json.loads(row["answers_json"])
-        if not isinstance(payload, dict):
-            raise ValueError("Progress payload must be a JSON object")
-        _validate_progress_payload(payload, user_id, row["current_step"])
-        last_message_id = payload.pop("last_message_id", None)
-        if last_message_id is not None and (
-            type(last_message_id) is not int or last_message_id <= 0
-        ):
-            raise ValueError("Progress last_message_id is invalid")
-        payload["current_step"] = row["current_step"]
-        answers = UserAnswers(**payload)
-        # Runtime metadata is deliberately kept outside the dataclass fields so
-        # completed profiles and financial calculations never include Telegram IDs.
-        answers.last_message_id = last_message_id
-        return answers
-    except (json.JSONDecodeError, TypeError, ValueError, KeyError, OverflowError) as exc:
-        raise ProgressDataError(
-            "Saved diagnostic progress is invalid"
-        ) from exc
+    return deserialize_progress_record(
+        user_id, row["answers_json"], row["current_step"]
+    )
 
 
 def delete_progress(user_id: int):
