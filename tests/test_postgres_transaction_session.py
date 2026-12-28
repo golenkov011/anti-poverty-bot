@@ -336,3 +336,59 @@ def test_failed_close_does_not_expose_provider_message(fake_driver):
     assert "private close detail" not in str(error.value)
     with pytest.raises(RuntimeError, match="more than once"):
         session.close()
+
+
+
+def test_builder_receives_private_connection_and_exact_purpose(fake_driver):
+    connection = _FakeConnection()
+    received = []
+
+    def builder(actual_connection, purpose):
+        received.append((actual_connection, purpose))
+        return UserDataCapabilitySet(*([object()] * 10))
+
+    session = _factory(connection, builder)()
+    session.begin(read_only=False)
+    session.user_data_capabilities()
+
+    assert received == [(connection, TransactionPurpose.USER_DATA)]
+    session.rollback()
+    session.close()
+
+
+def test_begin_failure_cannot_be_retried(fake_driver):
+    connection = _FakeConnection()
+    connection.fail_begin = True
+    session = _factory(connection)()
+
+    with pytest.raises(fake_driver.PostgresTransactionError):
+        session.begin(read_only=False)
+    with pytest.raises(RuntimeError, match="more than once"):
+        session.begin(read_only=False)
+
+    session.close()
+
+
+def test_uncertain_commit_does_not_issue_rollback_when_connection_is_idle(fake_driver):
+    connection = _FakeConnection()
+    connection.fail_commit = True
+    session = _factory(connection)()
+    session.begin(read_only=False)
+
+    with pytest.raises(fake_driver.PostgresCommitOutcomeUnknown):
+        session.commit()
+
+    connection.info.transaction_status = _Status.IDLE
+    session.rollback()
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    session.close()
+
+
+def test_factory_does_not_issue_sql_or_read_schema(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+
+    assert connection.commands == []
+    assert connection.info.transaction_status == _Status.IDLE
+    session.close()
