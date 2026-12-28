@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from typing import Any
 
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
@@ -46,7 +47,6 @@ class SQLiteUserDataPrivacyConsentCapability:
         accepted_at = row["accepted_at"]
         if not isinstance(accepted_at, str) or not accepted_at:
             raise RuntimeError("privacy acceptance timestamp is missing")
-        from datetime import datetime
         parsed_at = datetime.fromisoformat(accepted_at.replace("Z", "+00:00"))
         return UserPrivacyAcceptance(
             user_id=row["user_id"], accepted_at=parsed_at, version=row["version"],
