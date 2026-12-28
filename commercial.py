@@ -58,9 +58,9 @@ from commercial_storage import (
     is_task_reminder_due,
     advance_task_reminder,
     get_financial_snapshots,
-    save_expense_breakdown,
-    get_expense_breakdown,
-    delete_expense_breakdown,
+    save_expense_breakdown_uow,
+    get_expense_breakdown_uow,
+    delete_expense_breakdown_uow,
     cleanup_expired_expense_breakdowns,
     get_payment_intent,
     get_payment_by_charge_id,
@@ -2464,7 +2464,7 @@ async def view_expense_analysis(message: Message, state: FSMContext):
     if not await _require_expense_privacy_consent(message, state):
         return
     try:
-        saved = get_expense_breakdown(message.from_user.id)
+        saved = get_expense_breakdown_uow(message.from_user.id)
         if saved is None:
             await message.answer("Сохранённой разбивки нет или срок её хранения истёк. Начни новый анализ: /expenses.")
             return
@@ -2489,7 +2489,7 @@ async def view_expense_analysis(message: Message, state: FSMContext):
 @router.message(Command("expenses_delete"))
 async def delete_saved_expense_analysis(message: Message):
     try:
-        deleted = delete_expense_breakdown(message.from_user.id)
+        deleted = delete_expense_breakdown_uow(message.from_user.id)
     except Exception as exc:
         logging.error("Saved expense breakdown deletion failed (exception_type=%s)", type(exc).__name__)
         await message.answer("Не удалось подтвердить удаление. Попробуй позже; не считай данные удалёнными.")
@@ -2517,10 +2517,16 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
         return
     try:
         result = analyze_expenses(items)
-        save_expense_breakdown(
+        saved = save_expense_breakdown_uow(
             message.from_user.id,
             [{"category": item.category, "amount_kopecks": item.amount_kopecks} for item in items],
         )
+        if saved is None:
+            await state.clear()
+            await message.answer(
+                "Согласие или платный доступ изменились. Разбивка не сохранена; проверь /privacy и /plans."
+            )
+            return
     except Exception as exc:
         log_exception_safely("Expense analysis could not be calculated or saved")
         await state.clear()
