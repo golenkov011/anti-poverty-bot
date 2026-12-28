@@ -114,6 +114,10 @@ def test_carry_forward_copies_archived_task_into_active_plan_and_creates_reminde
         "SELECT enabled,next_at FROM task_reminders WHERE task_id=?", (new_task_id,)
     ).fetchone()
     assert tuple(reminder) == (1, task["due_at"])
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        repeated = _carry(uow)
+    assert repeated is None
     connection.close()
 
 
