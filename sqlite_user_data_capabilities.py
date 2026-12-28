@@ -225,8 +225,8 @@ class SQLiteUserDataLifecycleCapability:
                 "WHERE user_id=? AND initial_charge_id=?",
                 (transition.user_id, cancellation.initial_charge_id),
             ).fetchone()
-            if chain is not None and chain[0] != "disabled":
-                raise ValueError("provider chain is not locally confirmed disabled")
+            if chain is None or chain[0] != "disabled":
+                raise ValueError("provider chain is missing or not locally confirmed disabled")
         if (
             not isinstance(now, datetime)
             or now.tzinfo is None
