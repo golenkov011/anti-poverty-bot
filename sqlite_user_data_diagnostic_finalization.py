@@ -50,6 +50,10 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
         if expected_answers.get("current_step") != "complete":
             raise ValueError("diagnostic finalization answers are not complete")
         final_income_stability = expected_answers.get("income_stability")
+        if not isinstance(final_income_stability, str) or final_income_stability.strip().casefold() not in {
+            "stable", "unstable", "стабильный", "нестабильный", "нестабильная"
+        }:
+            raise ValueError("final diagnostic income stability is invalid")
         expected_answers["current_step"] = "stability"
 
         now = command.now.astimezone(timezone.utc).isoformat()
@@ -194,7 +198,7 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
                 "INSERT INTO action_tasks "
                 "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
                 "VALUES (?,?,?,?, 'open',?,NULL,?)",
-                (task_id,user_id,title.strip(),due_at,"" if False else now,command.plan_id),
+                (task_id,user_id,title.strip(),due_at,now,command.plan_id),
             )
             self._connection.execute(
                 "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
