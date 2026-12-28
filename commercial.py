@@ -4057,18 +4057,7 @@ async def reminder_worker(bot):
                 logging.error("Expired expense cleanup failed (exception_type=%s)", type(exc).__name__)
             for user_id in get_due_reminders():
                 try:
-                    # Re-check immediately before sending: the due list may have been
-                    # fetched before the user revoked consent or disabled reminders.
-                    if not has_privacy_consent(user_id):
-                        update_reminder_settings_uow(user_id, enabled=False)
-                        continue
-                    # A subscription may expire after reminders were enabled.
-                    # Re-check entitlement at delivery time and stop paid reminders.
-                    if get_subscription(user_id) is None:
-                        update_reminder_settings_uow(user_id, enabled=False)
-                        continue
-                    if not is_reminder_due(user_id):
-                        continue
+                    # The UoW is authoritative for both current consent and paid access.
                     try:
                         if not authorize_paid_followup_delivery(user_id):
                             update_reminder_settings_uow(user_id, enabled=False)
@@ -4078,6 +4067,8 @@ async def reminder_worker(bot):
                             "Reminder delivery authorization failed (exception_type=%s)",
                             type(exc).__name__,
                         )
+                        continue
+                    if not is_reminder_due(user_id):
                         continue
                     await bot.send_message(
                         user_id,
@@ -4098,14 +4089,7 @@ async def reminder_worker(bot):
                 task_id = reminder["task_id"]
                 delivery_attempted = False
                 try:
-                    if not has_privacy_consent(user_id):
-                        update_reminder_settings_uow(user_id, enabled=False)
-                        continue
-                    if get_subscription(user_id) is None:
-                        update_reminder_settings_uow(user_id, enabled=False)
-                        continue
-                    if not is_task_reminder_due(user_id, task_id):
-                        continue
+                    # The UoW is authoritative for both current consent and paid access.
                     try:
                         if not authorize_paid_followup_delivery(user_id):
                             update_reminder_settings_uow(user_id, enabled=False)
@@ -4115,6 +4099,8 @@ async def reminder_worker(bot):
                             "Task reminder delivery authorization failed (exception_type=%s)",
                             type(exc).__name__,
                         )
+                        continue
+                    if not is_task_reminder_due(user_id, task_id):
                         continue
                     due_at = datetime.fromisoformat(reminder["due_at"])
                     delivery_attempted = True
