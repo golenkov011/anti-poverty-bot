@@ -596,3 +596,43 @@ def test_calendar_snapshot_fails_closed_without_consent_or_paid_access(connectio
             user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
         ) is None
     connection.close()
+
+
+def test_paid_followup_delivery_authorization_requires_current_consent_and_entitlement():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.authorize_paid_followup_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        ) is True
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _connection(consent=False),
+        _connection(blocked=True),
+        _connection(expires_at=NOW-timedelta(seconds=1)),
+    ],
+)
+def test_paid_followup_delivery_authorization_fails_closed_without_access(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.authorize_paid_followup_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        ) is False
+    connection.close()
+
+
+def test_paid_followup_delivery_authorization_requires_same_user_fence_lock_first():
+    connection = _connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.paid_followup.authorize_paid_followup_delivery(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+    connection.close()
