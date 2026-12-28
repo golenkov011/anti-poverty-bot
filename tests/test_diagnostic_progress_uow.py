@@ -423,3 +423,16 @@ def test_diagnostic_finalization_fails_closed_when_authorization_fence_is_blocke
     assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
     assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
     connection.close()
+
+
+def test_diagnostic_finalization_requires_same_user_fence_lock_first():
+    connection = _connection()
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
+    connection.close()
