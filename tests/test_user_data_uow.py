@@ -153,6 +153,7 @@ def test_privacy_acceptance_record_rejects_naive_timestamps():
             version="privacy-v1",
         )
 
+
 def test_user_data_session_route_builds_capabilities_only_once():
     connection = _connection_with_lifecycle_rows()
     factory = SQLiteTransactionSessionFactory(
