@@ -377,6 +377,7 @@ def test_account_close_rejects_cancellation_receipt_for_another_user(tmp_path):
                     user_id=8,
                     outcome=AccountCloseCancellationOutcome.ALREADY_DISABLED,
                     verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+                    initial_charge_id="charge-7",
                 ),
                 now=datetime(2026, 12, 28, tzinfo=timezone.utc),
             )
