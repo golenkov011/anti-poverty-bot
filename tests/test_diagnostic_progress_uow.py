@@ -653,3 +653,20 @@ def test_completed_diagnostic_profile_requires_same_user_fence_lock_first():
                 user_id=7, privacy_version=PRIVACY_VERSION
             )
     connection.close()
+
+
+def test_completed_diagnostic_profile_does_not_expose_in_progress_answers():
+    connection = _connection()
+    connection.execute(
+        "INSERT INTO user_answers VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (7,5000000,2000000,500000,300000,1000000,0,1,1,0,"stable","income"),
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        profile = uow.diagnostic_progress.get_completed_profile(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+    assert profile is None
+    connection.close()
