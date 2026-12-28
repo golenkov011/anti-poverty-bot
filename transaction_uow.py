@@ -871,6 +871,7 @@ class UserDataCapabilitySet:
     ai_consent: UserDataAIConsentCapability
     diagnostic_progress: UserDataDiagnosticProgressCapability
     reminder_settings: UserDataReminderSettingsCapability
+    expense_breakdowns: UserDataExpenseBreakdownCapability
 
 
 @dataclass(frozen=True, slots=True)
