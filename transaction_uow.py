@@ -307,6 +307,14 @@ class PaymentSettlementCapability(Protocol):
         ...
 
 
+    def create_premium_plan(
+        self, *, user_id: int, charge_id: str, privacy_version: str,
+        task_titles: tuple[str, ...], due_days: tuple[int, ...], now: datetime,
+    ) -> int:
+        """Create a premium plan only for the exact latest paid charge and current consent."""
+        ...
+
+
 
 @dataclass(frozen=True, slots=True)
 class SubscriptionCancellationSnapshot:
