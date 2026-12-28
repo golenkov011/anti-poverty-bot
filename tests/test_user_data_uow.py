@@ -56,13 +56,13 @@ def _connection_with_lifecycle_rows(*, with_acceptance=True, db_path=None):
         CREATE TABLE payment_recovery_confirmations (user_id INTEGER PRIMARY KEY, payload TEXT);
         CREATE TABLE terms_acceptances (user_id INTEGER PRIMARY KEY, payload TEXT);
         CREATE TABLE payments (user_id INTEGER NOT NULL, charge_id TEXT PRIMARY KEY);
-        CREATE TABLE subscriptions (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, auto_renew INTEGER NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE subscriptions (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE external_operations (user_id INTEGER NOT NULL, operation_id TEXT PRIMARY KEY);
         INSERT INTO user_authorization_fences
             (user_id, authorization_version, dispatch_blocked, reason, updated_at)
         VALUES (7, 1, 0, 'authorized_restore', '2026-12-28T00:00:00Z');
-        INSERT INTO subscriptions (user_id,status,auto_renew,updated_at)
-        VALUES (7,'active',1,'2026-12-28T00:00:00Z');
+        INSERT INTO subscriptions (user_id,status,telegram_charge_id,auto_renew,updated_at)
+        VALUES (7,'active','charge-7',1,'2026-12-28T00:00:00Z');
         INSERT INTO payments (user_id,charge_id) VALUES (7,'charge-7');
         INSERT INTO external_operations (user_id,operation_id) VALUES (7,'operation-7');
         """
@@ -297,6 +297,7 @@ def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_
                 user_id=7,
                 outcome=AccountCloseCancellationOutcome.SUCCEEDED,
                 verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+                initial_charge_id="charge-7",
             ),
             now=datetime(2026, 12, 28, tzinfo=timezone.utc),
         )
