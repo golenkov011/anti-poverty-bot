@@ -579,3 +579,77 @@ def test_active_plan_tasks_reject_stale_privacy_version():
             user_id=7, privacy_version="stale-version"
         ) is None
     connection.close()
+
+
+def test_last_result_profile_and_active_tasks_are_read_under_one_consent_fenced_uow():
+    connection = _connection()
+    now = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO user_answers VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (7,5000000,2000000,500000,300000,1000000,0,1,1,0,"stable","complete"),
+    )
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        ("a"*32,7,"Сформировать резерв",(NOW).isoformat(),"open",now,None,"plan-1"),
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.privacy_consent.authorize_sensitive_data_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+        profile = uow.diagnostic_progress.get_completed_profile(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+        tasks = uow.privacy_consent.get_active_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+    assert allowed is True
+    assert profile is not None
+    assert (profile.user_id, profile.income_kopecks, profile.current_step) == (
+        7, 5000000, "complete"
+    )
+    assert len(tasks) == 1
+    assert (tasks[0].task_id, tasks[0].title, tasks[0].status) == (
+        "a"*32, "Сформировать резерв", "open"
+    )
+    connection.close()
+
+
+@pytest.mark.parametrize("kwargs", [{"consent": False}, {"blocked": True}])
+def test_last_result_profile_and_tasks_are_unavailable_without_current_consent(kwargs):
+    connection = _connection(**kwargs)
+    now = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO user_answers VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (7,5000000,2000000,500000,300000,1000000,0,1,1,0,"stable","complete"),
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.privacy_consent.authorize_sensitive_data_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+        profile = uow.diagnostic_progress.get_completed_profile(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+        tasks = uow.privacy_consent.get_active_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+    assert allowed is False
+    assert profile is None
+    assert tasks is None
+    connection.close()
+
+
+def test_completed_diagnostic_profile_requires_same_user_fence_lock_first():
+    connection = _connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.diagnostic_progress.get_completed_profile(
+                user_id=7, privacy_version=PRIVACY_VERSION
+            )
+    connection.close()
