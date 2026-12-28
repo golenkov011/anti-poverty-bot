@@ -37,7 +37,7 @@ from commercial_storage import (
     has_privacy_consent,
     revoke_privacy_consent,
     list_tasks,
-    get_financial_snapshots,
+    get_financial_snapshots_with_consent,
     _user_data_transaction_manager,
     PRIVACY_NOTICE_VERSION,
 )
@@ -649,13 +649,13 @@ async def cmd_last_result(message: Message):
 async def cmd_financial_history(message: Message):
     """Show up to twelve saved diagnostic snapshots for the current Telegram user."""
     try:
-        if not has_privacy_consent(message.from_user.id):
+        snapshots = get_financial_snapshots_with_consent(message.from_user.id, limit=12)
+        if snapshots is None:
             await message.answer(
                 "Для просмотра финансовой истории необходимо действующее согласие. "
                 "Открой /privacy и при необходимости подтверди согласие."
             )
             return
-        snapshots = get_financial_snapshots(message.from_user.id, limit=12)
     except Exception as exc:
         logging.error(
             "Financial history read failed (exception_type=%s)", type(exc).__name__
