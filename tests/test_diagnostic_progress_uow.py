@@ -510,3 +510,72 @@ def test_sensitive_data_delivery_is_rejected_if_consent_is_revoked_after_finaliz
             user_id=7, privacy_version=PRIVACY_VERSION
         ) is False
     connection.close()
+
+
+def test_active_plan_tasks_are_read_as_immutable_snapshot_under_current_consent():
+    connection = _connection()
+    now = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        ("task-open",7,"Сократить расходы",(NOW+timedelta(days=2)).isoformat(),
+         "open",now,None,"plan-7"),
+    )
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        ("task-done",7,"Составить бюджет",(NOW-timedelta(days=1)).isoformat(),
+         "done",now,(NOW-timedelta(hours=1)).isoformat(),"plan-7"),
+    )
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        ("other-user",8,"Чужая задача",now,"open",now,None,"plan-8"),
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        tasks = uow.privacy_consent.get_active_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+
+    assert [(task.task_id, task.status) for task in tasks] == [
+        ("task-done", "done"), ("task-open", "open")
+    ]
+    assert tasks[0].completed_at == (NOW-timedelta(hours=1)).isoformat()
+    assert tasks[1].title == "Сократить расходы"
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [_connection(consent=False), _connection(blocked=True)],
+)
+def test_active_plan_tasks_fail_closed_without_current_consent_or_open_fence(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.privacy_consent.get_active_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        ) is None
+    connection.close()
+
+
+def test_active_plan_tasks_require_same_user_fence_lock_first():
+    connection = _connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.privacy_consent.get_active_tasks(
+                user_id=7, privacy_version=PRIVACY_VERSION
+            )
+    connection.close()
+
+
+def test_active_plan_tasks_reject_stale_privacy_version():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.privacy_consent.get_active_tasks(
+            user_id=7, privacy_version="stale-version"
+        ) is None
+    connection.close()
