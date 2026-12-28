@@ -1,7 +1,7 @@
 # G342 — A2: atomic privacy revoke and account-close lifecycle capability
 
 Дата: 28.12.2026  
-Ветка: \`integration/final-diagnostic-polling-postgres-2026-12-21\`  
+Ветка: `integration/final-diagnostic-polling-postgres-2026-12-21`  
 Статус: source and regression tests authored; execution not verified.
 
 ## 1. Цель
@@ -10,33 +10,33 @@ A2 расширяет A1 узкой capability для двух локальны�
 - отзыв privacy consent;
 - финальное локальное закрытие аккаунта после отдельного терминального результата отмены автопродления.
 
-Операции выполняются в уже открытом \`USER_DATA\` UoW. Отдельное соединение, самостоятельный commit, raw SQL API для handler-ов и новый lock не вводятся.
+Операции выполняются в уже открытом `USER_DATA` UoW. Отдельное соединение, самостоятельный commit, raw SQL API для handler-ов и новый lock не вводятся.
 
 ## 2. Контракт UoW
 
 Добавлены:
-- \`UserDataLifecycleCapability\`;
-- \`UserDataComposedUnitOfWork.lifecycle\`;
-- \`UserDataCapabilitySet.lifecycle\`;
-- runtime structural validation в \`DefaultTransactionManager.user_data_unit_of_work()\`;
-- \`AccountCloseCancellationOutcome\`;
-- \`AccountCloseCancellationReceipt\`.
+- `UserDataLifecycleCapability`;
+- `UserDataComposedUnitOfWork.lifecycle`;
+- `UserDataCapabilitySet.lifecycle`;
+- runtime structural validation в `DefaultTransactionManager.user_data_unit_of_work()`;
+- `AccountCloseCancellationOutcome`;
+- `AccountCloseCancellationReceipt`.
 
-Lifecycle capability принимает явный \`AuthorizationFenceTransition\`. До любой записи она требует:
+Lifecycle capability принимает явный `AuthorizationFenceTransition`. До любой записи она требует:
 - активную транзакцию;
 - корректный тип перехода;
-- точный ожидаемый reason (\`PRIVACY_REVOKE\` либо \`ACCOUNT_CLOSE\`);
-- \`dispatch_blocked=True\`;
+- точный ожидаемый reason (`PRIVACY_REVOKE` либо `ACCOUNT_CLOSE`);
+- `dispatch_blocked=True`;
 - предварительно захваченный fence именно того же пользователя.
 
 Далее CAS-переход fence и очистка выполняются в одном UoW. Ошибка очистки должна приводить к rollback как перехода fence, так и всех удалений.
 
 ## 3. Privacy revoke
 
-\`revoke_privacy_consent()\`:
+`revoke_privacy_consent()`:
 1. проверяет, что вызывающий UoW захватил fence пользователя;
-2. применяет CAS-переход в \`PRIVACY_REVOKE\`;
-3. удаляет те же пользовательские продуктовые и AI-данные, которые удаляла прежняя функция \`commercial_storage.revoke_privacy_consent\`;
+2. применяет CAS-переход в `PRIVACY_REVOKE`;
+3. удаляет те же пользовательские продуктовые и AI-данные, которые удаляла прежняя функция `commercial_storage.revoke_privacy_consent`;
 4. удаляет reconciliation confirmations до удаления соответствующих AI request rows.
 
 Сохраняются:
@@ -50,15 +50,15 @@ Lifecycle capability принимает явный \`AuthorizationFenceTransitio
 
 ## 4. Account close
 
-\`close_account()\`:
-1. требует \`ACCOUNT_CLOSE\` и заблокированный fence;
-2. требует типизированный \`AccountCloseCancellationReceipt\`;
+`close_account()`:
+1. требует `ACCOUNT_CLOSE` и заблокированный fence;
+2. требует типизированный `AccountCloseCancellationReceipt`;
 3. связывает receipt с тем же user_id;
-4. для \`SUCCEEDED\` / \`ALREADY_DISABLED\` сверяет точный \`initial_charge_id\` с текущей локальной subscription chain;
-5. для \`NO_ACTIVE_SUBSCRIPTION\` проверяет, что локальная подписка не находится в состоянии active;
-6. переводит fence в постоянное blocked-состояние \`ACCOUNT_CLOSE\`;
+4. для `SUCCEEDED` / `ALREADY_DISABLED` сверяет точный `initial_charge_id` с текущей локальной subscription chain;
+5. для `NO_ACTIVE_SUBSCRIPTION` проверяет, что локальная подписка не находится в состоянии active;
+6. переводит fence в постоянное blocked-состояние `ACCOUNT_CLOSE`;
 7. удаляет продуктовые данные и terms/privacy acceptance;
-8. переводит локальную subscription в \`cancelled\`, \`auto_renew=0\`;
+8. переводит локальную subscription в `cancelled`, `auto_renew=0`;
 9. сохраняет payment ledger и ExternalOperation/audit evidence.
 
 Receipt является внутренним typed handoff-контрактом. Его должен формировать только доверенный application orchestration слой после результата существующего cancellation workflow либо после отдельной проверки отсутствия active subscription. Сам DTO не является криптографическим доказательством и не должен конструироваться Telegram handler-ом из пользовательского ввода.
@@ -67,14 +67,14 @@ Receipt является внутренним typed handoff-контрактом
 
 ## 5. SQLite adapter
 
-\`SQLiteUserDataLifecycleCapability\` использует:
-- то же соединение, которое принадлежит \`SQLiteTransactionSession\`;
-- тот же \`SQLiteTransactionLockOrder\`;
-- существующий \`SQLiteAuthorizationFenceCapability\`;
+`SQLiteUserDataLifecycleCapability` использует:
+- то же соединение, которое принадлежит `SQLiteTransactionSession`;
+- тот же `SQLiteTransactionLockOrder`;
+- существующий `SQLiteAuthorizationFenceCapability`;
 - фиксированные allowlists таблиц для revoke и account close;
 - параметризованные user_id значения.
 
-Нет generic \`execute(sql)\` capability. Имена таблиц не поступают от пользователя. Отсутствие таблицы или другая ошибка приводит к исключению, а transaction manager выполняет rollback.
+Нет generic `execute(sql)` capability. Имена таблиц не поступают от пользователя. Отсутствие таблицы или другая ошибка приводит к исключению, а transaction manager выполняет rollback.
 
 ## 6. Тестовое покрытие
 
@@ -90,12 +90,12 @@ Receipt является внутренним typed handoff-контрактом
 - cancellation receipt с другим subscription charge отклоняется;
 - базовые A1 проверки read/write purpose, missing fence, consent read и UoW rollback сохранены.
 
-Всего в \`tests/test_user_data_uow.py\` — 15 тестов; в \`tests/test_user_data_uow_contracts.py\` — 2 теста. Итого 17 тестов написано.
+Всего в `tests/test_user_data_uow.py` — 15 тестов; в `tests/test_user_data_uow_contracts.py` — 2 теста. Итого 17 тестов написано.
 
 ## 7. Что намеренно не входит в A2
 
-- \`bot.py\` handlers не переведены на новый UoW;
-- текущие \`commercial_storage.revoke_privacy_consent\` и \`delete_account_data\` не переключены и не удалены;
+- `bot.py` handlers не переведены на новый UoW;
+- текущие `commercial_storage.revoke_privacy_consent` и `delete_account_data` не переключены и не удалены;
 - account-close orchestration и создание receipt ещё не подключены к handler;
 - обычные diagnostic/profile/task/reminder/expense writers ещё не переведены на fence;
 - AI in-flight dispatch/delivery fencing не реализован;
@@ -110,13 +110,13 @@ Receipt является внутренним typed handoff-контрактом
 
 Не заявляются успешный build, lint, pytest, PostgreSQL integration, production/Telegram verification.
 
-Все изменения сделаны только в \`integration/final-diagnostic-polling-postgres-2026-12-21\`. Нет изменений \`main\`, merge, deploy, schema/DB writes или внешних действий.
+Все изменения сделаны только в `integration/final-diagnostic-polling-postgres-2026-12-21`. Нет изменений `main`, merge, deploy, schema/DB writes или внешних действий.
 
 ## 9. Изменённые файлы
 
-- \`transaction_uow.py\`
-- \`transaction_manager.py\`
-- \`sqlite_user_data_capabilities.py\`
-- \`sqlite_payment_capabilities.py\`
-- \`tests/test_user_data_uow.py\`
-- \`docs/generation-g342-user-data-lifecycle-uow-a2.md\`
+- `transaction_uow.py`
+- `transaction_manager.py`
+- `sqlite_user_data_capabilities.py`
+- `sqlite_payment_capabilities.py`
+- `tests/test_user_data_uow.py`
+- `docs/generation-g342-user-data-lifecycle-uow-a2.md`
