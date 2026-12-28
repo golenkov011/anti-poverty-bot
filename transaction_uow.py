@@ -493,6 +493,35 @@ class UserPrivacyAcceptance:
 
 
 @dataclass(frozen=True, slots=True)
+class DiagnosticProgressRecord:
+    """Raw versioned diagnostic progress payload read under current privacy consent."""
+
+    user_id: int
+    answers_json: str
+    current_step: str
+
+
+@runtime_checkable
+class UserDataDiagnosticProgressCapability(Protocol):
+    def save_progress_record(
+        self, *, user_id: int, answers_json: str, current_step: str,
+        privacy_version: str
+    ) -> bool:
+        """Save unfinished diagnostic progress only under current privacy consent."""
+        ...
+
+    def get_progress_record(
+        self, *, user_id: int, privacy_version: str
+    ) -> DiagnosticProgressRecord | None:
+        """Read unfinished diagnostic progress only under current privacy consent."""
+        ...
+
+    def delete_progress_record(self, *, user_id: int) -> bool:
+        """Delete unfinished progress; deletion remains allowed after consent revocation."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class PaidFollowupProgressSnapshot:
     """One consistent, authorized projection for the paid /progress command."""
 
@@ -641,6 +670,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     lifecycle: UserDataLifecycleCapability
     paid_followup: UserDataPaidFollowupCapability
     ai_consent: UserDataAIConsentCapability
+    diagnostic_progress: UserDataDiagnosticProgressCapability
 
 
 @runtime_checkable
