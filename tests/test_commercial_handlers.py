@@ -3713,6 +3713,45 @@ def test_plan_history_command_supports_legacy_rows_without_diagnostic_links(monk
     assert "Уровень риска" not in output
 
 
+def test_external_operations_queue_is_admin_only_read_only_and_redacted(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    calls = []
+    monkeypatch.setattr(
+        commercial,
+        "list_unresolved_external_operations",
+        lambda limit: calls.append(limit) or {
+            "count": 1,
+            "limit": limit,
+            "items": [{
+                "operation_id": "opaque-operation-uuid",
+                "domain": "payment",
+                "operation_type": "create_invoice",
+                "provider": "telegram",
+                "status": "unknown",
+                "created_at": "2026-12-27T00:00:00+00:00",
+                "updated_at": "2026-12-27T00:05:00+00:00",
+            }],
+        },
+    )
+    denied = FakeMessage("/ops_external_pending", FakeBot(), user_id=9002)
+    asyncio.run(commercial.admin_external_operations_pending(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    admin = FakeMessage("/ops_external_pending", FakeBot(), user_id=9001)
+    asyncio.run(commercial.admin_external_operations_pending(admin))
+    output = "\\n".join(admin.answers)
+    assert calls == [50]
+    assert "EXTERNAL OPERATIONS" in output
+    assert "UNKNOWN" in output
+    assert "opaque-operation-uuid" in output
+    assert "create_invoice" in output
+    assert "Telegram user ID" not in output
+    assert "123456" not in output
+    assert "payload" not in output.lower()
+    assert admin.bot.cancellations == [] and admin.bot.refunds == []
+
+
 def test_ops_status_is_admin_only_and_does_not_expose_queue_identifiers(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     calls = []
