@@ -100,7 +100,7 @@ from commercial_storage import (
     update_reminder_settings_uow,
     task_progress,
     get_plan_adherence,
-    get_task_schedule_history,
+    get_task_schedule_history_with_consent,
     get_repeatedly_rescheduled_tasks,
     _user_data_transaction_manager,
     authorize_sensitive_data_delivery,
@@ -3317,7 +3317,7 @@ async def show_task_schedule_history(message: Message):
         return
     task_id = parts[1].strip()
     try:
-        history = get_task_schedule_history(message.from_user.id, task_id)
+        history = get_task_schedule_history_with_consent(message.from_user.id, task_id)
     except ValueError:
         await message.answer("Некорректный ID задачи. Скопируй его из /plan или /calendar.")
         return
@@ -3328,27 +3328,29 @@ async def show_task_schedule_history(message: Message):
         await message.answer("Не удалось загрузить историю сроков. Попробуй позже.")
         return
     if history is None:
-        await message.answer("Задача с таким ID не найдена.")
+        await message.answer(
+            "Задача не найдена или доступ к истории изменился. Проверь ID и действующую подписку."
+        )
         return
 
-    task = history["task"]
-    events = history["events"]
     lines = [
-        f"История сроков: {task['title']}",
-        f"Текущий статус: {task['status']}; текущий срок: {datetime.fromisoformat(task['due_at']).strftime('%d.%m.%Y')}.",
+        f"История сроков: {history.title}",
+        f"Текущий статус: {history.status}; текущий срок: "
+        f"{datetime.fromisoformat(history.due_at).strftime('%d.%m.%Y')}.",
     ]
-    if not events:
+    if not history.events:
         lines.append("Переносов срока ещё не было.")
     else:
-        lines.append(f"Всего изменений срока: {len(events)}.")
-        for event in events:
+        lines.append(f"Всего изменений срока: {len(history.events)}.")
+        for event in history.events:
             source = {
                 "manual": "перенос по просьбе пользователя",
                 "adaptive": "автоматическая адаптация календаря",
-            }.get(event["source"], "изменение срока")
+            }.get(event.source, "изменение срока")
             lines.append(
-                f"• {datetime.fromisoformat(event['created_at']).strftime('%d.%m.%Y')} — {source}: "
-                f"{datetime.fromisoformat(event['old_due_at']).strftime('%d.%m.%Y')} → {datetime.fromisoformat(event['new_due_at']).strftime('%d.%m.%Y')}."
+                f"• {datetime.fromisoformat(event.created_at).strftime('%d.%m.%Y')} — {source}: "
+                f"{datetime.fromisoformat(event.old_due_at).strftime('%d.%m.%Y')} → "
+                f"{datetime.fromisoformat(event.new_due_at).strftime('%d.%m.%Y')}."
             )
     try:
         if not authorize_sensitive_data_delivery(message.from_user.id):
@@ -3356,8 +3358,7 @@ async def show_task_schedule_history(message: Message):
     except Exception:
         log_exception_safely("Task history delivery authorization failed")
         return
-    await _answer_telegram_blocks(message, ["\n".join(lines)])
-
+    await _answer_telegram_blocks(message, ["\\n".join(lines)])
 
 @router.message(Command("done"))
 async def mark_task_done(message: Message):
