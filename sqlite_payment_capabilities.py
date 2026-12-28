@@ -41,7 +41,10 @@ from readiness_contracts import (
 )
 from transaction_manager import DefaultTransactionManager
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder as _SQLiteLockOrder
-from sqlite_user_data_capabilities import SQLiteUserDataPrivacyConsentCapability
+from sqlite_user_data_capabilities import (
+    SQLiteUserDataLifecycleCapability,
+    SQLiteUserDataPrivacyConsentCapability,
+)
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
@@ -2179,9 +2182,13 @@ def sqlite_capability_builder(
         return SQLiteExternalOperationReadinessCapability(connection)
     if purpose is TransactionPurpose.USER_DATA:
         order = _SQLiteLockOrder()
+        authorization_fence = SQLiteAuthorizationFenceCapability(connection, order)
         return UserDataCapabilitySet(
-            authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
+            authorization_fence=authorization_fence,
             privacy_consent=SQLiteUserDataPrivacyConsentCapability(connection, order),
+            lifecycle=SQLiteUserDataLifecycleCapability(
+                connection, order, authorization_fence
+            ),
         )
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
