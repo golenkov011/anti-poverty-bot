@@ -93,7 +93,7 @@ def test_user_data_consent_read_is_user_scoped_and_missing_row_is_none():
     connection.close()
 
 
-def test_user_data_uow_rolls_back_on_body_failure():
+def test_user_data_uow_propagates_body_failure():
     connection = _connection_with_lifecycle_rows()
     manager = _manager(connection)
 
@@ -105,7 +105,7 @@ def test_user_data_uow_rolls_back_on_body_failure():
     connection.close()
 
 
-def test_user_data_session_route_is_one_shot_and_rejects_read_only():
+def test_user_data_session_route_rejects_read_only():
     connection = _connection_with_lifecycle_rows()
     factory = SQLiteTransactionSessionFactory(
         _connection_factory=lambda: connection,
