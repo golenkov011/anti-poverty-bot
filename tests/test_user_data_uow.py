@@ -153,3 +153,19 @@ def test_privacy_acceptance_record_rejects_naive_timestamps():
             accepted_at=datetime(2026, 12, 28),
             version="privacy-v1",
         )
+
+def test_user_data_session_route_builds_capabilities_only_once():
+    connection = _connection_with_lifecycle_rows()
+    factory = SQLiteTransactionSessionFactory(
+        _connection_factory=lambda: connection,
+        _capability_builder=sqlite_capability_builder,
+    )
+    session = factory()
+    session.begin(read_only=False)
+
+    assert isinstance(session.user_data_capabilities(), UserDataCapabilitySet)
+    with pytest.raises(RuntimeError, match="already built"):
+        session.user_data_capabilities()
+
+    session.rollback()
+    session.close()
