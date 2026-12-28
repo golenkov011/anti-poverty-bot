@@ -24,11 +24,16 @@ from storage import (
 )
 from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import MAX_MONEY_KOPECKS, UserAnswers
+from transaction_uow import (
+    AccountCloseCancellationOutcome,
+    AccountCloseCancellationReceipt,
+)
 from commercial_storage import (
     finalize_diagnostic,
-    delete_account_data,
     get_subscription,
-    get_subscription_for_cancellation,
+    get_account_close_subscription_state,
+    begin_account_close,
+    finalize_account_close,
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
@@ -713,45 +718,81 @@ async def confirm_delete_me(message: Message, state: FSMContext):
         return
 
     try:
-        subscription = get_subscription_for_cancellation(message.from_user.id)
-        if subscription:
-            from subscription_cancellation_service import (
-                CancellationActorKind,
-                CancellationRequest,
-                CancellationResultStatus,
-                execute_subscription_cancellation,
-            )
+        user_id = message.from_user.id
 
-            cancellation = await execute_subscription_cancellation(
-                CancellationRequest(
-                    user_id=message.from_user.id,
-                    initial_charge_id=subscription["telegram_charge_id"],
-                    actor_id=message.from_user.id,
-                    actor_kind=CancellationActorKind.USER,
-                ),
-                telegram_call=lambda uid, charge_id: message.bot.edit_user_star_subscription(
-                    user_id=uid,
-                    telegram_payment_charge_id=charge_id,
-                    is_canceled=True,
-                ),
+        # Commit the blocked account-close fence before any external Telegram call.
+        begin_account_close(user_id)
+        subscription_state = get_account_close_subscription_state(user_id)
+        verified_at = datetime.now(timezone.utc)
+
+        if subscription_state is None:
+            cancellation_receipt = AccountCloseCancellationReceipt(
+                user_id=user_id,
+                outcome=AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION,
+                verified_at=verified_at,
             )
-            if cancellation.status not in {
-                CancellationResultStatus.SUCCEEDED,
-                CancellationResultStatus.ALREADY_DISABLED,
-            }:
-                raise RuntimeError(
-                    "Unified cancellation service did not confirm a safe terminal result"
+        else:
+            subscription = subscription_state["subscription"]
+            charge_id = subscription["telegram_charge_id"]
+            chain_auto_renew = subscription_state["chain_auto_renew"]
+
+            if not bool(subscription["auto_renew"]) and chain_auto_renew == "disabled":
+                cancellation_receipt = AccountCloseCancellationReceipt(
+                    user_id=user_id,
+                    outcome=AccountCloseCancellationOutcome.ALREADY_DISABLED,
+                    verified_at=verified_at,
+                    initial_charge_id=charge_id,
                 )
-        delete_account_data(message.from_user.id)
+            else:
+                from subscription_cancellation_service import (
+                    CancellationActorKind,
+                    CancellationRequest,
+                    CancellationResultStatus,
+                    execute_subscription_cancellation,
+                )
+
+                cancellation = await execute_subscription_cancellation(
+                    CancellationRequest(
+                        user_id=user_id,
+                        initial_charge_id=charge_id,
+                        actor_id=user_id,
+                        actor_kind=CancellationActorKind.ACCOUNT_CLOSE,
+                    ),
+                    telegram_call=lambda uid, initial_charge_id: message.bot.edit_user_star_subscription(
+                        user_id=uid,
+                        telegram_payment_charge_id=initial_charge_id,
+                        is_canceled=True,
+                    ),
+                )
+                if cancellation.status not in {
+                    CancellationResultStatus.SUCCEEDED,
+                    CancellationResultStatus.ALREADY_DISABLED,
+                }:
+                    raise RuntimeError(
+                        "Account-close cancellation did not reach a verified terminal state"
+                    )
+                cancellation_receipt = AccountCloseCancellationReceipt(
+                    user_id=user_id,
+                    outcome=(
+                        AccountCloseCancellationOutcome.SUCCEEDED
+                        if cancellation.status is CancellationResultStatus.SUCCEEDED
+                        else AccountCloseCancellationOutcome.ALREADY_DISABLED
+                    ),
+                    verified_at=datetime.now(timezone.utc),
+                    initial_charge_id=charge_id,
+                )
+
+        # Local deletion is a second transaction and requires the same blocked fence.
+        finalize_account_close(user_id, cancellation_receipt)
     except Exception:
         log_exception_safely(
-            "Cannot cancel subscription or delete financial records"
+            "Cannot safely complete account-close lifecycle"
         )
         await message.answer(
-            "Не удалось завершить удаление данных. Удаление в базе не подтверждено. "
-            "Если у тебя была активная подписка, автопродление могло уже отключиться "
-            "в Telegram. Проверь статус подписки и повтори УДАЛИТЬ позже; "
-            "если проблема повторится, обратись в /paysupport."
+            "Удаление пока не завершено. Данные сохранены. Для защиты от новых "
+            "платёжных операций аккаунт может оставаться заблокированным до "
+            "подтверждения отмены автопродления или ручной проверки. Повтори "
+            "команду позже; если состояние подписки неопределённое, обратись в /paysupport."
         )
         return
 
