@@ -2043,11 +2043,7 @@ def _plan_task_due_days(titles: list[str], horizon_days: int) -> list[int]:
 def finalize_diagnostic(
     answers, result, task_titles: list[str], horizon_days: int = 30
 ) -> bool:
-    """Atomically commit profile, clear progress, record snapshot and create its plan.
-
-    A retry after a successful commit is idempotent: the progress row is gone and
-    the exact completed profile/snapshot pair proves that this run already committed.
-    """
+    """Atomically finalize profile, snapshot and the complete action plan under consent."""
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
         raise ValueError("Plan horizon must be between 1 and 90 days")
     if not isinstance(task_titles, list) or not task_titles or any(
@@ -2055,7 +2051,6 @@ def finalize_diagnostic(
         for title in task_titles
     ):
         raise ValueError("Diagnostic plan titles must be non-empty strings of at most 500 characters")
-
     if answers.current_step != "complete":
         raise ValueError("Diagnostic answers are not marked complete")
     if not isinstance(answers.income_stability, str) or answers.income_stability.strip().casefold() not in {
@@ -2063,200 +2058,36 @@ def finalize_diagnostic(
     }:
         raise ValueError("Final income stability answer is invalid")
 
+    from transaction_uow import DiagnosticFinalizationCommand
+
     user_id = answers.user_id
-    selected_titles = [title.strip() for title in task_titles]
-    due_days_by_task = _plan_task_due_days(selected_titles, horizon_days)
+    selected_titles = tuple(title.strip() for title in task_titles)
+    due_days = tuple(_plan_task_due_days(list(selected_titles), horizon_days))
     now = utc_now()
-    now_iso = _iso(now)
-    plan_id = uuid.uuid4().hex
-
-    with get_db() as conn:
-        progress = _execute(
-            conn,
-            "SELECT user_id,current_step,answers_json FROM diagnostic_progress WHERE user_id=?",
-            (user_id,),
-        ).fetchone()
-        if progress is not None and progress["current_step"] != "stability":
-            raise StorageError(
-                "Saved diagnostic progress is not at the final questionnaire step"
-            )
-        if progress is not None:
-            try:
-                saved_answers = json.loads(progress["answers_json"])
-                if not isinstance(saved_answers, dict):
-                    raise ValueError("Progress payload must be a JSON object")
-                _validate_progress_payload(
-                    saved_answers, user_id, progress["current_step"]
-                )
-                last_message_id = saved_answers.pop("last_message_id", None)
-                if last_message_id is not None and (
-                    type(last_message_id) is not int or last_message_id <= 0
-                ):
-                    raise ValueError("Progress last_message_id is invalid")
-                saved_answers["current_step"] = progress["current_step"]
-                expected_answers = asdict(answers)
-                expected_answers["current_step"] = progress["current_step"]
-                # The final stability answer is supplied by the current message;
-                # the durable progress row still contains the default from step 9.
-                expected_answers["income_stability"] = saved_answers["income_stability"]
-                if saved_answers != expected_answers:
-                    raise StorageError(
-                        "Submitted diagnostic answers do not match persisted progress"
-                    )
-            except StorageError:
-                raise
-            except (json.JSONDecodeError, TypeError, ValueError, KeyError, OverflowError) as exc:
-                raise StorageError(
-                    "Saved diagnostic progress cannot be verified safely"
-                ) from exc
-        if progress is None:
-            profile = _execute(
-                conn,
-                "SELECT income_kopecks,essential_expenses_kopecks,"
-                "discretionary_expenses_kopecks,debt_payment_kopecks,savings_kopecks,"
-                "has_overdue,tracks_expenses,has_budget,impulse_spending,income_stability,"
-                "current_step FROM user_answers WHERE user_id=?",
-                (user_id,),
-            ).fetchone()
-            expected_profile = (
-                answers.income_kopecks,
-                answers.essential_expenses_kopecks,
-                answers.discretionary_expenses_kopecks,
-                answers.debt_payment_kopecks,
-                answers.savings_kopecks,
-                bool(answers.has_overdue),
-                bool(answers.tracks_expenses),
-                bool(answers.has_budget),
-                bool(answers.impulse_spending),
-                answers.income_stability,
-                "complete",
-            )
-            if profile is None or tuple(
-                profile[field]
-                for field in (
-                    "income_kopecks", "essential_expenses_kopecks",
-                    "discretionary_expenses_kopecks", "debt_payment_kopecks",
-                    "savings_kopecks", "has_overdue", "tracks_expenses",
-                    "has_budget", "impulse_spending", "income_stability",
-                    "current_step",
-                )
-            ) != expected_profile:
-                raise StorageError(
-                    "No matching in-progress diagnostic or committed profile exists"
-                )
-            snapshot = _execute(
-                conn,
-                "SELECT snapshot_id FROM financial_snapshots WHERE user_id=? "
-                "AND income_kopecks=? AND balance_kopecks=? AND risk_level=? "
-                "ORDER BY recorded_at DESC LIMIT 1",
-                (user_id, answers.income_kopecks, result.balance_kopecks, result.level),
-            ).fetchone()
-            if snapshot is None:
-                raise StorageError(
-                    "Completed profile exists without its diagnostic snapshot"
-                )
-            conn.commit()
+    command_ids = {
+        "plan_id": uuid.uuid4().hex,
+        "snapshot_id": uuid.uuid4().hex,
+    }
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
+        if acceptance is None or acceptance.version != PRIVACY_NOTICE_VERSION:
             return False
-
-        _save_user_record(conn, answers)
-        deleted = _execute(
-            conn,
-            "DELETE FROM diagnostic_progress WHERE user_id=?",
-            (user_id,),
+        command = DiagnosticFinalizationCommand(
+            user_id=user_id,
+            privacy_version=acceptance.version,
+            answers_json=json.dumps(asdict(answers), ensure_ascii=False),
+            balance_kopecks=result.balance_kopecks,
+            debt_ratio=str(result.debt_ratio) if result.debt_ratio is not None else None,
+            reserve_months=str(result.reserve_months) if result.reserve_months is not None else None,
+            risk_level=str(result.level),
+            task_titles=selected_titles,
+            due_days=due_days,
+            now=now,
+            plan_id=command_ids["plan_id"],
+            snapshot_id=command_ids["snapshot_id"],
         )
-        if deleted.rowcount != 1:
-            raise StorageError("Diagnostic progress changed during finalization")
-
-        snapshot_id = uuid.uuid4().hex
-        _execute(
-            conn,
-            "INSERT INTO financial_snapshots "
-            "(snapshot_id,user_id,recorded_at,income_kopecks,balance_kopecks,"
-            "debt_ratio,reserve_months,risk_level) VALUES (?,?,?,?,?,?,?,?)",
-            (
-                snapshot_id,
-                user_id,
-                now_iso,
-                answers.income_kopecks,
-                result.balance_kopecks,
-                str(result.debt_ratio) if result.debt_ratio is not None else None,
-                str(result.reserve_months) if result.reserve_months is not None else None,
-                str(result.level),
-            ),
-        )
-        _execute(
-            conn,
-            "DELETE FROM financial_snapshots WHERE user_id=? AND snapshot_id NOT IN "
-            "(SELECT snapshot_id FROM financial_snapshots WHERE user_id=? "
-            "ORDER BY recorded_at DESC LIMIT 12)",
-            (user_id, user_id),
-        )
-        previous_plan = _execute(
-            conn,
-            "SELECT plan_id,COUNT(*) AS total, "
-            "SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count, "
-            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done_count "
-            "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
-            "GROUP BY plan_id ORDER BY MAX(created_at) DESC,plan_id DESC LIMIT 1",
-            (user_id,),
-        ).fetchone()
-        previous_plan_id = previous_plan["plan_id"] if previous_plan else None
-        previous_open_count = int(previous_plan["open_count"] or 0) if previous_plan else 0
-        previous_done_count = int(previous_plan["done_count"] or 0) if previous_plan else 0
-        _execute(
-            conn,
-            "UPDATE action_tasks SET status=CASE WHEN status='done' "
-            "THEN 'archived_done' ELSE 'archived' END "
-            "WHERE user_id=? AND status IN ('open','done')",
-            (user_id,),
-        )
-        _execute(
-            conn,
-            "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
-            (user_id,),
-        )
-        for title, due_days in zip(selected_titles, due_days_by_task):
-            task_id = uuid.uuid4().hex
-            due_at = _iso(now + timedelta(days=due_days))
-            _execute(
-                conn,
-                "INSERT INTO action_tasks "
-                "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
-                "VALUES (?,?,?,?, 'open',?,NULL,?)",
-                (task_id, user_id, title, due_at, now_iso, plan_id),
-            )
-            _execute(
-                conn,
-                "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
-                "VALUES (?,?,1,?,NULL)",
-                (task_id, user_id, due_at),
-            )
-        _execute(
-            conn,
-            "INSERT INTO action_plan_revisions "
-            "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
-            "previous_done_count,new_task_count) VALUES (?,?,?,?,?,?,?,?)",
-            (
-                plan_id, user_id, previous_plan_id, "diagnostic_refresh", now_iso,
-                previous_open_count, previous_done_count, len(selected_titles),
-            ),
-        )
-        _execute(
-            conn,
-            "INSERT INTO plan_diagnostic_links "
-            "(plan_id,user_id,snapshot_id,recorded_at,income_kopecks,balance_kopecks,"
-            "debt_ratio,reserve_months,risk_level) VALUES (?,?,?,?,?,?,?,?,?)",
-            (
-                plan_id, user_id, snapshot_id, now_iso, answers.income_kopecks,
-                result.balance_kopecks,
-                str(result.debt_ratio) if result.debt_ratio is not None else None,
-                str(result.reserve_months) if result.reserve_months is not None else None,
-                str(result.level),
-            ),
-        )
-        conn.commit()
-        return True
-
+        return uow.diagnostic_finalization.finalize_diagnostic(command=command)
 
 def record_financial_snapshot(user_id: int, answers, result) -> None:
     with get_db() as conn:
