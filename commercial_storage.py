@@ -62,13 +62,14 @@ def get_account_close_subscription_state(user_id: int):
             return None
         chain = _execute(
             conn,
-            "SELECT auto_renew FROM telegram_subscription_chains "
+            "SELECT auto_renew,state FROM telegram_subscription_chains "
             "WHERE user_id=? AND initial_charge_id=?",
             (user_id, subscription["telegram_charge_id"]),
         ).fetchone()
     return {
         "subscription": subscription,
         "chain_auto_renew": chain["auto_renew"] if chain is not None else None,
+        "chain_state": chain["state"] if chain is not None else None,
     }
 
 
