@@ -392,3 +392,17 @@ def test_factory_does_not_issue_sql_or_read_schema(fake_driver):
     assert connection.commands == []
     assert connection.info.transaction_status == _Status.IDLE
     session.close()
+
+
+
+def test_commit_rejects_transaction_that_is_no_longer_active(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+    session.begin(read_only=False)
+    connection.info.transaction_status = _Status.IDLE
+
+    with pytest.raises(fake_driver.PostgresCommitOutcomeUnknown):
+        session.commit()
+
+    assert connection.commit_calls == 0
+    session.close()
