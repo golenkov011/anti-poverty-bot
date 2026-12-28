@@ -42,7 +42,7 @@ No schema gaps were filled and no SQL was applied.
 |---|---|---|---|
 | Authorization fence | `user_authorization_fences` | `user_authorization_fences` | **Missing**. Only SQLite migration DDL found. |
 | Privacy consent | `user_authorization_fences`, `privacy_acceptances`, `action_tasks` | none in read capability | `privacy_acceptances` is in commercial DDL; fence missing. |
-| Lifecycle | fence, privacy acceptance, AI consent, diagnostic progress, user profile, financial history, expense breakdown, reminders, tasks/plans, subscription-chain context | fence; privacy acceptance; AI consent; progress; user profile/product data and related reminder/task/history rows according to close/revoke operation | Most product tables in commercial DDL; fence missing. Subscription/payment evidence is deliberately preserved by lifecycle rules. |
+| Lifecycle | fence and product-data tables; account-close orchestration separately reads the active subscription and its Telegram subscription-chain state before external cancellation | fence; privacy acceptance; AI consent; progress; user profile/product data, reminders/tasks/history, expense breakdowns, payment intents and payment-recovery confirmations as listed by the lifecycle adapter | Most product tables in commercial DDL; fence missing. Paid `payments`, `subscriptions`, `telegram_subscription_chains`, `telegram_payment_events` and confirmed-payment review evidence are not in the lifecycle deletion lists; ephemeral `payment_intents` and `payment_recovery_confirmations` are. |
 | Paid follow-up | fence, privacy acceptance, subscriptions, action tasks, plan revisions, diagnostic links, task schedule events/reminders, user reminders | action tasks, task reminders, schedule events, plan/task state | Commercial DDL exists for these tables; schema-level ownership/FK constraints are incomplete. |
 | AI consent | fence, privacy acceptance, AI consent, subscriptions, AI usage, AI requests, AI reconciliation evidence | AI consent, AI usage, AI requests | Commercial DDL exists for all except fence. |
 | Diagnostic progress | fence, privacy acceptance, diagnostic progress, user profile | diagnostic progress | Base DDL exists; fence missing. |
@@ -84,7 +84,7 @@ The common `init_commercial_db()` statement list includes the following USER_DAT
 | `task_reminders` | `task_id TEXT PRIMARY KEY` | user ID, `enabled INTEGER`, next and last-sent timestamps |
 | `expense_breakdowns` | `user_id BIGINT PRIMARY KEY` | `data_json TEXT`, updated and expiry timestamps |
 
-The same commercial DDL list also declares payment and operational tables. They are outside the ten USER_DATA capabilities except where a capability performs an explicitly approved read of subscription entitlement or subscription-chain state. Payment records and payment evidence must not be swept into product-data deletion.
+The same commercial DDL list also declares payment and operational tables. They are outside the ten USER_DATA capabilities except for subscription entitlement reads and the account-close pre-cancellation check of the subscription chain. The lifecycle adapter's explicit deletion lists include ephemeral `payment_intents` and `payment_recovery_confirmations`, but do not include paid `payments`, `subscriptions`, `telegram_subscription_chains`, `telegram_payment_events` or `confirmed_payment_reviews`. Preserve this distinction in any PostgreSQL implementation; do not broaden deletion by table family.
 
 ### 4.3 Missing PostgreSQL declaration
 
