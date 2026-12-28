@@ -185,14 +185,27 @@ class SQLiteUserDataAIConsentCapability:
         return request_id
 
     def authorize_ai_dispatch(
-        self, *, user_id: int, request_id: str, privacy_version: str
+        self, *, user_id: int, request_id: str, privacy_version: str, now: datetime
     ) -> bool:
         self._require_user_transaction(user_id)
         if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
             raise ValueError("request_id must be a bounded non-empty string")
         if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
             raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
         if not self._has_current_consents(user_id, privacy_version):
+            return False
+        subscription = self._connection.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return False
+        expires_at = datetime.fromisoformat(str(subscription[0]).replace("Z", "+00:00"))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= now:
             return False
         request = self._connection.execute(
             "SELECT 1 FROM ai_requests WHERE request_id=? AND user_id=? AND status='reserved'",
