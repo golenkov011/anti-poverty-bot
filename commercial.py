@@ -55,7 +55,7 @@ from commercial_storage import (
     get_due_reminders,
     is_reminder_due,
     get_due_task_reminders,
-    is_task_reminder_due,
+    get_task_reminder_delivery_snapshot,
     advance_task_reminder,
     get_financial_snapshots,
     save_expense_breakdown_uow,
@@ -4089,28 +4089,25 @@ async def reminder_worker(bot):
                 task_id = reminder["task_id"]
                 delivery_attempted = False
                 try:
-                    # The UoW is authoritative for both current consent and paid access.
                     try:
-                        if not authorize_paid_followup_delivery(user_id):
-                            update_reminder_settings_uow(user_id, enabled=False)
-                            continue
+                        snapshot = get_task_reminder_delivery_snapshot(user_id, task_id)
                     except Exception as exc:
                         logging.error(
-                            "Task reminder delivery authorization failed (exception_type=%s)",
+                            "Task reminder snapshot authorization failed (exception_type=%s)",
                             type(exc).__name__,
                         )
                         continue
-                    if not is_task_reminder_due(user_id, task_id):
+                    if snapshot is None:
                         continue
-                    due_at = datetime.fromisoformat(reminder["due_at"])
+                    due_at = datetime.fromisoformat(snapshot.due_at)
                     delivery_attempted = True
                     await bot.send_message(
                         user_id,
-                        "Напоминание о задаче финансового плана:\\n"
-                        f"«{reminder['title']}»\\n"
-                        f"Срок: {due_at:%d.%m.%Y}.\\n"
-                        f"Отметить выполнение: /done {task_id}\\n"
-                        f"Перенести срок: /reschedule {task_id} 7\\n"
+                        "Напоминание о задаче финансового плана:\n"
+                        f"«{snapshot.title}»\n"
+                        f"Срок: {due_at:%d.%m.%Y}.\n"
+                        f"Отметить выполнение: /done {task_id}\n"
+                        f"Перенести срок: /reschedule {task_id} 7\n"
                         "Отключить все напоминания: /reminders off.",
                     )
                     advance_task_reminder(user_id, task_id)
