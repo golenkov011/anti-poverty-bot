@@ -507,6 +507,18 @@ class UserPrivacyAcceptance:
 
 
 @dataclass(frozen=True, slots=True)
+class UserTaskSnapshot:
+    """Immutable active-plan task returned only under current privacy consent."""
+
+    task_id: str
+    title: str
+    due_at: str
+    status: str
+    completed_at: str | None
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class DiagnosticProgressRecord:
     """Raw versioned diagnostic progress payload read under current privacy consent."""
 
@@ -680,6 +692,13 @@ class UserDataPrivacyConsentCapability(Protocol):
 
     def get_privacy_acceptance(self, *, user_id: int) -> UserPrivacyAcceptance | None:
         ...
+
+    def get_active_tasks(
+        self, *, user_id: int, privacy_version: str
+    ) -> tuple[UserTaskSnapshot, ...] | None:
+        """Read only this user's active tasks under current consent and open fence."""
+        ...
+
 
     def authorize_sensitive_data_delivery(
         self, *, user_id: int, privacy_version: str
