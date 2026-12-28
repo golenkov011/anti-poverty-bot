@@ -2184,6 +2184,22 @@ def get_task_schedule_history_with_consent(user_id: int, task_id: str):
         )
 
 
+def get_plan_history_with_consent(user_id: int, limit: int = 5):
+    """Read prior plan summaries under one same-user consent/paid-access UoW."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("plan history limit must be between 1 and 20")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.paid_followup.get_plan_history(
+            user_id=user_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+            limit=limit,
+        )
+
+
 def authorize_sensitive_data_delivery(user_id: int) -> bool:
     """Recheck current privacy consent and authorization immediately before sending diagnostic data."""
     if type(user_id) is not int or user_id <= 0:
