@@ -3888,11 +3888,11 @@ async def ask_ai(message: Message):
             "не передаётся ИИ."
         )
         return
-    if paid_snapshot is None:
-        await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
-        return
     if not ai_consent:
         await message.answer("Перед обращением к внешнему ИИ нужно согласие: /ai_consent.")
+        return
+    if paid_snapshot is None:
+        await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
         return
     if profile is None:
         await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
