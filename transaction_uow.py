@@ -771,6 +771,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     reminder_settings: UserDataReminderSettingsCapability
     expense_breakdowns: UserDataExpenseBreakdownCapability
     financial_history: UserDataFinancialHistoryCapability
+    diagnostic_finalization: UserDataDiagnosticFinalizationCapability
 
 
 @runtime_checkable
@@ -899,6 +900,7 @@ class UserDataCapabilitySet:
     reminder_settings: UserDataReminderSettingsCapability
     expense_breakdowns: UserDataExpenseBreakdownCapability
     financial_history: UserDataFinancialHistoryCapability
+    diagnostic_finalization: UserDataDiagnosticFinalizationCapability
 
 
 @dataclass(frozen=True, slots=True)
