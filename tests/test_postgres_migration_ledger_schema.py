@@ -10,9 +10,9 @@ MANIFEST_PATH = ROOT / "migrations" / "postgres_migration_manifest_v1.json"
 
 def _read_utf8_lf(path: Path) -> bytes:
     raw = path.read_bytes()
-    assert not raw.startswith(b"\\xef\\xbb\\xbf")
-    assert b"\\r\\n" not in raw
-    assert raw.endswith(b"\\n")
+    assert not raw.startswith(bytes.fromhex("efbbbf"))
+    assert bytes((13, 10)) not in raw
+    assert raw.endswith(bytes((10,)))
     raw.decode("utf-8")
     return raw
 
