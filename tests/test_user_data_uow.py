@@ -743,3 +743,66 @@ def test_account_close_rejects_receipt_when_exact_provider_chain_record_is_missi
     ).fetchone() == (1, 0, "authorized_restore")
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     observer.close()
+
+
+
+def test_explicit_privacy_reacceptance_atomically_restores_a_revoked_user(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "privacy-restore.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+
+    commercial_storage.revoke_privacy_consent(7)
+    commercial_storage.accept_privacy_consent(7, version="privacy-v2-explicit")
+
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (3, 0, "authorized_restore")
+    acceptance = observer.execute(
+        "SELECT user_id,version FROM privacy_acceptances WHERE user_id=7"
+    ).fetchone()
+    assert acceptance == (7, "privacy-v2-explicit")
+    observer.close()
+
+
+def test_explicit_privacy_reacceptance_cannot_restore_an_account_being_closed(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "privacy-restore-after-close.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+
+    commercial_storage.begin_account_close(7)
+    with pytest.raises(RuntimeError, match="account close is irreversible"):
+        commercial_storage.accept_privacy_consent(7, version="privacy-v2-explicit")
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone() == (2, 1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+def test_explicit_privacy_acceptance_creates_a_fence_only_in_blocked_then_restored_states(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "privacy-first-acceptance.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    setup.execute("DELETE FROM user_authorization_fences WHERE user_id=7")
+    setup.commit()
+    setup.close()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+
+    commercial_storage.accept_privacy_consent(7, version="privacy-v2-explicit")
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone() == (1, 0, "authorized_restore")
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
