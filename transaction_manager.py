@@ -119,6 +119,7 @@ class _UserDataUnitOfWork:
     privacy_consent: UserDataPrivacyConsentCapability
     lifecycle: UserDataLifecycleCapability
     paid_followup: UserDataPaidFollowupCapability
+    ai_consent: UserDataAIConsentCapability
 
 
 class DefaultTransactionManager:
