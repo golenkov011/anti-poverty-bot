@@ -1,0 +1,189 @@
+import sqlite3
+from datetime import datetime, timezone, timedelta
+
+import pytest
+
+from sqlite_payment_capabilities import sqlite_capability_builder
+from sqlite_transaction_session import SQLiteTransactionSessionFactory
+from transaction_manager import DefaultTransactionManager
+from transaction_uow import PaidFollowupProgressSnapshot
+
+
+NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+PRIVACY_VERSION = "privacy-v1"
+
+
+def _manager(connection):
+    return DefaultTransactionManager(
+        SQLiteTransactionSessionFactory(
+            _connection_factory=lambda: connection,
+            _capability_builder=sqlite_capability_builder,
+        )
+    )
+
+
+def _connection(*, consent=True, blocked=False, expires_at=None):
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY,
+            authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL,
+            reason TEXT,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE privacy_acceptances (
+            user_id INTEGER PRIMARY KEY,
+            accepted_at TEXT NOT NULL,
+            version TEXT NOT NULL
+        );
+        CREATE TABLE subscriptions (
+            user_id INTEGER PRIMARY KEY,
+            status TEXT NOT NULL,
+            plan TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        CREATE TABLE action_tasks (
+            task_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            due_at TEXT NOT NULL,
+            status TEXT NOT NULL,
+            completed_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE task_schedule_events (
+            event_id INTEGER PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            old_due_at TEXT NOT NULL,
+            new_due_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE financial_snapshots (
+            user_id INTEGER NOT NULL,
+            recorded_at TEXT NOT NULL,
+            income_kopecks INTEGER,
+            balance_kopecks INTEGER NOT NULL,
+            debt_ratio REAL,
+            reserve_months REAL,
+            risk_level TEXT NOT NULL
+        );
+        """
+    )
+    now_text = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO user_authorization_fences VALUES (7,1,?,?,?)",
+        (1 if blocked else 0, "privacy_revoke" if blocked else "authorized_restore", now_text),
+    )
+    if consent:
+        connection.execute(
+            "INSERT INTO privacy_acceptances VALUES (7,?,?)",
+            (now_text, PRIVACY_VERSION),
+        )
+    expiry = expires_at or (NOW + timedelta(days=30))
+    connection.execute(
+        "INSERT INTO subscriptions VALUES (7,'active','helper',?)",
+        (expiry.isoformat(),),
+    )
+    connection.execute(
+        "INSERT INTO action_tasks VALUES "
+        "('task-open',7,'Сократить расходы',?, 'open',NULL,?)",
+        ((NOW - timedelta(days=1)).isoformat(), now_text),
+    )
+    connection.execute(
+        "INSERT INTO action_tasks VALUES "
+        "('task-done',7,'Сформировать бюджет',?, 'done',?,?)",
+        ((NOW - timedelta(days=3)).isoformat(),
+         (NOW - timedelta(days=2)).isoformat(), now_text),
+    )
+    connection.execute(
+        "INSERT INTO task_schedule_events "
+        "(task_id,user_id,source,old_due_at,new_due_at,created_at) "
+        "VALUES ('task-open',7,'manual',?,?,?)",
+        (now_text, (NOW + timedelta(days=1)).isoformat(), now_text),
+    )
+    connection.execute(
+        "INSERT INTO task_schedule_events "
+        "(task_id,user_id,source,old_due_at,new_due_at,created_at) "
+        "VALUES ('task-open',7,'manual',?,?,?)",
+        ((NOW + timedelta(days=1)).isoformat(),
+         (NOW + timedelta(days=2)).isoformat(), now_text),
+    )
+    connection.execute(
+        "INSERT INTO financial_snapshots VALUES (7,?,100000,50000,0.25,2.0,'medium')",
+        (now_text,),
+    )
+    connection.commit()
+    return connection
+
+
+def test_progress_snapshot_reads_entitlement_consent_and_all_progress_data_in_one_uow():
+    connection = _connection()
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        snapshot = uow.paid_followup.get_progress_snapshot(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+
+    assert isinstance(snapshot, PaidFollowupProgressSnapshot)
+    assert snapshot.plan == "helper"
+    assert (snapshot.done, snapshot.total) == (1, 2)
+    assert snapshot.completed_late == 1
+    assert snapshot.open_overdue == 1
+    assert snapshot.repeated_tasks == (("task-open", "Сократить расходы", 2),)
+    assert len(snapshot.financial_snapshots) == 1
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _connection(consent=False),
+        _connection(blocked=True),
+        _connection(expires_at=NOW - timedelta(seconds=1)),
+    ],
+)
+def test_progress_snapshot_fails_closed_without_current_consent_or_entitlement(connection):
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        snapshot = uow.paid_followup.get_progress_snapshot(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+
+    assert snapshot is None
+    connection.close()
+
+
+def test_progress_snapshot_requires_same_users_fence_to_be_locked_first():
+    connection = _connection()
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        with pytest.raises(RuntimeError, match="fence must be locked first"):
+            uow.paid_followup.get_progress_snapshot(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+
+    connection.close()
+
+
+def test_progress_snapshot_rejects_another_users_fence():
+    connection = _connection()
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        with pytest.raises(RuntimeError, match="fence must be locked first"):
+            uow.paid_followup.get_progress_snapshot(
+                user_id=8, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+
+    connection.close()
