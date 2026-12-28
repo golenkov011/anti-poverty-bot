@@ -31,9 +31,10 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 
 ### Plan creation and task carry-forward
 
-- `commercial.py` still calls `add_plan_tasks` and `carry_forward_archived_task`.
-- Both storage functions in `commercial_storage.py` write action-plan/task/reminder rows through their own database transactions, not the new USER_DATA UoW.
-- The `/done` and `/reschedule` commands are migrated, but plan creation and carry-forward are not.
+- `/carry_task` was migrated in G352 to the paid follow-up USER_DATA capability; the legacy helper remains but the inspected command no longer calls it.
+- `commercial.py` still calls `add_plan_tasks` for premium plan creation.
+- `add_plan_tasks` includes exact paid-charge and latest-premium-subscription validation before archiving the previous plan and inserting the new plan. Migrating it requires a narrow payment-proof capability composed with the user-data fence and a reviewed lock order; it must not be reduced to a separate preflight read.
+- The `/done`, `/reschedule`, and `/carry_task` commands are migrated; premium plan creation is not.
 
 ### Reminder settings and delivery
 
@@ -61,7 +62,7 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 ## Priority order
 
 1. Diagnostic progress read/write/delete migration is completed in G351; concurrent revoke/write runtime tests remain unexecuted.
-2. Migrate plan creation and carry-forward task writes.
+2. Design and migrate premium plan creation with a narrow, transaction-bound paid-charge proof; carry-forward is completed in G352.
 3. Migrate reminder settings reads/writes; A4.4 delivery lease remains blocked on schema approval.
 4. Migrate financial snapshot and expense-breakdown writers/readers.
 5. Inventory and fence all remaining AI usage/admin reconciliation operations by their accounting purpose, without suppressing confirmed provider-cost settlement.
