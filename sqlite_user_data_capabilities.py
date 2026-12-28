@@ -91,17 +91,21 @@ class SQLiteUserDataAIConsentCapability:
             "SELECT 1 FROM ai_consents WHERE user_id=?", (user_id,)
         ).fetchone() is not None
 
-    def set_ai_consent(self, *, user_id: int, now: datetime) -> None:
+    def set_ai_consent(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> None:
         self._require_user_transaction(user_id)
         if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
         fence = self._connection.execute(
             "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
             (user_id,),
         ).fetchone()
         privacy = self._connection.execute(
-            "SELECT 1 FROM privacy_acceptances WHERE user_id=?",
-            (user_id,),
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
         ).fetchone()
         if fence is None or bool(fence[0]) or privacy is None:
             raise PermissionError("current privacy consent and an unblocked fence are required")
