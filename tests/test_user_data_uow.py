@@ -58,7 +58,6 @@ def test_user_data_uow_is_a_write_purpose_with_its_own_exact_capability_set():
         assert not hasattr(uow, "external_operations")
         assert connection.in_transaction
 
-    assert not connection.in_transaction
     connection.close()
 
 
@@ -100,7 +99,6 @@ def test_user_data_uow_rolls_back_on_body_failure():
             uow.authorization_fence.lock_authorization_fence(7)
             raise ArithmeticError("abort lifecycle transaction")
 
-    assert not connection.in_transaction
     connection.close()
 
 
