@@ -72,7 +72,7 @@ No build, lint, pytest, PostgreSQL, Neon, Infrlo, Telegram or production verific
 - `5b1a48e` — SQLite session route.
 - `0774939` — initial SQLite fenced privacy-consent reader.
 - `3a5337e`, `fde628c`, `d04c57b`, `8a01181`, `7665a40` — extract shared SQLite lock-order state and isolate/simplify user-data capability outside the large payment adapter.
-- `72fab5b`, `71febeb`, `6db57cc`, `ce19b32` — tighten timestamp validation, test coverage/naming and complete the manager protocol contract.
+- `72fab5b`, `71febeb`, `6db57cc`, `ce19b32`, `10ce961` — tighten timestamp validation, test coverage/naming and complete the manager protocol contract.
 - `17012df`, `226a4d0`, `5dea42a`, `4d22643`, `88feac6`, `6431874` — regression tests and test corrections.
 
 All commits target only `integration/final-diagnostic-polling-postgres-2026-12-21`. No merge, deploy, main-branch change, database operation, migration, CI run or external call was performed.
