@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import json
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -13,6 +14,7 @@ from transaction_uow import (
     UserPrivacyAcceptance,
     PaidFollowupProgressSnapshot,
     PaidFollowupTaskCompletionResult,
+    DiagnosticProgressRecord,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -50,6 +52,87 @@ class SQLiteUserDataPrivacyConsentCapability:
         return UserPrivacyAcceptance(
             user_id=row[0], accepted_at=parsed_at, version=row[2],
         )
+
+
+class SQLiteUserDataDiagnosticProgressCapability:
+    """Diagnostic progress reads/writes fenced by the user's current privacy consent."""
+
+    def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_user_transaction(self, user_id: int) -> None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("diagnostic progress capability requires its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for diagnostic progress")
+
+    def _has_current_consent(self, user_id: int, privacy_version: str) -> bool:
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return False
+        acceptance = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        return acceptance is not None
+
+    def save_progress_record(
+        self, *, user_id: int, answers_json: str, current_step: str,
+        privacy_version: str
+    ) -> bool:
+        self._require_user_transaction(user_id)
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(answers_json, str) or not answers_json or len(answers_json) > 65536:
+            raise ValueError("diagnostic progress JSON must be bounded and non-empty")
+        if not isinstance(current_step, str) or not current_step or len(current_step) > 64:
+            raise ValueError("diagnostic progress step must be bounded and non-empty")
+        try:
+            payload = json.loads(answers_json)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise ValueError("diagnostic progress must be valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("diagnostic progress JSON must be an object")
+        if not self._has_current_consent(user_id, privacy_version):
+            return False
+        self._connection.execute(
+            "INSERT INTO diagnostic_progress (user_id,answers_json,current_step) "
+            "VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "answers_json=excluded.answers_json,current_step=excluded.current_step",
+            (user_id, answers_json, current_step),
+        )
+        return True
+
+    def get_progress_record(
+        self, *, user_id: int, privacy_version: str
+    ) -> DiagnosticProgressRecord | None:
+        self._require_user_transaction(user_id)
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not self._has_current_consent(user_id, privacy_version):
+            return None
+        row = self._connection.execute(
+            "SELECT answers_json,current_step FROM diagnostic_progress WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return DiagnosticProgressRecord(
+            user_id=user_id, answers_json=str(row[0]), current_step=str(row[1])
+        )
+
+    def delete_progress_record(self, *, user_id: int) -> bool:
+        self._require_user_transaction(user_id)
+        self._connection.execute(
+            "DELETE FROM diagnostic_progress WHERE user_id=?", (user_id,)
+        )
+        return True
 
 
 class SQLiteUserDataAIConsentCapability:
