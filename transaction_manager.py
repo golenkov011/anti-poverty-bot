@@ -130,6 +130,7 @@ class _UserDataUnitOfWork:
     reminder_settings: UserDataReminderSettingsCapability
     expense_breakdowns: UserDataExpenseBreakdownCapability
     financial_history: UserDataFinancialHistoryCapability
+    diagnostic_finalization: UserDataDiagnosticFinalizationCapability
 
 
 class DefaultTransactionManager:
@@ -215,6 +216,8 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide an expense breakdown capability")
             if not isinstance(capabilities.financial_history, UserDataFinancialHistoryCapability):
                 raise TypeError("backend did not provide a financial history capability")
+            if not isinstance(capabilities.diagnostic_finalization, UserDataDiagnosticFinalizationCapability):
+                raise TypeError("backend did not provide a diagnostic finalization capability")
             return _UserDataUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
@@ -226,6 +229,7 @@ class DefaultTransactionManager:
                 reminder_settings=capabilities.reminder_settings,
                 expense_breakdowns=capabilities.expense_breakdowns,
                 financial_history=capabilities.financial_history,
+                diagnostic_finalization=capabilities.diagnostic_finalization,
             )
 
         return self._unit_of_work(read_only=False, build=build)
