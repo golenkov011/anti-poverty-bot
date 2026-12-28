@@ -2949,13 +2949,30 @@ def advance_reminder(user_id: int) -> None:
         conn.commit()
 
 
-def get_due_task_reminders(limit: int = 100):
+def get_due_task_reminder_candidates(limit: int = 100):
     """List due reminder identifiers only; task content is fetched after consent checks."""
     now = _iso(utc_now())
     with get_db() as conn:
         return _execute(
             conn,
             "SELECT tr.task_id,tr.user_id "
+            "FROM task_reminders tr "
+            "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+            "JOIN user_reminders ur ON ur.user_id=tr.user_id "
+            "WHERE tr.enabled=1 AND ur.enabled=1 AND at.status='open' AND tr.next_at<=? "
+            "ORDER BY tr.next_at,tr.user_id LIMIT ?",
+            (now, limit),
+        ).fetchall()
+
+
+
+def get_due_task_reminders(limit: int = 100):
+    """Legacy full reminder projection; active workers use identifier-only candidates."""
+    now = _iso(utc_now())
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT tr.task_id,tr.user_id,at.title,at.due_at "
             "FROM task_reminders tr "
             "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
             "JOIN user_reminders ur ON ur.user_id=tr.user_id "
