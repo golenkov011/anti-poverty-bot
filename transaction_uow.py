@@ -501,6 +501,23 @@ class UserDataPrivacyConsentCapability(Protocol):
 
 
 @runtime_checkable
+class UserDataLifecycleCapability(Protocol):
+    """Atomic privacy revoke/account-close mutations inside the caller-owned UoW."""
+
+    def revoke_privacy_consent(
+        self, *, transition: AuthorizationFenceTransition
+    ) -> None:
+        """Block the fence and erase revocable product data in this transaction."""
+        ...
+
+    def close_account(
+        self, *, transition: AuthorizationFenceTransition, now: datetime
+    ) -> None:
+        """Block the fence, erase account data and close local entitlement atomically."""
+        ...
+
+
+@runtime_checkable
 class ComposedUnitOfWork(Protocol):
     """Base transaction context; implementation owns one connection and one commit."""
 
@@ -513,6 +530,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
     authorization_fence: AuthorizationFenceCapability
     privacy_consent: UserDataPrivacyConsentCapability
+    lifecycle: UserDataLifecycleCapability
 
 
 @runtime_checkable
@@ -596,6 +614,7 @@ class UserDataCapabilitySet:
 
     authorization_fence: AuthorizationFenceCapability
     privacy_consent: UserDataPrivacyConsentCapability
+    lifecycle: UserDataLifecycleCapability
 
 
 @dataclass(frozen=True, slots=True)
