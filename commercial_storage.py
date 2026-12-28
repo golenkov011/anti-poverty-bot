@@ -2297,6 +2297,22 @@ def get_financial_snapshots(user_id: int, limit: int = 2):
         ).fetchall()
 
 
+def get_financial_snapshots_with_consent(user_id: int, limit: int = 2):
+    """Read financial history under one same-user fence and current-consent UoW."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    if type(limit) is not int or not 1 <= limit <= 12:
+        raise ValueError("financial history limit must be between 1 and 12")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
+        if acceptance is None:
+            return None
+        return uow.financial_history.get_snapshots(
+            user_id=user_id, privacy_version=acceptance.version, limit=limit
+        )
+
+
 def add_plan_tasks(
     user_id: int,
     titles: list[str],
