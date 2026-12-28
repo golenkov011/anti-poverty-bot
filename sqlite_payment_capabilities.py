@@ -341,7 +341,7 @@ class SQLitePaymentRefundCapability:
         self._require_payment_lock(snapshot.user_id)
         cursor = self._connection.execute(
             "SELECT c.initial_charge_id,c.user_id,c.invoice_payload,c.plan,c.currency,"
-            "c.amount,c.last_charge_id,c.state,"
+            "c.amount,c.last_charge_id,c.auto_renew,c.state,"
             "CASE WHEN p.charge_id IS NOT NULL AND p.payload=c.invoice_payload "
             "AND p.plan=c.plan AND p.currency=c.currency AND p.amount=c.amount "
             "THEN 1 ELSE 0 END AS original_payment_matches "
@@ -363,6 +363,7 @@ class SQLitePaymentRefundCapability:
                 currency=row["currency"],
                 amount=row["amount"],
                 last_charge_id=row["last_charge_id"],
+                auto_renew=row["auto_renew"],
                 state=row["state"],
                 original_payment_matches=bool(row["original_payment_matches"]),
             )
