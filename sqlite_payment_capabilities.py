@@ -567,11 +567,18 @@ class SQLitePaymentIntentCapability:
         if payment is None:
             return 0
         subscription = self._connection.execute(
-            "SELECT 1 FROM subscriptions WHERE user_id=? AND status='active' "
+            "SELECT expires_at FROM subscriptions WHERE user_id=? AND status='active' "
             "AND plan='premium' AND last_payment_charge_id=?",
             (user_id, charge_id),
         ).fetchone()
         if subscription is None:
+            return 0
+        subscription_expiry = _load_dt(subscription["expires_at"])
+        if subscription_expiry is None:
+            return 0
+        if subscription_expiry.tzinfo is None:
+            subscription_expiry = subscription_expiry.replace(tzinfo=timezone.utc)
+        if subscription_expiry <= now.astimezone(timezone.utc):
             return 0
 
         plan_id = uuid.uuid5(
