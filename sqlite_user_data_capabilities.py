@@ -5,9 +5,8 @@ import sqlite3
 from datetime import datetime, timezone
 
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
-from transaction_uow import UserPrivacyAcceptance
+from transaction_uow import AuthorizationFenceCapability, UserPrivacyAcceptance
 from user_authorization_fence import (
-    AuthorizationFenceCapability,
     AuthorizationFenceReason,
     AuthorizationFenceTransition,
 )
@@ -82,7 +81,6 @@ class SQLiteUserDataLifecycleCapability:
             raise ValueError("lifecycle transition has an invalid reason or dispatch state")
         if self._order.fence_user_id != transition.user_id:
             raise RuntimeError("authorization fence must be locked first for user-data lifecycle")
-    
     def _delete_product_rows(self, *, user_id: int, tables: tuple[str, ...]) -> None:
         # This fixed allowlist intentionally excludes payments, subscriptions,
         # ExternalOperation records, Telegram inbox events and audit evidence.
