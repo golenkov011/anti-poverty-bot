@@ -39,6 +39,7 @@ from transaction_uow import (
     UserDataCapabilitySet,
     UserDataComposedUnitOfWork,
     UserDataPrivacyConsentCapability,
+    UserDataLifecycleCapability,
 )
 
 
@@ -114,6 +115,7 @@ class _UserDataUnitOfWork:
     purpose: TransactionPurpose
     authorization_fence: AuthorizationFenceCapability
     privacy_consent: UserDataPrivacyConsentCapability
+    lifecycle: UserDataLifecycleCapability
 
 
 class DefaultTransactionManager:
@@ -185,10 +187,13 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide an authorization-fence capability for user data")
             if not isinstance(capabilities.privacy_consent, UserDataPrivacyConsentCapability):
                 raise TypeError("backend did not provide a privacy-consent capability")
+            if not isinstance(capabilities.lifecycle, UserDataLifecycleCapability):
+                raise TypeError("backend did not provide a user-data lifecycle capability")
             return _UserDataUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
                 privacy_consent=capabilities.privacy_consent,
+                lifecycle=capabilities.lifecycle,
             )
 
         return self._unit_of_work(read_only=False, build=build)
