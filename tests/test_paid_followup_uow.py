@@ -328,3 +328,102 @@ def test_calendar_rebalance_requires_same_user_fence_lock_first():
                 user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
             )
     connection.close()
+
+
+def _archive_connection(*, consent=True, blocked=False, active=True):
+    connection = _SharedMemoryDatabase()
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY, authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE privacy_acceptances (
+            user_id INTEGER PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL
+        );
+        CREATE TABLE subscriptions (
+            user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, plan TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        CREATE TABLE action_tasks (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
+            due_at TEXT NOT NULL, status TEXT NOT NULL, completed_at TEXT,
+            created_at TEXT NOT NULL, plan_id TEXT NOT NULL,
+            schedule_locked INTEGER NOT NULL DEFAULT 0, supersedes_task_id TEXT
+        );
+        """
+    )
+    now_text = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO user_authorization_fences VALUES (7,1,?,?,?)",
+        (int(blocked), "privacy_revoke" if blocked else "authorized_restore", now_text),
+    )
+    if consent:
+        connection.execute(
+            "INSERT INTO privacy_acceptances VALUES (7,?,?)",
+            (now_text, PRIVACY_VERSION),
+        )
+    if active:
+        connection.execute(
+            "INSERT INTO subscriptions VALUES (7,'active','helper',?)",
+            ((NOW + timedelta(days=30)).isoformat(),),
+        )
+    connection.executemany(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            ("archived-1",7,"Сократить расходы",(NOW-timedelta(days=5)).isoformat(),
+             "archived",None,(NOW-timedelta(days=10)).isoformat(),"plan-old",0,None),
+            ("archived-2",7,"Создать резерв",(NOW-timedelta(days=4)).isoformat(),
+             "archived",None,(NOW-timedelta(days=9)).isoformat(),"plan-old",0,None),
+            ("carried-1",7,"Сократить расходы",(NOW+timedelta(days=2)).isoformat(),
+             "open",None,now_text,"plan-new",1,"archived-1"),
+            ("other-user",8,"Чужая задача",now_text,"archived",None,now_text,"plan-other",0,None),
+        ],
+    )
+    connection.commit()
+    return connection
+
+
+def test_archived_open_task_snapshot_excludes_carried_tasks_and_other_users():
+    connection = _archive_connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        tasks = uow.paid_followup.get_archived_open_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=30
+        )
+    assert [(task.task_id, task.title) for task in tasks] == [
+        ("archived-2", "Создать резерв")
+    ]
+    assert tasks[0].plan_id == "plan-old"
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _archive_connection(consent=False),
+        _archive_connection(blocked=True),
+        _archive_connection(active=False),
+    ],
+)
+def test_archived_open_task_snapshot_fails_closed_without_consent_or_paid_access(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.get_archived_open_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=30
+        ) is None
+    connection.close()
+
+
+def test_archived_open_task_snapshot_requires_same_user_fence_lock_first():
+    connection = _archive_connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.paid_followup.get_archived_open_tasks(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=30
+            )
+    connection.close()
