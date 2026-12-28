@@ -9,6 +9,7 @@ import uuid
 import os
 import json
 import re
+import sqlite3
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone, time
@@ -17,12 +18,92 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from models import MAX_MONEY_KOPECKS
 
 from storage import (
-    get_db, _execute, _backend, _save_user_record, _validate_progress_payload, StorageError
+    get_db, _execute, _backend, _save_user_record, _validate_progress_payload,
+    StorageError, DB_PATH,
 )
 
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _user_data_transaction_manager():
+    """Build the approved SQLite lifecycle UoW; unsupported backends fail closed."""
+    if _backend() != "sqlite":
+        raise StorageError(
+            "PostgreSQL user-data lifecycle adapter is not implemented; operation refused"
+        )
+    from sqlite_payment_capabilities import create_sqlite_transaction_manager
+
+    db_path = os.getenv("SQLITE_DB_PATH", DB_PATH).strip() or DB_PATH
+    return create_sqlite_transaction_manager(
+        lambda: sqlite3.connect(db_path)
+    )
+
+
+def begin_account_close(user_id: int):
+    """Persist ACCOUNT_CLOSE before any Telegram cancellation request."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        return uow.lifecycle.begin_account_close_for_user(
+            user_id=user_id,
+            now=utc_now(),
+        )
+
+
+def get_account_close_subscription_state(user_id: int):
+    """Return the exact active subscription and its provider-chain state."""
+    with get_db() as conn:
+        subscription = _execute(
+            conn,
+            "SELECT * FROM subscriptions WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return None
+        chain = _execute(
+            conn,
+            "SELECT auto_renew FROM telegram_subscription_chains "
+            "WHERE user_id=? AND initial_charge_id=?",
+            (user_id, subscription["telegram_charge_id"]),
+        ).fetchone()
+    return {
+        "subscription": subscription,
+        "chain_auto_renew": chain["auto_renew"] if chain is not None else None,
+    }
+
+
+def finalize_account_close(user_id: int, cancellation) -> None:
+    """Erase local account data only after the account-close fence and proof exist."""
+    from transaction_uow import AccountCloseCancellationReceipt
+    from user_authorization_fence import (
+        AuthorizationFenceReason,
+        AuthorizationFenceTransition,
+    )
+
+    if not isinstance(cancellation, AccountCloseCancellationReceipt):
+        raise TypeError("cancellation must be an AccountCloseCancellationReceipt")
+    if cancellation.user_id != user_id:
+        raise ValueError("cancellation receipt does not match the account owner")
+    now = utc_now()
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        if (
+            not fence.dispatch_blocked
+            or fence.reason is not AuthorizationFenceReason.ACCOUNT_CLOSE
+        ):
+            raise RuntimeError("account-close fence is missing or not blocked")
+        transition = AuthorizationFenceTransition(
+            user_id=user_id,
+            expected_version=fence.authorization_version,
+            reason=AuthorizationFenceReason.ACCOUNT_CLOSE,
+            dispatch_blocked=True,
+            updated_at=now,
+        )
+        uow.lifecycle.close_account(
+            transition=transition,
+            cancellation=cancellation,
+            now=now,
+        )
 
 
 def _iso(value: datetime) -> str:
@@ -3675,30 +3756,17 @@ def has_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> 
 
 
 def revoke_privacy_consent(user_id: int) -> None:
-    """Withdraw diagnostic-data consent and erase related product data atomically.
+    """Revoke consent through the shared fence-first user-data transaction.
 
     Payment ledger and subscription records are retained; subscription cancellation
     remains a separate action. Telegram chat history and provider logs are outside
     this application's database and cannot be removed by this function.
     """
-    with get_db() as conn:
-        # This table is keyed by request_id rather than user_id. Remove its
-        # operator-side reconciliation metadata before deleting the user-owned
-        # AI request rows that identify the owner.
-        _execute(
-            conn,
-            "DELETE FROM ai_request_reconciliation_confirmations "
-            "WHERE request_id IN (SELECT request_id FROM ai_requests WHERE user_id=?)",
-            (user_id,),
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.lifecycle.revoke_privacy_consent_for_user(
+            user_id=user_id,
+            now=utc_now(),
         )
-        for table in (
-            "privacy_acceptances", "user_answers", "diagnostic_progress",
-            "financial_snapshots", "plan_diagnostic_links", "task_reminders", "task_schedule_events", "action_tasks", "action_plan_revisions", "user_reminders",
-            "ai_consents", "ai_usage", "ai_requests", "expense_breakdowns", "payment_intents",
-            "payment_recovery_confirmations",
-        ):
-            _execute(conn, f"DELETE FROM {table} WHERE user_id=?", (user_id,))
-        conn.commit()
 
 
 def delete_account_data(user_id: int) -> None:
