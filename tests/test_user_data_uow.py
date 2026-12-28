@@ -22,8 +22,8 @@ from user_authorization_fence import (
 )
 
 
-def _connection_with_lifecycle_rows(*, with_acceptance=True):
-    connection = sqlite3.connect(":memory:")
+def _connection_with_lifecycle_rows(*, with_acceptance=True, db_path=None):
+    connection = sqlite3.connect(str(db_path) if db_path is not None else ":memory:")
     connection.executescript(
         """
         CREATE TABLE user_authorization_fences (
@@ -211,6 +211,16 @@ def test_user_data_session_route_builds_capabilities_only_once():
 
 
 
+
+def _manager_for_path(db_path):
+    return DefaultTransactionManager(
+        SQLiteTransactionSessionFactory(
+            _connection_factory=lambda: sqlite3.connect(db_path),
+            _capability_builder=sqlite_capability_builder,
+        )
+    )
+
+
 def _seed_user_product_data(connection):
     tables = (
         "user_answers", "diagnostic_progress", "financial_snapshots",
@@ -241,10 +251,12 @@ def _blocked_transition(reason):
     )
 
 
-def test_privacy_revoke_atomically_blocks_fence_and_deletes_product_data_but_retains_payment_evidence():
-    connection = _connection_with_lifecycle_rows()
-    _seed_user_product_data(connection)
-    manager = _manager(connection)
+def test_privacy_revoke_atomically_blocks_fence_and_deletes_product_data_but_retains_payment_evidence(tmp_path):
+    db_path = str(tmp_path / "privacy-revoke.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    manager = _manager_for_path(db_path)
 
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
@@ -252,27 +264,30 @@ def test_privacy_revoke_atomically_blocks_fence_and_deletes_product_data_but_ret
             AuthorizationFenceReason.PRIVACY_REVOKE
         ))
 
-    fence = connection.execute(
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone()
     assert fence == (2, 1, "privacy_revoke")
-    assert connection.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 0
-    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
-    assert connection.execute("SELECT COUNT(*) FROM ai_requests WHERE user_id=7").fetchone()[0] == 0
-    assert connection.execute("SELECT COUNT(*) FROM ai_request_reconciliation_confirmations").fetchone()[0] == 0
-    assert connection.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
-    assert connection.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
-    subscription = connection.execute(
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM ai_requests WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM ai_request_reconciliation_confirmations").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
+    assert observer.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
+    subscription = observer.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=7"
     ).fetchone()
     assert subscription == ("active", 1)
-    connection.close()
+    observer.close()
 
 
-def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_financial_ledger():
-    connection = _connection_with_lifecycle_rows()
-    _seed_user_product_data(connection)
-    manager = _manager(connection)
+def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_financial_ledger(tmp_path):
+    db_path = str(tmp_path / "account-close.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    manager = _manager_for_path(db_path)
 
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
@@ -286,25 +301,28 @@ def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_
             now=datetime(2026, 12, 28, tzinfo=timezone.utc),
         )
 
-    fence = connection.execute(
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone()
     assert fence == (2, 1, "account_close")
-    assert connection.execute("SELECT COUNT(*) FROM terms_acceptances WHERE user_id=7").fetchone()[0] == 0
-    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
-    subscription = connection.execute(
+    assert observer.execute("SELECT COUNT(*) FROM terms_acceptances WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    subscription = observer.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=7"
     ).fetchone()
     assert subscription == ("cancelled", 0)
-    assert connection.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
-    assert connection.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
-    connection.close()
+    assert observer.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
+    assert observer.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
 
 
-def test_user_data_lifecycle_requires_fence_lock_before_deletion():
-    connection = _connection_with_lifecycle_rows()
-    _seed_user_product_data(connection)
-    manager = _manager(connection)
+def test_user_data_lifecycle_requires_fence_lock_before_deletion(tmp_path):
+    db_path = str(tmp_path / "missing-fence-lock.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    manager = _manager_for_path(db_path)
 
     with manager.user_data_unit_of_work() as uow:
         with pytest.raises(RuntimeError, match="fence must be locked first"):
@@ -312,37 +330,42 @@ def test_user_data_lifecycle_requires_fence_lock_before_deletion():
                 AuthorizationFenceReason.PRIVACY_REVOKE
             ))
 
-    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
-    connection.close()
+    observer = sqlite3.connect(db_path)
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
 
 
-def test_user_data_lifecycle_rolls_back_fence_transition_when_product_delete_fails():
-    connection = _connection_with_lifecycle_rows()
-    _seed_user_product_data(connection)
-    connection.execute("DROP TABLE action_tasks")
-    connection.commit()
-    manager = _manager(connection)
+def test_user_data_lifecycle_rolls_back_fence_transition_when_product_delete_fails(tmp_path):
+    db_path = str(tmp_path / "lifecycle-rollback.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute("DROP TABLE action_tasks")
+    setup.commit()
+    setup.close()
+    manager = _manager_for_path(db_path)
 
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.OperationalError):
         with manager.user_data_unit_of_work() as uow:
             uow.authorization_fence.lock_authorization_fence(7)
             uow.lifecycle.revoke_privacy_consent(transition=_blocked_transition(
                 AuthorizationFenceReason.PRIVACY_REVOKE
             ))
 
-    fence = connection.execute(
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone()
     assert fence == (1, 0, "authorized_restore")
-    assert connection.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
-    connection.close()
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
 
 
-
-def test_account_close_rejects_cancellation_receipt_for_another_user():
-    connection = _connection_with_lifecycle_rows()
-    _seed_user_product_data(connection)
-    manager = _manager(connection)
+def test_account_close_rejects_cancellation_receipt_for_another_user(tmp_path):
+    db_path = str(tmp_path / "mismatched-cancellation.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    manager = _manager_for_path(db_path)
 
     with pytest.raises(ValueError, match="does not match the account owner"):
         with manager.user_data_unit_of_work() as uow:
@@ -357,9 +380,10 @@ def test_account_close_rejects_cancellation_receipt_for_another_user():
                 now=datetime(2026, 12, 28, tzinfo=timezone.utc),
             )
 
-    fence = connection.execute(
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone()
     assert fence == (1, 0, "authorized_restore")
-    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
-    connection.close()
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
