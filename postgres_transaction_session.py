@@ -107,14 +107,14 @@ class PostgresTransactionSession:
             raise RuntimeError("PostgreSQL transaction session begin called more than once")
         if type(read_only) is not bool:
             raise TypeError("read_only must be bool")
-        if self._transaction_status() is not TransactionStatus.IDLE:
+        if self._transaction_status() != TransactionStatus.IDLE:
             raise RuntimeError("PostgreSQL connection must be idle before begin")
 
         self._begin_attempted = True
         statement = "BEGIN READ ONLY" if read_only else "BEGIN"
         try:
             self._connection.execute(statement)
-            if self._transaction_status() is not TransactionStatus.INTRANS:
+            if self._transaction_status() != TransactionStatus.INTRANS:
                 raise PostgresTransactionError(
                     "PostgreSQL did not enter the requested transaction"
                 )
@@ -124,7 +124,7 @@ class PostgresTransactionSession:
             # begin() owns cleanup because the manager considers a failed begin
             # not to have started a transaction.
             try:
-                if self._transaction_status() is not TransactionStatus.IDLE:
+                if self._transaction_status() != TransactionStatus.IDLE:
                     self._connection.rollback()
             except BaseException as rollback_error:
                 _add_cleanup_note(exc, "PostgreSQL begin rollback", rollback_error)
@@ -239,7 +239,7 @@ class PostgresTransactionSession:
         self._commit_attempted = True
         try:
             self._connection.commit()
-        except BaseException:
+        except Exception:
             raise PostgresCommitOutcomeUnknown(
                 "PostgreSQL transaction commit failed; outcome may be unknown"
             ) from None
@@ -254,9 +254,9 @@ class PostgresTransactionSession:
             raise RuntimeError("PostgreSQL transaction session has no rollbackable transaction")
         self._rollback_attempted = True
         try:
-            if self._transaction_status() is not TransactionStatus.IDLE:
+            if self._transaction_status() != TransactionStatus.IDLE:
                 self._connection.rollback()
-        except BaseException:
+        except Exception:
             raise PostgresTransactionError(
                 "PostgreSQL transaction rollback failed"
             ) from None
@@ -271,7 +271,7 @@ class PostgresTransactionSession:
         self._active = False
         try:
             self._connection.close()
-        except BaseException:
+        except Exception:
             raise PostgresTransactionError(
                 "PostgreSQL transaction connection close failed"
             ) from None
@@ -307,13 +307,13 @@ class PostgresTransactionSessionFactory:
             raise TypeError("connection_factory must return a psycopg.Connection")
 
         try:
-            if connection.info.transaction_status is not TransactionStatus.IDLE:
+            if connection.info.transaction_status != TransactionStatus.IDLE:
                 raise RuntimeError(
                     "PostgreSQL connection factory must return a fresh idle connection"
                 )
             connection.autocommit = True
             connection.row_factory = dict_row
-        except BaseException as exc:
+        except Exception as exc:
             try:
                 connection.close()
             except BaseException as close_error:
