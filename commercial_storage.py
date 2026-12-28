@@ -2064,10 +2064,8 @@ def finalize_diagnostic(
     selected_titles = tuple(title.strip() for title in task_titles)
     due_days = tuple(_plan_task_due_days(list(selected_titles), horizon_days))
     now = utc_now()
-    command_ids = {
-        "plan_id": uuid.uuid4().hex,
-        "snapshot_id": uuid.uuid4().hex,
-    }
+    plan_id = uuid.uuid4().hex
+    snapshot_id = uuid.uuid4().hex
     with _user_data_transaction_manager().user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(user_id)
         acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
@@ -2084,8 +2082,8 @@ def finalize_diagnostic(
             task_titles=selected_titles,
             due_days=due_days,
             now=now,
-            plan_id=command_ids["plan_id"],
-            snapshot_id=command_ids["snapshot_id"],
+            plan_id=plan_id,
+            snapshot_id=snapshot_id,
         )
         return uow.diagnostic_finalization.finalize_diagnostic(command=command)
 
