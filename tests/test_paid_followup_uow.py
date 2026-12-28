@@ -560,3 +560,39 @@ def test_plan_history_snapshot_requires_same_user_fence_lock_first():
                 user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=5
             )
     connection.close()
+
+
+def test_calendar_rebalance_and_task_snapshot_share_one_authorized_uow():
+    connection = _calendar_connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        adjusted = uow.paid_followup.rebalance_overdue_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+        tasks = uow.paid_followup.get_plan_calendar(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+    assert adjusted == 1
+    assert len(tasks) == 1
+    assert tasks[0].task_id == "task-overdue"
+    assert tasks[0].due_at == (NOW+timedelta(days=1)).isoformat()
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _calendar_connection(consent=False),
+        _calendar_connection(blocked=True),
+        _calendar_connection(active=False),
+    ],
+)
+def test_calendar_snapshot_fails_closed_without_consent_or_paid_access(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.get_plan_calendar(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        ) is None
+    connection.close()
