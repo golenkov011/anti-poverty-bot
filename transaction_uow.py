@@ -622,6 +622,18 @@ class UserDataDiagnosticProgressCapability(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ArchivedTaskSnapshot:
+    """Immutable unfinished archived task available for explicit carry-forward."""
+
+    task_id: str
+    plan_id: str
+    title: str
+    due_at: str
+    created_at: str
+    schedule_locked: bool
+
+
+@dataclass(frozen=True, slots=True)
 class PaidFollowupProgressSnapshot:
     """One consistent, authorized projection for the paid /progress command."""
 
@@ -662,6 +674,13 @@ class UserDataPaidFollowupCapability(Protocol):
         self, *, user_id: int, privacy_version: str, now: datetime
     ) -> int | None:
         """Adapt the active plan only while current consent and paid entitlement are valid."""
+        ...
+
+
+    def get_archived_open_tasks(
+        self, *, user_id: int, privacy_version: str, now: datetime, limit: int
+    ) -> tuple[ArchivedTaskSnapshot, ...] | None:
+        """List only uncarried archived tasks under current consent and paid entitlement."""
         ...
 
     def complete_task_and_rebalance(
