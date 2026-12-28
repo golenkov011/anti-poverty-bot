@@ -122,6 +122,39 @@ class SQLiteUserDataLifecycleCapability:
         )
         return self._authorization_fence.lock_authorization_fence(user_id)
 
+    def accept_privacy_consent_for_user(
+        self, *, user_id: int, version: str, now: datetime
+    ) -> None:
+        """Atomically store explicit consent and restore only a non-closed account."""
+        self._validate_user_and_time(user_id, now)
+        acceptance = UserPrivacyAcceptance(
+            user_id=user_id,
+            accepted_at=now,
+            version=version,
+        )
+        record = self._lock_or_create_blocked_fence(user_id=user_id, now=now)
+        if record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE:
+            raise RuntimeError("account close is irreversible")
+        if record.dispatch_blocked:
+            transition = AuthorizationFenceTransition(
+                user_id=user_id,
+                expected_version=record.authorization_version,
+                reason=AuthorizationFenceReason.AUTHORIZED_RESTORE,
+                dispatch_blocked=False,
+                updated_at=now,
+            )
+            self._authorization_fence.transition_authorization_fence(transition)
+        accepted_at = (
+            acceptance.accepted_at.astimezone(timezone.utc).isoformat(timespec="microseconds")
+            .replace("+00:00", "Z")
+        )
+        self._connection.execute(
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) "
+            "VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "accepted_at=excluded.accepted_at,version=excluded.version",
+            (user_id, accepted_at, acceptance.version),
+        )
+
     def revoke_privacy_consent_for_user(
         self, *, user_id: int, now: datetime
     ) -> None:
