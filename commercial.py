@@ -70,7 +70,7 @@ from commercial_storage import (
     get_subscription_for_cancellation,
     has_accepted_terms,
     has_privacy_consent,
-    list_tasks,
+    get_tasks_with_consent,
     get_plan_calendar,
     get_plan_history,
     get_archived_open_tasks,
@@ -3011,30 +3011,34 @@ async def _answer_telegram_blocks(message: Message, blocks: list[str]) -> None:
 @router.message(Command("plan"))
 async def show_plan(message: Message):
     try:
-        tasks = list_tasks(message.from_user.id)
+        tasks = get_tasks_with_consent(message.from_user.id)
     except Exception as exc:
         logging.error("Plan read failed (exception_type=%s)", type(exc).__name__)
         await message.answer("Не удалось загрузить план. Данные не изменены; попробуй позже.")
         return
-    if not tasks:
-        await message.answer("План пока не сформирован. Сначала пройди диагностику.")
-        return
-    blocks = ["ТВОЙ ПЛАН ДЕЙСТВИЙ:"]
-    for index, task in enumerate(tasks, 1):
-        marker = "✅" if task["status"] == "done" else "▫️"
-        blocks.append(
-            f"{marker} {index}. {task['title']}\n"
-            f"ID: {task['task_id']} · срок: {datetime.fromisoformat(task['due_at']).strftime('%d.%m.%Y')}"
+    if tasks is None:
+        await message.answer(
+            "Для просмотра плана нужно действующее согласие. Открой /privacy и при необходимости /accept_privacy."
         )
-    blocks.append("Чтобы отметить задачу: /done ID_ЗАДАЧИ")
+        return
     try:
         if not authorize_sensitive_data_delivery(message.from_user.id):
             return
     except Exception:
         log_exception_safely("Plan delivery authorization failed")
         return
+    if not tasks:
+        await message.answer("План пока не сформирован. Сначала пройди диагностику.")
+        return
+    blocks = ["ТВОЙ ПЛАН ДЕЙСТВИЙ:"]
+    for index, task in enumerate(tasks, 1):
+        marker = "✅" if task.status == "done" else "▫️"
+        blocks.append(
+            f"{marker} {index}. {task.title}\\n"
+            f"ID: {task.task_id} · срок: {datetime.fromisoformat(task.due_at).strftime('%d.%m.%Y')}"
+        )
+    blocks.append("Чтобы отметить задачу: /done ID_ЗАДАЧИ")
     await _answer_telegram_blocks(message, blocks)
-
 
 @router.message(Command("calendar"))
 async def show_plan_calendar(message: Message):
