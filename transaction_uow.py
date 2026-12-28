@@ -681,6 +681,7 @@ class TransactionManager(Protocol):
         self,
     ) -> AbstractContextManager[UserDataComposedUnitOfWork]:
         """Open a write transaction with user-data and fence capabilities only."""
+        ...
 
     def payment_unit_of_work(
         self, *, purpose: TransactionPurpose
