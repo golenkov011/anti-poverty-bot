@@ -247,6 +247,11 @@ class PostgresTransactionSession:
         if self._commit_attempted:
             raise RuntimeError("PostgreSQL transaction commit called more than once")
         self._commit_attempted = True
+        if self._transaction_status() == TransactionStatus.IDLE:
+            self._active = False
+            raise PostgresCommitOutcomeUnknown(
+                "PostgreSQL transaction ended before commit; outcome may be unknown"
+            )
         try:
             self._connection.commit()
         except Exception:
