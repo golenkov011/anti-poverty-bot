@@ -325,11 +325,13 @@ class PostgresTransactionSessionFactory:
                 )
             connection.autocommit = True
             connection.row_factory = dict_row
-        except Exception as exc:
+        except BaseException as exc:
             try:
                 connection.close()
             except BaseException as close_error:
                 _add_cleanup_note(exc, "PostgreSQL factory connection close", close_error)
+            if not isinstance(exc, Exception):
+                raise
             if isinstance(exc, RuntimeError):
                 raise
             raise PostgresTransactionConfigurationError(
