@@ -482,7 +482,11 @@ class UserPrivacyAcceptance:
     def __post_init__(self) -> None:
         if type(self.user_id) is not int or self.user_id <= 0:
             raise ValueError("privacy acceptance user_id must be positive")
-        if not isinstance(self.accepted_at, datetime) or self.accepted_at.tzinfo is None:
+        if (
+            not isinstance(self.accepted_at, datetime)
+            or self.accepted_at.tzinfo is None
+            or self.accepted_at.utcoffset() is None
+        ):
             raise ValueError("privacy acceptance timestamp must be timezone-aware")
         if not isinstance(self.version, str) or not self.version or len(self.version) > 128:
             raise ValueError("privacy acceptance version must be bounded and non-empty")
