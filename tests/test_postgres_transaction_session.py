@@ -23,10 +23,13 @@ class _FakeConnection:
         self.fail_commit = False
         self.fail_rollback = False
         self.fail_close = False
+        self.fail_begin = False
 
     def execute(self, sql):
         self.commands.append(sql)
         if sql in {"BEGIN", "BEGIN READ ONLY"}:
+            if self.fail_begin:
+                raise OSError("private begin detail")
             self.info.transaction_status = _Status.INTRANS
 
     def commit(self):
@@ -233,3 +236,103 @@ def test_session_does_not_publish_connection_property(fake_driver):
     session = _factory(_FakeConnection())()
     assert not hasattr(session, "connection")
     session.close()
+
+
+
+def test_factory_normalizes_connection_factory_failure(fake_driver):
+    factory = fake_driver.PostgresTransactionSessionFactory(
+        lambda: (_ for _ in ()).throw(OSError("private connect detail")),
+        _builder,
+    )
+    with pytest.raises(fake_driver.PostgresTransactionConfigurationError) as error:
+        factory()
+    assert "private connect detail" not in str(error.value)
+
+
+def test_begin_rejects_connection_that_becomes_non_idle(fake_driver):
+    connection = _FakeConnection(status=_Status.INTRANS)
+    session = fake_driver.PostgresTransactionSession(connection, _builder)
+    with pytest.raises(RuntimeError, match="idle"):
+        session.begin(read_only=False)
+    assert connection.commands == []
+    session.close()
+
+
+def test_begin_failure_is_normalized_and_connection_can_be_closed(fake_driver):
+    connection = _FakeConnection()
+    connection.fail_begin = True
+    session = _factory(connection)()
+    with pytest.raises(fake_driver.PostgresTransactionError) as error:
+        session.begin(read_only=False)
+    assert "private begin detail" not in str(error.value)
+    assert connection.rollback_calls == 0
+    session.close()
+
+
+def test_readiness_capability_is_available_only_in_read_only_mode(fake_driver):
+    class Readiness:
+        def get_external_operation_readiness(self, context):
+            return None
+
+    connection = _FakeConnection()
+    session = _factory(connection, lambda conn, purpose: Readiness())()
+    session.begin(read_only=True)
+    assert isinstance(session.readiness_capability(), Readiness)
+    session.rollback()
+    session.close()
+
+
+def test_readiness_capability_rejects_write_transaction(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+    session.begin(read_only=False)
+    with pytest.raises(RuntimeError, match="read-only"):
+        session.readiness_capability()
+    session.rollback()
+    session.close()
+
+
+def test_capability_builder_failure_is_normalized(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(
+        connection,
+        lambda conn, purpose: (_ for _ in ()).throw(OSError("private query detail")),
+    )()
+    session.begin(read_only=False)
+    with pytest.raises(fake_driver.PostgresTransactionError) as error:
+        session.user_data_capabilities()
+    assert "private query detail" not in str(error.value)
+    session.rollback()
+    session.close()
+
+
+def test_capability_access_after_commit_is_rejected(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+    session.begin(read_only=False)
+    session.commit()
+    with pytest.raises(RuntimeError, match="active"):
+        session.user_data_capabilities()
+    session.close()
+
+
+def test_rollback_is_attempted_at_most_once(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+    session.begin(read_only=False)
+    session.rollback()
+    with pytest.raises(RuntimeError, match="more than once"):
+        session.rollback()
+    assert connection.rollback_calls == 1
+    session.close()
+
+
+def test_failed_close_does_not_expose_provider_message(fake_driver):
+    connection = _FakeConnection()
+    connection.fail_close = True
+    session = _factory(connection)()
+    with pytest.raises(fake_driver.PostgresTransactionError) as error:
+        session.close()
+    assert "private close detail" not in str(error.value)
+    with pytest.raises(RuntimeError, match="more than once"):
+        session.close()
