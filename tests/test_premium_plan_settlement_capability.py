@@ -1,4 +1,5 @@
 import sqlite3
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -14,11 +15,17 @@ TITLES = ("Сократить расходы", "Контрольная точк�
 DUE_DAYS = (30, 30)
 
 
+def _open_connection(db_uri):
+    connection = sqlite3.connect(db_uri, uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
 def _connection(*, consent=True, blocked=False, payment_status="paid",
                 payment_plan="premium", latest_charge=CHARGE, subscription_status="active",
                 subscription_plan="premium", subscription_expires_at=None):
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
+    db_uri = f"file:premium-plan-{uuid.uuid4().hex}?mode=memory&cache=shared"
+    connection = _open_connection(db_uri)
     connection.executescript(
         """
         CREATE TABLE user_authorization_fences (
@@ -80,11 +87,11 @@ def _connection(*, consent=True, blocked=False, payment_status="paid",
         ((NOW + timedelta(days=2)).isoformat(),),
     )
     connection.commit()
-    return connection
+    return connection, db_uri
 
 
-def _create(connection, *, charge_id=CHARGE, user_id=7, titles=TITLES, due_days=DUE_DAYS):
-    manager = create_sqlite_transaction_manager(lambda: connection)
+def _create(db_uri, *, charge_id=CHARGE, user_id=7, titles=TITLES, due_days=DUE_DAYS):
+    manager = create_sqlite_transaction_manager(lambda: _open_connection(db_uri))
     with manager.payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
         fence = uow.authorization_fence.lock_authorization_fence(user_id)
         uow.payment.lock_payment_scope(user_id)
@@ -98,8 +105,8 @@ def _create(connection, *, charge_id=CHARGE, user_id=7, titles=TITLES, due_days=
 
 
 def test_premium_plan_archives_previous_plan_and_creates_tasks_and_reminders_atomically():
-    connection = _connection()
-    created = _create(connection)
+    connection, db_uri = _connection()
+    created = _create(db_uri)
     assert created == 2
     rows = connection.execute(
         "SELECT title,status,plan_id,due_at FROM action_tasks WHERE plan_id<> 'old-plan' ORDER BY title"
@@ -140,8 +147,8 @@ def test_premium_plan_archives_previous_plan_and_creates_tasks_and_reminders_ato
     ],
 )
 def test_premium_plan_fails_closed_without_exact_paid_current_premium_proof(kwargs):
-    connection = _connection(**kwargs)
-    created = _create(connection)
+    connection, db_uri = _connection(**kwargs)
+    created = _create(db_uri)
     assert created == 0
     assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 0
     assert connection.execute(
@@ -151,9 +158,9 @@ def test_premium_plan_fails_closed_without_exact_paid_current_premium_proof(kwar
 
 
 def test_premium_plan_creation_is_idempotent_for_exact_charge_and_content():
-    connection = _connection()
-    assert _create(connection) == 2
-    assert _create(connection) == 0
+    connection, db_uri = _connection()
+    assert _create(db_uri) == 2
+    assert _create(db_uri) == 0
     assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 1
     assert connection.execute(
         "SELECT COUNT(*) FROM action_tasks WHERE plan_id<>'old-plan'"
@@ -162,15 +169,15 @@ def test_premium_plan_creation_is_idempotent_for_exact_charge_and_content():
 
 
 def test_premium_plan_idempotency_key_cannot_be_reused_for_different_content():
-    connection = _connection()
-    assert _create(connection) == 2
+    connection, db_uri = _connection()
+    assert _create(db_uri) == 2
     with pytest.raises(RuntimeError, match="different plan content"):
-        _create(connection, titles=("Другое действие",), due_days=(30,))
+        _create(db_uri, titles=("Другое действие",), due_days=(30,))
     connection.close()
 
 
 def test_premium_plan_rejects_mismatched_title_and_due_day_lengths():
-    connection = _connection()
+    connection, db_uri = _connection()
     with pytest.raises(ValueError, match="same number"):
-        _create(connection, titles=("Одна задача",), due_days=(7, 14))
+        _create(db_uri, titles=("Одна задача",), due_days=(7, 14))
     connection.close()
