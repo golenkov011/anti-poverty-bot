@@ -3838,6 +3838,7 @@ async def ask_ai(message: Message):
                 user_id=message.from_user.id,
                 request_id=request_id,
                 privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
             )
         if not dispatch_allowed:
             if not fail_ai_request_by_id(request_id):
