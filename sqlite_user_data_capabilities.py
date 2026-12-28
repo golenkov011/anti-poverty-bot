@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 import json
+import re
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -458,6 +459,61 @@ class SQLiteUserDataPaidFollowupCapability:
             (task_id, user_id, new_due_at),
         )
         return True
+
+    def carry_forward_archived_task(
+        self, *, user_id: int, task_id: str, days_from_today: int,
+        privacy_version: str, now: datetime
+    ) -> str | None:
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+            return None
+        if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
+            raise ValueError("Carried task due date must be between 1 and 30 days")
+        archived = self._connection.execute(
+            "SELECT title FROM action_tasks WHERE user_id=? AND task_id=? AND status='archived'",
+            (user_id, task_id),
+        ).fetchone()
+        if archived is None:
+            return None
+        active = self._connection.execute(
+            "SELECT plan_id FROM action_tasks WHERE user_id=? "
+            "AND status IN ('open','done') ORDER BY created_at DESC,task_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if active is None or active["plan_id"] is None:
+            return None
+        duplicate = self._connection.execute(
+            "SELECT 1 FROM action_tasks WHERE user_id=? AND plan_id=? "
+            "AND status IN ('open','done') AND lower(trim(title))=lower(trim(?)) LIMIT 1",
+            (user_id, active["plan_id"], archived["title"]),
+        ).fetchone()
+        if duplicate is not None:
+            return None
+        now_utc = now.astimezone(timezone.utc)
+        now_iso = now_utc.isoformat()
+        due_at = (now_utc + timedelta(days=days_from_today)).isoformat()
+        new_task_id = uuid.uuid4().hex
+        inserted = self._connection.execute(
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at,completed_at,"
+            "schedule_locked,plan_id,supersedes_task_id) "
+            "VALUES (?,?,?,?,'open',?,NULL,1,?,?) ON CONFLICT DO NOTHING",
+            (
+                new_task_id, user_id, archived["title"], due_at, now_iso,
+                active["plan_id"], task_id,
+            ),
+        )
+        if inserted.rowcount != 1:
+            return None
+        self._connection.execute(
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+            "VALUES (?,?,1,?,NULL)",
+            (new_task_id, user_id, due_at),
+        )
+        return new_task_id
 
     def get_progress_snapshot(
         self, *, user_id: int, privacy_version: str, now: datetime
