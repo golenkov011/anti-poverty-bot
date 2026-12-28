@@ -97,12 +97,13 @@ Lifecycle runtime manager сейчас использует существующ
 - запрет восстановления закрытого аккаунта;
 - fail-closed при отсутствии PostgreSQL adapter.
 
-В `tests/test_subscription_cancellation_service.py` — 24 теста, включая:
+В `tests/test_subscription_cancellation_service.py` — 25 тестов, включая:
 - protective cancellation при заблокированном `ACCOUNT_CLOSE`;
 - запрет обычному USER actor обходить этот fence;
+- запрет ACCOUNT_CLOSE actor использовать другой blocked fence reason;
 - сохранение RUNNING/UNKNOWN/NEEDS_REVIEW без слепого повторного внешнего вызова.
 
-Всего в этих двух файлах написано 54 теста. Это количество тестовых функций, а не число успешно пройденных тестов.
+Всего в этих двух файлах написано 55 тестов. Это количество тестовых функций, а не число успешно пройденных тестов.
 
 ## 7. Что остаётся вне A3
 
