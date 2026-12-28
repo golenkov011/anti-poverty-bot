@@ -116,6 +116,7 @@ class RefundChainCandidate:
     currency: str
     amount: int
     last_charge_id: str
+    auto_renew: str
     state: str
     original_payment_matches: bool
 
