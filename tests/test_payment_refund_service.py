@@ -102,7 +102,7 @@ def _create_database(path: Path, *, payment_status="paid", plan="helper", with_c
                 "INSERT INTO telegram_subscription_chains "
                 "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
                 "last_charge_id,starts_at,expires_at,auto_renew,state,created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+                "VALUES (?,?,?,?,?,?,?,?,?,'disabled','active',?,?)",
                 (
                     CHARGE_ID, USER_ID, PAYLOAD, plan, "XTR", 100, CHARGE_ID,
                     NOW.isoformat(), "2027-01-27T12:00:00+00:00",
@@ -454,7 +454,8 @@ def test_refunding_intermediate_renewal_preserves_newer_active_entitlement(
     with closing(sqlite3.connect(refund_db)) as connection:
         connection.execute(
             "UPDATE telegram_subscription_chains "
-            "SET initial_charge_id='initial-charge',last_charge_id='latest-charge' "
+            "SET initial_charge_id='initial-charge',last_charge_id='latest-charge',"
+            "auto_renew='enabled' "
             "WHERE initial_charge_id=?",
             (CHARGE_ID,),
         )
@@ -930,6 +931,10 @@ def test_current_chain_refund_is_blocked_when_chain_still_says_auto_renew_enable
         connection.execute(
             "UPDATE subscriptions SET auto_renew=0 WHERE user_id=?",
             (USER_ID,),
+        )
+        connection.execute(
+            "UPDATE telegram_subscription_chains SET auto_renew='enabled' WHERE initial_charge_id=?",
+            (CHARGE_ID,),
         )
         connection.commit()
 
