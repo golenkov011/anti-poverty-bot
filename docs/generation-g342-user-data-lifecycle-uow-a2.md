@@ -88,9 +88,10 @@ Receipt является внутренним typed handoff-контрактом
 - ошибка во время удаления откатывает fence transition и предыдущие удаления;
 - cancellation receipt другого пользователя отклоняется;
 - cancellation receipt с другим subscription charge отклоняется;
+- ложный `NO_ACTIVE_SUBSCRIPTION` receipt отклоняется при active subscription;
 - базовые A1 проверки read/write purpose, missing fence, consent read и UoW rollback сохранены.
 
-Всего в `tests/test_user_data_uow.py` — 15 тестов; в `tests/test_user_data_uow_contracts.py` — 2 теста. Итого 17 тестов написано.
+Всего в `tests/test_user_data_uow.py` — 16 тестов; в `tests/test_user_data_uow_contracts.py` — 2 теста. Итого 18 тестов написано.
 
 ## 7. Что намеренно не входит в A2
 
