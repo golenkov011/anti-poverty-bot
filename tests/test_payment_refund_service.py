@@ -922,19 +922,20 @@ def test_refund_rejects_succeeded_cancellation_with_conflicting_fingerprint(
         refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
     )["status"] == "paid"
 
-def test_current_chain_refund_is_blocked_when_chain_still_says_auto_renew_enabled(
-    refund_db: Path,
+@pytest.mark.parametrize("provider_auto_renew", ["enabled", "unknown"])
+def test_current_chain_refund_is_blocked_when_provider_auto_renew_is_not_confirmed_disabled(
+    refund_db: Path, provider_auto_renew: str,
 ):
     # Simulate local subscription state drifting from the provider-chain ledger:
-    # the subscription flag says disabled, but the chain still says enabled.
+    # the subscription flag says disabled, but provider-chain state is not disabled.
     with closing(_connect(refund_db)) as connection:
         connection.execute(
             "UPDATE subscriptions SET auto_renew=0 WHERE user_id=?",
             (USER_ID,),
         )
         connection.execute(
-            "UPDATE telegram_subscription_chains SET auto_renew='enabled' WHERE initial_charge_id=?",
-            (CHARGE_ID,),
+            "UPDATE telegram_subscription_chains SET auto_renew=? WHERE initial_charge_id=?",
+            (provider_auto_renew, CHARGE_ID),
         )
         connection.commit()
 
@@ -959,7 +960,7 @@ def test_current_chain_refund_is_blocked_when_chain_still_says_auto_renew_enable
     assert _one(
         refund_db, "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?",
         (CHARGE_ID,),
-    )["auto_renew"] == "enabled"
+    )["auto_renew"] == provider_auto_renew
     assert _one(
         refund_db, "SELECT COUNT(*) AS n FROM external_operations"
     )["n"] == 0
