@@ -29,7 +29,7 @@ from transaction_uow import (
 )
 from commercial_storage import (
     finalize_diagnostic,
-    authorize_diagnostic_delivery,
+    authorize_sensitive_data_delivery,
     get_subscription,
     get_account_close_subscription_state,
     begin_account_close,
@@ -667,6 +667,12 @@ async def cmd_financial_history(message: Message):
         return
 
     if not snapshots:
+        try:
+            if not authorize_sensitive_data_delivery(message.from_user.id):
+                return
+        except Exception:
+            log_exception_safely("Financial history delivery authorization failed")
+            return
         await message.answer(
             "Сохранённой финансовой истории пока нет. Пройди диагностику, "
             "чтобы создать первую запись."
@@ -699,6 +705,13 @@ async def cmd_financial_history(message: Message):
         "Это сохранённые ответы диагностики, а не банковская выписка. "
         "Сравнение двух последних записей показывается после повторной диагностики."
     )
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Financial history delivery authorization failed")
+        return
+
     await message.answer("\n\n".join(lines))
 
 
@@ -1204,7 +1217,7 @@ async def p_stability(message: Message, state: FSMContext):
         )
 
     try:
-        if not authorize_diagnostic_delivery(message.from_user.id):
+        if not authorize_sensitive_data_delivery(message.from_user.id):
             await state.clear()
             return
     except Exception:
@@ -1219,7 +1232,7 @@ async def p_stability(message: Message, state: FSMContext):
 
     # Recheck separately: consent may be revoked after the first Telegram send.
     try:
-        if not authorize_diagnostic_delivery(message.from_user.id):
+        if not authorize_sensitive_data_delivery(message.from_user.id):
             await state.clear()
             return
     except Exception:
