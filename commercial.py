@@ -72,7 +72,7 @@ from commercial_storage import (
     has_privacy_consent,
     get_tasks_with_consent,
     get_plan_calendar,
-    get_plan_history,
+    get_plan_history_with_consent,
     get_archived_open_tasks_with_consent,
     reconcile_payment_event_as_processed,
     get_telegram_payment_event,
@@ -3130,57 +3130,60 @@ async def show_plan_history(message: Message):
     if not await _require_paid_followup(message, "История планов"):
         return
     try:
-        history = get_plan_history(message.from_user.id, 5)
+        history = get_plan_history_with_consent(message.from_user.id, 5)
     except Exception as exc:
         logging.error(
             "Plan history read failed (exception_type=%s)", type(exc).__name__
         )
         await message.answer("Не удалось загрузить историю планов. Данные не изменены; попробуй позже.")
         return
+    if history is None:
+        await message.answer(
+            "Доступ к истории планов изменился: проверь действующее согласие и платную подписку."
+        )
+        return
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Plan history delivery authorization failed")
+        return
     if not history:
         await message.answer("Предыдущих планов пока нет. После повторной диагностики здесь появится история.")
         return
     lines = ["ИСТОРИЯ ПЛАНОВ СОПРОВОЖДЕНИЯ"]
     for index, plan in enumerate(history, 1):
-        def plan_value(key):
-            try:
-                return plan[key]
-            except (KeyError, IndexError, TypeError):
-                return None
-
-        created = datetime.fromisoformat(plan["created_at"])
+        created = datetime.fromisoformat(plan.created_at)
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
-        total = int(plan["total"] or 0)
-        completed = int(plan["completed"] or 0)
         lines.append(
-            f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\n"
-            f"   Выполнено до пересмотра: {completed}/{total}."
+            f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\\n"
+            f"   Выполнено до пересмотра: {plan.completed}/{plan.total}."
         )
-        if plan_value("diagnostic_income_kopecks") is not None:
-            income = Decimal(plan_value("diagnostic_income_kopecks")) / Decimal(100)
-            balance = Decimal(plan_value("diagnostic_balance_kopecks")) / Decimal(100)
-            recorded = plan_value("diagnostic_recorded_at")
+        if plan.diagnostic_income_kopecks is not None:
+            income = Decimal(plan.diagnostic_income_kopecks) / Decimal(100)
+            balance = Decimal(plan.diagnostic_balance_kopecks or 0) / Decimal(100)
+            recorded = plan.diagnostic_recorded_at
             lines.append(
                 f"   Исходная диагностика ({recorded}): доход {income:,.2f} ₽/мес., "
                 f"баланс {balance:,.2f} ₽/мес."
             )
-            if plan_value("diagnostic_debt_ratio") is not None:
-                ratio = Decimal(plan_value("diagnostic_debt_ratio")) * Decimal(100)
+            if plan.diagnostic_debt_ratio is not None:
+                ratio = Decimal(str(plan.diagnostic_debt_ratio)) * Decimal(100)
                 lines.append(f"   Долговая нагрузка: {ratio:.1f}%.")
-            if plan_value("diagnostic_reserve_months") is not None:
-                reserve = Decimal(plan_value("diagnostic_reserve_months"))
+            if plan.diagnostic_reserve_months is not None:
+                reserve = Decimal(str(plan.diagnostic_reserve_months))
                 lines.append(f"   Финансовый резерв: {reserve:.1f} мес.")
-            lines.append(f"   Уровень риска: {plan_value('diagnostic_risk_level')}.")
-        revision_source = plan["next_revision_source"]
-        if revision_source:
+            if plan.diagnostic_risk_level is not None:
+                lines.append(f"   Уровень риска: {plan.diagnostic_risk_level}.")
+        if plan.next_revision_source:
             reason = {
                 "diagnostic_refresh": "новая финансовая диагностика",
                 "premium_purchase": "покупка тарифа Премиум",
-            }.get(revision_source, "ручное обновление плана")
-            open_before = int(plan["previous_open_count"] or 0)
-            done_before = int(plan["previous_done_count"] or 0)
-            new_count = int(plan["new_task_count"] or 0)
+            }.get(plan.next_revision_source, "ручное обновление плана")
+            open_before = int(plan.previous_open_count or 0)
+            done_before = int(plan.previous_done_count or 0)
+            new_count = int(plan.new_task_count or 0)
             lines.append(
                 f"   Пересмотрен: {reason}. На момент пересмотра: "
                 f"{open_before} открытых, {done_before} выполненных задач; "
@@ -3192,14 +3195,7 @@ async def show_plan_history(message: Message):
                     "они не перенесены автоматически без проверки актуальности."
                 )
     lines.append("Повторная диагностика создаёт новый план, а предыдущий сохраняется в истории. Незавершённые задачи можно проверить через /plan_archive и перенести выборочно командой /carry_task.")
-    try:
-        if not authorize_sensitive_data_delivery(message.from_user.id):
-            return
-    except Exception:
-        log_exception_safely("Plan history delivery authorization failed")
-        return
-    await message.answer("\n".join(lines))
-
+    await message.answer("\\n".join(lines))
 
 @router.message(Command("plan_archive"))
 async def show_archived_plan_tasks(message: Message):
