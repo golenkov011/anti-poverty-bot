@@ -51,8 +51,12 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 
 ### Financial snapshots and expense data
 
-- Financial snapshot and expense-breakdown writes remain in legacy `commercial_storage.py` transactions.
-- They are not yet composed with a current-consent check and same-user Authorization Fence lock in one USER_DATA UoW.
+- Completed in G356: expense-breakdown save, read, and user-requested delete now use a dedicated USER_DATA capability.
+- Saving rechecks current privacy consent and active unexpired paid entitlement in the same transaction. Reading requires current consent but preserves the existing behavior that viewing a saved report does not require an active subscription. Deletion remains available after consent revoke or subscription expiry.
+- The existing 30-day expiry is preserved. The worker's global expired-record cleanup remains a separate maintenance operation; it is not a user-facing read/write path.
+- Financial-history reads in `bot.py` and the snapshot/profile/plan write inside `commercial_storage.finalize_diagnostic` remain legacy paths.
+- `finalize_diagnostic` is one atomic multi-table operation: it verifies final diagnostic progress, writes the completed profile, deletes progress, inserts and trims financial snapshots, archives the previous plan, disables reminders, creates new tasks/reminders and writes plan revision metadata. It must migrate as one cohesive capability; splitting only the snapshot insert would weaken its existing atomicity.
+- The inspected `bot.py` reads financial history after a separate consent preflight. The finalization write itself currently does not acquire the USER_DATA Authorization Fence in the same transaction. This is a material race that requires the cohesive finalization migration.
 
 ### AI usage settlement and reconciliation
 
@@ -71,7 +75,7 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 1. Diagnostic progress read/write/delete migration is completed in G351; concurrent revoke/write runtime tests remain unexecuted.
 2. Premium plan creation is completed in G353; carry-forward is completed in G352.
 3. Reminder settings reads/writes are completed in G355; implement the A4.4 durable delivery lease only after schema approval.
-4. Migrate financial snapshot and expense-breakdown writers/readers.
+4. Expense-breakdown commands are completed in G356. Migrate diagnostic finalization and financial-history reads as one atomic profile/snapshot/plan capability.
 5. Continue repository-wide inventory of AI usage/admin reconciliation and other remaining writers, without suppressing confirmed provider-cost settlement.
 6. Only after repository-wide callsite proof, remove unused legacy deletion/profile helpers.
 
