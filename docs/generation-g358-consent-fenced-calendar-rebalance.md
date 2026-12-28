@@ -16,14 +16,14 @@ The `/calendar` handler performed a paid-access preflight, then called the legac
 
 ## Tests authored
 
-Added four test functions in `tests/test_paid_followup_uow.py`:
+Added three test functions in `tests/test_paid_followup_uow.py`:
 - overdue unlocked task is moved forward, with its reminder and schedule event updated atomically;
 - missing privacy consent;
 - blocked Authorization Fence;
 - inactive paid subscription;
 - missing fence lock.
 
-The parameterized fail-closed test covers three denied-access states, so the file contains five additional pytest cases across four new test functions.
+The parameterized fail-closed test covers three denied-access states, so the change adds five pytest cases across three new test functions.
 
 ## Boundaries and verification
 
