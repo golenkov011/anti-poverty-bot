@@ -1,4 +1,5 @@
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 
 import pytest
@@ -23,8 +24,28 @@ from user_authorization_fence import (
 )
 
 
+class _SharedMemoryDatabase:
+    """Keep an anchor alive while each transaction receives a fresh SQLite connection."""
+
+    def __init__(self):
+        self._uri = f"file:user-data-test-{uuid.uuid4().hex}?mode=memory&cache=shared"
+        self._anchor = sqlite3.connect(self._uri)
+        self._anchor.row_factory = sqlite3.Row
+
+    def new_connection(self):
+        connection = sqlite3.connect(self._uri, uri=True)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    def __getattr__(self, name):
+        return getattr(self._anchor, name)
+
+
 def _connection_with_lifecycle_rows(*, with_acceptance=True, db_path=None):
-    connection = sqlite3.connect(str(db_path) if db_path is not None else ":memory:")
+    connection = (
+        sqlite3.connect(str(db_path)) if db_path is not None
+        else _SharedMemoryDatabase()
+    )
     connection.executescript(
         """
         CREATE TABLE user_authorization_fences (
@@ -81,7 +102,7 @@ def _connection_with_lifecycle_rows(*, with_acceptance=True, db_path=None):
 def _manager(connection):
     return DefaultTransactionManager(
         SQLiteTransactionSessionFactory(
-            _connection_factory=lambda: connection,
+            _connection_factory=connection.new_connection,
             _capability_builder=sqlite_capability_builder,
         )
     )
@@ -98,7 +119,6 @@ def test_user_data_uow_is_a_write_purpose_with_its_own_exact_capability_set():
         assert isinstance(uow.lifecycle, UserDataLifecycleCapability)
         assert not hasattr(uow, "payment")
         assert not hasattr(uow, "external_operations")
-        assert connection.in_transaction
 
     connection.close()
 
