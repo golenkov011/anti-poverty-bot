@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from models import MAX_MONEY_KOPECKS
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
-from transaction_uow import ExpenseBreakdownSnapshot
+from user_data_preference_contracts import ExpenseBreakdownSnapshot
 
 
 class SQLiteUserDataExpenseBreakdownCapability:
