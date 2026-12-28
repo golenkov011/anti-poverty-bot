@@ -527,6 +527,60 @@ class FinancialHistorySnapshot:
     risk_level: str
 
 
+@dataclass(frozen=True, slots=True)
+class DiagnosticFinalizationCommand:
+    """Validated immutable input for one atomic diagnostic/profile/plan commit."""
+
+    user_id: int
+    privacy_version: str
+    answers_json: str
+    balance_kopecks: int
+    debt_ratio: str | None
+    reserve_months: str | None
+    risk_level: str
+    task_titles: tuple[str, ...]
+    due_days: tuple[int, ...]
+    now: datetime
+    plan_id: str
+    snapshot_id: str
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("diagnostic finalization user_id must be positive")
+        if not isinstance(self.privacy_version, str) or not self.privacy_version or len(self.privacy_version) > 128:
+            raise ValueError("diagnostic finalization privacy version must be bounded")
+        if not isinstance(self.answers_json, str) or not self.answers_json or len(self.answers_json) > 65536:
+            raise ValueError("diagnostic finalization answers must be bounded JSON")
+        if type(self.balance_kopecks) is not int or self.balance_kopecks < -9_000_000_000_000_000_000 or self.balance_kopecks > 9_000_000_000_000_000_000:
+            raise ValueError("diagnostic finalization balance is outside the supported range")
+        if not isinstance(self.risk_level, str) or not self.risk_level or len(self.risk_level) > 64:
+            raise ValueError("diagnostic finalization risk level must be bounded")
+        if not isinstance(self.task_titles, tuple) or not self.task_titles or len(self.task_titles) > 100:
+            raise ValueError("diagnostic finalization requires a bounded non-empty task tuple")
+        if any(not isinstance(title, str) or not title.strip() or len(title.strip()) > 500 for title in self.task_titles):
+            raise ValueError("diagnostic finalization task titles must be bounded and non-empty")
+        if not isinstance(self.due_days, tuple) or len(self.due_days) != len(self.task_titles):
+            raise ValueError("diagnostic finalization due days must match task titles")
+        if any(type(day) is not int or not 1 <= day <= 90 for day in self.due_days):
+            raise ValueError("diagnostic finalization due days must be between 1 and 90")
+        if not isinstance(self.now, datetime) or self.now.tzinfo is None or self.now.utcoffset() is None:
+            raise ValueError("diagnostic finalization timestamp must be timezone-aware")
+        for value in (self.plan_id, self.snapshot_id):
+            if not isinstance(value, str) or len(value) != 32 or any(ch not in "0123456789abcdef" for ch in value):
+                raise ValueError("diagnostic finalization identifiers must be lowercase UUID hex")
+
+
+@runtime_checkable
+class UserDataDiagnosticFinalizationCapability(Protocol):
+    """Atomic finalization of diagnostic profile, snapshot, tasks and plan."""
+
+    def finalize_diagnostic(
+        self, *, command: DiagnosticFinalizationCommand
+    ) -> bool:
+        """Return False for an exact idempotent retry; reject all unsafe mismatches."""
+        ...
+
+
 @runtime_checkable
 class UserDataFinancialHistoryCapability(Protocol):
     def get_snapshots(
