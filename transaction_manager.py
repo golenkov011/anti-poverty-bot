@@ -44,6 +44,7 @@ from transaction_uow import (
     UserDataAIConsentCapability,
     UserDataDiagnosticProgressCapability,
     UserDataReminderSettingsCapability,
+    UserDataExpenseBreakdownCapability,
 )
 
 
@@ -124,6 +125,7 @@ class _UserDataUnitOfWork:
     ai_consent: UserDataAIConsentCapability
     diagnostic_progress: UserDataDiagnosticProgressCapability
     reminder_settings: UserDataReminderSettingsCapability
+    expense_breakdowns: UserDataExpenseBreakdownCapability
 
 
 class DefaultTransactionManager:
@@ -205,6 +207,8 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide a diagnostic progress capability")
             if not isinstance(capabilities.reminder_settings, UserDataReminderSettingsCapability):
                 raise TypeError("backend did not provide a reminder settings capability")
+            if not isinstance(capabilities.expense_breakdowns, UserDataExpenseBreakdownCapability):
+                raise TypeError("backend did not provide an expense breakdown capability")
             return _UserDataUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
@@ -214,6 +218,7 @@ class DefaultTransactionManager:
                 ai_consent=capabilities.ai_consent,
                 diagnostic_progress=capabilities.diagnostic_progress,
                 reminder_settings=capabilities.reminder_settings,
+                expense_breakdowns=capabilities.expense_breakdowns,
             )
 
         return self._unit_of_work(read_only=False, build=build)
