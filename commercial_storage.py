@@ -2200,6 +2200,19 @@ def get_plan_history_with_consent(user_id: int, limit: int = 5):
         )
 
 
+def authorize_paid_followup_delivery(user_id: int) -> bool:
+    """Recheck current consent and active paid entitlement immediately before reminder delivery."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.paid_followup.authorize_paid_followup_delivery(
+            user_id=user_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+        )
+
+
 def authorize_sensitive_data_delivery(user_id: int) -> bool:
     """Recheck current privacy consent and authorization immediately before sending diagnostic data."""
     if type(user_id) is not int or user_id <= 0:
