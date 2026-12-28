@@ -42,7 +42,7 @@ def _connection(*, consent=True, blocked=False, active=True, duplicate=False):
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
             due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
             completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0,
-            plan_id TEXT, supersedes_task_id TEXT UNIQUE
+            plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT
         );
         CREATE TABLE task_reminders (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
