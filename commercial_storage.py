@@ -2805,6 +2805,50 @@ def get_reminder_settings(user_id: int) -> dict:
     }
 
 
+def get_reminder_settings_uow(user_id: int) -> dict:
+    """Read reminder preferences through the current-consent USER_DATA UoW."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        settings = uow.reminder_settings.get_settings(
+            user_id=user_id, privacy_version=PRIVACY_NOTICE_VERSION
+        )
+        if settings is None:
+            raise PermissionError("current privacy consent is required for reminder settings")
+        return {
+            "interval_hours": settings.interval_hours,
+            "timezone_name": settings.timezone_name,
+            "daily_time": settings.daily_time,
+            "enabled": settings.enabled,
+        }
+
+
+def update_reminder_settings_uow(
+    user_id: int, *, enabled: bool | None = None,
+    interval_hours: int | None = None, timezone_name: str | None = None,
+    daily_time: str | None = None,
+) -> dict | None:
+    """Atomically update reminder preferences under consent and entitlement fences."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        settings = uow.reminder_settings.update_settings(
+            user_id=user_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+            enabled=enabled,
+            interval_hours=interval_hours,
+            timezone_name=timezone_name,
+            daily_time=daily_time,
+        )
+        if settings is None:
+            return None
+        return {
+            "interval_hours": settings.interval_hours,
+            "timezone_name": settings.timezone_name,
+            "daily_time": settings.daily_time,
+            "enabled": settings.enabled,
+        }
+
+
 def get_reminder_interval_hours(user_id: int) -> int:
     return get_reminder_settings(user_id)["interval_hours"]
 
