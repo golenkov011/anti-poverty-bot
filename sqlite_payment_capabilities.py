@@ -529,6 +529,128 @@ class SQLitePaymentIntentCapability:
             raise ValueError("payment timestamp must be timezone-aware")
         return value.astimezone(timezone.utc).isoformat()
 
+    def create_premium_plan(
+        self, *, user_id: int, charge_id: str, privacy_version: str,
+        task_titles: tuple[str, ...], due_days: tuple[int, ...], now: datetime,
+    ) -> int:
+        """Atomically verify current premium payment/consent and replace the active plan."""
+        self._require_payment_lock(user_id)
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 512:
+            raise ValueError("charge_id must be bounded and non-empty")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(task_titles, tuple) or not task_titles:
+            raise ValueError("premium plan must contain at least one task")
+        if not isinstance(due_days, tuple) or len(due_days) != len(task_titles):
+            raise ValueError("task titles and due days must have the same number of entries")
+        for title in task_titles:
+            if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
+                raise ValueError("every premium plan task title must be bounded and non-empty")
+        for day in due_days:
+            if type(day) is not int or not 1 <= day <= 90:
+                raise ValueError("premium plan due days must be between 1 and 90")
+        now_text = self._timestamp(now)
+
+        # The Authorization Fence and Payment scope were acquired in that order.
+        # Revalidate every fact that authorizes this paid-plan write in this UoW.
+        consent = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if consent is None:
+            return 0
+        payment = self._connection.execute(
+            "SELECT 1 FROM payments WHERE charge_id=? AND user_id=? "
+            "AND plan='premium' AND status='paid'",
+            (charge_id, user_id),
+        ).fetchone()
+        if payment is None:
+            return 0
+        subscription = self._connection.execute(
+            "SELECT 1 FROM subscriptions WHERE user_id=? AND status='active' "
+            "AND plan='premium' AND last_payment_charge_id=?",
+            (user_id, charge_id),
+        ).fetchone()
+        if subscription is None:
+            return 0
+
+        plan_id = uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"antibednost:premium-purchase-plan:v1:{user_id}:{charge_id}",
+        ).hex
+        existing_revision = self._connection.execute(
+            "SELECT user_id,source,new_task_count FROM action_plan_revisions WHERE plan_id=?",
+            (plan_id,),
+        ).fetchone()
+        if existing_revision is not None:
+            existing_titles = [
+                row[0] for row in self._connection.execute(
+                    "SELECT title FROM action_tasks WHERE plan_id=? ORDER BY title,task_id",
+                    (plan_id,),
+                ).fetchall()
+            ]
+            if (
+                existing_revision["user_id"] != user_id
+                or existing_revision["source"] != "premium_purchase"
+                or existing_revision["new_task_count"] != len(task_titles)
+                or sorted(existing_titles) != sorted(title.strip() for title in task_titles)
+            ):
+                raise RuntimeError(
+                    "Premium plan idempotency key is already bound to different plan content"
+                )
+            return 0
+
+        orphan = self._connection.execute(
+            "SELECT COUNT(*) FROM action_tasks WHERE plan_id=?", (plan_id,)
+        ).fetchone()
+        if orphan is not None and orphan[0]:
+            raise RuntimeError("Premium plan idempotency key has task rows without a revision")
+
+        previous = self._connection.execute(
+            "SELECT plan_id,COUNT(*) AS total, "
+            "SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count, "
+            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done_count "
+            "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
+            "GROUP BY plan_id ORDER BY MAX(created_at) DESC,plan_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        previous_plan_id = previous["plan_id"] if previous is not None else None
+        previous_open = int(previous["open_count"] or 0) if previous is not None else 0
+        previous_done = int(previous["done_count"] or 0) if previous is not None else 0
+        self._connection.execute(
+            "UPDATE action_tasks SET status=CASE WHEN status='done' "
+            "THEN 'archived_done' ELSE 'archived' END "
+            "WHERE user_id=? AND status IN ('open','done')",
+            (user_id,),
+        )
+        self._connection.execute(
+            "UPDATE task_reminders SET enabled=0 WHERE user_id=?", (user_id,)
+        )
+        for title, due_day in zip(task_titles, due_days):
+            task_id = uuid.uuid4().hex
+            due_at = self._timestamp(now + timedelta(days=due_day))
+            self._connection.execute(
+                "INSERT INTO action_tasks "
+                "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
+                "VALUES (?,?,?,?,'open',?,NULL,?)",
+                (task_id, user_id, title.strip(), due_at, now_text, plan_id),
+            )
+            self._connection.execute(
+                "INSERT INTO task_reminders "
+                "(task_id,user_id,enabled,next_at,last_sent_at) VALUES (?,?,1,?,NULL)",
+                (task_id, user_id, due_at),
+            )
+        self._connection.execute(
+            "INSERT INTO action_plan_revisions "
+            "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
+            "previous_done_count,new_task_count) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                plan_id, user_id, previous_plan_id, "premium_purchase", now_text,
+                previous_open, previous_done, len(task_titles),
+            ),
+        )
+        return len(task_titles)
+
     def reserve_payment_intent(
         self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
     ) -> bool:
