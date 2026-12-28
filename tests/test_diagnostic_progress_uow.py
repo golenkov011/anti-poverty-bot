@@ -9,6 +9,7 @@ from sqlite_payment_capabilities import sqlite_capability_builder
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
 from transaction_uow import DiagnosticFinalizationCommand
+from storage import StorageError
 
 
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
@@ -331,9 +332,10 @@ def test_diagnostic_finalization_fails_closed_without_current_consent():
     command, progress = _diagnostic_finalization_command()
     _insert_final_progress(connection, progress)
     manager = _manager(connection)
-    with manager.user_data_unit_of_work() as uow:
-        uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is False
+    with pytest.raises(StorageError, match="privacy consent"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
     assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
     connection.close()
@@ -366,7 +368,7 @@ def test_diagnostic_finalization_rejects_mismatched_submitted_answers_without_wr
     progress["income_kopecks"] += 1
     _insert_final_progress(connection, progress)
     manager = _manager(connection)
-    with pytest.raises(Exception, match="do not match persisted progress"):
+    with pytest.raises(StorageError, match="do not match persisted progress"):
         with manager.user_data_unit_of_work() as uow:
             uow.authorization_fence.lock_authorization_fence(7)
             uow.diagnostic_finalization.finalize_diagnostic(command=command)
@@ -381,9 +383,10 @@ def test_diagnostic_finalization_fails_closed_when_authorization_fence_is_blocke
     command, progress = _diagnostic_finalization_command()
     _insert_final_progress(connection, progress)
     manager = _manager(connection)
-    with manager.user_data_unit_of_work() as uow:
-        uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is False
+    with pytest.raises(StorageError, match="privacy consent"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
     assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
     assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
     connection.close()
