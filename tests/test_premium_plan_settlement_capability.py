@@ -8,7 +8,7 @@ from transaction_uow import TransactionPurpose
 
 
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
-PRIVACY_VERSION = "2026-12-21"
+PRIVACY_VERSION = "2026-12-23-plan-history-carryover-v6"
 CHARGE = "telegram-premium-charge-001"
 TITLES = ("Сократить расходы", "Контрольная точка 30 дней: пересмотри бюджет.")
 DUE_DAYS = (30, 30)
