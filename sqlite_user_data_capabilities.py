@@ -1061,7 +1061,7 @@ class SQLiteUserDataReminderSettingsCapability:
             except (ZoneInfoNotFoundError, ValueError) as exc:
                 raise ValueError("Unknown IANA timezone") from exc
         elif daily_time is not None:
-            if not isinstance(daily_time, str) or not re.fullmatch(r"(?:[01]\\d|2[0-3]):[0-5]\\d", daily_time):
+            if not isinstance(daily_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", daily_time):
                 raise ValueError("Reminder time must use HH:MM")
             parsed_time = time.fromisoformat(daily_time)
             if parsed_time.second or parsed_time.microsecond or parsed_time.tzinfo is not None:
