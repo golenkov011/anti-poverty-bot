@@ -287,6 +287,12 @@ def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_
     db_path = str(tmp_path / "account-close.sqlite")
     setup = _connection_with_lifecycle_rows(db_path=db_path)
     _seed_user_product_data(setup)
+    setup.execute("UPDATE subscriptions SET auto_renew=0 WHERE user_id=7")
+    setup.execute(
+        "INSERT INTO telegram_subscription_chains (user_id,initial_charge_id,auto_renew) "
+        "VALUES (7,'charge-7','disabled')"
+    )
+    setup.commit()
     setup.close()
     manager = _manager_for_path(db_path)
 
