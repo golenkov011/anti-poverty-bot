@@ -530,6 +530,31 @@ class SQLiteUserDataPaidFollowupCapability:
             ),
         )
 
+    def get_plan_calendar(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> tuple[UserTaskSnapshot, ...] | None:
+        """Read the active calendar under the same-user consent/entitlement fence."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        rows = self._connection.execute(
+            "SELECT task_id,title,due_at,status,completed_at,created_at FROM action_tasks "
+            "WHERE user_id=? AND status IN ('open','done') ORDER BY due_at,created_at,task_id",
+            (user_id,),
+        ).fetchall()
+        return tuple(
+            UserTaskSnapshot(
+                task_id=str(row[0]),
+                title=str(row[1]),
+                due_at=str(row[2]),
+                status=str(row[3]),
+                completed_at=str(row[4]) if row[4] is not None else None,
+                created_at=str(row[5]),
+            )
+            for row in rows
+        )
+
     def get_archived_open_tasks(
         self, *, user_id: int, privacy_version: str, now: datetime, limit: int
     ) -> tuple[ArchivedTaskSnapshot, ...] | None:
