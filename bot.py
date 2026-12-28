@@ -174,8 +174,8 @@ def format_diagnostic_comparison(snapshots) -> str:
     current, previous = snapshots[0], snapshots[1]
     lines = ["СРАВНЕНИЕ С ПРЕДЫДУЩЕЙ ДИАГНОСТИКОЙ"]
 
-    current_balance = int(current["balance_kopecks"])
-    previous_balance = int(previous["balance_kopecks"])
+    current_balance = int(current.balance_kopecks)
+    previous_balance = int(previous.balance_kopecks)
     balance_delta = current_balance - previous_balance
     if balance_delta > 0:
         balance_note = "положительная динамика денежного баланса"
@@ -193,8 +193,8 @@ def format_diagnostic_comparison(snapshots) -> str:
         ("debt_ratio", "Долговая нагрузка", False),
         ("reserve_months", "Финансовый резерв", True),
     ):
-        old_value = previous[field]
-        new_value = current[field]
+        old_value = getattr(previous, field)
+        new_value = getattr(current, field)
         if old_value is None or new_value is None:
             lines.append(f"{label}: недостаточно сопоставимых данных для сравнения.")
             continue
@@ -674,19 +674,19 @@ async def cmd_financial_history(message: Message):
 
     lines = ["ИСТОРИЯ ФИНАНСОВЫХ ПОКАЗАТЕЛЕЙ"]
     for index, snapshot in enumerate(snapshots, 1):
-        recorded_at = datetime.fromisoformat(snapshot["recorded_at"])
+        recorded_at = datetime.fromisoformat(snapshot.recorded_at)
         if recorded_at.tzinfo is None:
             recorded_at = recorded_at.replace(tzinfo=timezone.utc)
         debt = (
-            format_percent(Decimal(str(snapshot["debt_ratio"])))
+            format_percent(Decimal(str(snapshot.debt_ratio)))
             if snapshot["debt_ratio"] is not None else "нет данных"
         )
         reserve = (
-            f"{format_months(Decimal(str(snapshot['reserve_months'])))} мес."
-            if snapshot["reserve_months"] is not None else "не рассчитан"
+            f"{format_months(Decimal(str(snapshot.reserve_months)))} мес."
+            if snapshot.reserve_months is not None else "не рассчитан"
         )
         risk = RISK_LEVEL_LABELS.get(
-            str(snapshot["risk_level"]).casefold(), str(snapshot["risk_level"])
+            str(snapshot.risk_level).casefold(), str(snapshot["risk_level"])
         )
         lines.append(
             f"{index}. {recorded_at:%d.%m.%Y %H:%M} UTC\n"
@@ -1189,7 +1189,9 @@ async def p_stability(message: Message, state: FSMContext):
 
     result_text = format_diagnostic_report(result)
     try:
-        snapshots = get_financial_snapshots(message.from_user.id, limit=2)
+        snapshots = get_financial_snapshots_with_consent(message.from_user.id, limit=2)
+        if snapshots is None:
+            raise StorageError("Current privacy consent is unavailable for diagnostic comparison")
         comparison_text = format_diagnostic_comparison(snapshots)
     except Exception as exc:
         logging.error(
