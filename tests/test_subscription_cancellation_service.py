@@ -959,3 +959,33 @@ def test_regular_user_cancellation_cannot_bypass_account_close_fence(
 
     assert calls == []
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+
+def test_account_close_actor_cannot_use_a_different_blocked_fence_reason(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    with pytest.raises(PermissionError, match="requires the ACCOUNT_CLOSE fence"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(actor_kind=CancellationActorKind.ACCOUNT_CLOSE),
+                telegram_call=telegram_call,
+            )
+        )
+
+    assert calls == []
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
