@@ -2483,7 +2483,7 @@ def rebalance_overdue_tasks(user_id: int) -> int:
     """Adapt overdue unlocked actions; completed, manually moved and milestone dates stay fixed."""
     now = utc_now()
     with get_db() as conn:
-        changed = _rebalance_overdue_tasks_in_transaction(conn, user_id, now)
+        changed = _rebalance_overdue_tasks_in_transaction(conn, user_id, now, _execute)
         conn.commit()
     return changed
 
