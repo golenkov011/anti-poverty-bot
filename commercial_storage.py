@@ -2200,6 +2200,20 @@ def get_plan_history_with_consent(user_id: int, limit: int = 5):
         )
 
 
+def get_task_reminder_delivery_snapshot(user_id: int, task_id: str):
+    """Fetch reminder task content only after current consent and paid access are checked."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.paid_followup.get_task_reminder_delivery_snapshot(
+            user_id=user_id,
+            task_id=task_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+        )
+
+
 def authorize_paid_followup_delivery(user_id: int) -> bool:
     """Recheck current consent and active paid entitlement immediately before reminder delivery."""
     if type(user_id) is not int or user_id <= 0:
@@ -2936,12 +2950,12 @@ def advance_reminder(user_id: int) -> None:
 
 
 def get_due_task_reminders(limit: int = 100):
-    """List due open-task reminders only for users who enabled reminders."""
+    """List due reminder identifiers only; task content is fetched after consent checks."""
     now = _iso(utc_now())
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT tr.task_id,tr.user_id,at.title,at.due_at "
+            "SELECT tr.task_id,tr.user_id "
             "FROM task_reminders tr "
             "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
             "JOIN user_reminders ur ON ur.user_id=tr.user_id "
