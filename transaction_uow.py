@@ -709,6 +709,12 @@ class PaidFollowupTaskCompletionResult:
 class UserDataPaidFollowupCapability(Protocol):
     """Atomic consent, entitlement and paid task operations inside one user UoW."""
 
+    def authorize_paid_followup_delivery(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> bool:
+        """Recheck current consent, open fence and paid entitlement immediately before delivery."""
+        ...
+
     def get_progress_snapshot(
         self, *, user_id: int, privacy_version: str, now: datetime
     ) -> PaidFollowupProgressSnapshot | None:
