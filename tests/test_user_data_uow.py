@@ -11,7 +11,6 @@ from user_authorization_fence import AuthorizationFenceConflict
 
 def _connection_with_lifecycle_rows(*, with_acceptance=True):
     connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
     connection.executescript(
         """
         CREATE TABLE user_authorization_fences (
