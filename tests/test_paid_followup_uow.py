@@ -237,18 +237,6 @@ def _calendar_connection(*, consent=True, blocked=False, active=True):
             old_due_at TEXT NOT NULL, new_due_at TEXT NOT NULL,
             source TEXT NOT NULL, created_at TEXT NOT NULL
         );
-        CREATE TABLE action_plan_revisions (
-            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, previous_plan_id TEXT,
-            source TEXT NOT NULL, created_at TEXT NOT NULL,
-            previous_open_count INTEGER NOT NULL, previous_done_count INTEGER NOT NULL,
-            new_task_count INTEGER NOT NULL
-        );
-        CREATE TABLE plan_diagnostic_links (
-            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, snapshot_id TEXT NOT NULL,
-            recorded_at TEXT NOT NULL, income_kopecks INTEGER NOT NULL,
-            balance_kopecks INTEGER NOT NULL, debt_ratio REAL, reserve_months REAL,
-            risk_level TEXT NOT NULL
-        );
         """
     )
     now_text = NOW.isoformat()
@@ -368,6 +356,18 @@ def _archive_connection(*, consent=True, blocked=False, active=True):
             event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id INTEGER NOT NULL,
             old_due_at TEXT NOT NULL, new_due_at TEXT NOT NULL,
             source TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE TABLE action_plan_revisions (
+            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, previous_plan_id TEXT,
+            source TEXT NOT NULL, created_at TEXT NOT NULL,
+            previous_open_count INTEGER NOT NULL, previous_done_count INTEGER NOT NULL,
+            new_task_count INTEGER NOT NULL
+        );
+        CREATE TABLE plan_diagnostic_links (
+            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, snapshot_id TEXT NOT NULL,
+            recorded_at TEXT NOT NULL, income_kopecks INTEGER NOT NULL,
+            balance_kopecks INTEGER NOT NULL, debt_ratio REAL, reserve_months REAL,
+            risk_level TEXT NOT NULL
         );
         """
     )
