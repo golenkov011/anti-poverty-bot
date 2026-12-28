@@ -2142,6 +2142,18 @@ def get_financial_snapshots_with_consent(user_id: int, limit: int = 2):
         )
 
 
+def get_tasks_with_consent(user_id: int):
+    """Read the active task list in one same-user fence/current-consent UoW."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.privacy_consent.get_active_tasks(
+            user_id=user_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+        )
+
+
 def authorize_sensitive_data_delivery(user_id: int) -> bool:
     """Recheck current privacy consent and authorization immediately before sending diagnostic data."""
     if type(user_id) is not int or user_id <= 0:
