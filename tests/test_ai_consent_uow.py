@@ -179,3 +179,33 @@ def test_ai_capability_requires_the_same_user_fence_to_be_locked_first():
         with manager.user_data_unit_of_work() as uow:
             _reserve(uow)
     connection.close()
+
+def test_ai_dispatch_authorization_rejects_expired_paid_entitlement():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        request_id = _reserve(uow)
+    connection.execute(
+        "UPDATE subscriptions SET expires_at=? WHERE user_id=7",
+        ((NOW - timedelta(seconds=1)).isoformat(),),
+    )
+    connection.commit()
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.ai_consent.authorize_ai_dispatch(
+            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+    assert allowed is False
+    connection.close()
+
+
+def test_ai_consent_cannot_be_restored_while_general_user_fence_is_blocked():
+    connection = _connection(ai_consent=False, blocked=True)
+    manager = _manager(connection)
+    with pytest.raises(PermissionError):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.ai_consent.set_ai_consent(user_id=7, now=NOW)
+    assert connection.execute("SELECT COUNT(*) FROM ai_consents WHERE user_id=7").fetchone()[0] == 0
+    connection.close()
