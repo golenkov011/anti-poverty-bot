@@ -743,7 +743,7 @@ class UserDataAIConsentCapability(Protocol):
         ...
 
     def authorize_ai_dispatch(
-        self, *, user_id: int, request_id: str, privacy_version: str
+        self, *, user_id: int, request_id: str, privacy_version: str, now: datetime
     ) -> bool:
         """Recheck AI/privacy consent and reservation immediately before provider dispatch."""
         ...
