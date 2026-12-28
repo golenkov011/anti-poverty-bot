@@ -483,7 +483,7 @@ class SQLiteUserDataPaidFollowupCapability:
             "AND status IN ('open','done') ORDER BY created_at DESC,task_id DESC LIMIT 1",
             (user_id,),
         ).fetchone()
-        if active is None or active["plan_id"] is None:
+        if active is None:
             return None
         duplicate = self._connection.execute(
             "SELECT 1 FROM action_tasks WHERE user_id=? AND plan_id=? "
