@@ -495,3 +495,104 @@ def test_account_close_rejects_no_active_subscription_receipt_when_provider_chai
     assert fence == (1, 0, "authorized_restore")
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     observer.close()
+
+
+
+def test_privacy_revoke_lifecycle_creates_only_a_blocked_fence_for_legacy_user(tmp_path):
+    db_path = str(tmp_path / "legacy-user-revoke.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute("DELETE FROM user_authorization_fences WHERE user_id=7")
+    setup.commit()
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.lifecycle.revoke_privacy_consent_for_user(
+            user_id=7,
+            now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+        )
+
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (1, 1, "privacy_revoke")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    observer.close()
+
+
+def test_privacy_revoke_cannot_replace_account_close_fence(tmp_path):
+    db_path = str(tmp_path / "revoke-after-close.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute(
+        "UPDATE user_authorization_fences SET authorization_version=2,"
+        "dispatch_blocked=1,reason='account_close' WHERE user_id=7"
+    )
+    setup.commit()
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with pytest.raises(RuntimeError, match="account close is already in progress"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.lifecycle.revoke_privacy_consent_for_user(
+                user_id=7,
+                now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+            )
+
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (2, 1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+def test_account_close_fence_is_committed_before_any_provider_cancellation(tmp_path):
+    db_path = str(tmp_path / "account-close-begin.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with manager.user_data_unit_of_work() as uow:
+        fence = uow.lifecycle.begin_account_close_for_user(
+            user_id=7,
+            now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+        )
+        assert fence.dispatch_blocked is True
+        assert fence.reason is AuthorizationFenceReason.ACCOUNT_CLOSE
+
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (2, 1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+def test_account_close_begin_creates_only_a_blocked_fence_for_legacy_user(tmp_path):
+    db_path = str(tmp_path / "legacy-user-account-close.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute("DELETE FROM user_authorization_fences WHERE user_id=7")
+    setup.commit()
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with manager.user_data_unit_of_work() as uow:
+        fence = uow.lifecycle.begin_account_close_for_user(
+            user_id=7,
+            now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+        )
+        assert fence.dispatch_blocked is True
+        assert fence.reason is AuthorizationFenceReason.ACCOUNT_CLOSE
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone() == (1, 1, "account_close")
+    observer.close()
