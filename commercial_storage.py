@@ -2142,6 +2142,21 @@ def get_financial_snapshots_with_consent(user_id: int, limit: int = 2):
         )
 
 
+def authorize_diagnostic_delivery(user_id: int) -> bool:
+    """Recheck current privacy consent and authorization immediately before sending diagnostic data."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
+        if acceptance is None or acceptance.version != PRIVACY_NOTICE_VERSION:
+            return False
+        return uow.diagnostic_finalization.authorize_diagnostic_delivery(
+            user_id=user_id,
+            privacy_version=acceptance.version,
+        )
+
+
 def add_plan_tasks(
     user_id: int,
     titles: list[str],
