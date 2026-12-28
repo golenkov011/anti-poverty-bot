@@ -1009,28 +1009,22 @@ def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
     assert bot.refunds == []
 
 
-def test_payment_event_review_command_promotes_event_without_granting_access(monkeypatch):
+def test_payment_event_review_command_uses_fenced_service_without_granting_access(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    event = {
-        "charge_id": "event-review-charge",
-        "user_id": 777,
-        "payload": "event-review-payload",
-        "currency": "XTR",
-        "amount": 300,
-        "is_recurring": 1,
-        "is_first_recurring": 1,
-        "expires_at": "2027-01-21T00:00:00+00:00",
-        "status": "received",
-    }
+    event = {"charge_id": "event-review-charge", "user_id": 777, "status": "received"}
     calls = []
     monkeypatch.setattr(commercial, "get_telegram_payment_event", lambda charge: event)
     monkeypatch.setattr(
+        commercial, "review_telegram_payment_event",
+        lambda **kwargs: calls.append(kwargs) or True,
+    )
+    monkeypatch.setattr(
         commercial, "record_confirmed_payment_for_review",
-        lambda **kwargs: calls.append(("review", kwargs)) or True,
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("legacy review path used")),
     )
     monkeypatch.setattr(
         commercial, "mark_telegram_payment_event_review",
-        lambda *args: calls.append(("status", args)) or True,
+        lambda *args: (_ for _ in ()).throw(AssertionError("separate inbox write used")),
     )
     bot = FakeBot()
     denied = FakeMessage("/payment_event_review event-review-charge", bot, user_id=9002)
@@ -1040,9 +1034,11 @@ def test_payment_event_review_command_promotes_event_without_granting_access(mon
 
     admin = FakeMessage("/payment_event_review event-review-charge", bot, user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(admin))
-    assert [item[0] for item in calls] == ["review", "status"]
-    assert calls[0][1]["charge_id"] == "event-review-charge"
-    assert calls[0][1]["is_first_recurring"] is True
+    assert calls == [{
+        "charge_id": "event-review-charge",
+        "user_id": 777,
+        "reason": "Promoted from durable Telegram payment inbox by administrator",
+    }]
     assert "не активирована" in admin.answers[-1].lower()
     assert bot.cancellations == []
     assert bot.refunds == []
@@ -1054,13 +1050,40 @@ def test_payment_event_review_refuses_processed_event(monkeypatch):
     calls = []
     monkeypatch.setattr(commercial, "get_telegram_payment_event", lambda charge: event)
     monkeypatch.setattr(
-        commercial, "record_confirmed_payment_for_review",
+        commercial, "review_telegram_payment_event",
         lambda **kwargs: calls.append(kwargs),
     )
     message = FakeMessage("/payment_event_review already-done", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(message))
     assert "уже обработано" in message.answers[-1].lower()
     assert calls == []
+
+
+def test_payment_event_review_does_not_fall_back_to_legacy_write_when_fenced_service_refuses(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    event = {"charge_id": "event-review-race", "user_id": 777, "status": "received"}
+    calls = []
+    monkeypatch.setattr(commercial, "get_telegram_payment_event", lambda charge: event)
+    monkeypatch.setattr(
+        commercial, "review_telegram_payment_event",
+        lambda **kwargs: calls.append(("fenced", kwargs)) or False,
+    )
+    monkeypatch.setattr(
+        commercial, "get_telegram_payment_event_status",
+        lambda charge: "received",
+    )
+    monkeypatch.setattr(
+        commercial, "record_confirmed_payment_for_review",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("legacy fallback used")),
+    )
+    monkeypatch.setattr(
+        commercial, "mark_telegram_payment_event_review",
+        lambda *args: (_ for _ in ()).throw(AssertionError("legacy fallback used")),
+    )
+    message = FakeMessage("/payment_event_review event-review-race", FakeBot(), user_id=9001)
+    asyncio.run(commercial.admin_payment_event_review(message))
+    assert calls[0][0] == "fenced"
+    assert "не изменены" in message.answers[-1].lower()
 
 
 def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
