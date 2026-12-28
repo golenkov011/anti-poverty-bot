@@ -786,7 +786,7 @@ def test_explicit_privacy_reacceptance_cannot_restore_an_account_being_closed(tm
     assert observer.execute(
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone() == (2, 1, "account_close")
-    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 0
     observer.close()
 
 
