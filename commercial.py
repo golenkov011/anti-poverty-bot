@@ -3301,39 +3301,37 @@ async def show_task_schedule_history(message: Message):
 
 @router.message(Command("done"))
 async def mark_task_done(message: Message):
-    if not await _require_paid_followup(message, "Отслеживание выполнения плана"):
-        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) != 2:
         await message.answer("Укажи ID задачи из команды /plan. Пример: /done a1b2c3d4")
         return
     task_id = parts[1].strip()
     try:
-        task = next(
-            (
-                item for item in get_plan_calendar(message.from_user.id)
-                if item["task_id"] == task_id and item["status"] == "open"
-            ),
-            None,
-        )
-        if task is None or not complete_task(message.from_user.id, task_id):
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            result = uow.paid_followup.complete_task_and_rebalance(
+                user_id=message.from_user.id,
+                task_id=task_id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
+            )
+        if result is None:
+            await message.answer(
+                "Платная функция недоступна: проверь действующее согласие на обработку данных "
+                "и активность подписки. При необходимости открой /privacy."
+            )
+            return
+        if result.task_title is None:
             await message.answer("Открытая задача с таким ID не найдена. Проверь /plan.")
             return
-        try:
-            adjusted = rebalance_overdue_tasks(message.from_user.id)
-        except Exception as adapt_exc:
-            adjusted = 0
-            logging.error(
-                "Plan adaptation failed after task completion (exception_type=%s)",
-                type(adapt_exc).__name__,
-            )
-        done, total = task_progress(message.from_user.id)
+        task_title = result.task_title
+        done, total, adjusted = result.done, result.total, result.adjusted_count
     except Exception as exc:
-        logging.error("Task completion failed (exception_type=%s)", type(exc).__name__)
+        logging.error("Atomic task completion failed (exception_type=%s)", type(exc).__name__)
         await message.answer("Не удалось отметить задачу. Данные не изменены; попробуй позже.")
         return
 
-    title = task["title"].strip().casefold()
+    title = task_title.strip().casefold()
     if title.startswith("контрольная точка 90 дней:"):
         await message.answer(
             f"Контрольная точка 90 дней завершена. Прогресс плана: {done}/{total}.\n\n"
@@ -3365,8 +3363,6 @@ async def mark_task_done(message: Message):
 
 @router.message(Command("reschedule"))
 async def reschedule_plan_task(message: Message):
-    if not await _require_paid_followup(message, "Перенос сроков задач"):
-        return
     parts = (message.text or "").split()
     if len(parts) != 3 or not parts[2].isdigit():
         await message.answer(
@@ -3379,12 +3375,26 @@ async def reschedule_plan_task(message: Message):
         await message.answer("Можно перенести задачу на срок от 1 до 30 дней от сегодняшней даты.")
         return
     try:
-        updated = reschedule_task(message.from_user.id, parts[1], days)
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            updated = uow.paid_followup.reschedule_task(
+                user_id=message.from_user.id,
+                task_id=parts[1],
+                days_from_today=days,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
+            )
     except Exception as exc:
         logging.error(
-            "Plan task reschedule failed (exception_type=%s)", type(exc).__name__
+            "Atomic plan task reschedule failed (exception_type=%s)", type(exc).__name__
         )
         await message.answer("Не удалось перенести срок. Данные не изменены; попробуй позже.")
+        return
+    if updated is None:
+        await message.answer(
+            "Платная функция недоступна: проверь действующее согласие на обработку данных "
+            "и активность подписки. При необходимости открой /privacy."
+        )
         return
     if not updated:
         await message.answer("Открытая задача с таким ID не найдена. Проверь /calendar.")
