@@ -30,7 +30,7 @@ The projection contains only the fields needed to render `/progress`; no general
 
 ## Tests
 
-Added `tests/test_paid_followup_uow.py` with five test functions covering:
+Added `tests/test_paid_followup_uow.py` with four test functions (six parameterized/execution cases) covering:
 1. one authorized projection returns entitlement and progress in the same UoW;
 2. missing current privacy consent fails closed;
 3. blocked authorization fence fails closed;
