@@ -3222,9 +3222,15 @@ async def carry_archived_task(message: Message):
         await message.answer("Новый срок должен быть от 1 до 30 дней.")
         return
     try:
-        new_task_id = carry_forward_archived_task(
-            message.from_user.id, parts[1], days
-        )
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            new_task_id = uow.paid_followup.carry_forward_archived_task(
+                user_id=message.from_user.id,
+                task_id=parts[1],
+                days_from_today=days,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
+            )
     except Exception as exc:
         logging.error(
             "Archived task carry-forward failed (exception_type=%s)", type(exc).__name__
@@ -3235,8 +3241,9 @@ async def carry_archived_task(message: Message):
         return
     if new_task_id is None:
         await message.answer(
-            "Задача не перенесена: проверь ID в /plan_archive, наличие активного плана "
-            "и отсутствие такой же задачи в текущем плане. Повторный перенос одной задачи запрещён."
+            "Задача не перенесена: возможно, изменился доступ или согласие, либо задача "
+            "недоступна для переноса. Проверь ID в /plan_archive, активный план и отсутствие "
+            "такой же задачи. Повторный перенос одной задачи запрещён."
         )
         return
     due_at = utc_now() + timedelta(days=days)
