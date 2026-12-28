@@ -269,3 +269,43 @@ Account delete:
 9. Production миграции, инфраструктура, secrets, Telegram API и deployment требуют отдельного разрешения.
 
 Никакие функции продукта не вырезаются и не откладываются: этот механизм повышает безопасность всех сценариев управления данными. Документ не является реализацией и не разрешает destructive operations.
+
+
+## 15. Сверка контрактов и реализационного статуса (28.12.2026)
+
+Повторная сверка чистых Python-контрактов выявила, что названия состояний в документах разных этапов проектирования пока не сведены к единому исполняемому контракту. До реализации требуется отдельная согласованная таблица переходов; нельзя механически переносить значения между документами.
+
+### 15.1. Что сейчас определено в Python-модели
+
+В `generation_models.py`:
+
+- Generation state: `OPENING`, `ACTIVE`, `CLOSING`, `CLOSED`, `REPLAY_REQUIRED`.
+- Generation operation status: `PREPARED`, `CLOSING`, `LEDGER_PENDING`, `APPLIED`, `COMPLETED`, `NEEDS_REVIEW`.
+- Close reason: `PRIVACY_REVOKE`, `ACCOUNT_DELETE`.
+
+В `generation_repository.py` operation хранит ссылку на точное поколение, fingerprint и один `GenerationOperationStatus`; это Protocol/DTO, не адаптер БД.
+
+### 15.2. Расхождения, которые нельзя разрешать догадкой
+
+- В разделе 4 этого документа operation state описан как `requested / closing / external_pending / ledger_pending / cleanup_pending / completed / needs_review / failed_retryable`.
+- В разделе 15.1 `deletion-ledger-implementation-design.md` для generation указаны `active / revoking / deleted / superseded`, а для внешнего события — `prepared / applied / verified / failed_retryable / quarantined`.
+- Эти значения не совпадают с текущими enum в `generation_models.py`. В частности, нельзя без решения приравнять `revoking` к `CLOSING`, `deleted` к `CLOSED`, `superseded` к `CLOSED` или `verified` к `COMPLETED`: их смысл и допустимые переходы должны быть закреплены отдельно.
+- Следует разделить четыре независимые оси: состояние поколения, состояние close operation, состояние внешнего ledger event и результат restore replay. Один enum не должен подменять остальные.
+
+### 15.3. Обязательное условие до source/schema implementation
+
+До создания адаптеров и миграций необходимо утвердить:
+1. Канонический словарь состояний и их владельцев.
+2. Полную таблицу разрешённых переходов с expected row version и idempotency semantics.
+3. Отдельные состояния неопределённого внешнего вызова, отсутствующей квитанции, подтверждённого ledger append и незавершённой локальной очистки.
+4. Mapping между close operation и ledger event, включая повтор после потери ответа и восстановление после restore.
+5. Терминальные и повторяемые состояния, включая правила для `REPLAY_REQUIRED`, `NEEDS_REVIEW` и quarantine.
+6. Тесты, доказывающие, что повторный шаг не создаёт второе событие, не вызывает Telegram повторно и не открывает закрытое поколение.
+
+Пока это не согласовано, существующие enum и документы являются проектными артефактами, а не разрешением реализовать close saga.
+
+### 15.4. Текущая граница
+
+На 28.12.2026 проверены чистые модели, Protocol, классификатор legacy-строк и planner миграционных партий. Конкретный GenerationRepository, GenerationUnitOfWork, close coordinator, внешний ledger adapter, миграции, replay worker и runtime startup gate не обнаружены в проверенной структуре ветки. Пользовательские handlers и storage продолжают работать по прежнему `user_id`-контракту.
+
+Никакие source/schema/DB/provider/production изменения этим аудитом не выполнялись.
