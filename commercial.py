@@ -3361,6 +3361,13 @@ async def mark_task_done(message: Message):
         await message.answer("Не удалось подтвердить изменение. Проверь /plan перед повторной попыткой.")
         return
 
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Task completion delivery authorization failed")
+        return
+
     title = task_title.strip().casefold()
     if title.startswith("контрольная точка 90 дней:"):
         await message.answer(
@@ -3385,6 +3392,12 @@ async def mark_task_done(message: Message):
         await message.answer(f"Отлично! Задача выполнена. Прогресс: {done}/{total}.")
 
     if adjusted:
+        try:
+            if not authorize_sensitive_data_delivery(message.from_user.id):
+                return
+        except Exception:
+            log_exception_safely("Task calendar adjustment delivery authorization failed")
+            return
         await message.answer(
             f"Я также адаптировал календарь: скорректировано сроков — {adjusted}. "
             "Контрольные точки и вручную перенесённые задачи сохранены."
@@ -3428,6 +3441,12 @@ async def reschedule_plan_task(message: Message):
         return
     if not updated:
         await message.answer("Открытая задача с таким ID не найдена. Проверь /calendar.")
+        return
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Task reschedule delivery authorization failed")
         return
     await message.answer(
         f"Срок задачи перенесён на {days} дн. от сегодняшней даты. "
