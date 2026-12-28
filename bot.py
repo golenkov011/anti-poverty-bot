@@ -679,18 +679,18 @@ async def cmd_financial_history(message: Message):
             recorded_at = recorded_at.replace(tzinfo=timezone.utc)
         debt = (
             format_percent(Decimal(str(snapshot.debt_ratio)))
-            if snapshot["debt_ratio"] is not None else "нет данных"
+            if snapshot.debt_ratio is not None else "нет данных"
         )
         reserve = (
             f"{format_months(Decimal(str(snapshot.reserve_months)))} мес."
             if snapshot.reserve_months is not None else "не рассчитан"
         )
         risk = RISK_LEVEL_LABELS.get(
-            str(snapshot.risk_level).casefold(), str(snapshot["risk_level"])
+            str(snapshot.risk_level).casefold(), str(snapshot.risk_level)
         )
         lines.append(
             f"{index}. {recorded_at:%d.%m.%Y %H:%M} UTC\n"
-            f"   Баланс: {format_kopecks(int(snapshot['balance_kopecks']))} ₽/мес.\n"
+            f"   Баланс: {format_kopecks(int(snapshot.balance_kopecks))} ₽/мес.\n"
             f"   Долговая нагрузка: {debt} · резерв: {reserve}\n"
             f"   Уровень риска: {risk}."
         )
