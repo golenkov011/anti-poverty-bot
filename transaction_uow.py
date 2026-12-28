@@ -640,6 +640,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     privacy_consent: UserDataPrivacyConsentCapability
     lifecycle: UserDataLifecycleCapability
     paid_followup: UserDataPaidFollowupCapability
+    ai_consent: UserDataAIConsentCapability
 
 
 @runtime_checkable
@@ -718,6 +719,36 @@ class ReadinessComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+@runtime_checkable
+class UserDataAIConsentCapability(Protocol):
+    """AI-only consent fence and quota reservation; independent of payment dispatch."""
+
+    def has_ai_consent(self, *, user_id: int) -> bool:
+        ...
+
+    def set_ai_consent(self, *, user_id: int, now: datetime) -> None:
+        """Record explicit AI consent only while current privacy consent is active."""
+        ...
+
+    def revoke_ai_consent(self, *, user_id: int, now: datetime) -> None:
+        """Revoke AI consent atomically without blocking non-AI product operations."""
+        ...
+
+    def reserve_ai_request(
+        self, *, user_id: int, privacy_version: str, now: datetime,
+        user_limit: int, global_limit: int, reserve_kopecks: int,
+        budget_kopecks: int, period: str
+    ) -> str | None:
+        """Atomically verify consent/entitlement and reserve quota plus request ledger."""
+        ...
+
+    def authorize_ai_dispatch(
+        self, *, user_id: int, request_id: str, privacy_version: str
+    ) -> bool:
+        """Recheck AI/privacy consent and reservation immediately before provider dispatch."""
+        ...
+
+
 class UserDataCapabilitySet:
     """Exact capabilities exposed only to the USER_DATA transaction purpose."""
 
