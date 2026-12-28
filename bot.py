@@ -233,12 +233,12 @@ def format_diagnostic_comparison(snapshots) -> str:
         "medium": 1, "средний": 1,
         "high": 2, "высокий": 2,
     }
-    old_risk = str(previous["risk_level"]).strip().casefold()
-    new_risk = str(current["risk_level"]).strip().casefold()
+    old_risk = str(previous.risk_level).strip().casefold()
+    new_risk = str(current.risk_level).strip().casefold()
     old_rank = risk_order.get(old_risk)
     new_rank = risk_order.get(new_risk)
-    old_label = RISK_LEVEL_LABELS.get(old_risk, str(previous["risk_level"]))
-    new_label = RISK_LEVEL_LABELS.get(new_risk, str(current["risk_level"]))
+    old_label = RISK_LEVEL_LABELS.get(old_risk, str(previous.risk_level))
+    new_label = RISK_LEVEL_LABELS.get(new_risk, str(current.risk_level))
     if old_rank is None or new_rank is None:
         lines.append(f"Уровень риска: {old_label} → {new_label}.")
     elif new_rank < old_rank:
@@ -248,8 +248,8 @@ def format_diagnostic_comparison(snapshots) -> str:
     else:
         lines.append(f"Уровень риска: {old_label} → {new_label} (без изменений).")
 
-    old_income = int(previous["income_kopecks"])
-    new_income = int(current["income_kopecks"])
+    old_income = int(previous.income_kopecks)
+    new_income = int(current.income_kopecks)
     income_delta = new_income - old_income
     lines.append(
         f"Доход: {format_kopecks(old_income)} → {format_kopecks(new_income)} ₽ "
