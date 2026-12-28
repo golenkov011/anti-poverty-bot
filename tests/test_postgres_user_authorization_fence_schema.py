@@ -104,23 +104,20 @@ def test_postgres_fence_enforces_version_zero_blocked_without_reason():
 
 def test_postgres_fence_requires_reason_after_transition_and_matches_block_state():
     body = _table_body(_schema_sql())
+    normalized = " ".join(body.split())
 
-    assert re.search(
-        r"authorization_version\s*=\s*0\s+OR\s+reason\s+IS\s+NOT\s+NULL",
-        body,
-        re.I | re.S,
+    assert (
+        "authorization_version = 0 OR reason IS NOT NULL" in normalized
     )
-    assert re.search(
-        r"authorized_restore\s+AND\s+dispatch_blocked\s+IS\s+FALSE",
-        body,
-        re.I | re.S,
+    assert (
+        "reason = 'authorized_restore' AND dispatch_blocked IS FALSE"
+        in normalized
     )
-    assert re.search(
-        r"account_close\)\s+AND\s+dispatch_blocked\s+IS\s+TRUE",
-        body,
-        re.I | re.S,
+    assert (
+        "reason IN ('privacy_revoke', 'ai_revoke', 'account_close') "
+        "AND dispatch_blocked IS TRUE"
+        in normalized
     )
-
 
 def test_fence_artifact_does_not_claim_bootstrap_or_migration_ledger_ownership():
     sql = _schema_sql()
