@@ -634,6 +634,27 @@ class ArchivedTaskSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskScheduleEventSnapshot:
+    """Immutable schedule-change event for one user-owned task."""
+
+    old_due_at: str
+    new_due_at: str
+    source: str
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class TaskScheduleHistorySnapshot:
+    """Immutable task and chronological schedule history returned under paid access."""
+
+    task_id: str
+    title: str
+    status: str
+    due_at: str
+    events: tuple[TaskScheduleEventSnapshot, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class PaidFollowupProgressSnapshot:
     """One consistent, authorized projection for the paid /progress command."""
 
@@ -681,6 +702,12 @@ class UserDataPaidFollowupCapability(Protocol):
         self, *, user_id: int, privacy_version: str, now: datetime, limit: int
     ) -> tuple[ArchivedTaskSnapshot, ...] | None:
         """List only uncarried archived tasks under current consent and paid entitlement."""
+        ...
+
+    def get_task_schedule_history(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> TaskScheduleHistorySnapshot | None:
+        """Read an owned task and its schedule events under current consent and paid access."""
         ...
 
     def complete_task_and_rebalance(
