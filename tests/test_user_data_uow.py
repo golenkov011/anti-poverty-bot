@@ -5,8 +5,14 @@ import pytest
 from sqlite_payment_capabilities import sqlite_capability_builder
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
+from datetime import datetime, timezone
+
 from transaction_uow import TransactionPurpose, UserDataCapabilitySet, UserPrivacyAcceptance
-from user_authorization_fence import AuthorizationFenceConflict
+from user_authorization_fence import (
+    AuthorizationFenceConflict,
+    AuthorizationFenceReason,
+    AuthorizationFenceTransition,
+)
 
 
 def _connection_with_lifecycle_rows(*, with_acceptance=True):
@@ -25,9 +31,33 @@ def _connection_with_lifecycle_rows(*, with_acceptance=True):
             accepted_at TEXT NOT NULL,
             version TEXT NOT NULL
         );
+        CREATE TABLE user_answers (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE diagnostic_progress (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE financial_snapshots (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE plan_diagnostic_links (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE task_reminders (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE task_schedule_events (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE action_tasks (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE action_plan_revisions (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE user_reminders (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE ai_consents (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE ai_usage (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE ai_requests (request_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, payload TEXT);
+        CREATE TABLE ai_request_reconciliation_confirmations (request_id TEXT PRIMARY KEY, payload TEXT);
+        CREATE TABLE expense_breakdowns (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE payment_intents (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE payment_recovery_confirmations (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE terms_acceptances (user_id INTEGER PRIMARY KEY, payload TEXT);
+        CREATE TABLE payments (user_id INTEGER NOT NULL, charge_id TEXT PRIMARY KEY);
+        CREATE TABLE subscriptions (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, auto_renew INTEGER NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE external_operations (user_id INTEGER NOT NULL, operation_id TEXT PRIMARY KEY);
         INSERT INTO user_authorization_fences
             (user_id, authorization_version, dispatch_blocked, reason, updated_at)
-        VALUES (7, 1, 0, NULL, '2026-12-28T00:00:00Z');
+        VALUES (7, 1, 0, 'authorized_restore', '2026-12-28T00:00:00Z');
+        INSERT INTO subscriptions (user_id,status,auto_renew,updated_at)
+        VALUES (7,'active',1,'2026-12-28T00:00:00Z');
+        INSERT INTO payments (user_id,charge_id) VALUES (7,'charge-7');
+        INSERT INTO external_operations (user_id,operation_id) VALUES (7,'operation-7');
         """
     )
     if with_acceptance:
@@ -169,3 +199,126 @@ def test_user_data_session_route_builds_capabilities_only_once():
 
     session.rollback()
     session.close()
+
+
+
+def _seed_user_product_data(connection):
+    tables = (
+        "user_answers", "diagnostic_progress", "financial_snapshots",
+        "plan_diagnostic_links", "task_reminders", "task_schedule_events",
+        "action_tasks", "action_plan_revisions", "user_reminders", "ai_consents",
+        "ai_usage", "expense_breakdowns", "payment_intents",
+        "payment_recovery_confirmations", "terms_acceptances",
+    )
+    for table in tables:
+        connection.execute(f"INSERT INTO {table} (user_id,payload) VALUES (7,'private')")
+    connection.execute(
+        "INSERT INTO ai_requests (request_id,user_id,payload) VALUES ('request-7',7,'private')"
+    )
+    connection.execute(
+        "INSERT INTO ai_request_reconciliation_confirmations (request_id,payload) "
+        "VALUES ('request-7','private')"
+    )
+    connection.commit()
+
+
+def _blocked_transition(reason):
+    return AuthorizationFenceTransition(
+        user_id=7,
+        expected_version=1,
+        reason=reason,
+        dispatch_blocked=True,
+        updated_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+    )
+
+
+def test_privacy_revoke_atomically_blocks_fence_and_deletes_product_data_but_retains_payment_evidence():
+    connection = _connection_with_lifecycle_rows()
+    _seed_user_product_data(connection)
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        uow.lifecycle.revoke_privacy_consent(transition=_blocked_transition(
+            AuthorizationFenceReason.PRIVACY_REVOKE
+        ))
+
+    fence = connection.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (2, 1, "privacy_revoke")
+    assert connection.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM ai_requests WHERE user_id=7").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM ai_request_reconciliation_confirmations").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
+    subscription = connection.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=7"
+    ).fetchone()
+    assert subscription == ("active", 1)
+    connection.close()
+
+
+def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_financial_ledger():
+    connection = _connection_with_lifecycle_rows()
+    _seed_user_product_data(connection)
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        uow.lifecycle.close_account(
+            transition=_blocked_transition(AuthorizationFenceReason.ACCOUNT_CLOSE),
+            now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+        )
+
+    fence = connection.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (2, 1, "account_close")
+    assert connection.execute("SELECT COUNT(*) FROM terms_acceptances WHERE user_id=7").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    subscription = connection.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=7"
+    ).fetchone()
+    assert subscription == ("cancelled", 0)
+    assert connection.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
+    connection.close()
+
+
+def test_user_data_lifecycle_requires_fence_lock_before_deletion():
+    connection = _connection_with_lifecycle_rows()
+    _seed_user_product_data(connection)
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        with pytest.raises(RuntimeError, match="fence must be locked first"):
+            uow.lifecycle.revoke_privacy_consent(transition=_blocked_transition(
+                AuthorizationFenceReason.PRIVACY_REVOKE
+            ))
+
+    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    connection.close()
+
+
+def test_user_data_lifecycle_rolls_back_fence_transition_when_product_delete_fails():
+    connection = _connection_with_lifecycle_rows()
+    _seed_user_product_data(connection)
+    connection.execute("DROP TABLE action_tasks")
+    connection.commit()
+    manager = _manager(connection)
+
+    with pytest.raises(Exception):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.lifecycle.revoke_privacy_consent(transition=_blocked_transition(
+                AuthorizationFenceReason.PRIVACY_REVOKE
+            ))
+
+    fence = connection.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (1, 0, "authorized_restore")
+    assert connection.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    connection.close()
