@@ -51,7 +51,9 @@ The consent capability is intentionally read-only in A1. This avoids exposing a 
 - `transaction_uow.py` — purpose, record, protocols, composed UoW, capability set, backend and manager contracts.
 - `transaction_manager.py` — dedicated user-data UoW construction and runtime capability validation.
 - `sqlite_transaction_session.py` — write-only, one-shot capability route.
-- `sqlite_payment_capabilities.py` — SQLite consent reader sharing the existing fence lock-order state.
+- `sqlite_payment_capabilities.py` — purpose dispatch and shared fence capability composition.
+- `sqlite_transaction_lock_order.py` — lock-order state shared by capabilities in one SQLite UoW.
+- `sqlite_user_data_capabilities.py` — isolated privacy-consent reader sharing that lock-order state.
 - `tests/test_user_data_uow.py` — SQLite adapter and manager regression tests.
 - `tests/test_user_data_uow_contracts.py` — purpose-boundary tests.
 
@@ -68,7 +70,8 @@ No build, lint, pytest, PostgreSQL, Neon, Infrlo, Telegram or production verific
 - `aa94ad4` — transaction contracts and USER_DATA purpose.
 - `8d31461` — DefaultTransactionManager user-data route.
 - `5b1a48e` — SQLite session route.
-- `0774939` — SQLite fenced privacy-consent reader.
+- `0774939` — initial SQLite fenced privacy-consent reader.
+- `3a5337e`, `fde628c`, `d04c57b`, `8a01181` — extract shared SQLite lock-order state and isolate user-data capability from the large payment adapter.
 - `17012df`, `226a4d0`, `5dea42a`, `4d22643`, `88feac6`, `6431874` — regression tests and test corrections.
 
 All commits target only `integration/final-diagnostic-polling-postgres-2026-12-21`. No merge, deploy, main-branch change, database operation, migration, CI run or external call was performed.
