@@ -920,3 +920,41 @@ def test_refund_rejects_succeeded_cancellation_with_conflicting_fingerprint(
     assert _one(
         refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
     )["status"] == "paid"
+
+def test_current_chain_refund_is_blocked_when_chain_still_says_auto_renew_enabled(
+    refund_db: Path,
+):
+    # Simulate local subscription state drifting from the provider-chain ledger:
+    # the subscription flag says disabled, but the chain still says enabled.
+    with closing(_connect(refund_db)) as connection:
+        connection.execute(
+            "UPDATE subscriptions SET auto_renew=0 WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id, charge_id):
+        calls.append((user_id, charge_id))
+        return True
+
+    result = asyncio.run(
+        refunds.execute_payment_refund(_request(), telegram_call=telegram_call)
+    )
+
+    assert result.status is RefundResultStatus.NEEDS_REVIEW
+    assert calls == []
+    assert _one(
+        refund_db, "SELECT status FROM payments WHERE charge_id=?", (CHARGE_ID,)
+    )["status"] == "paid"
+    assert _one(
+        refund_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )["auto_renew"] == 0
+    assert _one(
+        refund_db, "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (CHARGE_ID,),
+    )["auto_renew"] == "enabled"
+    assert _one(
+        refund_db, "SELECT COUNT(*) AS n FROM external_operations"
+    )["n"] == 0
