@@ -519,6 +519,24 @@ class UserTaskSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class DiagnosticProfileSnapshot:
+    """Immutable completed diagnostic profile read under current privacy consent."""
+
+    user_id: int
+    income_kopecks: int
+    essential_expenses_kopecks: int
+    discretionary_expenses_kopecks: int
+    debt_payment_kopecks: int
+    savings_kopecks: int
+    has_overdue: bool
+    tracks_expenses: bool
+    has_budget: bool
+    impulse_spending: bool
+    income_stability: str
+    current_step: str
+
+
+@dataclass(frozen=True, slots=True)
 class DiagnosticProgressRecord:
     """Raw versioned diagnostic progress payload read under current privacy consent."""
 
@@ -614,6 +632,12 @@ class UserDataDiagnosticProgressCapability(Protocol):
         self, *, user_id: int, privacy_version: str
     ) -> DiagnosticProgressRecord | None:
         """Read unfinished diagnostic progress only under current privacy consent."""
+        ...
+
+    def get_completed_profile(
+        self, *, user_id: int, privacy_version: str
+    ) -> DiagnosticProfileSnapshot | None:
+        """Read a completed diagnostic profile only under current privacy consent."""
         ...
 
     def delete_progress_record(self, *, user_id: int) -> bool:
