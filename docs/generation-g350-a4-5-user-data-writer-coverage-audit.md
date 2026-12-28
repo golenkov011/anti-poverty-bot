@@ -4,7 +4,7 @@ Date: 2026-12-28
 
 ## Scope and method
 
-Static source inventory on the active integration branch. Inspected `bot.py`, `commercial.py`, `commercial_storage.py`, `storage.py`, `sqlite_user_data_capabilities.py`, and `sqlite_payment_capabilities.py`. This is a source audit, not a runtime trace or proof that no other dynamic caller exists.
+Static source inventory on the active integration branch. Inspected `bot.py`, `commercial.py`, `commercial_storage.py`, `storage.py`, `sqlite_user_data_capabilities.py`, `sqlite_user_data_reminder_capability.py`, `sqlite_user_data_expense_capability.py`, `sqlite_payment_capabilities.py`, and the user-data UoW contracts/builders. This is a source audit, not a runtime trace or proof that no other dynamic caller exists.
 
 ## Current transaction-bound paths
 
