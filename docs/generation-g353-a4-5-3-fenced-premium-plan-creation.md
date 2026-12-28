@@ -28,7 +28,7 @@ Move post-payment Premium plan creation from legacy `add_plan_tasks` into a tran
 
 New file: `tests/test_premium_plan_settlement_capability.py`.
 
-Four test functions cover twelve pytest cases:
+Five test functions cover twelve pytest cases:
 - exact successful replacement of the prior plan, reminders and revision;
 - missing consent, blocked fence, unpaid/refunded payment, wrong plan, non-current charge and inactive subscription;
 - idempotent retry for exact charge/content;
