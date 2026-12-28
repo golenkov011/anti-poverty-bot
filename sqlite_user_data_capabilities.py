@@ -978,6 +978,7 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
             raise ValueError("diagnostic finalization answers belong to another user")
         if expected_answers.get("current_step") != "complete":
             raise ValueError("diagnostic finalization answers are not complete")
+        final_income_stability = expected_answers.get("income_stability")
         expected_answers["current_step"] = "stability"
 
         now = command.now.astimezone(timezone.utc).isoformat()
@@ -1003,6 +1004,7 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
                 expected_answers["income_stability"] = saved_answers["income_stability"]
                 if saved_answers != expected_answers:
                     raise StorageError("Submitted diagnostic answers do not match persisted progress")
+                expected_answers["income_stability"] = final_income_stability
             except StorageError:
                 raise
             except (TypeError, ValueError, KeyError, OverflowError) as exc:
