@@ -58,7 +58,7 @@ def _connection_with_lifecycle_rows(*, with_acceptance=True, db_path=None):
         CREATE TABLE terms_acceptances (user_id INTEGER PRIMARY KEY, payload TEXT);
         CREATE TABLE payments (user_id INTEGER NOT NULL, charge_id TEXT PRIMARY KEY);
         CREATE TABLE subscriptions (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL, updated_at TEXT NOT NULL);
-        CREATE TABLE telegram_subscription_chains (user_id INTEGER NOT NULL, initial_charge_id TEXT NOT NULL, auto_renew TEXT NOT NULL);
+        CREATE TABLE telegram_subscription_chains (user_id INTEGER NOT NULL, initial_charge_id TEXT NOT NULL, auto_renew TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active');
         CREATE TABLE external_operations (user_id INTEGER NOT NULL, operation_id TEXT PRIMARY KEY);
         INSERT INTO user_authorization_fences
             (user_id, authorization_version, dispatch_blocked, reason, updated_at)
@@ -807,4 +807,40 @@ def test_explicit_privacy_acceptance_creates_a_fence_only_in_blocked_then_restor
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone() == (1, 0, "authorized_restore")
     assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+
+def test_account_close_rejects_disabled_provider_chain_that_is_in_review_state(tmp_path):
+    db_path = str(tmp_path / "review-provider-chain.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute("UPDATE subscriptions SET auto_renew=0 WHERE user_id=7")
+    setup.execute(
+        "INSERT INTO telegram_subscription_chains (user_id,initial_charge_id,auto_renew,state) "
+        "VALUES (7,'charge-7','disabled','review_required')"
+    )
+    setup.commit()
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with pytest.raises(ValueError, match="provider chain is missing or not locally confirmed disabled"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.lifecycle.close_account(
+                transition=_blocked_transition(AuthorizationFenceReason.ACCOUNT_CLOSE),
+                cancellation=AccountCloseCancellationReceipt(
+                    user_id=7,
+                    outcome=AccountCloseCancellationOutcome.ALREADY_DISABLED,
+                    verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+                    initial_charge_id="charge-7",
+                ),
+                now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+            )
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone() == (1, 0, "authorized_restore")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     observer.close()
