@@ -16,7 +16,7 @@ DUE_DAYS = (30, 30)
 
 def _connection(*, consent=True, blocked=False, payment_status="paid",
                 payment_plan="premium", latest_charge=CHARGE, subscription_status="active",
-                subscription_plan="premium"):
+                subscription_plan="premium", subscription_expires_at=None):
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     connection.executescript(
@@ -34,7 +34,7 @@ def _connection(*, consent=True, blocked=False, payment_status="paid",
         );
         CREATE TABLE subscriptions (
             user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, plan TEXT NOT NULL,
-            last_payment_charge_id TEXT NOT NULL
+            last_payment_charge_id TEXT NOT NULL, expires_at TEXT NOT NULL
         );
         CREATE TABLE action_tasks (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
@@ -62,9 +62,10 @@ def _connection(*, consent=True, blocked=False, payment_status="paid",
     if consent:
         connection.execute("INSERT INTO privacy_acceptances VALUES (7,?,?)", (now, PRIVACY_VERSION))
     connection.execute("INSERT INTO payments VALUES (?,?,?,?)", (CHARGE,7,payment_plan,payment_status))
+    expiry = subscription_expires_at or (NOW + timedelta(days=30)).isoformat()
     connection.execute(
-        "INSERT INTO subscriptions VALUES (7,?,?,?)",
-        (subscription_status, subscription_plan, latest_charge),
+        "INSERT INTO subscriptions VALUES (7,?,?,?,?)",
+        (subscription_status, subscription_plan, latest_charge, expiry),
     )
     connection.execute(
         "INSERT INTO action_tasks VALUES ('old-open',7,'Старая задача',?,'open',?,NULL,0,'old-plan',NULL)",
@@ -135,6 +136,7 @@ def test_premium_plan_archives_previous_plan_and_creates_tasks_and_reminders_ato
         {"latest_charge": "another-charge"},
         {"subscription_status": "cancelled"},
         {"subscription_plan": "helper"},
+        {"subscription_expires_at": (NOW - timedelta(seconds=1)).isoformat()},
     ],
 )
 def test_premium_plan_fails_closed_without_exact_paid_current_premium_proof(kwargs):
