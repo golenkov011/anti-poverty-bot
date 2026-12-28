@@ -52,6 +52,155 @@ class SQLiteUserDataPrivacyConsentCapability:
         )
 
 
+class SQLiteUserDataAIConsentCapability:
+    """AI-only consent gate and durable quota reservation in the owning USER_DATA transaction."""
+
+    def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_user_transaction(self, user_id: int) -> None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("AI consent capability cannot be used outside its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for AI consent access")
+
+    def _has_current_consents(self, user_id: int, privacy_version: str) -> bool:
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return False
+        privacy = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if privacy is None:
+            return False
+        ai = self._connection.execute(
+            "SELECT 1 FROM ai_consents WHERE user_id=?", (user_id,)
+        ).fetchone()
+        return ai is not None
+
+    def has_ai_consent(self, *, user_id: int) -> bool:
+        self._require_user_transaction(user_id)
+        return self._connection.execute(
+            "SELECT 1 FROM ai_consents WHERE user_id=?", (user_id,)
+        ).fetchone() is not None
+
+    def set_ai_consent(self, *, user_id: int, now: datetime) -> None:
+        self._require_user_transaction(user_id)
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        privacy = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]) or privacy is None:
+            raise PermissionError("current privacy consent and an unblocked fence are required")
+        self._connection.execute(
+            "INSERT INTO ai_consents (user_id,consented_at) VALUES (?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET consented_at=excluded.consented_at",
+            (user_id, now.astimezone(timezone.utc).isoformat()),
+        )
+
+    def revoke_ai_consent(self, *, user_id: int, now: datetime) -> None:
+        self._require_user_transaction(user_id)
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        # ai_consents is the purpose-specific AI fence. Do not change the
+        # general Authorization Fence: payments and non-AI features stay enabled.
+        self._connection.execute(
+            "DELETE FROM ai_consents WHERE user_id=?", (user_id,)
+        )
+
+    def reserve_ai_request(
+        self, *, user_id: int, privacy_version: str, now: datetime,
+        user_limit: int, global_limit: int, reserve_kopecks: int,
+        budget_kopecks: int, period: str
+    ) -> str | None:
+        self._require_user_transaction(user_id)
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(period, str) or not period or len(period) > 16:
+            raise ValueError("period must be bounded and non-empty")
+        if any(type(value) is not int or value <= 0 for value in (
+            user_limit, global_limit, reserve_kopecks, budget_kopecks
+        )):
+            return None
+        if not self._has_current_consents(user_id, privacy_version):
+            return None
+        subscription = self._connection.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return None
+        expires_at = datetime.fromisoformat(str(subscription[0]).replace("Z", "+00:00"))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= now:
+            return None
+
+        totals = self._connection.execute(
+            "SELECT COALESCE(SUM(request_count),0),COALESCE(SUM(cost_kopecks),0) "
+            "FROM ai_usage WHERE period=?",
+            (period,),
+        ).fetchone()
+        user_usage = self._connection.execute(
+            "SELECT request_count FROM ai_usage WHERE user_id=? AND period=?",
+            (user_id, period),
+        ).fetchone()
+        if int(totals[0] or 0) >= global_limit:
+            return None
+        if int(totals[1] or 0) + reserve_kopecks > budget_kopecks:
+            return None
+        if user_usage is not None and int(user_usage[0]) >= user_limit:
+            return None
+
+        request_id = uuid.uuid4().hex
+        created_at = now.astimezone(timezone.utc).isoformat()
+        self._connection.execute(
+            "INSERT INTO ai_usage (user_id,period,request_count,cost_kopecks) "
+            "VALUES (?,?,1,?) ON CONFLICT(user_id,period) DO UPDATE SET "
+            "request_count=ai_usage.request_count+1, "
+            "cost_kopecks=ai_usage.cost_kopecks+excluded.cost_kopecks",
+            (user_id, period, reserve_kopecks),
+        )
+        self._connection.execute(
+            "INSERT INTO ai_requests "
+            "(request_id,user_id,period,reserve_kopecks,status,created_at) "
+            "VALUES (?,?,?,?,'reserved',?)",
+            (request_id, user_id, period, reserve_kopecks, created_at),
+        )
+        return request_id
+
+    def authorize_ai_dispatch(
+        self, *, user_id: int, request_id: str, privacy_version: str
+    ) -> bool:
+        self._require_user_transaction(user_id)
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
+            raise ValueError("request_id must be a bounded non-empty string")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not self._has_current_consents(user_id, privacy_version):
+            return False
+        request = self._connection.execute(
+            "SELECT 1 FROM ai_requests WHERE request_id=? AND user_id=? AND status='reserved'",
+            (request_id, user_id),
+        ).fetchone()
+        return request is not None
+
+
 class SQLiteUserDataPaidFollowupCapability:
     """Read one paid progress projection under the caller's locked user fence."""
 
