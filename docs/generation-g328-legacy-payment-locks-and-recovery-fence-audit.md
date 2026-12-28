@@ -96,3 +96,14 @@
 - повторное восстановление после account-close tombstone.
 
 Это вывод по целевым тестовым модулям и именам/сценариям найденных тестов, а не утверждение о полном отсутствии таких проверок во всём репозитории. Тесты не запускались.
+
+
+## Уточнение по first-payment и renewal recovery (G330, 28.12.2026)
+
+Предыдущая формулировка о возможности обоих recovery-путей вернуть entitlement после account delete была слишком широкой. Точная матрица вынесена в `docs/generation-g330-recovery-post-revoke-delete-policy-matrix.md`.
+
+Кратко:
+- после privacy revoke подписка остаётся active; оба recovery пути могут оставаться допустимыми без Authorization Fence. First-payment path может переписать auto-renew; renewal path может продлить активную подписку и переписать auto-renew;
+- после account delete подписка переводится в cancelled. First-payment recovery может UPSERT-ом вернуть её в active при наличии валидного доказательства; renewal recovery требует текущую active subscription и поэтому после штатного delete не проходит свой предикат.
+
+Таким образом, подтверждённый риск повторной активации после account delete относится к first-payment recovery. Для renewal подтверждены отсутствие fence и post-revoke риск, но не восстановление после cancelled account-close состояния.
