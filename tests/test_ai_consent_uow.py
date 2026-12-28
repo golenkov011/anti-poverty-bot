@@ -209,3 +209,81 @@ def test_ai_consent_cannot_be_restored_while_general_user_fence_is_blocked():
             uow.ai_consent.set_ai_consent(user_id=7, now=NOW)
     assert connection.execute("SELECT COUNT(*) FROM ai_consents WHERE user_id=7").fetchone()[0] == 0
     connection.close()
+
+def _settle_request(connection, request_id):
+    connection.execute(
+        "UPDATE ai_requests SET status='settled',settled_at=? WHERE request_id=?",
+        (NOW.isoformat(), request_id),
+    )
+    connection.commit()
+
+
+def test_answer_delivery_is_allowed_only_for_settled_request_with_current_consents():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        request_id = _reserve(uow)
+    _settle_request(connection, request_id)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.ai_consent.authorize_ai_answer_delivery(
+            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION
+        )
+    assert allowed is True
+    connection.close()
+
+
+def test_answer_delivery_is_denied_after_ai_consent_revocation():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        request_id = _reserve(uow)
+    _settle_request(connection, request_id)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        uow.ai_consent.revoke_ai_consent(user_id=7, now=NOW)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.ai_consent.authorize_ai_answer_delivery(
+            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION
+        )
+    assert allowed is False
+    connection.close()
+
+
+def test_answer_delivery_is_denied_after_privacy_revocation_and_general_fence_block():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        request_id = _reserve(uow)
+    _settle_request(connection, request_id)
+    connection.execute("DELETE FROM privacy_acceptances WHERE user_id=7")
+    connection.execute(
+        "UPDATE user_authorization_fences SET dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=7"
+    )
+    connection.commit()
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.ai_consent.authorize_ai_answer_delivery(
+            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION
+        )
+    assert allowed is False
+    connection.close()
+
+
+def test_answer_delivery_is_denied_while_ai_request_is_not_settled():
+    connection = _connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        request_id = _reserve(uow)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        allowed = uow.ai_consent.authorize_ai_answer_delivery(
+            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION
+        )
+    assert allowed is False
+    connection.close()
