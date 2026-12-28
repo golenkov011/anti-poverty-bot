@@ -53,7 +53,25 @@ The current manifest has no row for API `list_unresolved_external_operations`. T
 5. This inspection was a bounded source read and exact string/definition check. It was **not** execution of the repository AST validator and does not establish the full set of changed rows.
 6. No conclusion is made about other direct-call additions or removals in the changed `bot.py` and `commercial.py` files.
 
-## 5. Required next validation
+## 5. Additional bounded caller deltas found by spot-check
+
+The changed `commercial.py` contains further current direct storage calls that are absent from the manifest or whose count differs. Spot-checks of the exact source lines confirmed:
+
+| Source caller | API | Current source observation | Manifest |
+|---|---|---|---|
+| `_ensure_premium_plan_for_payment` | `get_payment_by_charge_id` | 1 call | no row |
+| `_ensure_premium_plan_for_payment` | `get_subscription` | 1 call | no row |
+| `_ensure_premium_plan_for_payment` | `add_plan_tasks` | 1 call | no row |
+| `admin_external_operations_pending` | `list_unresolved_external_operations` | 1 call | no row |
+| `admin_payment_event_review` | `get_payment_by_charge_id` | 1 call | no row |
+| `admin_payment_event_review` | `get_telegram_payment_event_status` | 1 call | no row |
+| `admin_payment_event_review` | `mark_telegram_payment_event_review` | 2 calls | count 1 |
+
+A separate current-source spot-check found that `bot.py::confirm_delete_me` no longer calls `commercial_storage.mark_subscription_cancelled`, while the manifest still records one such call.
+
+These are source-spot-checked deltas, not an AST-validator report. They confirm that the caller rows themselves, not only the SHA metadata, require refresh. This list is not claimed to be exhaustive; `storage.get_user` imported through a single-name import and any other syntax outside the bounded scan require the exact AST run.
+
+## 6. Required next validation
 
 1. Obtain a clean checkout/snapshot of the exact branch HEAD recorded above.
 2. Verify all five source blob SHAs in section 2 against that snapshot.
@@ -62,7 +80,7 @@ The current manifest has no row for API `list_unresolved_external_operations`. T
 5. Regenerate caller rows only from validator output. Do not hand-add the new row or update fingerprints alone before AST validation.
 6. Rebuild downstream G54/G132 classifications only from the refreshed manifest and preserve the validator's known direct-call limitations.
 
-## 6. Permission boundary and non-actions
+## 7. Permission boundary and non-actions
 
 This packet is documentation-only:
 - no source, test, manifest or validator file was changed;
