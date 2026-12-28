@@ -77,7 +77,11 @@ class SQLiteUserDataLifecycleCapability:
         self._order = order
         self._authorization_fence = authorization_fence
 
-    def _require_fence(self, transition: AuthorizationFenceTransition, reason: AuthorizationFenceReason) -> None:
+    def _require_fence(
+        self,
+        transition: AuthorizationFenceTransition,
+        reason: AuthorizationFenceReason,
+    ) -> None:
         if not self._connection.in_transaction:
             raise RuntimeError("SQLite capability cannot be used outside its owning transaction")
         if not isinstance(transition, AuthorizationFenceTransition):
@@ -86,6 +90,7 @@ class SQLiteUserDataLifecycleCapability:
             raise ValueError("lifecycle transition has an invalid reason or dispatch state")
         if self._order.fence_user_id != transition.user_id:
             raise RuntimeError("authorization fence must be locked first for user-data lifecycle")
+
     def _delete_product_rows(self, *, user_id: int, tables: tuple[str, ...]) -> None:
         # This fixed allowlist intentionally excludes payments, subscriptions,
         # ExternalOperation records, Telegram inbox events and audit evidence.
@@ -109,8 +114,11 @@ class SQLiteUserDataLifecycleCapability:
         self._delete_product_rows(user_id=transition.user_id, tables=self._REVOKE_TABLES)
 
     def close_account(
-        self, *, transition: AuthorizationFenceTransition,
-        cancellation: AccountCloseCancellationReceipt, now: datetime
+        self,
+        *,
+        transition: AuthorizationFenceTransition,
+        cancellation: AccountCloseCancellationReceipt,
+        now: datetime,
     ) -> None:
         """Persist close only after a verified terminal provider-cancellation result."""
         self._require_fence(transition, AuthorizationFenceReason.ACCOUNT_CLOSE)
@@ -135,7 +143,11 @@ class SQLiteUserDataLifecycleCapability:
                 or subscription[0] != cancellation.initial_charge_id
             ):
                 raise ValueError("cancellation receipt does not match the current subscription chain")
-        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        if (
+            not isinstance(now, datetime)
+            or now.tzinfo is None
+            or now.utcoffset() is None
+        ):
             raise ValueError("now must be timezone-aware")
         self._authorization_fence.transition_authorization_fence(transition)
         self._delete_product_rows(user_id=transition.user_id, tables=self._CLOSE_TABLES)
