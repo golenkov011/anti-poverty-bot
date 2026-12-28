@@ -58,3 +58,11 @@ Together with the A4.2 test file, 13 test functions are present. Tests have not 
 - Handler and test updates: `96ebb13f1ce0b19b7e4f36d5916b6f497c333586`, `decd4da89049257018c14aaf968f6aa23f02cd63`
 - Capability-set dataclass correction: `4fc84cac87775d928a2fce65aaaf46f5f2666f9c`
 - Non-finite budget guard: `ecfd228967150c9607888d954803aad419d910cd`
+
+
+## Follow-up corrections
+
+The final branch state also contains these correctness fixes for the A4.2 contract used by this delivery gate:
+- `UserDataCapabilitySet` dataclass boundary and composed UoW field: `f94524b47d2feec7489fecf4fb5585c6cc2047d9`, `8f5ce9a07cc8ca688217168b581870b662e87da2`, `4fc84cac87775d928a2fce65aaaf46f5f2666f9c`
+- Exact privacy notice version for explicit AI opt-in: `9cc23c5da5acff2413f2ff92edfc4b6b2f6d7cae`, `426c45d42c4c62576d4a0ce3bba98db7903e9db6`, `96ebb13f1ce0b19b7e4f36d5916b6f497c333586`, `decd4da89049257018c14aaf968f6aa23f02cd63`
+- Reject non-finite AI budget configuration: `ecfd228967150c9607888d954803aad419d910cd`
