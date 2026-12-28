@@ -840,6 +840,7 @@ class UserDataCapabilitySet:
     paid_followup: UserDataPaidFollowupCapability
     ai_consent: UserDataAIConsentCapability
     diagnostic_progress: UserDataDiagnosticProgressCapability
+    reminder_settings: UserDataReminderSettingsCapability
 
 
 @dataclass(frozen=True, slots=True)
