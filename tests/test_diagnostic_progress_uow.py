@@ -358,3 +358,32 @@ def test_diagnostic_finalization_rolls_back_every_write_on_plan_failure():
     assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 0
     assert connection.execute("SELECT COUNT(*) FROM action_tasks").fetchone()[0] == 0
     connection.close()
+
+
+def test_diagnostic_finalization_rejects_mismatched_submitted_answers_without_writes():
+    connection = _connection()
+    command, progress = _diagnostic_finalization_command()
+    progress["income_kopecks"] += 1
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with pytest.raises(Exception, match="do not match persisted progress"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 0
+    connection.close()
+
+
+def test_diagnostic_finalization_fails_closed_when_authorization_fence_is_blocked():
+    connection = _connection(blocked=True)
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is False
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
+    connection.close()
