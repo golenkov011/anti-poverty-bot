@@ -515,6 +515,27 @@ class DiagnosticProgressRecord:
     current_step: str
 
 
+@dataclass(frozen=True, slots=True)
+class FinancialHistorySnapshot:
+    """Immutable financial-history row returned only under current privacy consent."""
+
+    recorded_at: str
+    income_kopecks: int
+    balance_kopecks: int
+    debt_ratio: str | None
+    reserve_months: str | None
+    risk_level: str
+
+
+@runtime_checkable
+class UserDataFinancialHistoryCapability(Protocol):
+    def get_snapshots(
+        self, *, user_id: int, privacy_version: str, limit: int
+    ) -> tuple[FinancialHistorySnapshot, ...] | None:
+        """Read a bounded history only after the same-user fence and consent checks."""
+        ...
+
+
 @runtime_checkable
 class UserDataDiagnosticProgressCapability(Protocol):
     def save_progress_record(
@@ -695,6 +716,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     diagnostic_progress: UserDataDiagnosticProgressCapability
     reminder_settings: UserDataReminderSettingsCapability
     expense_breakdowns: UserDataExpenseBreakdownCapability
+    financial_history: UserDataFinancialHistoryCapability
 
 
 @runtime_checkable
@@ -822,6 +844,7 @@ class UserDataCapabilitySet:
     diagnostic_progress: UserDataDiagnosticProgressCapability
     reminder_settings: UserDataReminderSettingsCapability
     expense_breakdowns: UserDataExpenseBreakdownCapability
+    financial_history: UserDataFinancialHistoryCapability
 
 
 @dataclass(frozen=True, slots=True)
