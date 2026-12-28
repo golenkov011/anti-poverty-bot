@@ -192,3 +192,51 @@ def test_reminder_settings_capability_requires_authorization_fence_first():
             uow.reminder_settings.get_settings(
                 user_id=7, privacy_version=PRIVACY_VERSION
             )
+
+
+
+def test_reminder_enable_persists_default_schedule_only_with_paid_access():
+    db = _SharedMemoryDatabase()
+    result = _run(db, lambda capability: capability.update_settings(
+        user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, enabled=True
+    ))
+    assert result.enabled is True
+    assert (result.interval_hours, result.timezone_name, result.daily_time) == (24, "UTC", "09:00")
+    row = db.anchor.execute(
+        "SELECT enabled,next_at FROM user_reminders WHERE user_id=7"
+    ).fetchone()
+    assert row[0] == 1
+    assert datetime.fromisoformat(row[1]) > NOW
+
+
+def test_reminder_timezone_and_daily_time_update_keep_enabled_state():
+    db = _SharedMemoryDatabase()
+    db.anchor.execute(
+        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?)",
+        ((NOW + timedelta(days=1)).isoformat(), NOW.isoformat(), 48, "UTC", "09:00"),
+    )
+    db.anchor.commit()
+    timezone_result = _run(db, lambda capability: capability.update_settings(
+        user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, timezone_name="Europe/Riga"
+    ))
+    assert timezone_result.timezone_name == "Europe/Riga"
+    assert timezone_result.enabled is True
+
+    time_result = _run(db, lambda capability: capability.update_settings(
+        user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, daily_time="08:30"
+    ))
+    assert time_result.daily_time == "08:30"
+    assert time_result.enabled is True
+    next_at = datetime.fromisoformat(
+        db.anchor.execute("SELECT next_at FROM user_reminders WHERE user_id=7").fetchone()[0]
+    )
+    assert next_at.tzinfo is not None
+
+
+def test_reminder_settings_reject_multiple_simultaneous_updates():
+    db = _SharedMemoryDatabase()
+    with pytest.raises(ValueError, match="exactly one"):
+        _run(db, lambda capability: capability.update_settings(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW,
+            enabled=True, interval_hours=48,
+        ))
