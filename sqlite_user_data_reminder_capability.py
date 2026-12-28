@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
-from transaction_uow import ReminderSettingsSnapshot
+from user_data_preference_contracts import ReminderSettingsSnapshot
 
 
 class SQLiteUserDataReminderSettingsCapability:
