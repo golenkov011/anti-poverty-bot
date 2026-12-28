@@ -3838,18 +3838,49 @@ async def ai_revoke(message: Message):
 
 @router.message(Command("ask"))
 async def ask_ai(message: Message):
+    question = (message.text or "").partition(" ")[2].strip()
+    if not question:
+        await message.answer("Напиши вопрос после команды. Например: /ask Как увеличить резерв?")
+        return
+
+    privacy_consent = False
+    ai_consent = False
+    paid_snapshot = None
+    profile = None
     try:
-        privacy_consent = has_privacy_consent(message.from_user.id)
+        # Read financial context only after privacy consent, AI consent and paid
+        # entitlement have all been verified in this same USER_DATA transaction.
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            privacy_consent = uow.privacy_consent.authorize_sensitive_data_delivery(
+                user_id=message.from_user.id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+            )
+            ai_consent = uow.ai_consent.has_ai_consent(
+                user_id=message.from_user.id
+            )
+            if privacy_consent and ai_consent:
+                paid_snapshot = uow.paid_followup.get_progress_snapshot(
+                    user_id=message.from_user.id,
+                    privacy_version=PRIVACY_NOTICE_VERSION,
+                    now=utc_now(),
+                )
+                if paid_snapshot is not None:
+                    profile = uow.diagnostic_progress.get_completed_profile(
+                        user_id=message.from_user.id,
+                        privacy_version=PRIVACY_NOTICE_VERSION,
+                    )
     except Exception as exc:
         logging.error(
-            "AI privacy consent check failed (exception_type=%s)",
+            "AI context authorization/read failed (exception_type=%s)",
             type(exc).__name__,
         )
         await message.answer(
-            "Не удалось проверить согласие из-за ошибки хранилища. "
+            "Не удалось безопасно проверить доступ и загрузить финансовый контекст. "
             "ИИ-запрос не отправлен; попробуй позже."
         )
         return
+
     if not privacy_consent:
         await message.answer(
             "Для обработки финансовых данных сначала прочитай /privacy или отправь "
@@ -3857,44 +3888,25 @@ async def ask_ai(message: Message):
             "не передаётся ИИ."
         )
         return
-    question = (message.text or "").partition(" ")[2].strip()
-    if not question:
-        await message.answer("Напиши вопрос после команды. Например: /ask Как увеличить резерв?")
-        return
-    try:
-        subscription = get_subscription(message.from_user.id)
-    except Exception as exc:
-        logging.error(
-            "AI subscription check failed (exception_type=%s)",
-            type(exc).__name__,
-        )
-        await message.answer(
-            "Не удалось проверить подписку. ИИ-сопровождение временно недоступно; "
-            "попробуй позже. Запрос не отправлен."
-        )
-        return
-    if subscription is None:
+    if paid_snapshot is None:
         await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
-        return
-    try:
-        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
-            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
-            ai_consent = uow.ai_consent.has_ai_consent(
-                user_id=message.from_user.id
-            )
-    except Exception as exc:
-        logging.error(
-            "AI provider consent check failed (exception_type=%s)",
-            type(exc).__name__,
-        )
-        await message.answer(
-            "Не удалось проверить отдельное согласие на внешний ИИ. "
-            "Запрос не отправлен; попробуй позже."
-        )
         return
     if not ai_consent:
         await message.answer("Перед обращением к внешнему ИИ нужно согласие: /ai_consent.")
         return
+    if profile is None:
+        await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
+        return
+
+    plan = paid_snapshot.plan
+    if plan not in PLANS:
+        logging.error("AI assistant denied unknown subscription plan")
+        await message.answer(
+            "Не удалось подтвердить тариф подписки. ИИ-сопровождение временно недоступно; "
+            "обратись в поддержку. Запрос не отправлен."
+        )
+        return
+    limit = PLANS[plan]["quota"]
     try:
         global_ai_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
     except ValueError:
@@ -3926,10 +3938,6 @@ async def ask_ai(message: Message):
     request_id = None
     reservation_period = utc_now().strftime("%Y-%m")
     try:
-        profile = get_user(message.from_user.id)
-        if profile.current_step != "complete":
-            await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
-            return
         result = diagnose(profile)
         summary = {
             "income_rub": round(profile.income_kopecks / 100, 2),
