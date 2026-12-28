@@ -107,7 +107,6 @@ from commercial_storage import (
     PRIVACY_NOTICE_VERSION,
 )
 from diagnostic import diagnose
-from storage import get_user
 from financial_tools import (
     DebtItem, ExpenseItem, analyze_expenses, calculate_savings_scenario, plan_debt_repayment,
 )
@@ -904,12 +903,21 @@ async def subscription_updated(
 
 
 def _ensure_premium_plan_for_payment(user_id: int, charge_id: str) -> int:
-    """Create the 90-day plan under one current-consent and exact-payment UoW."""
-    # Do not read the financial profile unless current privacy consent is present.
-    if not has_privacy_consent(user_id):
-        return 0
-    profile = get_user(user_id)
-    if profile is None or profile.current_step != "complete":
+    """Create the 90-day plan after a consent-fenced completed-profile read."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        allowed = uow.privacy_consent.authorize_sensitive_data_delivery(
+            user_id=user_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+        )
+        profile = (
+            uow.diagnostic_progress.get_completed_profile(
+                user_id=user_id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+            )
+            if allowed else None
+        )
+    if not allowed or profile is None:
         return 0
 
     diagnostic = diagnose(profile)
