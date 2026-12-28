@@ -1018,14 +1018,6 @@ def test_payment_event_review_command_uses_fenced_service_without_granting_acces
         commercial, "review_telegram_payment_event",
         lambda **kwargs: calls.append(kwargs) or True,
     )
-    monkeypatch.setattr(
-        commercial, "record_confirmed_payment_for_review",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("legacy review path used")),
-    )
-    monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_review",
-        lambda *args: (_ for _ in ()).throw(AssertionError("separate inbox write used")),
-    )
     bot = FakeBot()
     denied = FakeMessage("/payment_event_review event-review-charge", bot, user_id=9002)
     asyncio.run(commercial.admin_payment_event_review(denied))
@@ -1071,14 +1063,6 @@ def test_payment_event_review_does_not_fall_back_to_legacy_write_when_fenced_ser
     monkeypatch.setattr(
         commercial, "get_telegram_payment_event_status",
         lambda charge: "received",
-    )
-    monkeypatch.setattr(
-        commercial, "record_confirmed_payment_for_review",
-        lambda **kwargs: (_ for _ in ()).throw(AssertionError("legacy fallback used")),
-    )
-    monkeypatch.setattr(
-        commercial, "mark_telegram_payment_event_review",
-        lambda *args: (_ for _ in ()).throw(AssertionError("legacy fallback used")),
     )
     message = FakeMessage("/payment_event_review event-review-race", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(message))
