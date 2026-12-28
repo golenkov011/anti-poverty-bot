@@ -78,8 +78,6 @@ from commercial_storage import (
     carry_forward_archived_task,
     reschedule_task,
     rebalance_overdue_tasks,
-    record_confirmed_payment_for_review,
-    mark_telegram_payment_event_review,
     reconcile_payment_event_as_processed,
     get_telegram_payment_event,
     list_pending_telegram_payment_events,
@@ -2197,7 +2195,7 @@ async def admin_payment_events(message: Message):
 
 @router.message(Command("payment_event_review"))
 async def admin_payment_event_review(message: Message):
-    """Promote one durable inbox event into the review ledger; never grants access."""
+    """Promote one durable inbox event through the fenced review service; never grants access."""
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
     if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
         await message.answer("Команда доступна только администратору.")
@@ -2215,22 +2213,9 @@ async def admin_payment_event_review(message: Message):
         if event["status"] == "processed":
             await message.answer("Событие уже обработано. Повторная сверка не требуется.")
             return
-        expiry = (
-            datetime.fromisoformat(event["expires_at"])
-            if event["expires_at"] else None
-        )
-        review_recorded = record_confirmed_payment_for_review(
-            charge_id=event["charge_id"],
-            payload=event["payload"],
+        review_recorded = review_telegram_payment_event(
+            charge_id=charge_id,
             user_id=event["user_id"],
-            currency=event["currency"],
-            amount=event["amount"],
-            is_recurring=bool(event["is_recurring"]),
-            is_first_recurring=(
-                None if event["is_first_recurring"] is None
-                else bool(event["is_first_recurring"])
-            ),
-            expires_at=expiry,
             reason="Promoted from durable Telegram payment inbox by administrator",
         )
         if not review_recorded:
@@ -2247,22 +2232,19 @@ async def admin_payment_event_review(message: Message):
                         "Событие уже обработано. Повторная ручная сверка не требуется."
                     )
                 return
-            mark_telegram_payment_event_review(
-                charge_id,
-                "Telegram payment event remains in the operator review inbox",
-            )
+            if current_status == "needs_review":
+                await message.answer(
+                    "Событие уже находится в очереди ручной проверки. Доступ не активирован."
+                )
+                return
             await message.answer(
-                "Новая запись в журнал подтверждённых платежей не создана. "
-                "Событие оставлено в очереди ручной проверки; доступ не активирован."
+                "Не удалось атомарно перевести событие в ручную проверку. "
+                "Данные не изменены; проверь /payment_events."
             )
             return
-        mark_telegram_payment_event_review(
-            charge_id,
-            "Promoted to confirmed payment review by administrator",
-        )
     except Exception as exc:
         logging.error(
-            "Could not promote Telegram payment event to review (exception_type=%s)",
+            "Could not promote Telegram payment event to fenced review (exception_type=%s)",
             type(exc).__name__,
         )
         await message.answer(
@@ -2275,7 +2257,6 @@ async def admin_payment_event_review(message: Message):
         "срок доступа не изменён и запросов к Telegram API не выполнялось. "
         "Для проверки используй /payment_review."
     )
-
 
 @router.message(Command("subscription_chains"))
 async def admin_subscription_chains(message: Message):
