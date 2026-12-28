@@ -501,6 +501,35 @@ class UserPrivacyAcceptance:
 
 
 @dataclass(frozen=True, slots=True)
+class ExpenseBreakdownSnapshot:
+    """Validated, non-expired expense categories read under current privacy consent."""
+
+    items: tuple[tuple[str, int], ...]
+    updated_at: datetime
+    expires_at: datetime
+
+
+@runtime_checkable
+class UserDataExpenseBreakdownCapability(Protocol):
+    def save_breakdown(
+        self, *, user_id: int, items: tuple[tuple[str, int], ...],
+        privacy_version: str, now: datetime
+    ) -> bool | None:
+        """Save a paid expense breakdown only under current consent and entitlement."""
+        ...
+
+    def get_breakdown(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> ExpenseBreakdownSnapshot | None:
+        """Read a non-expired expense breakdown only under current privacy consent."""
+        ...
+
+    def delete_breakdown(self, *, user_id: int) -> bool:
+        """Delete the user's saved expense breakdown even after consent or access expiry."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class ReminderSettingsSnapshot:
     """Consent-scoped reminder preferences and their enabled state."""
 
@@ -715,6 +744,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     ai_consent: UserDataAIConsentCapability
     diagnostic_progress: UserDataDiagnosticProgressCapability
     reminder_settings: UserDataReminderSettingsCapability
+    expense_breakdowns: UserDataExpenseBreakdownCapability
 
 
 @runtime_checkable
