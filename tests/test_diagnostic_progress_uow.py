@@ -491,3 +491,22 @@ def test_diagnostic_delivery_rejects_stale_privacy_version():
             user_id=7, privacy_version="old-privacy-version"
         ) is False
     connection.close()
+
+
+def test_diagnostic_delivery_is_rejected_if_consent_is_revoked_after_finalization():
+    connection = _connection()
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is True
+
+    connection.execute("DELETE FROM privacy_acceptances WHERE user_id=7")
+    connection.commit()
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.authorize_diagnostic_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        ) is False
+    connection.close()
