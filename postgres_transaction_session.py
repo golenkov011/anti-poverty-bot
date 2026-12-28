@@ -94,8 +94,12 @@ class PostgresTransactionSession:
         self._require_active()
         if self._capabilities_built:
             raise RuntimeError("PostgreSQL transaction capabilities were already built")
-        result = self._capability_builder(self._connection, purpose)
-        return result
+        try:
+            return self._capability_builder(self._connection, purpose)
+        except Exception:
+            raise PostgresTransactionError(
+                "PostgreSQL capability construction failed"
+            ) from None
 
     def _mark_built(self) -> None:
         self._capabilities_built = True
@@ -128,6 +132,12 @@ class PostgresTransactionSession:
                     self._connection.rollback()
             except BaseException as rollback_error:
                 _add_cleanup_note(exc, "PostgreSQL begin rollback", rollback_error)
+            if isinstance(exc, (PostgresTransactionError, RuntimeError, TypeError, ValueError)):
+                raise
+            if isinstance(exc, Exception):
+                raise PostgresTransactionError(
+                    "PostgreSQL transaction begin failed"
+                ) from None
             raise
 
     def user_data_capabilities(self) -> UserDataCapabilitySet:
