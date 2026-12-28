@@ -503,6 +503,7 @@ class UserDataPrivacyConsentCapability(Protocol):
 class AccountCloseCancellationOutcome(StrEnum):
     SUCCEEDED = "succeeded"
     ALREADY_DISABLED = "already_disabled"
+    NO_ACTIVE_SUBSCRIPTION = "no_active_subscription"
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,6 +513,7 @@ class AccountCloseCancellationReceipt:
     user_id: int
     outcome: AccountCloseCancellationOutcome
     verified_at: datetime
+    initial_charge_id: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.user_id) is not int or self.user_id <= 0:
@@ -524,6 +526,16 @@ class AccountCloseCancellationReceipt:
             or self.verified_at.utcoffset() is None
         ):
             raise ValueError("cancellation receipt timestamp must be timezone-aware")
+        if self.outcome is AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION:
+            if self.initial_charge_id is not None:
+                raise ValueError("no-subscription receipt cannot contain a charge identity")
+        elif (
+            not isinstance(self.initial_charge_id, str)
+            or not self.initial_charge_id
+            or self.initial_charge_id != self.initial_charge_id.strip()
+            or len(self.initial_charge_id) > 512
+        ):
+            raise ValueError("cancellation receipt requires an exact bounded charge identity")
 
 
 @runtime_checkable
