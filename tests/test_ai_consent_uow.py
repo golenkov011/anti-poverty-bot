@@ -206,7 +206,9 @@ def test_ai_consent_cannot_be_restored_while_general_user_fence_is_blocked():
     with pytest.raises(PermissionError):
         with manager.user_data_unit_of_work() as uow:
             uow.authorization_fence.lock_authorization_fence(7)
-            uow.ai_consent.set_ai_consent(user_id=7, now=NOW)
+            uow.ai_consent.set_ai_consent(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+            )
     assert connection.execute("SELECT COUNT(*) FROM ai_consents WHERE user_id=7").fetchone()[0] == 0
     connection.close()
 
