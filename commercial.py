@@ -3121,7 +3121,7 @@ async def show_plan_calendar(message: Message):
             else:
                 marker = "▫️"
             blocks.append(
-                f"{marker} День {day} · {due:%d.%m.%Y}: {task.title}\\n"
+                f"{marker} День {day} · {due:%d.%m.%Y}: {task.title}\n"
                 f"ID: {task.task_id}"
             )
     blocks.append(
