@@ -55,6 +55,28 @@ class SQLiteUserDataPrivacyConsentCapability:
             user_id=row[0], accepted_at=parsed_at, version=row[2],
         )
 
+    def authorize_sensitive_data_delivery(
+        self, *, user_id: int, privacy_version: str
+    ) -> bool:
+        """Recheck current consent and open fence inside the caller-owned transaction."""
+        if not self._connection.in_transaction:
+            raise RuntimeError("privacy delivery authorization requires its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(privacy_version, str) or not privacy_version.strip():
+            raise ValueError("privacy_version is required")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for sensitive data delivery")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        acceptance = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        return fence is not None and not bool(fence[0]) and acceptance is not None
+
 
 class SQLiteUserDataDiagnosticProgressCapability:
     """Diagnostic progress reads/writes fenced by the user's current privacy consent."""
