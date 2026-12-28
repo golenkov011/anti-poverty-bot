@@ -45,6 +45,11 @@ def _connection(*, consent=True, blocked=False):
         CREATE TABLE diagnostic_progress (
             user_id INTEGER PRIMARY KEY, answers_json TEXT NOT NULL, current_step TEXT NOT NULL
         );
+        CREATE TABLE financial_snapshots (
+            snapshot_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, recorded_at TEXT NOT NULL,
+            income_kopecks INTEGER NOT NULL, balance_kopecks INTEGER NOT NULL,
+            debt_ratio TEXT, reserve_months TEXT, risk_level TEXT NOT NULL
+        );
         """
     )
     now = NOW.isoformat()
@@ -146,5 +151,61 @@ def test_diagnostic_progress_capability_requires_fence_lock_first():
         with manager.user_data_unit_of_work() as uow:
             uow.diagnostic_progress.get_progress_record(
                 user_id=7, privacy_version=PRIVACY_VERSION
+            )
+    connection.close()
+
+
+def test_financial_history_reads_bounded_newest_first_under_current_consent():
+    connection = _connection()
+    connection.executemany(
+        "INSERT INTO financial_snapshots VALUES (?,?,?,?,?,?,?,?)",
+        [
+            ("old", 7, "2026-12-01T00:00:00+00:00", 100, 10, "0.1", "1.0", "low"),
+            ("new", 7, "2026-12-02T00:00:00+00:00", 200, 20, "0.2", "2.0", "medium"),
+            ("other", 8, "2026-12-03T00:00:00+00:00", 300, 30, "0.3", "3.0", "high"),
+        ],
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        rows = uow.financial_history.get_snapshots(
+            user_id=7, privacy_version=PRIVACY_VERSION, limit=1
+        )
+    assert rows is not None
+    assert len(rows) == 1
+    assert rows[0].recorded_at == "2026-12-02T00:00:00+00:00"
+    assert rows[0].balance_kopecks == 20
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"consent": False}, {"blocked": True}]
+)
+def test_financial_history_fails_closed_without_current_consent(kwargs):
+    connection = _connection(**kwargs)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        rows = uow.financial_history.get_snapshots(
+            user_id=7, privacy_version=PRIVACY_VERSION, limit=12
+        )
+    assert rows is None
+    connection.close()
+
+
+def test_financial_history_requires_fence_and_bounded_limit():
+    connection = _connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.financial_history.get_snapshots(
+                user_id=7, privacy_version=PRIVACY_VERSION, limit=12
+            )
+    with pytest.raises(ValueError, match="limit"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.financial_history.get_snapshots(
+                user_id=7, privacy_version=PRIVACY_VERSION, limit=13
             )
     connection.close()
