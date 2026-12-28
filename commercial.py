@@ -85,6 +85,7 @@ from commercial_storage import (
     list_pending_telegram_payment_events,
     list_pending_ai_requests,
     get_operational_queue_summary,
+    list_unresolved_external_operations,
     prepare_ai_request_reconciliation,
     claim_ai_request_reconciliation,
     reconcile_ai_request,
@@ -1678,6 +1679,51 @@ async def admin_ops_status(message: Message):
     )
     lines.append("Для детализации используй профильные команды: /payment_events, /payment_review, /payment_recovery_pending, /chain_cancel_pending, /ai_requests_pending.")
     await message.answer("\n".join(lines)[:3900])
+
+@router.message(Command("ops_external_pending"))
+async def admin_external_operations_pending(message: Message):
+    """Read-only bounded view of uncertain external operations."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    try:
+        result = list_unresolved_external_operations(limit=50)
+    except Exception as exc:
+        logging.error(
+            "Could not read unresolved ExternalOperation queue (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось безопасно прочитать очередь ExternalOperation. "
+            "Состояния операций не изменены."
+        )
+        return
+    items = result["items"]
+    lines = [
+        "EXTERNAL OPERATIONS — UNKNOWN / NEEDS_REVIEW",
+        "Только чтение. Команда не вызывает провайдеров и не меняет статусы.",
+        f"Всего неопределённых операций: {result['count']}.",
+    ]
+    for item in items[:25]:
+        operation_id = str(item["operation_id"])
+        lines.append(
+            f"ID: {operation_id}\n"
+            f"Домен: {item['domain']} · операция: {item['operation_type']}\n"
+            f"Провайдер: {item['provider']} · статус: {item['status']}\n"
+            f"Создана: {item['created_at']} · обновлена: {item['updated_at']}"
+        )
+    if result["count"] > len(items):
+        lines.append(
+            f"Показано {len(items)} из {result['count']} записей; "
+            "увеличивать лимит этой команды нельзя."
+        )
+    lines.append(
+        "Не повторяй внешнее действие по одной этой записи. "
+        "Сначала проверь исход у соответствующего провайдера и используй профильную сверку."
+    )
+    await message.answer("\n\n".join(lines)[:3900])
+
 
 @router.message(Command("ai_requests_pending"))
 async def admin_ai_requests_pending(message: Message):
