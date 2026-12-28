@@ -1,4 +1,5 @@
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 
 import pytest
@@ -12,8 +13,24 @@ NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 PRIVACY_VERSION = "privacy-v1"
 
 
+class _SharedMemoryDatabase:
+    """Keep an anchor alive while each transaction receives a fresh SQLite connection."""
+
+    def __init__(self):
+        self._uri = f"file:test-db-{uuid.uuid4().hex}?mode=memory&cache=shared"
+        self._anchor = sqlite3.connect(self._uri, uri=True)
+        self._anchor.row_factory = sqlite3.Row
+
+    def new_connection(self):
+        connection = sqlite3.connect(self._uri, uri=True)
+            return connection
+
+    def __getattr__(self, name):
+        return getattr(self._anchor, name)
+
+
 def _connection(*, consent=True, blocked=False):
-    connection = sqlite3.connect(":memory:")
+    connection = _SharedMemoryDatabase()
     connection.row_factory = sqlite3.Row
     connection.executescript(
         """
@@ -43,7 +60,7 @@ def _connection(*, consent=True, blocked=False):
 def _manager(connection):
     return DefaultTransactionManager(
         SQLiteTransactionSessionFactory(
-            _connection_factory=lambda: connection,
+            _connection_factory=connection.new_connection,
             _capability_builder=sqlite_capability_builder,
         )
     )
