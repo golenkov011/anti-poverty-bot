@@ -19,6 +19,8 @@ from transaction_uow import (
     FinancialHistorySnapshot,
     UserTaskSnapshot,
     ArchivedTaskSnapshot,
+    TaskScheduleEventSnapshot,
+    TaskScheduleHistorySnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -431,6 +433,44 @@ class SQLiteUserDataPaidFollowupCapability:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         return expires_at > now
+
+    def get_task_schedule_history(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> TaskScheduleHistorySnapshot | None:
+        """Read an owned task and chronological schedule events under paid access."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+            raise ValueError("Invalid task identifier")
+        task = self._connection.execute(
+            "SELECT task_id,title,status,due_at FROM action_tasks "
+            "WHERE user_id=? AND task_id=?",
+            (user_id, task_id),
+        ).fetchone()
+        if task is None:
+            return None
+        rows = self._connection.execute(
+            "SELECT old_due_at,new_due_at,source,created_at FROM task_schedule_events "
+            "WHERE user_id=? AND task_id=? ORDER BY created_at,event_id",
+            (user_id, task_id),
+        ).fetchall()
+        return TaskScheduleHistorySnapshot(
+            task_id=str(task[0]),
+            title=str(task[1]),
+            status=str(task[2]),
+            due_at=str(task[3]),
+            events=tuple(
+                TaskScheduleEventSnapshot(
+                    old_due_at=str(row[0]),
+                    new_due_at=str(row[1]),
+                    source=str(row[2]),
+                    created_at=str(row[3]),
+                )
+                for row in rows
+            ),
+        )
 
     def get_archived_open_tasks(
         self, *, user_id: int, privacy_version: str, now: datetime, limit: int
