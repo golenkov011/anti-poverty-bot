@@ -5,7 +5,8 @@ import pytest
 from sqlite_payment_capabilities import sqlite_capability_builder
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
-from transaction_uow import TransactionPurpose, UserDataCapabilitySet
+from transaction_uow import TransactionPurpose, UserDataCapabilitySet, UserPrivacyAcceptance
+from user_authorization_fence import AuthorizationFenceConflict
 
 
 def _connection_with_lifecycle_rows(*, with_acceptance=True):
@@ -129,3 +130,26 @@ def test_user_data_capability_builder_returns_a_narrow_capability_set():
     assert not hasattr(capabilities, "external_operations")
     connection.rollback()
     connection.close()
+
+def test_user_data_uow_fails_closed_when_authorization_fence_is_missing():
+    connection = _connection_with_lifecycle_rows()
+    connection.execute("DELETE FROM user_authorization_fences WHERE user_id=7")
+    connection.commit()
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        with pytest.raises(AuthorizationFenceConflict, match="missing"):
+            uow.authorization_fence.lock_authorization_fence(7)
+
+    connection.close()
+
+
+def test_privacy_acceptance_record_rejects_naive_timestamps():
+    from datetime import datetime
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        UserPrivacyAcceptance(
+            user_id=7,
+            accepted_at=datetime(2026, 12, 28),
+            version="privacy-v1",
+        )
