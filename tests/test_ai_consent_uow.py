@@ -151,7 +151,7 @@ def test_dispatch_authorization_is_denied_after_ai_revoke():
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
         allowed = uow.ai_consent.authorize_ai_dispatch(
-            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION
+            user_id=7, request_id=request_id, privacy_version=PRIVACY_VERSION, now=NOW
         )
     assert allowed is False
     connection.close()
