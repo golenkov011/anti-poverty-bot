@@ -646,6 +646,12 @@ class UserDataPaidFollowupCapability(Protocol):
         """Return None unless the fence, current consent and paid entitlement allow access."""
         ...
 
+    def rebalance_overdue_tasks(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> int | None:
+        """Adapt the active plan only while current consent and paid entitlement are valid."""
+        ...
+
     def complete_task_and_rebalance(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
     ) -> PaidFollowupTaskCompletionResult | None:
