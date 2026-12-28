@@ -237,6 +237,18 @@ def _calendar_connection(*, consent=True, blocked=False, active=True):
             old_due_at TEXT NOT NULL, new_due_at TEXT NOT NULL,
             source TEXT NOT NULL, created_at TEXT NOT NULL
         );
+        CREATE TABLE action_plan_revisions (
+            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, previous_plan_id TEXT,
+            source TEXT NOT NULL, created_at TEXT NOT NULL,
+            previous_open_count INTEGER NOT NULL, previous_done_count INTEGER NOT NULL,
+            new_task_count INTEGER NOT NULL
+        );
+        CREATE TABLE plan_diagnostic_links (
+            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, snapshot_id TEXT NOT NULL,
+            recorded_at TEXT NOT NULL, income_kopecks INTEGER NOT NULL,
+            balance_kopecks INTEGER NOT NULL, debt_ratio REAL, reserve_months REAL,
+            risk_level TEXT NOT NULL
+        );
         """
     )
     now_text = NOW.isoformat()
@@ -400,6 +412,14 @@ def _archive_connection(*, consent=True, blocked=False, active=True):
              now_text,"adaptive",(NOW-timedelta(days=1)).isoformat()),
         ],
     )
+    connection.execute(
+        "INSERT INTO action_plan_revisions VALUES (?,?,?,?,?,?,?,?)",
+        ("plan-new",7,"plan-old","diagnostic",now_text,2,0,1),
+    )
+    connection.execute(
+        "INSERT INTO plan_diagnostic_links VALUES (?,?,?,?,?,?,?,?,?)",
+        ("plan-old",7,"snapshot-old",now_text,25000000,8000000,0.25,2.0,"medium"),
+    )
     connection.commit()
     return connection
 
@@ -491,5 +511,52 @@ def test_task_schedule_history_requires_same_user_fence_lock_first():
         with manager.user_data_unit_of_work() as uow:
             uow.paid_followup.get_task_schedule_history(
                 user_id=7, task_id="a"*32, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+    connection.close()
+
+
+def test_plan_history_snapshot_reads_revision_and_linked_diagnostic_metrics():
+    connection = _archive_connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        history = uow.paid_followup.get_plan_history(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=5
+        )
+    assert len(history) == 1
+    plan = history[0]
+    assert (plan.plan_id, plan.total, plan.completed) == ("plan-old", 2, 0)
+    assert plan.next_revision_source == "diagnostic"
+    assert plan.diagnostic_snapshot_id == "snapshot-old"
+    assert plan.diagnostic_income_kopecks == 25000000
+    assert plan.diagnostic_balance_kopecks == 8000000
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _archive_connection(consent=False),
+        _archive_connection(blocked=True),
+        _archive_connection(active=False),
+    ],
+)
+def test_plan_history_snapshot_fails_closed_without_consent_or_paid_access(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.get_plan_history(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=5
+        ) is None
+    connection.close()
+
+
+def test_plan_history_snapshot_requires_same_user_fence_lock_first():
+    connection = _archive_connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.paid_followup.get_plan_history(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=5
             )
     connection.close()
