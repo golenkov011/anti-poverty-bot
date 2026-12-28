@@ -54,3 +54,4 @@ Tests have not been executed.
 - Precise idempotency test assertion: `6be09ee223e816fa34f76a8ffbd7c106db65484e`
 - Expired subscription guard: `f861f0b9488ac1f2c0f4f52f2bae0c8230f2e3b5`
 - Expired subscription regression: `ff8435d4682db0c59682250eee3b5c1c3e0eeaf6`
+- Fresh SQLite session fixture: `f503fb6df0e57523b6ffc9dd15441f0a8a611a44`
