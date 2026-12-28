@@ -81,3 +81,18 @@
 - Не менялись Neon, Infrlo, Telegram API, production, CI или deployment.
 - Не запускались GitHub Actions; тесты не запускались.
 - Ветка не сливалась в main.
+
+
+## Проверка существующего тестового покрытия
+
+Проверены имена и содержимое целевых тестовых модулей на активной ветке: `tests/test_commercial_storage.py`, `tests/test_commercial_handlers.py`, `tests/test_postgres_integration.py`.
+
+Имеются тесты на двухшаговое восстановление, повторную проверку цепочки после claim, atomicity, explicit auto-renew и отказ при конфликтующей/неподходящей подписке. Есть отдельный тест, подтверждающий, что privacy revoke сохраняет платёжные audit-записи и подписку. PostgreSQL integration suite также содержит тесты атомарного first-payment и renewal recovery.
+
+В просмотренных тестовых модулях не обнаружены тесты на:
+- recovery после `revoke_privacy_consent` или `delete_account_data`;
+- гонку между подтверждением recovery и revoke/delete;
+- запрет повторного entitlement при закрытом Authorization Fence;
+- повторное восстановление после account-close tombstone.
+
+Это вывод по целевым тестовым модулям и именам/сценариям найденных тестов, а не утверждение о полном отсутствии таких проверок во всём репозитории. Тесты не запускались.
