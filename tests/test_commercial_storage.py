@@ -39,6 +39,7 @@ from commercial_storage import (
     fail_ai_request_by_id,
     list_pending_ai_requests,
     get_operational_queue_summary,
+    list_unresolved_external_operations,
     prepare_ai_request_reconciliation,
     claim_ai_request_reconciliation,
     reconcile_ai_request,
@@ -4124,6 +4125,51 @@ def test_operational_queue_summary_counts_oldest_items_without_mutation(commerci
         "event": "needs_review",
         "payment": "refund_pending",
     }
+
+
+def test_unresolved_external_operation_query_is_bounded_read_only_and_minimal(commercial_db):
+    old_time = (utc_now() - timedelta(hours=2)).isoformat()
+    new_time = utc_now().isoformat()
+    with storage.get_db() as conn:
+        conn.execute(
+            "CREATE TABLE external_operations ("
+            "operation_id TEXT PRIMARY KEY, domain TEXT NOT NULL, operation_type TEXT NOT NULL, "
+            "provider TEXT NOT NULL, user_id INTEGER, status TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, payload TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,status,created_at,updated_at,payload) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            [
+                ("op-unknown", "payment", "create_invoice", "telegram", 123456, "unknown", old_time, old_time, "secret-payload"),
+                ("op-review", "payment", "refund", "telegram", 654321, "needs_review", new_time, new_time, "secret-payload"),
+                ("op-done", "payment", "cancel", "telegram", 111111, "succeeded", old_time, old_time, "secret-payload"),
+            ],
+        )
+        conn.commit()
+
+    result = list_unresolved_external_operations(limit=1)
+
+    assert result["count"] == 2
+    assert result["limit"] == 1
+    assert len(result["items"]) == 1
+    assert result["items"][0]["operation_id"] == "op-unknown"
+    assert result["items"][0]["status"] == "unknown"
+    assert set(result["items"][0]) == {
+        "operation_id", "domain", "operation_type", "provider", "status", "created_at", "updated_at",
+    }
+    assert "user_id" not in result["items"][0]
+    assert "payload" not in result["items"][0]
+
+
+def test_unresolved_external_operation_query_rejects_unsafe_limits(commercial_db):
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        list_unresolved_external_operations(limit=0)
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        list_unresolved_external_operations(limit=101)
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        list_unresolved_external_operations(limit=True)
 
 
 def test_privacy_revoke_retains_payment_audit_records_and_subscription(commercial_db):
