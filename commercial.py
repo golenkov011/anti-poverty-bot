@@ -3328,7 +3328,7 @@ async def mark_task_done(message: Message):
         done, total, adjusted = result.done, result.total, result.adjusted_count
     except Exception as exc:
         logging.error("Atomic task completion failed (exception_type=%s)", type(exc).__name__)
-        await message.answer("Не удалось отметить задачу. Данные не изменены; попробуй позже.")
+        await message.answer("Не удалось подтвердить изменение. Проверь /plan перед повторной попыткой.")
         return
 
     title = task_title.strip().casefold()
@@ -3388,7 +3388,7 @@ async def reschedule_plan_task(message: Message):
         logging.error(
             "Atomic plan task reschedule failed (exception_type=%s)", type(exc).__name__
         )
-        await message.answer("Не удалось перенести срок. Данные не изменены; попробуй позже.")
+        await message.answer("Не удалось подтвердить перенос. Проверь /calendar перед повторной попыткой.")
         return
     if updated is None:
         await message.answer(
