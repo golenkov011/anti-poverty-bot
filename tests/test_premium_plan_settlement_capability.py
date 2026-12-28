@@ -162,7 +162,7 @@ def test_premium_plan_creation_is_idempotent_for_exact_charge_and_content():
 def test_premium_plan_idempotency_key_cannot_be_reused_for_different_content():
     connection = _connection()
     assert _create(connection) == 2
-    with pytest.raises(Exception, match="different plan content"):
+    with pytest.raises(RuntimeError, match="different plan content"):
         _create(connection, titles=("Другое действие",), due_days=(30,))
     connection.close()
 
