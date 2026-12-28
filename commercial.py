@@ -74,7 +74,6 @@ from commercial_storage import (
     get_plan_calendar,
     get_plan_history,
     get_archived_open_tasks,
-    rebalance_overdue_tasks,
     reconcile_payment_event_as_processed,
     get_telegram_payment_event,
     list_pending_telegram_payment_events,
@@ -3042,7 +3041,18 @@ async def show_plan_calendar(message: Message):
     if not await _require_paid_followup(message, "Календарь сопровождения"):
         return
     try:
-        adjusted = rebalance_overdue_tasks(message.from_user.id)
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            adjusted = uow.paid_followup.rebalance_overdue_tasks(
+                user_id=message.from_user.id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
+            )
+        if adjusted is None:
+            await message.answer(
+                "Доступ к календарю изменился: проверь действующее согласие и платную подписку."
+            )
+            return
         tasks = get_plan_calendar(message.from_user.id)
     except Exception as exc:
         logging.error(
