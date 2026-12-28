@@ -2973,6 +2973,7 @@ async def test_terms_callback_fails_closed_when_acceptance_storage_fails(monkeyp
 
     monkeypatch.setattr(commercial, "accept_terms", fail)
     message = FakeMessage("/terms", FakeBot(), user_id=1)
+    message.chat = SimpleNamespace(type="private", id=9012)
 
     class Query:
         data = "accept_terms"
