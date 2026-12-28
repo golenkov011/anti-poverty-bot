@@ -389,3 +389,34 @@ def test_account_close_rejects_cancellation_receipt_for_another_user(tmp_path):
     assert fence == (1, 0, "authorized_restore")
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     observer.close()
+
+
+
+def test_account_close_rejects_cancellation_receipt_for_a_different_chain(tmp_path):
+    db_path = str(tmp_path / "mismatched-chain.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with pytest.raises(ValueError, match="does not match the current subscription chain"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.lifecycle.close_account(
+                transition=_blocked_transition(AuthorizationFenceReason.ACCOUNT_CLOSE),
+                cancellation=AccountCloseCancellationReceipt(
+                    user_id=7,
+                    outcome=AccountCloseCancellationOutcome.SUCCEEDED,
+                    verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+                    initial_charge_id="different-charge",
+                ),
+                now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+            )
+
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (1, 0, "authorized_restore")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
