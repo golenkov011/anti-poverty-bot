@@ -10,6 +10,7 @@ from transaction_uow import (
     AccountCloseCancellationReceipt,
     AuthorizationFenceCapability,
     UserPrivacyAcceptance,
+    PaidFollowupProgressSnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -46,6 +47,134 @@ class SQLiteUserDataPrivacyConsentCapability:
         parsed_at = datetime.fromisoformat(accepted_at.replace("Z", "+00:00"))
         return UserPrivacyAcceptance(
             user_id=row[0], accepted_at=parsed_at, version=row[2],
+        )
+
+
+class SQLiteUserDataPaidFollowupCapability:
+    """Read one paid progress projection under the caller's locked user fence."""
+
+    def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def get_progress_snapshot(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> PaidFollowupProgressSnapshot | None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("SQLite capability cannot be used outside its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for paid follow-up access")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return None
+
+        acceptance = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if acceptance is None:
+            return None
+
+        subscription = self._connection.execute(
+            "SELECT plan,expires_at FROM subscriptions WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return None
+        expires_at = datetime.fromisoformat(str(subscription[1]).replace("Z", "+00:00"))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= now:
+            return None
+
+        task_rows = self._connection.execute(
+            "SELECT due_at,status,completed_at FROM action_tasks "
+            "WHERE user_id=? AND status IN ('open','done')",
+            (user_id,),
+        ).fetchall()
+        done = sum(1 for row in task_rows if row[1] == "done")
+        total = len(task_rows)
+        completed_on_time = 0
+        completed_late = 0
+        open_overdue = 0
+        late_seconds = []
+        for row in task_rows:
+            try:
+                due_at = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+                if due_at.tzinfo is None:
+                    due_at = due_at.replace(tzinfo=timezone.utc)
+                if row[1] == "done":
+                    if not row[2]:
+                        continue
+                    completed_at = datetime.fromisoformat(str(row[2]).replace("Z", "+00:00"))
+                    if completed_at.tzinfo is None:
+                        completed_at = completed_at.replace(tzinfo=timezone.utc)
+                    delay = (completed_at - due_at).total_seconds()
+                    if delay > 0:
+                        completed_late += 1
+                        late_seconds.append(delay)
+                    else:
+                        completed_on_time += 1
+                elif due_at < now:
+                    open_overdue += 1
+            except (TypeError, ValueError, OverflowError):
+                continue
+        average_late_days = (
+            round(sum(late_seconds) / len(late_seconds) / 86400, 1)
+            if late_seconds else 0.0
+        )
+
+        repeated_rows = self._connection.execute(
+            "SELECT tasks.task_id,tasks.title,COUNT(events.event_id) AS change_count "
+            "FROM action_tasks AS tasks JOIN task_schedule_events AS events "
+            "ON events.task_id=tasks.task_id AND events.user_id=tasks.user_id "
+            "WHERE tasks.user_id=? AND tasks.status='open' AND events.source='manual' "
+            "GROUP BY tasks.task_id,tasks.title "
+            "HAVING COUNT(events.event_id)>=2 "
+            "ORDER BY change_count DESC,tasks.due_at,tasks.task_id LIMIT 5",
+            (user_id,),
+        ).fetchall()
+        repeated_tasks = tuple(
+            (str(row[0]), str(row[1]), int(row[2])) for row in repeated_rows
+        )
+
+        snapshot_rows = self._connection.execute(
+            "SELECT recorded_at,income_kopecks,balance_kopecks,debt_ratio,"
+            "reserve_months,risk_level FROM financial_snapshots "
+            "WHERE user_id=? ORDER BY recorded_at DESC LIMIT 2",
+            (user_id,),
+        ).fetchall()
+        financial_snapshots = tuple(
+            (
+                str(row[0]),
+                int(row[1]) if row[1] is not None else None,
+                int(row[2]),
+                float(row[3]) if row[3] is not None else None,
+                float(row[4]) if row[4] is not None else None,
+                str(row[5]),
+            )
+            for row in snapshot_rows
+        )
+        return PaidFollowupProgressSnapshot(
+            plan=str(subscription[0]),
+            done=done,
+            total=total,
+            completed_on_time=completed_on_time,
+            completed_late=completed_late,
+            open_overdue=open_overdue,
+            average_late_days=average_late_days,
+            repeated_tasks=repeated_tasks,
+            financial_snapshots=financial_snapshots,
         )
 
 
