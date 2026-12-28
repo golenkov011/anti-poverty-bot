@@ -73,7 +73,7 @@ from commercial_storage import (
     get_tasks_with_consent,
     get_plan_calendar,
     get_plan_history,
-    get_archived_open_tasks,
+    get_archived_open_tasks_with_consent,
     reconcile_payment_event_as_processed,
     get_telegram_payment_event,
     list_pending_telegram_payment_events,
@@ -3206,12 +3206,23 @@ async def show_archived_plan_tasks(message: Message):
     if not await _require_paid_followup(message, "Архив незавершённых задач"):
         return
     try:
-        tasks = get_archived_open_tasks(message.from_user.id, limit=30)
+        tasks = get_archived_open_tasks_with_consent(message.from_user.id, limit=30)
     except Exception as exc:
         logging.error(
             "Archived plan tasks read failed (exception_type=%s)", type(exc).__name__
         )
         await message.answer("Не удалось загрузить архив задач. Данные не изменены; попробуй позже.")
+        return
+    if tasks is None:
+        await message.answer(
+            "Доступ к архиву изменился: проверь действующее согласие и платную подписку."
+        )
+        return
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Archived task delivery authorization failed")
         return
     if not tasks:
         await message.answer(
@@ -3225,7 +3236,7 @@ async def show_archived_plan_tasks(message: Message):
     ]
     for index, task in enumerate(tasks, 1):
         try:
-            due = datetime.fromisoformat(task["due_at"])
+            due = datetime.fromisoformat(task.due_at)
             if due.tzinfo is None:
                 due = due.replace(tzinfo=timezone.utc)
             due_label = f"{due:%d.%m.%Y}"
@@ -3233,18 +3244,11 @@ async def show_archived_plan_tasks(message: Message):
             due_label = "дата не распознана"
             logging.warning("Archived task has invalid due_at")
         blocks.append(
-            f"{index}. {task['title']}\\n"
-            f"Старый срок: {due_label} · ID: {task['task_id']}\\n"
-            f"Перенос: /carry_task {task['task_id']} 7"
+            f"{index}. {task.title}\\n"
+            f"Старый срок: {due_label} · ID: {task.task_id}\\n"
+            f"Перенос: /carry_task {task.task_id} 7"
         )
-    try:
-        if not authorize_sensitive_data_delivery(message.from_user.id):
-            return
-    except Exception:
-        log_exception_safely("Archived task delivery authorization failed")
-        return
     await _answer_telegram_blocks(message, blocks)
-
 
 @router.message(Command("carry_task"))
 async def carry_archived_task(message: Message):
