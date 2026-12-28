@@ -25,6 +25,9 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
         if self._order.fence_user_id != user_id:
             raise RuntimeError("authorization fence must be locked first for diagnostic finalization")
 
+        import json
+        from storage import _validate_progress_payload, StorageError
+
         fence = self._connection.execute(
             "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
             (user_id,),
@@ -34,10 +37,7 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
             (user_id, command.privacy_version),
         ).fetchone()
         if fence is None or bool(fence[0]) or acceptance is None:
-            return False
-
-        import json
-        from storage import _validate_progress_payload, StorageError
+            raise StorageError("Current privacy consent is unavailable for diagnostic finalization")
 
         try:
             expected_answers = json.loads(command.answers_json)
