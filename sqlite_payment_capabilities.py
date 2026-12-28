@@ -52,6 +52,8 @@ from transaction_uow import (
     SubscriptionUpdateReceipt,
     SubscriptionChainCandidate,
     SubscriptionCancellationSnapshot,
+    UserDataCapabilitySet,
+    UserPrivacyAcceptance,
 )
 from user_authorization_fence import (
     AuthorizationFenceConflict,
@@ -269,6 +271,34 @@ class SQLiteAuthorizationFenceCapability:
             raise AuthorizationFenceConflict("authorization fence compare-and-swap failed")
         self._order.fence_dispatch_blocked = updated.dispatch_blocked
         return updated
+
+
+class SQLiteUserDataPrivacyConsentCapability:
+    """Read existing privacy-consent state only after the same user's fence is locked."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def get_privacy_acceptance(self, *, user_id: int) -> UserPrivacyAcceptance | None:
+        _require_active_transaction(self._connection)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for privacy-consent access")
+        cursor = self._connection.execute(
+            "SELECT user_id,accepted_at,version FROM privacy_acceptances WHERE user_id=?",
+            (user_id,),
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            return None
+        accepted_at = _load_dt(row["accepted_at"])
+        if accepted_at is None:
+            raise RuntimeError("privacy acceptance timestamp is missing")
+        return UserPrivacyAcceptance(
+            user_id=row["user_id"], accepted_at=accepted_at, version=row["version"],
+        )
 
 
 class SQLitePaymentTransactionCapability:
@@ -2177,12 +2207,18 @@ class SQLiteExternalOperationReadinessCapability:
 
 def sqlite_capability_builder(
     connection: sqlite3.Connection, purpose: TransactionPurpose
-) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability:
+) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | UserDataCapabilitySet:
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
     if purpose is TransactionPurpose.READINESS:
         return SQLiteExternalOperationReadinessCapability(connection)
+    if purpose is TransactionPurpose.USER_DATA:
+        order = _SQLiteLockOrder()
+        return UserDataCapabilitySet(
+            authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
+            privacy_consent=SQLiteUserDataPrivacyConsentCapability(connection, order),
+        )
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
     if purpose is TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE:
