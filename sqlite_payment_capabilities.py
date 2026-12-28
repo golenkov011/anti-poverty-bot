@@ -48,10 +48,10 @@ from sqlite_user_data_capabilities import (
     SQLiteUserDataAIConsentCapability,
     SQLiteUserDataDiagnosticProgressCapability,
     SQLiteUserDataFinancialHistoryCapability,
-    SQLiteUserDataDiagnosticFinalizationCapability,
 )
 from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
 from sqlite_user_data_expense_capability import SQLiteUserDataExpenseBreakdownCapability
+from sqlite_user_data_diagnostic_finalization import SQLiteUserDataDiagnosticFinalizationCapability
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
