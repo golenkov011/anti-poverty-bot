@@ -33,6 +33,7 @@ from payment_hmac_keyring import (
 from sqlite_payment_capabilities import create_sqlite_transaction_manager
 from storage import _backend
 from transaction_uow import SubscriptionCancellationSnapshot
+from user_authorization_fence import AuthorizationFenceReason
 
 
 _PROVIDER = "telegram"
