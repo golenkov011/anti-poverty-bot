@@ -11,6 +11,10 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import Callable, Iterator, TypeVar
 
+from user_data_preference_contracts import (
+    UserDataReminderSettingsCapability,
+    UserDataExpenseBreakdownCapability,
+)
 from transaction_uow import (
     AuthorizationFenceCapability,
     FencedPaymentComposedUnitOfWork,
@@ -43,8 +47,6 @@ from transaction_uow import (
     UserDataPaidFollowupCapability,
     UserDataAIConsentCapability,
     UserDataDiagnosticProgressCapability,
-    UserDataReminderSettingsCapability,
-    UserDataExpenseBreakdownCapability,
 )
 
 
