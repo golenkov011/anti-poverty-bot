@@ -218,7 +218,7 @@ def test_privacy_acceptance_record_rejects_naive_timestamps():
 def test_user_data_session_route_builds_capabilities_only_once():
     connection = _connection_with_lifecycle_rows()
     factory = SQLiteTransactionSessionFactory(
-        _connection_factory=lambda: connection,
+        _connection_factory=connection.new_connection,
         _capability_builder=sqlite_capability_builder,
     )
     session = factory()
