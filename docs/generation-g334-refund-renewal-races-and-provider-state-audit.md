@@ -84,7 +84,11 @@
 - новый refund dispatch блокируется, если current/original charge связан с chain, у которой `auto_renew` не равно `disabled`;
 - если refund уже был отправлен до этого guard и Telegram history теперь содержит точное положительное доказательство, reconciliation должна зафиксировать состоявшийся возврат, а не скрывать его;
 - локальный финализатор переводит chain в `review_required`; при совпадении текущего last charge он также закрывает локальный entitlement и ставит локальный `auto_renew=0`;
-- однако сам этот ledger finalize не вызывает Telegram cancellation и не доказывает, что внешнее автопродление выключено. Если chain всё ещё `enabled`, это остаётся ручной задачей оператора: сверить и отдельно подтвердить отключение будущих списаний.
+- однако сам этот ledger finalize не вызывает Telegram cancellation и не доказывает, что внешнее автопродление выключено;
+- существующий `/cancel_chain` не является готовым recovery-путём после refund: cancellation snapshot требует `subscriptions.status='active'`, `telegram_subscription_chains.state='active'` и исключает платежи со статусами `refund_pending/refunded`; refund finalizer переводит chain в `review_required`, а актуальный charge может перевести subscription в `cancelled`;
+- cancellation claim также блокирует chain, если по тому же workflow уже существует refund ExternalOperation. Поэтому после подтверждённого refund при всё ещё включённом provider auto-renew обычная bot cancellation service не может безопасно выполнить отключение.
+
+Это отдельный P0 recovery gap. До появления специально спроектированного и протестированного post-refund cancellation workflow оператору потребуется отдельная утверждённая процедура на стороне Telegram; нельзя считать, что команда `/cancel_chain` закроет этот случай. Такой workflow меняет внешний provider state и требует отдельного scope/approval; в G334 он не реализовывался.
 
 Поэтому положительное доказательство возврата подтверждает только возврат конкретного платежа. Оно не подтверждает прекращение будущих списаний. До устранения расхождения нельзя сообщать пользователю, что автопродление точно отключено.
 
