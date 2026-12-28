@@ -1,11 +1,11 @@
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
 from sqlite_payment_capabilities import sqlite_capability_builder
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
-from datetime import datetime, timezone
 
 from transaction_uow import (
     AccountCloseCancellationOutcome,
