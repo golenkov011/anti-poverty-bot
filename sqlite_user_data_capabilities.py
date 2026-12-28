@@ -108,6 +108,8 @@ class SQLiteUserDataLifecycleCapability:
     ) -> UserAuthorizationFenceRecord:
         """Create only the fail-closed v0 fence; never bootstrap an allowed state."""
         self._validate_user_and_time(user_id, now)
+        if not self._connection.in_transaction:
+            raise RuntimeError("SQLite lifecycle capability requires its owning transaction")
         if self._order.fence_user_id not in (None, user_id):
             raise RuntimeError("one transaction cannot lock authorization fences for multiple users")
         created_at = (
