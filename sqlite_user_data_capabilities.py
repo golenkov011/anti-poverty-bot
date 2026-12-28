@@ -389,6 +389,25 @@ class SQLiteUserDataPaidFollowupCapability:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         return expires_at > now
 
+    def rebalance_overdue_tasks(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> int | None:
+        """Adapt overdue plan dates atomically under the same-user consent fence."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        from task_schedule import rebalance_overdue_tasks_in_transaction
+
+        return int(
+            rebalance_overdue_tasks_in_transaction(
+                self._connection,
+                user_id,
+                now,
+                lambda connection, query, params: connection.execute(query, params),
+            )
+        )
+
     def complete_task_and_rebalance(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
     ) -> PaidFollowupTaskCompletionResult | None:
