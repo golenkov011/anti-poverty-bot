@@ -205,3 +205,126 @@ def test_progress_snapshot_rejects_another_users_fence():
             )
 
     connection.close()
+
+
+def _calendar_connection(*, consent=True, blocked=False, active=True):
+    connection = _SharedMemoryDatabase()
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY, authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE privacy_acceptances (
+            user_id INTEGER PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL
+        );
+        CREATE TABLE subscriptions (
+            user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, plan TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        CREATE TABLE action_tasks (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
+            due_at TEXT NOT NULL, status TEXT NOT NULL, completed_at TEXT,
+            created_at TEXT NOT NULL, schedule_locked INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE task_reminders (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
+            next_at TEXT NOT NULL, last_sent_at TEXT
+        );
+        CREATE TABLE task_schedule_events (
+            event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            old_due_at TEXT NOT NULL, new_due_at TEXT NOT NULL,
+            source TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        """
+    )
+    now_text = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO user_authorization_fences VALUES (7,1,?,?,?)",
+        (int(blocked), "privacy_revoke" if blocked else "authorized_restore", now_text),
+    )
+    if consent:
+        connection.execute(
+            "INSERT INTO privacy_acceptances VALUES (7,?,?)",
+            (now_text, PRIVACY_VERSION),
+        )
+    if active:
+        connection.execute(
+            "INSERT INTO subscriptions VALUES (7,'active','helper',?)",
+            ((NOW + timedelta(days=30)).isoformat(),),
+        )
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,0)",
+        ("task-overdue",7,"Сократить расходы",(NOW-timedelta(days=1)).isoformat(),
+         "open",None,now_text),
+    )
+    connection.execute(
+        "INSERT INTO task_reminders VALUES (?,?,1,?,?)",
+        ("task-overdue",7,(NOW-timedelta(hours=1)).isoformat(),now_text),
+    )
+    connection.commit()
+    return connection
+
+
+def test_calendar_rebalance_runs_under_current_consent_and_paid_entitlement():
+    connection = _calendar_connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        changed = uow.paid_followup.rebalance_overdue_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+    assert changed == 1
+    task = connection.execute(
+        "SELECT due_at FROM action_tasks WHERE task_id='task-overdue'"
+    ).fetchone()
+    assert datetime.fromisoformat(task[0]) == NOW + timedelta(days=1)
+    reminder = connection.execute(
+        "SELECT next_at,last_sent_at FROM task_reminders WHERE task_id='task-overdue'"
+    ).fetchone()
+    assert reminder[0] == (NOW + timedelta(days=1)).isoformat()
+    assert reminder[1] is None
+    event = connection.execute(
+        "SELECT source,old_due_at,new_due_at FROM task_schedule_events"
+    ).fetchone()
+    assert tuple(event) == (
+        "adaptive", (NOW-timedelta(days=1)).isoformat(),
+        (NOW+timedelta(days=1)).isoformat(),
+    )
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _calendar_connection(consent=False),
+        _calendar_connection(blocked=True),
+        _calendar_connection(active=False),
+    ],
+)
+def test_calendar_rebalance_fails_closed_without_consent_or_paid_access(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        changed = uow.paid_followup.rebalance_overdue_tasks(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+    assert changed is None
+    task = connection.execute(
+        "SELECT due_at FROM action_tasks WHERE task_id='task-overdue'"
+    ).fetchone()
+    assert task[0] == (NOW-timedelta(days=1)).isoformat()
+    assert connection.execute("SELECT COUNT(*) FROM task_schedule_events").fetchone()[0] == 0
+    connection.close()
+
+
+def test_calendar_rebalance_requires_same_user_fence_lock_first():
+    connection = _calendar_connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.paid_followup.rebalance_overdue_tasks(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+    connection.close()
