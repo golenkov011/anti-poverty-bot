@@ -3657,7 +3657,9 @@ async def ai_consent(message: Message):
         with _user_data_transaction_manager().user_data_unit_of_work() as uow:
             uow.authorization_fence.lock_authorization_fence(message.from_user.id)
             uow.ai_consent.set_ai_consent(
-                user_id=message.from_user.id, now=utc_now()
+                user_id=message.from_user.id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
             )
     except PermissionError:
         await message.answer(
