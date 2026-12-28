@@ -292,6 +292,25 @@ def test_diagnostic_finalization_commits_profile_snapshot_and_plan_atomically():
     connection = _connection()
     command, progress = _diagnostic_finalization_command()
     _insert_final_progress(connection, progress)
+    connection.executemany(
+        "INSERT INTO action_tasks "
+        "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        [
+            ("old-open",7,"Старая открытая задача","2026-12-29T12:00:00+00:00",
+             "open","2026-12-20T12:00:00+00:00",None,"old-plan"),
+            ("old-done",7,"Старая выполненная задача","2026-12-27T12:00:00+00:00",
+             "done","2026-12-20T12:00:00+00:00","2026-12-27T12:00:00+00:00","old-plan"),
+        ],
+    )
+    connection.executemany(
+        "INSERT INTO task_reminders VALUES (?,?,1,?,NULL)",
+        [
+            ("old-open",7,"2026-12-29T12:00:00+00:00"),
+            ("old-done",7,"2026-12-27T12:00:00+00:00"),
+        ],
+    )
+    connection.commit()
     manager = _manager(connection)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
@@ -307,6 +326,20 @@ def test_diagnostic_finalization_commits_profile_snapshot_and_plan_atomically():
     assert connection.execute("SELECT COUNT(*) FROM task_reminders WHERE enabled=1").fetchone()[0] == 2
     assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM plan_diagnostic_links").fetchone()[0] == 1
+    archived = connection.execute(
+        "SELECT task_id,status FROM action_tasks WHERE plan_id='old-plan' ORDER BY task_id"
+    ).fetchall()
+    assert [tuple(row) for row in archived] == [
+        ("old-done", "archived_done"), ("old-open", "archived")
+    ]
+    assert connection.execute(
+        "SELECT COUNT(*) FROM task_reminders WHERE user_id=7 AND enabled=0"
+    ).fetchone()[0] == 2
+    revision = connection.execute(
+        "SELECT previous_plan_id,previous_open_count,previous_done_count "
+        "FROM action_plan_revisions"
+    ).fetchone()
+    assert tuple(revision) == ("old-plan", 1, 1)
     connection.close()
 
 
