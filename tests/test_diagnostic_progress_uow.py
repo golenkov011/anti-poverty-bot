@@ -438,62 +438,62 @@ def test_diagnostic_finalization_requires_same_user_fence_lock_first():
     connection.close()
 
 
-def test_diagnostic_delivery_is_authorized_only_with_current_consent_and_open_fence():
+def test_sensitive_data_delivery_is_authorized_only_with_current_consent_and_open_fence():
     connection = _connection()
     manager = _manager(connection)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.authorize_diagnostic_delivery(
+        assert uow.privacy_consent.authorize_sensitive_data_delivery(
             user_id=7, privacy_version=PRIVACY_VERSION
         ) is True
     connection.close()
 
 
-def test_diagnostic_delivery_is_rejected_after_privacy_consent_is_removed():
+def test_sensitive_data_delivery_is_rejected_after_privacy_consent_is_removed():
     connection = _connection(consent=False)
     manager = _manager(connection)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.authorize_diagnostic_delivery(
+        assert uow.privacy_consent.authorize_sensitive_data_delivery(
             user_id=7, privacy_version=PRIVACY_VERSION
         ) is False
     connection.close()
 
 
-def test_diagnostic_delivery_is_rejected_when_authorization_fence_is_blocked():
+def test_sensitive_data_delivery_is_rejected_when_authorization_fence_is_blocked():
     connection = _connection(blocked=True)
     manager = _manager(connection)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.authorize_diagnostic_delivery(
+        assert uow.privacy_consent.authorize_sensitive_data_delivery(
             user_id=7, privacy_version=PRIVACY_VERSION
         ) is False
     connection.close()
 
 
-def test_diagnostic_delivery_requires_same_user_fence_lock_first():
+def test_sensitive_data_delivery_requires_same_user_fence_lock_first():
     connection = _connection()
     manager = _manager(connection)
     with pytest.raises(RuntimeError, match="fence"):
         with manager.user_data_unit_of_work() as uow:
-            uow.diagnostic_finalization.authorize_diagnostic_delivery(
+            uow.privacy_consent.authorize_sensitive_data_delivery(
                 user_id=7, privacy_version=PRIVACY_VERSION
             )
     connection.close()
 
 
-def test_diagnostic_delivery_rejects_stale_privacy_version():
+def test_sensitive_data_delivery_rejects_stale_privacy_version():
     connection = _connection()
     manager = _manager(connection)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.authorize_diagnostic_delivery(
+        assert uow.privacy_consent.authorize_sensitive_data_delivery(
             user_id=7, privacy_version="old-privacy-version"
         ) is False
     connection.close()
 
 
-def test_diagnostic_delivery_is_rejected_if_consent_is_revoked_after_finalization():
+def test_sensitive_data_delivery_is_rejected_if_consent_is_revoked_after_finalization():
     connection = _connection()
     command, progress = _diagnostic_finalization_command()
     _insert_final_progress(connection, progress)
@@ -506,7 +506,7 @@ def test_diagnostic_delivery_is_rejected_if_consent_is_revoked_after_finalizatio
     connection.commit()
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.diagnostic_finalization.authorize_diagnostic_delivery(
+        assert uow.privacy_consent.authorize_sensitive_data_delivery(
             user_id=7, privacy_version=PRIVACY_VERSION
         ) is False
     connection.close()
