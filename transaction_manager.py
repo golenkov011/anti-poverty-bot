@@ -40,6 +40,7 @@ from transaction_uow import (
     UserDataComposedUnitOfWork,
     UserDataPrivacyConsentCapability,
     UserDataLifecycleCapability,
+    UserDataPaidFollowupCapability,
 )
 
 
@@ -116,6 +117,7 @@ class _UserDataUnitOfWork:
     authorization_fence: AuthorizationFenceCapability
     privacy_consent: UserDataPrivacyConsentCapability
     lifecycle: UserDataLifecycleCapability
+    paid_followup: UserDataPaidFollowupCapability
 
 
 class DefaultTransactionManager:
@@ -189,11 +191,14 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide a privacy-consent capability")
             if not isinstance(capabilities.lifecycle, UserDataLifecycleCapability):
                 raise TypeError("backend did not provide a user-data lifecycle capability")
+            if not isinstance(capabilities.paid_followup, UserDataPaidFollowupCapability):
+                raise TypeError("backend did not provide a paid follow-up capability")
             return _UserDataUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
                 privacy_consent=capabilities.privacy_consent,
                 lifecycle=capabilities.lifecycle,
+                paid_followup=capabilities.paid_followup,
             )
 
         return self._unit_of_work(read_only=False, build=build)
