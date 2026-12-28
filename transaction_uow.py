@@ -492,6 +492,34 @@ class UserPrivacyAcceptance:
             raise ValueError("privacy acceptance version must be bounded and non-empty")
 
 
+@dataclass(frozen=True, slots=True)
+class PaidFollowupProgressSnapshot:
+    """One consistent, authorized projection for the paid /progress command."""
+
+    plan: str
+    done: int
+    total: int
+    completed_on_time: int
+    completed_late: int
+    open_overdue: int
+    average_late_days: float
+    repeated_tasks: tuple[tuple[str, str, int], ...]
+    financial_snapshots: tuple[
+        tuple[str, int | None, int, float | None, float | None, str], ...
+    ]
+
+
+@runtime_checkable
+class UserDataPaidFollowupCapability(Protocol):
+    """Atomic consent, entitlement and progress projection inside one user UoW."""
+
+    def get_progress_snapshot(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> PaidFollowupProgressSnapshot | None:
+        """Return None unless the fence, current consent and paid entitlement allow access."""
+        ...
+
+
 @runtime_checkable
 class UserDataPrivacyConsentCapability(Protocol):
     """Narrow read surface for explicit privacy consent; requires the user fence."""
@@ -588,6 +616,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     authorization_fence: AuthorizationFenceCapability
     privacy_consent: UserDataPrivacyConsentCapability
     lifecycle: UserDataLifecycleCapability
+    paid_followup: UserDataPaidFollowupCapability
 
 
 @runtime_checkable
@@ -672,6 +701,7 @@ class UserDataCapabilitySet:
     authorization_fence: AuthorizationFenceCapability
     privacy_consent: UserDataPrivacyConsentCapability
     lifecycle: UserDataLifecycleCapability
+    paid_followup: UserDataPaidFollowupCapability
 
 
 @dataclass(frozen=True, slots=True)
