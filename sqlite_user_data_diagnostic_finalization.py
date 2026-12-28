@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
@@ -38,6 +38,30 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
         ).fetchone()
         if fence is None or bool(fence[0]) or acceptance is None:
             raise StorageError("Current privacy consent is unavailable for diagnostic finalization")
+
+        subscription = self._connection.execute(
+            "SELECT plan,expires_at FROM subscriptions "
+            "WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        active_subscription_plan = None
+        if subscription is not None:
+            try:
+                expires_at = datetime.fromisoformat(
+                    str(subscription[1]).replace("Z", "+00:00")
+                )
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+                if expires_at > command.now.astimezone(timezone.utc):
+                    active_subscription_plan = str(subscription[0])
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise StorageError(
+                    "Subscription state cannot be verified during diagnostic finalization"
+                ) from exc
+        if active_subscription_plan != command.expected_subscription_plan:
+            raise StorageError(
+                "Subscription changed during diagnostic finalization; retry the last answer"
+            )
 
         try:
             expected_answers = json.loads(command.answers_json)
