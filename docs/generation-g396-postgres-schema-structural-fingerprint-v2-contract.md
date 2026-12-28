@@ -241,7 +241,7 @@ All are ordinary btree indexes, valid and ready, non-unique, non-primary, with n
 | `idx_external_operation_audit_events_created_at_event_id` | external_operation_audit_events | created_at, event_id | none |
 | `idx_external_operation_notifications_delivered_at_delivery_unknown_created_at` | external_operation_notifications | delivered_at, delivery_unknown, created_at | none |
 
-Additionally, the eight constraint-backed indexes are the PK/UNIQUE indexes enumerated in §3.2. Their names must be taken from the backing constraint/index identity returned by PostgreSQL and checked against the exact source artifact-derived expectation. They are not interchangeable with standalone indexes.
+Additionally, the eight constraint-backed indexes are: `pk_user_authorization_fences`; `pk_schema_migrations`; `uq_schema_migrations_schema_version`; `pk_external_operations`; `pk_external_operation_identity_aliases`; `pk_external_operation_audit_events`; `pk_external_operation_notifications`; and `uq_external_operation_notifications_operation_kind`. Each is unique, valid and ready, uses btree, has the exact ordered key columns declared by its owning constraint, and has no INCLUDE columns, predicate or expression key. The index name must match the backing constraint name exactly. They are not interchangeable with standalone indexes.
 
 For every index, capture access method, unique/primary flags, validity/readiness, ordered key attributes, key-vs-INCLUDE boundary, per-key collation/opclass/order/null-order metadata, expression slots and predicate. Unexpected expression keys, INCLUDE columns, predicates, invalid/not-ready state, or extra indexes on any of the six tables are a mismatch.
 
@@ -277,11 +277,11 @@ Exactly two expected function identities, each zero-argument, PL/pgSQL, return t
      - `trg_external_operation_audit_events_no_row_mutation`: BEFORE UPDATE OR DELETE, FOR EACH ROW;
      - `trg_external_operation_audit_events_no_truncate`: BEFORE TRUNCATE, FOR EACH STATEMENT.
 
-For both functions, compare exact catalog source text after the PostgreSQL 17 extraction convention is proven. Do not trim or normalize body whitespace. Triggers must be enabled, non-constraint triggers, with no transition tables, and reference the exact schema-qualified zero-argument function identity. No other trigger is expected on the six tables.
+For both functions, compare exact catalog source text after the PostgreSQL 17 extraction convention is proven. Do not trim or normalize body whitespace. Triggers must have `tgenabled = 'O'` (enabled for origin/local sessions), be non-constraint triggers, have no transition tables, and reference the exact schema-qualified zero-argument function identity. Replica-only (`'R'`), always (`'A'`) and disabled (`'D'`) states are mismatches. No other trigger is expected on the six tables.
 
 ## 4. CHECK constraint golden-value gate
 
-There are 6 + 4 + 20 + 8 + 8 + 7 = 53 CHECK constraints in the six-table inventory. The source SQL establishes each original expression, but it does not establish the exact PostgreSQL 17 catalog-deparsed text. PostgreSQL may normalize casts, qualification, parentheses and expression formatting.
+There are 6 + 4 + 20 + 8 + 8 + 7 = 46 CHECK constraints in the six-table inventory. The source SQL establishes each original expression, but it does not establish the exact PostgreSQL 17 catalog-deparsed text. PostgreSQL may normalize casts, qualification, parentheses and expression formatting.
 
 Therefore:
 
@@ -410,7 +410,7 @@ Source-level/fake-catalog tests must cover at least:
 5. all six exact tables and ordered column/type/nullability inventory;
 6. all 57 named constraints and ordered key/FK relationships;
 7. all 18 indexes, including key order, INCLUDE boundary, flags, predicates and constraint ownership;
-8. all 53 CHECK constraints require the reviewed PG17 golden fixture;
+8. all 46 CHECK constraints require the reviewed PG17 golden fixture;
 9. both exact trigger function bodies/properties/configuration;
 10. all four triggers' timing/events/level/enabled/function target;
 11. wrong schema, ambiguous schema, wrong database identity and unsupported PostgreSQL major;
