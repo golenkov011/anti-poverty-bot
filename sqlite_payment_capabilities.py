@@ -46,6 +46,7 @@ from sqlite_user_data_capabilities import (
     SQLiteUserDataPrivacyConsentCapability,
     SQLiteUserDataPaidFollowupCapability,
     SQLiteUserDataAIConsentCapability,
+    SQLiteUserDataDiagnosticProgressCapability,
 )
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
@@ -2193,6 +2194,7 @@ def sqlite_capability_builder(
             ),
             paid_followup=SQLiteUserDataPaidFollowupCapability(connection, order),
             ai_consent=SQLiteUserDataAIConsentCapability(connection, order),
+            diagnostic_progress=SQLiteUserDataDiagnosticProgressCapability(connection, order),
         )
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
