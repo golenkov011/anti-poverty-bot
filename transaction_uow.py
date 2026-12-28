@@ -622,6 +622,30 @@ class UserDataDiagnosticProgressCapability(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class PlanHistorySnapshot:
+    """Immutable prior-plan summary with its linked diagnostic and revision facts."""
+
+    plan_id: str
+    created_at: str
+    total: int
+    completed: int
+    first_due_at: str
+    last_due_at: str
+    next_revision_source: str | None
+    revised_at: str | None
+    previous_open_count: int | None
+    previous_done_count: int | None
+    new_task_count: int | None
+    diagnostic_recorded_at: str | None
+    diagnostic_snapshot_id: str | None
+    diagnostic_income_kopecks: int | None
+    diagnostic_balance_kopecks: int | None
+    diagnostic_debt_ratio: float | None
+    diagnostic_reserve_months: float | None
+    diagnostic_risk_level: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ArchivedTaskSnapshot:
     """Immutable unfinished archived task available for explicit carry-forward."""
 
@@ -702,6 +726,12 @@ class UserDataPaidFollowupCapability(Protocol):
         self, *, user_id: int, privacy_version: str, now: datetime, limit: int
     ) -> tuple[ArchivedTaskSnapshot, ...] | None:
         """List only uncarried archived tasks under current consent and paid entitlement."""
+        ...
+
+    def get_plan_history(
+        self, *, user_id: int, privacy_version: str, now: datetime, limit: int
+    ) -> tuple[PlanHistorySnapshot, ...] | None:
+        """Read prior plan and linked diagnostic summaries under current paid access."""
         ...
 
     def get_task_schedule_history(
