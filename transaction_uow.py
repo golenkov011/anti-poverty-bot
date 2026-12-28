@@ -46,6 +46,7 @@ class TransactionPurpose(StrEnum):
     SUBSCRIPTION_UPDATE_APPLY = "subscription_update_apply"
     SUBSCRIPTION_CANCELLATION = "subscription_cancellation"
     REFUND = "refund"
+    USER_DATA = "user_data"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -64,7 +65,7 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
-    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND} and not write:
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND, TransactionPurpose.USER_DATA} and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
@@ -470,11 +471,44 @@ class AuthorizationFenceCapability(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class UserPrivacyAcceptance:
+    """Existing explicit privacy-consent receipt read inside a user-data UoW."""
+
+    user_id: int
+    accepted_at: datetime
+    version: str
+
+    def __post_init__(self) -> None:
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("privacy acceptance user_id must be positive")
+        if not isinstance(self.accepted_at, datetime) or self.accepted_at.tzinfo is None:
+            raise ValueError("privacy acceptance timestamp must be timezone-aware")
+        if not isinstance(self.version, str) or not self.version or len(self.version) > 128:
+            raise ValueError("privacy acceptance version must be bounded and non-empty")
+
+
+@runtime_checkable
+class UserDataPrivacyConsentCapability(Protocol):
+    """Narrow read surface for explicit privacy consent; requires the user fence."""
+
+    def get_privacy_acceptance(self, *, user_id: int) -> UserPrivacyAcceptance | None:
+        ...
+
+
 @runtime_checkable
 class ComposedUnitOfWork(Protocol):
     """Base transaction context; implementation owns one connection and one commit."""
 
     purpose: TransactionPurpose
+
+
+@runtime_checkable
+class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Purpose-bound user-data transaction; no payment/provider capabilities."""
+
+    authorization_fence: AuthorizationFenceCapability
+    privacy_consent: UserDataPrivacyConsentCapability
 
 
 @runtime_checkable
@@ -553,6 +587,14 @@ class ReadinessComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class UserDataCapabilitySet:
+    """Exact capabilities exposed only to the USER_DATA transaction purpose."""
+
+    authorization_fence: AuthorizationFenceCapability
+    privacy_consent: UserDataPrivacyConsentCapability
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentCapabilitySet:
     """Exact capabilities exposed by a backend for one payment UoW."""
 
@@ -576,6 +618,10 @@ class TransactionBackendSession(Protocol):
 
     def begin(self, *, read_only: bool) -> None:
         """Begin exactly one transaction with the requested access mode."""
+        ...
+
+    def user_data_capabilities(self) -> UserDataCapabilitySet:
+        """Return only user-data and authorization-fence capabilities."""
         ...
 
     def payment_capabilities(
@@ -626,6 +672,11 @@ class TransactionBackendSessionFactory(Protocol):
 @runtime_checkable
 class TransactionManager(Protocol):
     """Create one purpose-bound transaction; never expose a raw connection."""
+
+    def user_data_unit_of_work(
+        self,
+    ) -> AbstractContextManager[UserDataComposedUnitOfWork]:
+        """Open a write transaction with user-data and fence capabilities only."""
 
     def payment_unit_of_work(
         self, *, purpose: TransactionPurpose
