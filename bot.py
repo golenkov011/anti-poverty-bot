@@ -735,8 +735,13 @@ async def confirm_delete_me(message: Message, state: FSMContext):
             subscription = subscription_state["subscription"]
             charge_id = subscription["telegram_charge_id"]
             chain_auto_renew = subscription_state["chain_auto_renew"]
+            chain_state = subscription_state["chain_state"]
 
-            if not bool(subscription["auto_renew"]) and chain_auto_renew == "disabled":
+            if (
+                not bool(subscription["auto_renew"])
+                and chain_auto_renew == "disabled"
+                and chain_state == "active"
+            ):
                 cancellation_receipt = AccountCloseCancellationReceipt(
                     user_id=user_id,
                     outcome=AccountCloseCancellationOutcome.ALREADY_DISABLED,
