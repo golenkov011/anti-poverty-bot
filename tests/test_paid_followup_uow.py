@@ -636,3 +636,108 @@ def test_paid_followup_delivery_authorization_requires_same_user_fence_lock_firs
                 user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
             )
     connection.close()
+
+
+def _task_reminder_connection(*, consent=True, blocked=False, active=True, enabled=True, task_status="open"):
+    connection = _SharedMemoryDatabase()
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY, authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE privacy_acceptances (
+            user_id INTEGER PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL
+        );
+        CREATE TABLE subscriptions (
+            user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, plan TEXT NOT NULL,
+            expires_at TEXT NOT NULL
+        );
+        CREATE TABLE action_tasks (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
+            due_at TEXT NOT NULL, status TEXT NOT NULL
+        );
+        CREATE TABLE user_reminders (
+            user_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL
+        );
+        CREATE TABLE task_reminders (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
+            next_at TEXT NOT NULL
+        );
+        """
+    )
+    now_text = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO user_authorization_fences VALUES (7,1,?,?,?)",
+        (int(blocked), "privacy_revoke" if blocked else "authorized_restore", now_text),
+    )
+    if consent:
+        connection.execute(
+            "INSERT INTO privacy_acceptances VALUES (7,?,?)",
+            (now_text, PRIVACY_VERSION),
+        )
+    if active:
+        connection.execute(
+            "INSERT INTO subscriptions VALUES (7,'active','helper',?)",
+            ((NOW + timedelta(days=30)).isoformat(),),
+        )
+    task_id = "b" * 32
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?)",
+        (task_id,7,"Сократить расходы",(NOW+timedelta(days=2)).isoformat(),task_status),
+    )
+    connection.execute("INSERT INTO user_reminders VALUES (7,?)", (int(enabled),))
+    connection.execute(
+        "INSERT INTO task_reminders VALUES (?,?,?,?)",
+        (task_id,7,int(enabled), (NOW-timedelta(minutes=1)).isoformat()),
+    )
+    connection.commit()
+    return connection, task_id
+
+
+def test_task_reminder_delivery_snapshot_reads_task_content_only_under_paid_access():
+    connection, task_id = _task_reminder_connection()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        snapshot = uow.paid_followup.get_task_reminder_delivery_snapshot(
+            user_id=7, task_id=task_id, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+    assert snapshot is not None
+    assert snapshot.task_id == task_id
+    assert snapshot.title == "Сократить расходы"
+    assert snapshot.due_at == (NOW+timedelta(days=2)).isoformat()
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"consent": False},
+        {"blocked": True},
+        {"active": False},
+        {"enabled": False},
+        {"task_status": "done"},
+    ],
+)
+def test_task_reminder_delivery_snapshot_fails_closed_when_access_or_reminder_is_unavailable(kwargs):
+    connection, task_id = _task_reminder_connection(**kwargs)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.get_task_reminder_delivery_snapshot(
+            user_id=7, task_id=task_id, privacy_version=PRIVACY_VERSION, now=NOW
+        ) is None
+    connection.close()
+
+
+def test_task_reminder_delivery_snapshot_requires_same_user_fence_lock_first():
+    connection, task_id = _task_reminder_connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.paid_followup.get_task_reminder_delivery_snapshot(
+                user_id=7, task_id=task_id, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+    connection.close()
