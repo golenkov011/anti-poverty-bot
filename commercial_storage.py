@@ -2148,12 +2148,9 @@ def authorize_sensitive_data_delivery(user_id: int) -> bool:
         raise ValueError("user_id must be a positive integer")
     with _user_data_transaction_manager().user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(user_id)
-        acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
-        if acceptance is None or acceptance.version != PRIVACY_NOTICE_VERSION:
-            return False
         return uow.privacy_consent.authorize_sensitive_data_delivery(
             user_id=user_id,
-            privacy_version=acceptance.version,
+            privacy_version=PRIVACY_NOTICE_VERSION,
         )
 
 
