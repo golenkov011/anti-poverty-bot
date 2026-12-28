@@ -3733,17 +3733,13 @@ def delete_expense_breakdown(user_id: int) -> bool:
 
 
 def accept_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> None:
-    """Record the user's acceptance of the current financial-data notice."""
-    with get_db() as conn:
-        _execute(
-            conn,
-            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) VALUES (?,?,?) "
-            "ON CONFLICT(user_id) DO UPDATE SET accepted_at=excluded.accepted_at,"
-            "version=excluded.version",
-            (user_id, _iso(utc_now()), version),
+    """Persist explicit consent and restore dispatch through the shared lifecycle UoW."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.lifecycle.accept_privacy_consent_for_user(
+            user_id=user_id,
+            version=version,
+            now=utc_now(),
         )
-        conn.commit()
-
 
 def has_privacy_consent(user_id: int, version: str = PRIVACY_NOTICE_VERSION) -> bool:
     with get_db() as conn:
