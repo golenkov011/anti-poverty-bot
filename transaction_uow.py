@@ -580,6 +580,12 @@ class UserDataDiagnosticFinalizationCapability(Protocol):
         """Return False for an exact idempotent retry; reject all unsafe mismatches."""
         ...
 
+    def authorize_diagnostic_delivery(
+        self, *, user_id: int, privacy_version: str
+    ) -> bool:
+        """Recheck current consent and the open authorization fence immediately before delivery."""
+        ...
+
 
 @runtime_checkable
 class UserDataFinancialHistoryCapability(Protocol):
