@@ -3028,6 +3028,12 @@ async def show_plan(message: Message):
             f"ID: {task['task_id']} · срок: {datetime.fromisoformat(task['due_at']).strftime('%d.%m.%Y')}"
         )
     blocks.append("Чтобы отметить задачу: /done ID_ЗАДАЧИ")
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Plan delivery authorization failed")
+        return
     await _answer_telegram_blocks(message, blocks)
 
 
@@ -3096,6 +3102,12 @@ async def show_plan_calendar(message: Message):
         "Отметить выполнение: /done ID_ЗАДАЧИ · Перенести срок: "
         "/reschedule ID_ЗАДАЧИ 7 · История планов: /plan_history"
     )
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Plan calendar delivery authorization failed")
+        return
     await _answer_telegram_blocks(message, blocks)
 
 
@@ -3166,6 +3178,12 @@ async def show_plan_history(message: Message):
                     "они не перенесены автоматически без проверки актуальности."
                 )
     lines.append("Повторная диагностика создаёт новый план, а предыдущий сохраняется в истории. Незавершённые задачи можно проверить через /plan_archive и перенести выборочно командой /carry_task.")
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Plan history delivery authorization failed")
+        return
     await message.answer("\n".join(lines))
 
 
@@ -3302,6 +3320,12 @@ async def show_task_schedule_history(message: Message):
                 f"• {datetime.fromisoformat(event['created_at']).strftime('%d.%m.%Y')} — {source}: "
                 f"{datetime.fromisoformat(event['old_due_at']).strftime('%d.%m.%Y')} → {datetime.fromisoformat(event['new_due_at']).strftime('%d.%m.%Y')}."
             )
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Task history delivery authorization failed")
+        return
     await _answer_telegram_blocks(message, ["\n".join(lines)])
 
 
