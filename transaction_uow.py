@@ -726,7 +726,9 @@ class UserDataAIConsentCapability(Protocol):
     def has_ai_consent(self, *, user_id: int) -> bool:
         ...
 
-    def set_ai_consent(self, *, user_id: int, now: datetime) -> None:
+    def set_ai_consent(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> None:
         """Record explicit AI consent only while current privacy consent is active."""
         ...
 
