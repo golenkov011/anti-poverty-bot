@@ -24,7 +24,8 @@ class _SharedMemoryDatabase:
 
     def new_connection(self):
         connection = sqlite3.connect(self._uri, uri=True)
-            return connection
+        connection.row_factory = sqlite3.Row
+        return connection
 
     def __getattr__(self, name):
         return getattr(self._anchor, name)
