@@ -18,6 +18,7 @@ from transaction_uow import (
     DiagnosticProgressRecord,
     FinancialHistorySnapshot,
     UserTaskSnapshot,
+    ArchivedTaskSnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -430,6 +431,38 @@ class SQLiteUserDataPaidFollowupCapability:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         return expires_at > now
+
+    def get_archived_open_tasks(
+        self, *, user_id: int, privacy_version: str, now: datetime, limit: int
+    ) -> tuple[ArchivedTaskSnapshot, ...] | None:
+        """Read uncarried archived tasks under the same-user consent/entitlement fence."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("archived task limit must be between 1 and 100")
+        rows = self._connection.execute(
+            "SELECT archived.task_id,archived.plan_id,archived.title,archived.due_at,"
+            "archived.created_at,archived.schedule_locked "
+            "FROM action_tasks AS archived WHERE archived.user_id=? "
+            "AND archived.status='archived' AND NOT EXISTS ("
+            "SELECT 1 FROM action_tasks AS carried "
+            "WHERE carried.supersedes_task_id=archived.task_id) "
+            "ORDER BY archived.created_at DESC,archived.due_at,archived.task_id LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        return tuple(
+            ArchivedTaskSnapshot(
+                task_id=str(row[0]),
+                plan_id=str(row[1]),
+                title=str(row[2]),
+                due_at=str(row[3]),
+                created_at=str(row[4]),
+                schedule_locked=bool(row[5]),
+            )
+            for row in rows
+        )
 
     def rebalance_overdue_tasks(
         self, *, user_id: int, privacy_version: str, now: datetime
