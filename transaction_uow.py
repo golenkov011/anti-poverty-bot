@@ -795,6 +795,7 @@ class UserDataCapabilitySet:
     lifecycle: UserDataLifecycleCapability
     paid_followup: UserDataPaidFollowupCapability
     ai_consent: UserDataAIConsentCapability
+    diagnostic_progress: UserDataDiagnosticProgressCapability
 
 
 @dataclass(frozen=True, slots=True)
