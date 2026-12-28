@@ -16,7 +16,6 @@ from transaction_uow import (
     PaidFollowupProgressSnapshot,
     PaidFollowupTaskCompletionResult,
     DiagnosticProgressRecord,
-    ReminderSettingsSnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
