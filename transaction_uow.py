@@ -718,7 +718,6 @@ class ReadinessComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     readiness: ReadinessQueryCapability
 
 
-@dataclass(frozen=True, slots=True)
 @runtime_checkable
 class UserDataAIConsentCapability(Protocol):
     """AI-only consent fence and quota reservation; independent of payment dispatch."""
@@ -757,6 +756,7 @@ class UserDataAIConsentCapability(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
 class UserDataCapabilitySet:
     """Exact capabilities exposed only to the USER_DATA transaction purpose."""
 
