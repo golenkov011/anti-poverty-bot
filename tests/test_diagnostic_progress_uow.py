@@ -251,6 +251,14 @@ def test_financial_history_requires_fence_and_bounded_limit():
 
 
 def _diagnostic_finalization_command(*, plan_id=None, snapshot_id=None, expected_subscription_plan=None):
+    task_titles = ("Составить бюджет", "Сформировать резерв")
+    due_days = (7, 14)
+    if expected_subscription_plan == "premium":
+        task_titles += ("Контрольная точка 90 дней: повтори диагностику и обнови план.",)
+        due_days += (90,)
+    elif expected_subscription_plan == "helper":
+        task_titles += ("Контрольная точка 30 дней: пересмотри бюджет и оцени прогресс.",)
+        due_days += (30,)
     answers = {
         "user_id": 7,
         "income_kopecks": 5000000,
@@ -278,8 +286,8 @@ def _diagnostic_finalization_command(*, plan_id=None, snapshot_id=None, expected
         debt_ratio="0.08",
         reserve_months="0.67",
         risk_level="medium",
-        task_titles=("Составить бюджет", "Сформировать резерв"),
-        due_days=(7, 14),
+        task_titles=task_titles,
+        due_days=due_days,
         now=NOW,
         plan_id=plan_id or uuid.uuid4().hex,
         snapshot_id=snapshot_id or uuid.uuid4().hex,
@@ -734,5 +742,5 @@ def test_diagnostic_finalization_accepts_matching_active_subscription_plan():
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
         assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is True
-    assert connection.execute("SELECT COUNT(*) FROM action_tasks WHERE title LIKE 'Контрольная точка 90 дней%'").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks WHERE title LIKE 'Контрольная точка 90 дней%'").fetchone()[0] == 1
     connection.close()
