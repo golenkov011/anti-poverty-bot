@@ -302,6 +302,8 @@ def test_capability_builder_failure_is_normalized(fake_driver):
     with pytest.raises(fake_driver.PostgresTransactionError) as error:
         session.user_data_capabilities()
     assert "private query detail" not in str(error.value)
+    with pytest.raises(RuntimeError, match="already built"):
+        session.user_data_capabilities()
     session.rollback()
     session.close()
 
