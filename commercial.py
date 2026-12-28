@@ -308,9 +308,27 @@ async def accept_terms_handler(message: Message):
     await message.answer(_terms_text(), reply_markup=_terms_keyboard())
 
 
+def _callback_is_from_own_private_chat(query: CallbackQuery) -> bool:
+    """Accept sensitive callbacks only from the clicking user's private chat."""
+    message = query.message
+    chat = getattr(message, "chat", None)
+    user = getattr(query, "from_user", None)
+    return (
+        message is not None
+        and chat is not None
+        and user is not None
+        and getattr(chat, "type", None) == "private"
+        and getattr(chat, "id", None) == getattr(user, "id", None)
+    )
+
+
 @router.callback_query(F.data == "accept_terms")
 async def accept_terms_callback(query: CallbackQuery):
-    if query.message is None or not callable(getattr(query.message, "answer", None)):
+    if (
+        query.message is None
+        or not callable(getattr(query.message, "answer", None))
+        or not _callback_is_from_own_private_chat(query)
+    ):
         await query.answer("Открой условия в личном чате с ботом.")
         return
     try:
@@ -371,7 +389,10 @@ async def plans(message: Message):
 
 @router.callback_query(F.data.in_({"buy:helper", "buy:premium"}))
 async def buy_plan_callback(query: CallbackQuery):
-    if not isinstance(query.message, Message):
+    if (
+        not isinstance(query.message, Message)
+        or not _callback_is_from_own_private_chat(query)
+    ):
         await query.answer("Открой тарифы в личном чате с ботом.")
         return
     await query.answer()
