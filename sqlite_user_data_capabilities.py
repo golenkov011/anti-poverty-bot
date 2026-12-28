@@ -180,6 +180,10 @@ class SQLiteUserDataLifecycleCapability:
             record.dispatch_blocked
             and record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE
         ):
+            self._connection.execute(
+                "DELETE FROM privacy_acceptances WHERE user_id=?",
+                (user_id,),
+            )
             return record
         transition = AuthorizationFenceTransition(
             user_id=user_id,
