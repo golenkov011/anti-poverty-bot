@@ -3809,10 +3809,12 @@ async def ask_ai(message: Message):
         try:
             configured_global_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
             configured_budget = Decimal(os.getenv("AI_MONTHLY_BUDGET_RUB", "0").strip())
+            if not configured_budget.is_finite() or configured_budget <= 0:
+                raise InvalidOperation
             budget_kopecks = int(
                 (configured_budget * 100).to_integral_value(rounding=ROUND_FLOOR)
             )
-        except (InvalidOperation, ValueError):
+        except (InvalidOperation, ValueError, OverflowError):
             configured_global_limit = 0
             budget_kopecks = 0
         with _user_data_transaction_manager().user_data_unit_of_work() as uow:
