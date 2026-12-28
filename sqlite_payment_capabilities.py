@@ -44,6 +44,7 @@ from sqlite_transaction_lock_order import SQLiteTransactionLockOrder as _SQLiteL
 from sqlite_user_data_capabilities import (
     SQLiteUserDataLifecycleCapability,
     SQLiteUserDataPrivacyConsentCapability,
+    SQLiteUserDataPaidFollowupCapability,
 )
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
@@ -2189,6 +2190,7 @@ def sqlite_capability_builder(
             lifecycle=SQLiteUserDataLifecycleCapability(
                 connection, order, authorization_fence
             ),
+            paid_followup=SQLiteUserDataPaidFollowupCapability(connection, order),
         )
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
