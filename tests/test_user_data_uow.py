@@ -8,7 +8,7 @@ from transaction_manager import DefaultTransactionManager
 from transaction_uow import TransactionPurpose, UserDataCapabilitySet
 
 
-def _connection_with_lifecycle_rows():
+def _connection_with_lifecycle_rows(*, with_acceptance=True):
     connection = sqlite3.connect(":memory:")
     connection.row_factory = sqlite3.Row
     connection.executescript(
@@ -28,10 +28,13 @@ def _connection_with_lifecycle_rows():
         INSERT INTO user_authorization_fences
             (user_id, authorization_version, dispatch_blocked, reason, updated_at)
         VALUES (7, 1, 0, NULL, '2026-12-28T00:00:00Z');
-        INSERT INTO privacy_acceptances (user_id, accepted_at, version)
-        VALUES (7, '2026-12-28T00:00:00Z', 'privacy-v1');
         """
     )
+    if with_acceptance:
+        connection.execute(
+            "INSERT INTO privacy_acceptances (user_id, accepted_at, version) "
+            "VALUES (7, '2026-12-28T00:00:00Z', 'privacy-v1')"
+        )
     connection.commit()
     return connection
 
@@ -51,7 +54,6 @@ def test_user_data_uow_is_a_write_purpose_with_its_own_exact_capability_set():
 
     with manager.user_data_unit_of_work() as uow:
         assert uow.purpose is TransactionPurpose.USER_DATA
-        assert isinstance(uow, object)
         assert uow.authorization_fence is not None
         assert uow.privacy_consent is not None
         assert not hasattr(uow, "payment")
@@ -79,13 +81,14 @@ def test_user_data_consent_read_requires_the_same_user_fence_first():
 
 
 def test_user_data_consent_read_is_user_scoped_and_missing_row_is_none():
-    connection = _connection_with_lifecycle_rows()
+    connection = _connection_with_lifecycle_rows(with_acceptance=False)
     manager = _manager(connection)
 
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        assert uow.privacy_consent.get_privacy_acceptance(user_id=8) is None
-        assert uow.privacy_consent.get_privacy_acceptance(user_id=7).user_id == 7
+        with pytest.raises(RuntimeError, match="fence must be locked first"):
+            uow.privacy_consent.get_privacy_acceptance(user_id=8)
+        assert uow.privacy_consent.get_privacy_acceptance(user_id=7) is None
 
     connection.close()
 
