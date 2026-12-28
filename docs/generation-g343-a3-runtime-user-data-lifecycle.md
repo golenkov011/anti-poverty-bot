@@ -103,14 +103,16 @@ Lifecycle runtime manager сейчас использует существующ
 - запрет ACCOUNT_CLOSE actor использовать другой blocked fence reason;
 - сохранение RUNNING/UNKNOWN/NEEDS_REVIEW без слепого повторного внешнего вызова.
 
-Всего в этих двух файлах написано 55 тестов. Это количество тестовых функций, а не число успешно пройденных тестов.
+В `tests/test_commercial_privacy_gate.py` — 5 тестов; добавлены проверки запрета paid follow-up без privacy consent и при ошибке проверки согласия.
+
+Всего в трёх указанных тестовых файлах написано 60 тестов. Это количество тестовых функций, а не число успешно пройденных тестов.
 
 ## 7. Что остаётся вне A3
 
 - Python tests не запускались; RED/GREEN runtime подтверждения нет.
 - PostgreSQL lifecycle adapter отсутствует.
 - Другие пользовательские writers и read paths ещё не все используют общий UoW.
-- G339: `_require_paid_followup` пока отдельно не проверяет privacy consent.
+- G339: `_require_paid_followup` теперь проверяет privacy consent до entitlement lookup. Но проверка согласия и последующее чтение/изменение продуктовых данных пока не объединены в один UoW; конкурентное окно между проверкой и использованием данных остаётся.
 - AI in-flight dispatch/delivery и отдельный `AI_REVOKE` lifecycle не реализованы.
 - Reminder worker delivery race и глобальная single-worker гарантия не закрыты.
 - Legacy `delete_account_data()` оставлена без удаления; обработчик `/delete_me` больше не вызывает её. Остальные возможные callers требуют отдельной проверки.
@@ -127,6 +129,8 @@ Lifecycle runtime manager сейчас использует существующ
 - `transaction_uow.py`
 - `sqlite_user_data_capabilities.py`
 - `subscription_cancellation_service.py`
+- `commercial.py`
 - `tests/test_user_data_uow.py`
 - `tests/test_subscription_cancellation_service.py`
+- `tests/test_commercial_privacy_gate.py`
 - `docs/generation-g343-a3-runtime-user-data-lifecycle.md`
