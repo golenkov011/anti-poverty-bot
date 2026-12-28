@@ -83,3 +83,9 @@ Worker повторно проверяет privacy consent, entitlement и due s
 A3 защитил основные lifecycle-команды и добавил предварительный paid-follow-up consent gate, но не сделал gate атомарным с data use. AI revoke и AI request reservation остаются независимыми транзакциями; reminder worker имеет повторные проверки, но не атомарный claim перед внешней отправкой.
 
 Следующий безопасный шаг — A4.1/A4.2 contract-first: зафиксировать отдельные capability boundaries и написать interleaving tests до изменения runtime.
+
+## 7. A4.1 follow-up
+
+A4.1 has now implemented one concrete vertical slice for `/progress`. See `docs/generation-g345-a4-1-atomic-paid-progress.md`.
+
+The `/progress` handler now obtains one immutable projection through the USER_DATA UoW. SQLite checks the same user's unlocked/blocked fence state, current privacy version, active unexpired subscription, and progress data in one transaction. Other paid follow-up handlers remain outside this migration and are not represented as fixed by A4.1. Tests were authored but not executed.
