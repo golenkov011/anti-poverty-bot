@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import uuid
 
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
 from transaction_uow import (
@@ -11,6 +12,7 @@ from transaction_uow import (
     AuthorizationFenceCapability,
     UserPrivacyAcceptance,
     PaidFollowupProgressSnapshot,
+    PaidFollowupTaskCompletionResult,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -56,6 +58,136 @@ class SQLiteUserDataPaidFollowupCapability:
     def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
         self._connection = connection
         self._order = order
+
+    def _has_paid_access(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> bool:
+        if not self._connection.in_transaction:
+            raise RuntimeError("SQLite capability cannot be used outside its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for paid follow-up access")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return False
+        acceptance = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if acceptance is None:
+            return False
+        subscription = self._connection.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return False
+        expires_at = datetime.fromisoformat(str(subscription[0]).replace("Z", "+00:00"))
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at > now
+
+    def complete_task_and_rebalance(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> PaidFollowupTaskCompletionResult | None:
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+            raise ValueError("task_id must be a bounded non-empty string")
+        task = self._connection.execute(
+            "SELECT title FROM action_tasks WHERE user_id=? AND task_id=? AND status='open'",
+            (user_id, task_id),
+        ).fetchone()
+        if task is None:
+            counts = self._connection.execute(
+                "SELECT COUNT(*),SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) "
+                "FROM action_tasks WHERE user_id=? AND status IN ('open','done')",
+                (user_id,),
+            ).fetchone()
+            return PaidFollowupTaskCompletionResult(
+                task_title=None, done=int(counts[1] or 0), total=int(counts[0] or 0),
+                adjusted_count=0,
+            )
+        completed_at = now.astimezone(timezone.utc).isoformat()
+        updated = self._connection.execute(
+            "UPDATE action_tasks SET status='done',completed_at=? "
+            "WHERE user_id=? AND task_id=? AND status='open'",
+            (completed_at, user_id, task_id),
+        )
+        if updated.rowcount != 1:
+            return PaidFollowupTaskCompletionResult(
+                task_title=None, done=0, total=0, adjusted_count=0,
+            )
+        self._connection.execute(
+            "UPDATE task_reminders SET enabled=0 WHERE task_id=? AND user_id=?",
+            (task_id, user_id),
+        )
+        # Reuse the established calendar algorithm on this same connection and transaction.
+        from commercial_storage import _rebalance_overdue_tasks_in_transaction
+        adjusted = _rebalance_overdue_tasks_in_transaction(
+            self._connection, user_id, now
+        )
+        counts = self._connection.execute(
+            "SELECT COUNT(*),SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) "
+            "FROM action_tasks WHERE user_id=? AND status IN ('open','done')",
+            (user_id,),
+        ).fetchone()
+        return PaidFollowupTaskCompletionResult(
+            task_title=str(task[0]), done=int(counts[1] or 0),
+            total=int(counts[0] or 0), adjusted_count=int(adjusted),
+        )
+
+    def reschedule_task(
+        self, *, user_id: int, task_id: str, days_from_today: int,
+        privacy_version: str, now: datetime
+    ) -> bool | None:
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+            raise ValueError("task_id must be a bounded non-empty string")
+        if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
+            raise ValueError("Task reschedule must be between 1 and 30 days")
+        new_due_at = (now.astimezone(timezone.utc) + timedelta(days=days_from_today)).isoformat()
+        current = self._connection.execute(
+            "SELECT due_at FROM action_tasks "
+            "WHERE user_id=? AND task_id=? AND status='open'",
+            (user_id, task_id),
+        ).fetchone()
+        if current is None:
+            return False
+        updated = self._connection.execute(
+            "UPDATE action_tasks SET due_at=?,schedule_locked=1 "
+            "WHERE user_id=? AND task_id=? AND status='open' AND due_at=?",
+            (new_due_at, user_id, task_id, current[0]),
+        )
+        if updated.rowcount != 1:
+            return False
+        self._connection.execute(
+            "INSERT INTO task_schedule_events "
+            "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+            "VALUES (?,?,?,?,?,'manual',?)",
+            (uuid.uuid4().hex, task_id, user_id, current[0], new_due_at,
+             now.astimezone(timezone.utc).isoformat()),
+        )
+        self._connection.execute(
+            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
+            "VALUES (?,?,1,?,NULL) ON CONFLICT(task_id) DO UPDATE SET "
+            "user_id=excluded.user_id,enabled=1,next_at=excluded.next_at,last_sent_at=NULL",
+            (task_id, user_id, new_due_at),
+        )
+        return True
 
     def get_progress_snapshot(
         self, *, user_id: int, privacy_version: str, now: datetime
