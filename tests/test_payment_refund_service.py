@@ -95,7 +95,7 @@ def _create_database(path: Path, *, payment_status="paid", plan="helper", with_c
                 "VALUES (?,?, 'active',?,?,?,?,?,?)",
                 (
                     USER_ID, plan, NOW.isoformat(), "2027-01-27T12:00:00+00:00",
-                    CHARGE_ID, 1, CHARGE_ID, NOW.isoformat(),
+                    CHARGE_ID, 0, CHARGE_ID, NOW.isoformat(),
                 ),
             )
             connection.execute(
@@ -465,7 +465,7 @@ def test_refunding_intermediate_renewal_preserves_newer_active_entitlement(
             (PAYLOAD, NOW.isoformat()),
         )
         connection.execute(
-            "UPDATE subscriptions SET last_payment_charge_id='latest-charge' WHERE user_id=?",
+            "UPDATE subscriptions SET last_payment_charge_id='latest-charge',auto_renew=1 WHERE user_id=?",
             (USER_ID,),
         )
         connection.commit()
