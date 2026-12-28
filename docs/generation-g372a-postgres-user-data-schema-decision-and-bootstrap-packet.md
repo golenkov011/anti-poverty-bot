@@ -10,7 +10,7 @@ Type: design/owner-decision packet only; no executable SQL or migration artifact
 
 G372 found that PostgreSQL USER_DATA cannot be implemented safely against the current source-declared schema: the PostgreSQL DDL for `user_authorization_fences` is missing, and several dialect/constraint gaps remain.
 
-G373 turns those findings into a bounded PostgreSQL design packet. It reuses the already approved backend-neutral USER_DATA contracts and the source-only bootstrap inventory, but does not assume that SQLite physical decisions automatically authorize PostgreSQL DDL.
+G372-A turns those findings into a bounded PostgreSQL design and owner-decision packet. Its recommendations O372A-01..08 were explicitly approved by the owner on 2026-12-28; the approval receipt is recorded in `docs/generation-g372a-owner-approval-record.md`. G373 is the separate PostgreSQL session/factory implementation contract. Approval of this packet does not authorize implementation or database access.
 
 Authority and limits:
 - The ten-capability USER_DATA contract and fail-closed requirement are established by G371 and current `transaction_uow.py`.
@@ -22,7 +22,7 @@ Authority and limits:
 
 ## 2. Recommended design decisions
 
-The following are recommendations for a future owner approval. They are not recorded as approved until the owner explicitly approves the exact packet and scope.
+The following recommendations are approved design decisions as recorded in the owner approval receipt. Their implementation remains subject to the separate gates in Section 4.
 
 ### O372A-01 — PostgreSQL fence representation
 
