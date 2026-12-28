@@ -3736,7 +3736,11 @@ async def ask_ai(message: Message):
         await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
         return
     try:
-        ai_consent = has_ai_consent(message.from_user.id)
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            ai_consent = uow.ai_consent.has_ai_consent(
+                user_id=message.from_user.id
+            )
     except Exception as exc:
         logging.error(
             "AI provider consent check failed (exception_type=%s)",
