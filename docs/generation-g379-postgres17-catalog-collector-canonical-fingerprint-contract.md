@@ -257,6 +257,8 @@ Stable record kinds:
 - `function`
 - `trigger`
 
+For every record, `name` is the exact local catalog object name without SQL identifier quoting: relation name for table, column name for column, constraint name for constraint, index relation name for index, routine name for function, and trigger name for trigger. It is not a display label or a formatted SQL fragment.
+
 Stable identity formats:
 - table: `<schema>.<table>`;
 - column: `<schema>.<table>.<column>`;
@@ -269,7 +271,7 @@ The schema name is the exact approved identifier, not a quoted SQL rendering. No
 
 ### 3.3 Attribute schemas and order
 
-Each kind uses exactly the following attribute names in the order shown. An absent optional value is represented by JSON null; it is never omitted.
+Each kind uses exactly the following attribute names in the order shown. An absent optional value is represented by JSON null; it is never omitted. For columns, `type_modifier` is the integer `atttypmod` value (expected `-1` for the current types). `generated_kind` and `identity_kind` are null when their corresponding catalog markers are empty. `collation_identity` is null when `attcollation` equals the type's default collation; a non-default explicit collation is a mismatch. This distinguishes the absence of an explicit collation from the database's normal default collation without embedding a cluster-local OID.
 
 **table**
 1. relation_kind
@@ -356,8 +358,10 @@ Each kind uses exactly the following attribute names in the order shown. An abse
 14. parent_trigger_identity
 
 Nested arrays:
-- `columns`, `referenced_columns`, `key_attributes`, `included_attributes`, `operator_classes`, `collations`, `ordering_flags`, `expression_definitions`, `configuration`, `events`, `arguments`, and `update_columns` preserve source ordinal/order.
+- `columns`, `referenced_columns`, `key_attributes`, `included_attributes`, `operator_classes`, `collations`, `expression_definitions`, `configuration`, `events`, `arguments`, and `update_columns` preserve source ordinal/order.
+- `ordering_flags` is an array of two-element arrays `[sort_direction, nulls_order]`, one per key attribute; values are `ASC` or `DESC`, and `FIRST` or `LAST` respectively.
 - `events` uses only the uppercase values INSERT, UPDATE, DELETE, TRUNCATE and is sorted in this fixed order: INSERT, UPDATE, DELETE, TRUNCATE.
+- `columns`, `referenced_columns`, `key_attributes`, `included_attributes`, `operator_classes`, `collations`, `expression_definitions`, `configuration`, `events`, `arguments`, and `update_columns` are arrays of strings. `ordering_flags` is the only array-of-pairs field in this v1 contract.
 - `arguments` is an array of strings after strict decoding of PostgreSQL's NULL-terminated argument representation; invalid byte sequences are a collection error.
 - `configuration` is sorted bytewise by UTF-8. For the expected function it contains one string only.
 - An empty array is `[]`, not null. Null means the catalog attribute is not applicable or absent.
@@ -390,6 +394,18 @@ Canonical bytes are UTF-8 with:
 - no floating-point numbers.
 
 The digest is lowercase hexadecimal SHA-256 over the exact canonical byte sequence. Retain both the canonical JSON and digest in diagnostic evidence. The digest alone is insufficient for review.
+
+### 3.6 Expected record cardinality
+
+For the exact G374/G376 object inventory, a complete fingerprint contains exactly 30 records:
+- 2 table records;
+- 9 column records (5 for `user_authorization_fences`, 4 for `schema_migrations`);
+- 13 constraint records (7 for `user_authorization_fences`, 6 for `schema_migrations`);
+- 3 index records;
+- 1 function record;
+- 2 trigger records.
+
+This cardinality is a consistency check, not a substitute for checking each exact stable identity and attribute. Any different count is a mismatch or incomplete collection.
 
 ## 4. Canonical serialization test vector
 
