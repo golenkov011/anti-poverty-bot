@@ -94,15 +94,13 @@ class PostgresTransactionSession:
         self._require_active()
         if self._capabilities_built:
             raise RuntimeError("PostgreSQL transaction capabilities were already built")
+        self._capabilities_built = True
         try:
             return self._capability_builder(self._connection, purpose)
         except Exception:
             raise PostgresTransactionError(
                 "PostgreSQL capability construction failed"
             ) from None
-
-    def _mark_built(self) -> None:
-        self._capabilities_built = True
 
     def begin(self, *, read_only: bool) -> None:
         """Begin exactly one explicit transaction, leaving no active tx on failure."""
@@ -150,7 +148,6 @@ class PostgresTransactionSession:
             raise TypeError(
                 "PostgreSQL capability builder returned an invalid user-data capability set"
             )
-        self._mark_built()
         return result
 
     def payment_capabilities(
