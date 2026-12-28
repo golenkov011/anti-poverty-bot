@@ -47,8 +47,8 @@ from sqlite_user_data_capabilities import (
     SQLiteUserDataPaidFollowupCapability,
     SQLiteUserDataAIConsentCapability,
     SQLiteUserDataDiagnosticProgressCapability,
-    SQLiteUserDataReminderSettingsCapability,
 )
+from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
