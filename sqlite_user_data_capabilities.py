@@ -144,7 +144,7 @@ class SQLiteUserDataLifecycleCapability:
                 raise ValueError("enabled or unknown provider chain requires exact cancellation evidence")
         else:
             subscription = self._connection.execute(
-                "SELECT telegram_charge_id FROM subscriptions WHERE user_id=?",
+                "SELECT telegram_charge_id,auto_renew FROM subscriptions WHERE user_id=?",
                 (transition.user_id,),
             ).fetchone()
             if (
@@ -152,6 +152,8 @@ class SQLiteUserDataLifecycleCapability:
                 or subscription[0] != cancellation.initial_charge_id
             ):
                 raise ValueError("cancellation receipt does not match the current subscription chain")
+            if bool(subscription[1]):
+                raise ValueError("local subscription auto-renew is not confirmed disabled")
             chain = self._connection.execute(
                 "SELECT auto_renew FROM telegram_subscription_chains "
                 "WHERE user_id=? AND initial_charge_id=?",
