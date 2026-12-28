@@ -167,10 +167,170 @@ Expected values from G376/R2:
 - parallel unsafe;
 - no variadic argument;
 - no default arguments;
-- configuration exactly one entry: `search_path=pg_catalog`;
-- source body exactly the approved R2 body, including its line-break convention.
+- configuration exactly one entry: `search_path=pg_catalog`.
 
-Reject overloads or ambiguous candidates. Compare `prosrc` exactly after confirming the PostgreSQL 17 text decoding convention. Do not trim whitespace or normalize line endings.
+**Function-body golden is not yet pinned.** The G376 SQL artifact places a newline immediately after the opening `$function# G379 — PostgreSQL 17 catalog collector and canonical fingerprint contract
+
+Date: 2026-12-28
+Repository: golenkov011/anti-poverty-bot
+Branch: integration/final-diagnostic-polling-postgres-2026-12-21
+Base: bd145087816e1884cbd93c4c667f785ff4e2aa31
+Scope: design/specification only. No collector implementation, SQL execution, database connection, target inspection or migration authorization.
+
+## 1. Purpose and status
+
+G379 advances G377 by specifying:
+- the PostgreSQL 17 system-catalog inventory from which the fingerprint is collected;
+- the exact record envelope and deterministic nested serialization;
+- the stable identities and ordering rules for records;
+- the catalog consistency and fail-closed behavior;
+- a canonical serialization test vector.
+
+This document does not supply the actual CHECK-expression golden values. Those must be captured from an explicitly approved disposable PostgreSQL 17 target. It also does not select a schema name, target database, provider, role names or test instance.
+
+The fingerprint remains structural-only. It is not proof of ownership, grants, role separation, authorization-fence data completeness, backup quality or application behavior.
+
+## 2. PostgreSQL 17 catalog inventory
+
+The collector must use schema-qualified catalog joins and an exact schema OID resolved from the owner-approved schema identifier. OIDs are transient join keys only and must never enter canonical JSON.
+
+The PostgreSQL 17 system catalogs are the authoritative metadata sources for relations, attributes, constraints, indexes, routines, triggers, namespaces and dependencies. See the PostgreSQL 17 catalog overview and the individual catalog references in section 10.
+
+### 2.1 Target and server identity
+
+Read, before collecting objects:
+- `current_database()`;
+- `current_user` and `session_user`;
+- `current_setting('server_version_num')`;
+- `current_schema()`;
+- `current_schemas(true)`;
+- the exact approved schema row from `pg_catalog.pg_namespace`.
+
+Require server major version 17. The server version number must be parsed numerically, not by string prefix. The connected database and schema must match a separately approved target contract. G379 does not define those values.
+
+Reject an empty or ambiguous namespace resolution, system schemas, temporary schemas, or a mismatch between configured schema name and catalog-returned schema name. Search-path validation follows G378; catalog collection itself must qualify all catalog references with `pg_catalog` and filter objects using the resolved schema OID.
+
+### 2.2 Relations and columns
+
+**Relations:** `pg_catalog.pg_class` joined to `pg_catalog.pg_namespace`.
+
+For the two expected tables, collect and validate:
+- exact relation name and schema;
+- `relkind` = ordinary table;
+- `relpersistence` = permanent;
+- `relispartition` = false;
+- `relrowsecurity` = false;
+- `relforcerowsecurity` = false;
+- no inheritance parent or child in `pg_catalog.pg_inherits`;
+- no unexpected partition children;
+- no unexpected table-level triggers or policies.
+
+Do not serialize relation OIDs, relfilenodes, tablespace OIDs, statistics or physical-size information.
+
+**Columns:** `pg_catalog.pg_attribute`, joined to `pg_catalog.pg_type`, `pg_catalog.pg_namespace`, `pg_catalog.pg_collation` and, when a default exists, `pg_catalog.pg_attrdef`.
+
+Collect user columns in ascending `attnum`, including detection of dropped-column rows. A dropped column is a mismatch; it must not disappear merely because it is excluded from ordinary visible-column output.
+
+For every column collect:
+- ordinal;
+- exact name;
+- type identity as qualified type name plus type modifier;
+- NOT NULL;
+- generated kind;
+- identity kind;
+- collation identity or null;
+- default expression or null;
+- dropped flag.
+
+Expected type identities are:
+- `pg_catalog.int8` for BIGINT columns;
+- `pg_catalog.bool` for BOOLEAN;
+- `pg_catalog.text` for TEXT.
+
+Do not compare SQL input aliases such as `BIGINT` against catalog output text. Resolve the type OID to its qualified catalog type identity. Type modifiers must be retained explicitly; no modifier is expected for the current G374/G376 columns.
+
+The exact column inventory and nullability are inherited from G377-R2. All defaults must be absent; generated and identity markers must be empty; dropped must be false; explicit non-default collations are not allowed.
+
+### 2.3 Constraints
+
+Use `pg_catalog.pg_constraint` joined to the exact table relation and, for key constraints, to the supporting index relation.
+
+Collect every constraint attached to either expected table, not just constraints with expected names. This is necessary to detect additional constraints.
+
+For each constraint collect:
+- exact name;
+- type code;
+- validated flag;
+- deferrable flag;
+- initially-deferred flag;
+- local/inherited flags and inheritance count;
+- no-inherit flag;
+- ordered constrained column names derived from `conkey`;
+- referenced relation and ordered referenced columns where applicable;
+- supporting index identity where applicable;
+- CHECK definition from `pg_catalog.pg_get_constraintdef(oid, false)`.
+
+Reject unknown constraint types, extra constraints, missing constraints, duplicate names, unvalidated constraints, inherited/partition constraints, and any unexpected deferrability.
+
+Expected CHECK definitions are version-specific golden values and remain unset in G379. Until captured and reviewed on PostgreSQL 17, the collector must return `GOLDEN_FIXTURE_MISSING`, not STRUCTURE_MATCH.
+
+Never fingerprint the internal `conbin` node-tree text as a stable cross-server representation. PostgreSQL recommends `pg_get_constraintdef()` for extracting a CHECK definition; the exact PostgreSQL 17 result must be pinned in a fixture.
+
+### 2.4 Indexes
+
+Use `pg_catalog.pg_index` joined to index and table rows in `pg_catalog.pg_class`, plus `pg_catalog.pg_am`, `pg_catalog.pg_opclass`, `pg_catalog.pg_collation` as required.
+
+Collect all indexes attached to the two expected tables. For every index collect:
+- exact index name;
+- access method name;
+- unique, primary, exclusion and immediate flags;
+- valid, ready and live flags;
+- nulls-not-distinct flag;
+- key-column count and total attribute count;
+- ordered key attributes and included attributes;
+- operator-class identities;
+- collation identities;
+- per-key ordering and NULL-order flags;
+- expression and predicate definitions, or null.
+
+A zero entry in `indkey` denotes an expression key and must be rejected for this inventory. A non-null predicate must also be rejected. Included columns are not expected. Require valid, ready and live indexes.
+
+The expected set is exactly:
+- `pk_user_authorization_fences` on `user_id`;
+- `pk_schema_migrations` on `migration_key`;
+- `uq_schema_migrations_schema_version` on `schema_version`.
+
+Each index must be linked to the corresponding primary-key or unique constraint through the constraint's supporting-index identity. No other index is allowed. OIDs are used only to establish this relationship and are replaced with stable qualified names in the serialized record.
+
+Do not serialize mutable physical statistics or cluster-local identifiers.
+
+### 2.5 Function
+
+Use `pg_catalog.pg_proc` joined to `pg_catalog.pg_namespace`, `pg_catalog.pg_language`, and `pg_catalog.pg_type`.
+
+Resolve exactly one function with:
+- exact approved schema;
+- name `reject_schema_migrations_mutation`;
+- zero input arguments;
+- normal function kind, not procedure/aggregate/window function.
+
+Collect:
+- qualified identity and zero-argument signature;
+- language name;
+- return type identity;
+- security-definer flag;
+- strict flag;
+- set-returning flag;
+- volatility;
+- parallel-safety;
+- variadic type identity or null;
+- default-argument count;
+- function configuration array;
+- source body (`prosrc`).
+
+ delimiter and another newline before the closing delimiter. The code block in G377-R2 does not visibly include those boundary newlines. Therefore, do not treat the R2 display block as the exact `prosrc` byte/string golden. G380 must capture the actual PostgreSQL 17 catalog value from an approved disposable target and reconcile it with the immutable source artifact. Until that is done, return `GOLDEN_FIXTURE_MISSING`.
+
+Reject overloads or ambiguous candidates. Compare `prosrc` exactly to the captured and approved PostgreSQL 17 golden value. Do not trim whitespace or normalize line endings.
 
 Function ownership and ACLs are deliberately excluded from this structural record and must be checked by the separate G378 security-readiness contract.
 
