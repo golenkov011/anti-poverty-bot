@@ -23,6 +23,7 @@
 - /chain_cancel_pending — подтверждения отмены подписок;
 - /ai_requests_pending — запросы с удержанным резервом;
 - /subscription_chains — локальный журнал цепочек подписок.
+- /ops_external_pending — read-only список ExternalOperation со статусами UNKNOWN и NEEDS_REVIEW; не запускает повторные действия.
 
 Команды очередей должны использоваться только администратором. Не публиковать charge ID, payload, Telegram ID и финансовые сведения в общих чатах или внешних тикетах.
 
