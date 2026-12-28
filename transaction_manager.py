@@ -36,6 +36,9 @@ from transaction_uow import (
     TransactionPurpose,
     validate_payment_authorization_fence_purpose,
     validate_transaction_request,
+    UserDataCapabilitySet,
+    UserDataComposedUnitOfWork,
+    UserDataPrivacyConsentCapability,
 )
 
 
@@ -104,6 +107,15 @@ class _ReadinessUnitOfWork:
     readiness: ReadinessQueryCapability
 
 
+@dataclass(frozen=True, slots=True)
+class _UserDataUnitOfWork:
+    """Narrow user-data composition; no payment or provider capabilities."""
+
+    purpose: TransactionPurpose
+    authorization_fence: AuthorizationFenceCapability
+    privacy_consent: UserDataPrivacyConsentCapability
+
+
 class DefaultTransactionManager:
     """Create one backend session and one transaction for each UoW."""
 
@@ -157,6 +169,29 @@ class DefaultTransactionManager:
                     self._add_secondary_error(primary_error, "Session close", close_error)
                 else:
                     raise
+
+    def user_data_unit_of_work(
+        self,
+    ) -> AbstractContextManager[UserDataComposedUnitOfWork]:
+        """Open one write transaction with only user-data and fence capabilities."""
+        purpose = TransactionPurpose.USER_DATA
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> UserDataComposedUnitOfWork:
+            capabilities = session.user_data_capabilities()
+            if not isinstance(capabilities, UserDataCapabilitySet):
+                raise TypeError("backend did not provide a dedicated user-data capability set")
+            if not isinstance(capabilities.authorization_fence, AuthorizationFenceCapability):
+                raise TypeError("backend did not provide an authorization-fence capability for user data")
+            if not isinstance(capabilities.privacy_consent, UserDataPrivacyConsentCapability):
+                raise TypeError("backend did not provide a privacy-consent capability")
+            return _UserDataUnitOfWork(
+                purpose=purpose,
+                authorization_fence=capabilities.authorization_fence,
+                privacy_consent=capabilities.privacy_consent,
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
 
     def payment_unit_of_work(
         self, *, purpose: TransactionPurpose
