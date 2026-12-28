@@ -99,6 +99,10 @@ class SQLiteUserDataDiagnosticProgressCapability:
             raise ValueError("diagnostic progress must be valid JSON") from exc
         if not isinstance(payload, dict):
             raise ValueError("diagnostic progress JSON must be an object")
+        if type(payload.get("user_id")) is not int or payload["user_id"] != user_id:
+            raise ValueError("diagnostic progress user_id does not match its database key")
+        if payload.get("current_step") != current_step:
+            raise ValueError("diagnostic progress step does not match its JSON payload")
         if not self._has_current_consent(user_id, privacy_version):
             return False
         self._connection.execute(
