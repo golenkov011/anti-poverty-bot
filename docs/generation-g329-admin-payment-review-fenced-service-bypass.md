@@ -74,3 +74,26 @@
 ## Следующий шаг
 
 Сначала устранить этот локальный обход через уже существующий fenced service с regression tests. После него отдельно рассматривать fenced recovery UoW для first-payment/renewal recovery. Это разные изменения: review не должен автоматически выдавать entitlement, а recovery выдаёт/продлевает entitlement и требует отдельной политики для revoke/delete.
+
+
+## Статус исправления (28.12.2026)
+
+Локальный обход устранён в runtime handler и зафиксирован в этой же рабочей ветке:
+
+- `commercial.py::admin_payment_event_review` теперь вызывает только `review_telegram_payment_event(charge_id, user_id, reason)`;
+- предварительное чтение оставлено только для UX-проверок отсутствующего и уже processed события; service повторно читает durable event внутри fenced UoW;
+- удалён legacy write вызов `record_confirmed_payment_for_review` из handler;
+- удалены отдельные вызовы `mark_telegram_payment_event_review` после записи, так как inbox status и review evidence меняются атомарно внутри service;
+- при отказе service handler не пытается перейти к legacy write пути;
+- удалены больше не используемые импорты legacy функций из `commercial.py`.
+
+Тесты обновлены в `tests/test_commercial_handlers.py`:
+- admin-only и вызов fenced service с точными `charge_id/user_id/reason`;
+- processed event не передаётся в service;
+- отказ fenced service не вызывает legacy fallback и не заявляет об изменении данных.
+
+Проверка после изменения: исходники повторно загружены из активной ветки; в `commercial.py` больше нет ссылок на две legacy write-функции, а handler вызывает fenced service. Это статическая проверка содержимого GitHub, не запуск тестов.
+
+**Тесты не запускались.** Локальный clone/pytest по-прежнему недоступен из-за DNS-сетевого ограничения, GitHub Actions quota остаётся исчерпанной до 01.01.2027. Нельзя считать regression tests прошедшими до реального запуска.
+
+Не затрагивались schema/DDL/migrations, Neon, Infrlo, Telegram API, production и deployment. Ветка не сливалась в `main`.
