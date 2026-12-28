@@ -14,7 +14,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from storage import (
-    get_user,
     ProgressDataError,
     StorageError,
     deserialize_progress_record,
@@ -37,7 +36,6 @@ from commercial_storage import (
     accept_privacy_consent,
     has_privacy_consent,
     revoke_privacy_consent,
-    list_tasks,
     get_financial_snapshots_with_consent,
     _user_data_transaction_manager,
     PRIVACY_NOTICE_VERSION,
@@ -611,26 +609,46 @@ async def cmd_info(message: Message):
 
 @router.message(Command("last_result"))
 async def cmd_last_result(message: Message):
-    """Restore the latest committed diagnostic report after a delivery failure/restart."""
+    """Restore the latest committed diagnostic report under one consent-fenced read."""
     try:
-        if not has_privacy_consent(message.from_user.id):
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            allowed = uow.privacy_consent.authorize_sensitive_data_delivery(
+                user_id=message.from_user.id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+            )
+            if not allowed:
+                profile = None
+                tasks = None
+            else:
+                profile = uow.diagnostic_progress.get_completed_profile(
+                    user_id=message.from_user.id,
+                    privacy_version=PRIVACY_NOTICE_VERSION,
+                )
+                tasks = uow.privacy_consent.get_active_tasks(
+                    user_id=message.from_user.id,
+                    privacy_version=PRIVACY_NOTICE_VERSION,
+                )
+                if tasks is None:
+                    raise StorageError("Active tasks are unavailable under current consent")
+        if not allowed:
             await message.answer(
                 "Для просмотра финансового результата необходимо действующее "
                 "согласие. Открой /privacy и при необходимости подтверди согласие."
             )
             return
-        profile = get_user(message.from_user.id)
-        if profile.current_step != "complete":
+        if profile is None:
             await message.answer(
                 "Завершённого результата пока нет. Сначала пройди финансовую диагностику."
             )
             return
         result = diagnose(profile)
-        tasks = list_tasks(message.from_user.id)
         actions = [
-            f"{task['title']} — {'выполнено' if task['status'] == 'done' else 'в работе'}"
+            f"{task.title} — {'выполнено' if task.status == 'done' else 'в работе'}"
             for task in tasks
         ]
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
         await message.answer(format_diagnostic_report(result, actions or None))
     except (sqlite3.Error, StorageError):
         log_exception_safely("Cannot restore the last diagnostic report")
@@ -644,7 +662,6 @@ async def cmd_last_result(message: Message):
             "Не удалось безопасно восстановить результат из сохранённого профиля. "
             "Данные не изменены; обратись в поддержку."
         )
-
 
 @router.message(Command("financial_history"))
 async def cmd_financial_history(message: Message):
