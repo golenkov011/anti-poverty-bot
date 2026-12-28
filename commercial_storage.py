@@ -2041,7 +2041,8 @@ def _plan_task_due_days(titles: list[str], horizon_days: int) -> list[int]:
 
 
 def finalize_diagnostic(
-    answers, result, task_titles: list[str], horizon_days: int = 30
+    answers, result, task_titles: list[str], horizon_days: int = 30,
+    expected_subscription_plan: str | None = None,
 ) -> bool:
     """Atomically finalize profile, snapshot and the complete action plan under consent."""
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
@@ -2084,6 +2085,7 @@ def finalize_diagnostic(
             now=now,
             plan_id=plan_id,
             snapshot_id=snapshot_id,
+            expected_subscription_plan=expected_subscription_plan,
         )
         return uow.diagnostic_finalization.finalize_diagnostic(command=command)
 
