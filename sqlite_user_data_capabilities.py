@@ -214,6 +214,23 @@ class SQLiteUserDataAIConsentCapability:
         return request is not None
 
 
+    def authorize_ai_answer_delivery(
+        self, *, user_id: int, request_id: str, privacy_version: str
+    ) -> bool:
+        self._require_user_transaction(user_id)
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 128:
+            raise ValueError("request_id must be a bounded non-empty string")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not self._has_current_consents(user_id, privacy_version):
+            return False
+        request = self._connection.execute(
+            "SELECT 1 FROM ai_requests WHERE request_id=? AND user_id=? AND status='settled'",
+            (request_id, user_id),
+        ).fetchone()
+        return request is not None
+
+
 class SQLiteUserDataPaidFollowupCapability:
     """Read one paid progress projection under the caller's locked user fence."""
 
