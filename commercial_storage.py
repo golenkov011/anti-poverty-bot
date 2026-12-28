@@ -2072,7 +2072,7 @@ def finalize_diagnostic(
         uow.authorization_fence.lock_authorization_fence(user_id)
         acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
         if acceptance is None or acceptance.version != PRIVACY_NOTICE_VERSION:
-            return False
+            raise StorageError("Current privacy consent is unavailable for diagnostic finalization")
         command = DiagnosticFinalizationCommand(
             user_id=user_id,
             privacy_version=acceptance.version,
