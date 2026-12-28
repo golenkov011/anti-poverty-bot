@@ -965,7 +965,6 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
             return False
 
         import json
-        from dataclasses import asdict
         from storage import _validate_progress_payload, StorageError
 
         try:
@@ -986,21 +985,21 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
             "SELECT user_id,current_step,answers_json FROM diagnostic_progress WHERE user_id=?",
             (user_id,),
         ).fetchone()
-        if progress is not None and progress["current_step"] != "stability":
+        if progress is not None and progress[1] != "stability":
             raise StorageError("Saved diagnostic progress is not at the final questionnaire step")
 
         if progress is not None:
             try:
-                saved_answers = json.loads(progress["answers_json"])
+                saved_answers = json.loads(progress[2])
                 if not isinstance(saved_answers, dict):
                     raise ValueError("Progress payload must be a JSON object")
-                _validate_progress_payload(saved_answers, user_id, progress["current_step"])
+                _validate_progress_payload(saved_answers, user_id, progress[1])
                 last_message_id = saved_answers.pop("last_message_id", None)
                 if last_message_id is not None and (
                     type(last_message_id) is not int or last_message_id <= 0
                 ):
                     raise ValueError("Progress last_message_id is invalid")
-                saved_answers["current_step"] = progress["current_step"]
+                saved_answers["current_step"] = progress[1]
                 expected_answers["income_stability"] = saved_answers["income_stability"]
                 if saved_answers != expected_answers:
                     raise StorageError("Submitted diagnostic answers do not match persisted progress")
@@ -1104,9 +1103,9 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
             "GROUP BY plan_id ORDER BY MAX(created_at) DESC,plan_id DESC LIMIT 1",
             (user_id,),
         ).fetchone()
-        previous_plan_id = previous["plan_id"] if previous else None
-        previous_open = int(previous["open_count"] or 0) if previous else 0
-        previous_done = int(previous["done_count"] or 0) if previous else 0
+        previous_plan_id = previous[0] if previous else None
+        previous_open = int(previous[2] or 0) if previous else 0
+        previous_done = int(previous[3] or 0) if previous else 0
         self._connection.execute(
             "UPDATE action_tasks SET status=CASE WHEN status='done' "
             "THEN 'archived_done' ELSE 'archived' END "
