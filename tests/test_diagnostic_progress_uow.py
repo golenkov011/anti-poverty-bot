@@ -52,7 +52,7 @@ def _manager(connection):
 def test_diagnostic_progress_save_and_read_use_one_consent_bound_capability():
     connection = _connection()
     manager = _manager(connection)
-    payload = '{"user_id":7,"income_kopecks":5000000}'
+    payload = '{"user_id":7,"income_kopecks":5000000,"current_step":"essential"}'
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
         uow.diagnostic_progress.save_progress_record(
@@ -81,7 +81,7 @@ def test_diagnostic_progress_save_fails_closed_without_current_consent(kwargs):
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
         saved = uow.diagnostic_progress.save_progress_record(
-            user_id=7, answers_json='{"user_id":7}', current_step="essential",
+            user_id=7, answers_json='{"user_id":7,"current_step":"essential"}', current_step="essential",
             privacy_version=PRIVACY_VERSION,
         )
     assert saved is False
