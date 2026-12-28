@@ -352,6 +352,11 @@ def _archive_connection(*, consent=True, blocked=False, active=True):
             created_at TEXT NOT NULL, plan_id TEXT NOT NULL,
             schedule_locked INTEGER NOT NULL DEFAULT 0, supersedes_task_id TEXT
         );
+        CREATE TABLE task_schedule_events (
+            event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            old_due_at TEXT NOT NULL, new_due_at TEXT NOT NULL,
+            source TEXT NOT NULL, created_at TEXT NOT NULL
+        );
         """
     )
     now_text = NOW.isoformat()
@@ -379,6 +384,20 @@ def _archive_connection(*, consent=True, blocked=False, active=True):
             ("carried-1",7,"Сократить расходы",(NOW+timedelta(days=2)).isoformat(),
              "open",None,now_text,"plan-new",1,"archived-1"),
             ("other-user",8,"Чужая задача",now_text,"archived",None,now_text,"plan-other",0,None),
+        ],
+    )
+    history_task_id = "a" * 32
+    connection.execute(
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (history_task_id,7,"Соблюдать бюджет",now_text,"open",None,now_text,"plan-new",0,None),
+    )
+    connection.executemany(
+        "INSERT INTO task_schedule_events VALUES (?,?,?,?,?,?,?)",
+        [
+            ("event-1",history_task_id,7,(NOW-timedelta(days=2)).isoformat(),
+             (NOW-timedelta(days=1)).isoformat(),"manual",(NOW-timedelta(days=2)).isoformat()),
+            ("event-2",history_task_id,7,(NOW-timedelta(days=1)).isoformat(),
+             now_text,"adaptive",(NOW-timedelta(days=1)).isoformat()),
         ],
     )
     connection.commit()
@@ -425,5 +444,52 @@ def test_archived_open_task_snapshot_requires_same_user_fence_lock_first():
         with manager.user_data_unit_of_work() as uow:
             uow.paid_followup.get_archived_open_tasks(
                 user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, limit=30
+            )
+    connection.close()
+
+
+def test_task_schedule_history_snapshot_reads_owned_task_and_ordered_events():
+    connection = _archive_connection()
+    manager = _manager(connection)
+    task_id = "a" * 32
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        history = uow.paid_followup.get_task_schedule_history(
+            user_id=7, task_id=task_id, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+    assert history is not None
+    assert (history.task_id, history.title, history.status) == (
+        task_id, "Соблюдать бюджет", "open"
+    )
+    assert [event.source for event in history.events] == ["manual", "adaptive"]
+    assert history.events[0].new_due_at == (NOW-timedelta(days=1)).isoformat()
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        _archive_connection(consent=False),
+        _archive_connection(blocked=True),
+        _archive_connection(active=False),
+    ],
+)
+def test_task_schedule_history_fails_closed_without_consent_or_paid_access(connection):
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.paid_followup.get_task_schedule_history(
+            user_id=7, task_id="a"*32, privacy_version=PRIVACY_VERSION, now=NOW
+        ) is None
+    connection.close()
+
+
+def test_task_schedule_history_requires_same_user_fence_lock_first():
+    connection = _archive_connection()
+    manager = _manager(connection)
+    with pytest.raises(RuntimeError, match="fence"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.paid_followup.get_task_schedule_history(
+                user_id=7, task_id="a"*32, privacy_version=PRIVACY_VERSION, now=NOW
             )
     connection.close()
