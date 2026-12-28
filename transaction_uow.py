@@ -658,6 +658,15 @@ class ArchivedTaskSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskReminderDeliverySnapshot:
+    """Minimal task content fetched only after current consent and paid access are verified."""
+
+    task_id: str
+    title: str
+    due_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class TaskScheduleEventSnapshot:
     """Immutable schedule-change event for one user-owned task."""
 
@@ -713,6 +722,12 @@ class UserDataPaidFollowupCapability(Protocol):
         self, *, user_id: int, privacy_version: str, now: datetime
     ) -> bool:
         """Recheck current consent, open fence and paid entitlement immediately before delivery."""
+        ...
+
+    def get_task_reminder_delivery_snapshot(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> TaskReminderDeliverySnapshot | None:
+        """Fetch task title/date only for a currently due, consented paid reminder."""
         ...
 
     def get_progress_snapshot(
