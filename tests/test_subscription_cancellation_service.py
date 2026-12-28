@@ -886,3 +886,76 @@ def test_cancellation_does_not_dispatch_when_legacy_chain_payment_is_refund_pend
         "SELECT auto_renew,state FROM telegram_subscription_chains WHERE initial_charge_id=?",
         (INITIAL_CHARGE_ID,),
     )[:] == ("enabled", "active")
+
+
+
+def test_account_close_actor_can_disable_renewal_while_account_fence_is_blocked(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='account_close' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        fence = _one(
+            cancellation_db,
+            "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+            (USER_ID,),
+        )
+        assert fence["dispatch_blocked"] == 1
+        assert fence["reason"] == "account_close"
+        return True
+
+    result = asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(actor_kind=CancellationActorKind.ACCOUNT_CLOSE),
+            telegram_call=telegram_call,
+        )
+    )
+
+    assert result.status is CancellationResultStatus.SUCCEEDED
+    assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
+    fence = _one(
+        cancellation_db,
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+        (USER_ID,),
+    )
+    assert fence["dispatch_blocked"] == 1
+    assert fence["reason"] == "account_close"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=0)
+
+
+def test_regular_user_cancellation_cannot_bypass_account_close_fence(
+    cancellation_db: Path,
+):
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='account_close' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    calls = []
+
+    async def telegram_call(user_id: int, charge_id: str) -> bool:
+        calls.append((user_id, charge_id))
+        return True
+
+    with pytest.raises(PermissionError, match="authorization fence"):
+        asyncio.run(
+            cancellation.execute_subscription_cancellation(
+                _request(actor_kind=CancellationActorKind.USER),
+                telegram_call=telegram_call,
+            )
+        )
+
+    assert calls == []
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
