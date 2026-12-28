@@ -509,14 +509,37 @@ class PaidFollowupProgressSnapshot:
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class PaidFollowupTaskCompletionResult:
+    """Atomic result of completing one paid-plan task and adapting its calendar."""
+
+    task_title: str | None
+    done: int
+    total: int
+    adjusted_count: int
+
+
 @runtime_checkable
 class UserDataPaidFollowupCapability(Protocol):
-    """Atomic consent, entitlement and progress projection inside one user UoW."""
+    """Atomic consent, entitlement and paid task operations inside one user UoW."""
 
     def get_progress_snapshot(
         self, *, user_id: int, privacy_version: str, now: datetime
     ) -> PaidFollowupProgressSnapshot | None:
         """Return None unless the fence, current consent and paid entitlement allow access."""
+        ...
+
+    def complete_task_and_rebalance(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> PaidFollowupTaskCompletionResult | None:
+        """Complete an owned open task and adapt overdue tasks atomically; None means no access."""
+        ...
+
+    def reschedule_task(
+        self, *, user_id: int, task_id: str, days_from_today: int,
+        privacy_version: str, now: datetime
+    ) -> bool | None:
+        """Reschedule an owned open task atomically; None means no access."""
         ...
 
 
