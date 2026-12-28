@@ -14,6 +14,7 @@ from transaction_uow import (
 from user_authorization_fence import (
     AuthorizationFenceReason,
     AuthorizationFenceTransition,
+    UserAuthorizationFenceRecord,
 )
 
 
@@ -90,6 +91,71 @@ class SQLiteUserDataLifecycleCapability:
             raise ValueError("lifecycle transition has an invalid reason or dispatch state")
         if self._order.fence_user_id != transition.user_id:
             raise RuntimeError("authorization fence must be locked first for user-data lifecycle")
+
+    @staticmethod
+    def _validate_user_and_time(user_id: int, now: datetime) -> None:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if (
+            not isinstance(now, datetime)
+            or now.tzinfo is None
+            or now.utcoffset() is None
+        ):
+            raise ValueError("now must be timezone-aware")
+
+    def _lock_or_create_blocked_fence(
+        self, *, user_id: int, now: datetime
+    ) -> UserAuthorizationFenceRecord:
+        """Create only the fail-closed v0 fence; never bootstrap an allowed state."""
+        self._validate_user_and_time(user_id, now)
+        if self._order.fence_user_id not in (None, user_id):
+            raise RuntimeError("one transaction cannot lock authorization fences for multiple users")
+        created_at = (
+            now.astimezone(timezone.utc).isoformat(timespec="microseconds")
+            .replace("+00:00", "Z")
+        )
+        self._connection.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,0,1,NULL,?) ON CONFLICT(user_id) DO NOTHING",
+            (user_id, created_at),
+        )
+        return self._authorization_fence.lock_authorization_fence(user_id)
+
+    def revoke_privacy_consent_for_user(
+        self, *, user_id: int, now: datetime
+    ) -> None:
+        """Atomically block dispatch, record privacy revoke and erase product data."""
+        record = self._lock_or_create_blocked_fence(user_id=user_id, now=now)
+        if record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE:
+            raise RuntimeError("account close is already in progress")
+        transition = AuthorizationFenceTransition(
+            user_id=user_id,
+            expected_version=record.authorization_version,
+            reason=AuthorizationFenceReason.PRIVACY_REVOKE,
+            dispatch_blocked=True,
+            updated_at=now,
+        )
+        self.revoke_privacy_consent(transition=transition)
+
+    def begin_account_close_for_user(
+        self, *, user_id: int, now: datetime
+    ) -> UserAuthorizationFenceRecord:
+        """Commit ACCOUNT_CLOSE before external cancellation; keep all user data."""
+        record = self._lock_or_create_blocked_fence(user_id=user_id, now=now)
+        if (
+            record.dispatch_blocked
+            and record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE
+        ):
+            return record
+        transition = AuthorizationFenceTransition(
+            user_id=user_id,
+            expected_version=record.authorization_version,
+            reason=AuthorizationFenceReason.ACCOUNT_CLOSE,
+            dispatch_blocked=True,
+            updated_at=now,
+        )
+        return self._authorization_fence.transition_authorization_fence(transition)
 
     def _delete_product_rows(self, *, user_id: int, tables: tuple[str, ...]) -> None:
         # This fixed allowlist intentionally excludes payments, subscriptions,
