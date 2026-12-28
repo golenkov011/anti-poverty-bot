@@ -29,7 +29,7 @@ class _SharedMemoryDatabase:
 
     def __init__(self):
         self._uri = f"file:user-data-test-{uuid.uuid4().hex}?mode=memory&cache=shared"
-        self._anchor = sqlite3.connect(self._uri)
+        self._anchor = sqlite3.connect(self._uri, uri=True)
         self._anchor.row_factory = sqlite3.Row
 
     def new_connection(self):
