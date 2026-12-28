@@ -580,13 +580,6 @@ class UserDataDiagnosticFinalizationCapability(Protocol):
         """Return False for an exact idempotent retry; reject all unsafe mismatches."""
         ...
 
-    def authorize_diagnostic_delivery(
-        self, *, user_id: int, privacy_version: str
-    ) -> bool:
-        """Recheck current consent and the open authorization fence immediately before delivery."""
-        ...
-
-
 @runtime_checkable
 class UserDataFinancialHistoryCapability(Protocol):
     def get_snapshots(
@@ -677,9 +670,15 @@ class UserDataPaidFollowupCapability(Protocol):
 
 @runtime_checkable
 class UserDataPrivacyConsentCapability(Protocol):
-    """Narrow read surface for explicit privacy consent; requires the user fence."""
+    """Narrow privacy-consent surface; every access requires the same user's fence."""
 
     def get_privacy_acceptance(self, *, user_id: int) -> UserPrivacyAcceptance | None:
+        ...
+
+    def authorize_sensitive_data_delivery(
+        self, *, user_id: int, privacy_version: str
+    ) -> bool:
+        """Recheck current consent and open authorization fence immediately before delivery."""
         ...
 
 
