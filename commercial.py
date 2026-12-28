@@ -71,7 +71,6 @@ from commercial_storage import (
     has_accepted_terms,
     has_privacy_consent,
     get_tasks_with_consent,
-    get_plan_calendar,
     get_plan_history_with_consent,
     get_archived_open_tasks_with_consent,
     reconcile_payment_event_as_processed,
@@ -3052,24 +3051,37 @@ async def show_plan_calendar(message: Message):
                 privacy_version=PRIVACY_NOTICE_VERSION,
                 now=utc_now(),
             )
-        if adjusted is None:
+            if adjusted is None:
+                tasks = None
+            else:
+                tasks = uow.paid_followup.get_plan_calendar(
+                    user_id=message.from_user.id,
+                    privacy_version=PRIVACY_NOTICE_VERSION,
+                    now=utc_now(),
+                )
+        if adjusted is None or tasks is None:
             await message.answer(
                 "Доступ к календарю изменился: проверь действующее согласие и платную подписку."
             )
             return
-        tasks = get_plan_calendar(message.from_user.id)
     except Exception as exc:
         logging.error(
             "Plan calendar read/adaptation failed (exception_type=%s)", type(exc).__name__
         )
         await message.answer("Не удалось обновить или загрузить календарь. Повтори команду позже.")
         return
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Plan calendar delivery authorization failed")
+        return
     if not tasks:
         await message.answer("Активного календаря пока нет. Сначала пройди диагностику и открой /plan.")
         return
 
     now = utc_now()
-    start = datetime.fromisoformat(tasks[0]["created_at"])
+    start = datetime.fromisoformat(tasks[0].created_at)
     if start.tzinfo is None:
         start = start.replace(tzinfo=timezone.utc)
     weeks = {}
@@ -3077,14 +3089,14 @@ async def show_plan_calendar(message: Message):
     completed = 0
     max_day = 1
     for task in tasks:
-        due = datetime.fromisoformat(task["due_at"])
+        due = datetime.fromisoformat(task.due_at)
         if due.tzinfo is None:
             due = due.replace(tzinfo=timezone.utc)
         day = max(1, (due.date() - start.date()).days)
         week = (day - 1) // 7 + 1
         max_day = max(max_day, day)
         weeks.setdefault(week, []).append((task, due, day))
-        if task["status"] == "done":
+        if task.status == "done":
             completed += 1
         elif due < now:
             overdue += 1
@@ -3102,28 +3114,21 @@ async def show_plan_calendar(message: Message):
         last_day = min(week * 7, max_day)
         blocks.append(f"НЕДЕЛЯ {week} · дни {first_day}–{last_day}")
         for task, due, day in weeks[week]:
-            if task["status"] == "done":
+            if task.status == "done":
                 marker = "✅"
             elif due < now:
                 marker = "⚠️"
             else:
                 marker = "▫️"
             blocks.append(
-                f"{marker} День {day} · {due:%d.%m.%Y}: {task['title']}\n"
-                f"ID: {task['task_id']}"
+                f"{marker} День {day} · {due:%d.%m.%Y}: {task.title}\\n"
+                f"ID: {task.task_id}"
             )
     blocks.append(
         "Отметить выполнение: /done ID_ЗАДАЧИ · Перенести срок: "
         "/reschedule ID_ЗАДАЧИ 7 · История планов: /plan_history"
     )
-    try:
-        if not authorize_sensitive_data_delivery(message.from_user.id):
-            return
-    except Exception:
-        log_exception_safely("Plan calendar delivery authorization failed")
-        return
     await _answer_telegram_blocks(message, blocks)
-
 
 @router.message(Command("plan_history"))
 async def show_plan_history(message: Message):
