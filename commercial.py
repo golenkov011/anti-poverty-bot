@@ -104,6 +104,7 @@ from commercial_storage import (
     get_task_schedule_history,
     get_repeatedly_rescheduled_tasks,
     _user_data_transaction_manager,
+    authorize_sensitive_data_delivery,
     PRIVACY_NOTICE_VERSION,
 )
 from diagnostic import diagnose
@@ -2483,6 +2484,12 @@ async def view_expense_analysis(message: Message, state: FSMContext):
         share = f"{item.share_percent}%" if item.share_percent is not None else "доля не рассчитывается"
         lines.append(f"• {item.category}: {amount_text} ₽ — {share}")
     lines.append(f"Срок хранения до: {saved['expires_at']}. Удалить: /expenses_delete.")
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Expense breakdown delivery authorization failed")
+        return
     await message.answer("\n".join(lines))
 
 
@@ -2552,6 +2559,12 @@ async def finish_expense_analysis(message: Message, state: FSMContext):
         "Результат сохранён в прикладной базе на срок до 30 дней. Его можно открыть через /expenses_view или удалить через /expenses_delete.",
     ])
     await state.clear()
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Expense analysis delivery authorization failed")
+        return
     await message.answer("\n".join(lines))
 
 
@@ -3566,6 +3579,12 @@ async def show_progress(message: Message):
         else:
             lines.append("Для сравнения динамики пройди повторную диагностику позже.")
     lines.append("Подробный список шагов: /plan.")
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Paid progress delivery authorization failed")
+        return
     await message.answer("\n".join(lines))
 
 
