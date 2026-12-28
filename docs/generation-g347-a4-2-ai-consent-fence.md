@@ -69,3 +69,12 @@ Tests were authored but not executed.
 - Handler dispatch timestamp: `a7fba35f3f3f4ebffceefd366a5f130b4b8b45b2`
 - UoW AI consent preflight: `88c3b8fe96cad768c631ab9ffa060ba2f3508c7a`
 - Additional regression tests: `385f3a4c0ec5465a84439e78a341300277fc7e5f`
+
+
+## Follow-up contract corrections
+
+The final implementation also includes the explicit `UserDataCapabilitySet.ai_consent` field and the composed UoW exposure/validation, with the dataclass boundaries preserved:
+- Capability-set field: `f94524b47d2feec7489fecf4fb5585c6cc2047d9`
+- Manager composition: `8f5ce9a07cc8ca688217168b581870b662e87da2`
+- Dataclass decorator placement correction: `4fc84cac87775d928a2fce65aaaf46f5f2666f9c`
+- Exact privacy notice version on opt-in: `9cc23c5da5acff2413f2ff92edfc4b6b2f6d7cae`, `426c45d42c4c62576d4a0ce3bba98db7903e9db6`, `96ebb13f1ce0b19b7e4f36d5916b6f497c333586`, `decd4da89049257018c14aaf968f6aa23f02cd63`
