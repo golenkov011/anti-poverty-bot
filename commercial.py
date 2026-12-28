@@ -3880,6 +3880,27 @@ async def ask_ai(message: Message):
             "Ответ не отправлен; данные учёта требуют сверки."
         )
         return
+    try:
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            delivery_allowed = uow.ai_consent.authorize_ai_answer_delivery(
+                user_id=message.from_user.id,
+                request_id=request_id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+            )
+        if not delivery_allowed:
+            await message.answer(
+                "Ответ ИИ получен и учтён, но согласие на обработку или передачу данных "
+                "было отозвано. Ответ не отправлен."
+            )
+            return
+    except Exception as exc:
+        logging.error("AI answer delivery authorization failed (exception_type=%s)", type(exc).__name__)
+        await message.answer(
+            "Ответ ИИ получен и учтён, но не удалось подтвердить согласие перед отправкой. "
+            "Ответ не отправлен; проверь /privacy и /ai_consent."
+        )
+        return
     await message.answer(answer)
 
 
