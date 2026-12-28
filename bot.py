@@ -14,12 +14,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from storage import (
-    delete_progress,
-    get_progress,
     get_user,
     ProgressDataError,
     StorageError,
-    save_progress,
+    deserialize_progress_record,
+    serialize_progress_payload,
     save_user,
 )
 from diagnostic import RISK_LEVEL_LABELS, diagnose
@@ -39,6 +38,8 @@ from commercial_storage import (
     revoke_privacy_consent,
     list_tasks,
     get_financial_snapshots,
+    _user_data_transaction_manager,
+    PRIVACY_NOTICE_VERSION,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -365,14 +366,26 @@ async def persist_progress(message: Message, answers: UserAnswers, next_step: st
     """Save progress before advancing the in-memory conversation state."""
     message_id = getattr(message, "message_id", None)
     try:
-        save_progress(answers, next_step, message_id)
+        answers_json = serialize_progress_payload(answers, next_step, message_id)
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            saved = uow.diagnostic_progress.save_progress_record(
+                user_id=message.from_user.id,
+                answers_json=answers_json,
+                current_step=next_step,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+            )
+        if not saved:
+            await message.answer(
+                "Согласие на обработку данных отсутствует или устарело. "
+                "Ответ не сохранён; открой /privacy и подтверди согласие заново."
+            )
+            return False
         answers.last_message_id = message_id
-    except (sqlite3.Error, StorageError):
-        log_exception_safely(
-            "Cannot save diagnostic progress"
-        )
+    except Exception:
+        log_exception_safely("Cannot save diagnostic progress through USER_DATA UoW")
         await message.answer(
-            "Не удалось сохранить ответ из-за временной ошибки базы данных. "
+            "Не удалось безопасно сохранить ответ из-за временной ошибки хранилища. "
             "Текущий вопрос не изменён — повтори ответ немного позже."
         )
         return False
@@ -838,14 +851,16 @@ async def cmd_cancel(message: Message, state: FSMContext):
         return
 
     try:
-        delete_progress(message.from_user.id)
-    except (sqlite3.Error, StorageError):
-        log_exception_safely(
-            "Cannot cancel diagnostic progress"
-        )
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            uow.diagnostic_progress.delete_progress_record(
+                user_id=message.from_user.id
+            )
+    except Exception:
+        log_exception_safely("Cannot cancel diagnostic progress through USER_DATA UoW")
         await message.answer(
-            "Не удалось отменить диагностику из-за ошибки базы данных. "
-            "Сохранённый прогресс не удалён; попробуй ещё раз позже."
+            "Не удалось отменить диагностику из-за ошибки хранилища. "
+            "Сохранённый прогресс не подтверждён как удалённый; попробуй ещё раз позже."
         )
         return
     await state.clear()
@@ -883,22 +898,32 @@ async def start_diag(message: Message, state: FSMContext):
 
     user_id = message.from_user.id
     try:
-        progress = get_progress(user_id)
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(user_id)
+            progress_record = uow.diagnostic_progress.get_progress_record(
+                user_id=user_id, privacy_version=PRIVACY_NOTICE_VERSION
+            )
+        progress = (
+            deserialize_progress_record(
+                user_id, progress_record.answers_json, progress_record.current_step
+            )
+            if progress_record is not None else None
+        )
         if progress is not None and progress.current_step not in STEP_CONFIG:
             raise ProgressDataError("Saved diagnostic step is unknown")
-    except (sqlite3.Error, StorageError):
-        log_exception_safely("Cannot read diagnostic progress")
-        await message.answer(
-            "Временная ошибка базы данных. Сохранённые ответы не удалены. "
-            "Попробуй нажать кнопку ещё раз позже."
-        )
-        return
     except ProgressDataError:
         log_exception_safely("Cannot restore diagnostic progress")
         await message.answer(
             "Не удалось безопасно восстановить незавершённую диагностику. "
             "Сохранённые данные не удалены. Если хочешь начать заново, "
             "отправь /cancel, затем нажми «Начать диагностику»."
+        )
+        return
+    except Exception:
+        log_exception_safely("Cannot read diagnostic progress through USER_DATA UoW")
+        await message.answer(
+            "Временная ошибка хранилища. Сохранённые ответы не удалены. "
+            "Попробуй нажать кнопку ещё раз позже."
         )
         return
 
