@@ -50,11 +50,7 @@ class _FakeConnection:
 @pytest.fixture
 def fake_driver(monkeypatch):
     monkeypatch.setattr(postgres_session.psycopg, "Connection", _FakeConnection)
-    monkeypatch.setattr(
-        postgres_session.psycopg.pq,
-        "TransactionStatus",
-        _Status,
-    )
+    monkeypatch.setattr(postgres_session, "TransactionStatus", _Status)
     return postgres_session
 
 
