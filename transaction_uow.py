@@ -728,6 +728,12 @@ class UserDataPaidFollowupCapability(Protocol):
         """List only uncarried archived tasks under current consent and paid entitlement."""
         ...
 
+    def get_plan_calendar(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> tuple[UserTaskSnapshot, ...] | None:
+        """Read the active calendar under current consent and paid entitlement."""
+        ...
+
     def get_plan_history(
         self, *, user_id: int, privacy_version: str, now: datetime, limit: int
     ) -> tuple[PlanHistorySnapshot, ...] | None:
