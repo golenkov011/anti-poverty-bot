@@ -40,9 +40,14 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 
 ### Reminder settings and delivery
 
-- `/reminders on/off`, interval, timezone and daily-time changes call legacy storage functions that write `user_reminders` and may update `task_reminders` outside the USER_DATA UoW.
-- Reminder worker due-list reads, eligibility rechecks, and post-send advancement are separate storage transactions. No durable claim/lease exists; G349 records why a source-only workaround is unsafe.
-- A4.4 requires additive claim/lease schema and adapters before implementation.
+- Completed in G355: `/reminders` settings reads, enable/disable, interval, timezone and daily-time changes now use `UserDataReminderSettingsCapability` inside the USER_DATA UoW.
+- Reads and paid schedule/enable writes recheck the Authorization Fence, exact current privacy version, and active unexpired subscription inside the same transaction.
+- Turning reminders off remains available after privacy revoke or subscription expiry; it does not require paid access and does not read the user's stored preferences after consent is unavailable.
+- Interval changes preserve the existing behavior of recalculating already-sent open task reminders from their last-send timestamp.
+- The reminder worker's consent/entitlement opt-out path now uses the same fenced capability.
+- The legacy storage helpers remain defined for compatibility, but the inspected `commercial.py` command and worker paths no longer call them.
+- Reminder worker due-list reads, eligibility rechecks, and post-send advancement remain separate storage transactions. No durable claim/lease exists; G349 records why a source-only workaround is unsafe.
+- A4.4 still requires additive claim/lease schema and adapters before implementation.
 
 ### Financial snapshots and expense data
 
@@ -65,7 +70,7 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 
 1. Diagnostic progress read/write/delete migration is completed in G351; concurrent revoke/write runtime tests remain unexecuted.
 2. Premium plan creation is completed in G353; carry-forward is completed in G352.
-3. Migrate reminder settings reads/writes; A4.4 delivery lease remains blocked on schema approval.
+3. Reminder settings reads/writes are completed in G355; implement the A4.4 durable delivery lease only after schema approval.
 4. Migrate financial snapshot and expense-breakdown writers/readers.
 5. Continue repository-wide inventory of AI usage/admin reconciliation and other remaining writers, without suppressing confirmed provider-cost settlement.
 6. Only after repository-wide callsite proof, remove unused legacy deletion/profile helpers.
