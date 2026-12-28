@@ -31,6 +31,7 @@ from payment_confirmation_service import (
     record_telegram_payment_event as record_durable_telegram_payment_event,
     review_telegram_payment_event,
     settle_telegram_payment_event,
+    create_premium_plan_for_payment,
 )
 from transaction_uow import PaymentSettlementStatus
 from subscription_update_service import (
@@ -46,7 +47,7 @@ from payment_intent_service import (
 )
 from commercial_storage import (
     accept_terms,
-    add_plan_tasks,
+    _plan_task_due_days,
     advance_reminder,
     fail_ai_request_by_id,
     settle_ai_request_by_id,
@@ -907,38 +908,27 @@ async def subscription_updated(
 
 
 def _ensure_premium_plan_for_payment(user_id: int, charge_id: str) -> int:
-    """Create the 90-day plan once for the exact latest paid Premium charge."""
-    payment_record = get_payment_by_charge_id(charge_id)
-    if (
-        payment_record is None
-        or payment_record["user_id"] != user_id
-        or payment_record["plan"] != "premium"
-        or payment_record["status"] != "paid"
-    ):
+    """Create the 90-day plan under one current-consent and exact-payment UoW."""
+    # Do not read the financial profile unless current privacy consent is present.
+    if not has_privacy_consent(user_id):
         return 0
-
-    subscription = get_subscription(user_id)
-    if (
-        subscription is None
-        or subscription["last_payment_charge_id"] != charge_id
-    ):
-        return 0
-
     profile = get_user(user_id)
     if profile is None or profile.current_step != "complete":
         return 0
 
     diagnostic = diagnose(profile)
-    titles = list(diagnostic.plan) + [
+    titles = tuple(diagnostic.plan) + (
         "Контрольная точка 30 дней: пересмотри бюджет и отметь изменения.",
         "Контрольная точка 60 дней: проверь динамику долгов и резерва.",
         "Контрольная точка 90 дней: повтори диагностику и обнови план.",
-    ]
-    return add_plan_tasks(
-        user_id,
-        titles,
-        horizon_days=90,
-        idempotency_key=charge_id,
+    )
+    due_days = tuple(_plan_task_due_days(list(titles), 90))
+    return create_premium_plan_for_payment(
+        user_id=user_id,
+        charge_id=charge_id,
+        privacy_version=PRIVACY_NOTICE_VERSION,
+        task_titles=titles,
+        due_days=due_days,
     )
 
 
