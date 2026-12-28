@@ -572,6 +572,14 @@ class UserDataPaidFollowupCapability(Protocol):
         ...
 
 
+    def carry_forward_archived_task(
+        self, *, user_id: int, task_id: str, days_from_today: int,
+        privacy_version: str, now: datetime
+    ) -> str | None:
+        """Copy an owned archived task into the active plan atomically."""
+        ...
+
+
 @runtime_checkable
 class UserDataPrivacyConsentCapability(Protocol):
     """Narrow read surface for explicit privacy consent; requires the user fence."""
