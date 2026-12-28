@@ -3157,7 +3157,7 @@ async def show_plan_history(message: Message):
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
         lines.append(
-            f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\\n"
+            f"{index}. План от {created:%d.%m.%Y %H:%M} UTC\n"
             f"   Выполнено до пересмотра: {plan.completed}/{plan.total}."
         )
         if plan.diagnostic_income_kopecks is not None:
@@ -3195,7 +3195,7 @@ async def show_plan_history(message: Message):
                     "они не перенесены автоматически без проверки актуальности."
                 )
     lines.append("Повторная диагностика создаёт новый план, а предыдущий сохраняется в истории. Незавершённые задачи можно проверить через /plan_archive и перенести выборочно командой /carry_task.")
-    await message.answer("\\n".join(lines))
+    await message.answer("\n".join(lines))
 
 @router.message(Command("plan_archive"))
 async def show_archived_plan_tasks(message: Message):
