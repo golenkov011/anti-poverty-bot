@@ -24,8 +24,9 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 
 ### Diagnostic profile and in-progress questionnaire
 
-- `bot.py` calls `save_progress` while advancing diagnostic steps and `delete_progress` on cancellation. These functions in `storage.py` open their own transactions and do not acquire the Authorization Fence.
-- The diagnostic start flow performs a separate privacy-consent read before collecting or loading answers. A consent revoke can race a later legacy progress write unless each writer is moved behind a transaction-bound capability.
+- Completed in G351: `bot.py` now saves, reads and deletes unfinished diagnostic progress through `UserDataDiagnosticProgressCapability` in the USER_DATA UoW.
+- The legacy `storage.py` wrappers `save_progress`, `get_progress` and `delete_progress` remain for compatibility, but no longer have callsites in the inspected `bot.py` runtime.
+- Diagnostic start still performs an initial privacy-consent preflight; the actual progress read and every progress write are rechecked atomically against the current consent and Authorization Fence inside the UoW.
 - `storage.py` still defines `save_user`, `complete_diagnostic`, and `delete_user`. No direct callsite for these three helpers was found in the inspected `bot.py` and `commercial.py`; they remain legacy callable surfaces until a repository-wide callsite/test audit permits safe removal.
 
 ### Plan creation and task carry-forward
@@ -59,7 +60,7 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 
 ## Priority order
 
-1. Migrate diagnostic progress writers/readers to purpose-bound capabilities; include concurrent revoke/write tests.
+1. Diagnostic progress read/write/delete migration is completed in G351; concurrent revoke/write runtime tests remain unexecuted.
 2. Migrate plan creation and carry-forward task writes.
 3. Migrate reminder settings reads/writes; A4.4 delivery lease remains blocked on schema approval.
 4. Migrate financial snapshot and expense-breakdown writers/readers.
