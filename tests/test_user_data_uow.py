@@ -7,7 +7,13 @@ from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
 from datetime import datetime, timezone
 
-from transaction_uow import TransactionPurpose, UserDataCapabilitySet, UserPrivacyAcceptance
+from transaction_uow import (
+    AccountCloseCancellationOutcome,
+    AccountCloseCancellationReceipt,
+    TransactionPurpose,
+    UserDataCapabilitySet,
+    UserPrivacyAcceptance,
+)
 from user_authorization_fence import (
     AuthorizationFenceConflict,
     AuthorizationFenceReason,
@@ -269,6 +275,11 @@ def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_
         uow.authorization_fence.lock_authorization_fence(7)
         uow.lifecycle.close_account(
             transition=_blocked_transition(AuthorizationFenceReason.ACCOUNT_CLOSE),
+            cancellation=AccountCloseCancellationReceipt(
+                user_id=7,
+                outcome=AccountCloseCancellationOutcome.SUCCEEDED,
+                verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+            ),
             now=datetime(2026, 12, 28, tzinfo=timezone.utc),
         )
 
