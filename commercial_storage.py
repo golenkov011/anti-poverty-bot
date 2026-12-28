@@ -3237,6 +3237,31 @@ def get_operational_queue_summary():
             })
     return summary
 
+def list_unresolved_external_operations(limit: int = 50):
+    """Read-only, bounded operator view; never returns user IDs or provider payloads."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("External operation result limit must be between 1 and 100")
+    with get_db() as conn:
+        count_row = _execute(
+            conn,
+            "SELECT COUNT(*) AS item_count FROM external_operations "
+            "WHERE status IN ('unknown','needs_review')",
+        ).fetchone()
+        rows = _execute(
+            conn,
+            "SELECT operation_id,domain,operation_type,provider,status,created_at,updated_at "
+            "FROM external_operations "
+            "WHERE status IN ('unknown','needs_review') "
+            "ORDER BY updated_at ASC,operation_id ASC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return {
+        "count": int(count_row["item_count"] or 0),
+        "items": tuple(dict(row) for row in rows),
+        "limit": limit,
+    }
+
+
 def list_pending_ai_requests(limit: int = 100):
     """Return reserved requests for operator reconciliation; never auto-release them."""
     if type(limit) is not int or not 1 <= limit <= 1000:
