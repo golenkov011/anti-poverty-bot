@@ -47,6 +47,7 @@ from sqlite_user_data_capabilities import (
     SQLiteUserDataPaidFollowupCapability,
     SQLiteUserDataAIConsentCapability,
     SQLiteUserDataDiagnosticProgressCapability,
+    SQLiteUserDataFinancialHistoryCapability,
 )
 from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
 from sqlite_user_data_expense_capability import SQLiteUserDataExpenseBreakdownCapability
@@ -2328,6 +2329,7 @@ def sqlite_capability_builder(
             diagnostic_progress=SQLiteUserDataDiagnosticProgressCapability(connection, order),
             reminder_settings=SQLiteUserDataReminderSettingsCapability(connection, order),
             expense_breakdowns=SQLiteUserDataExpenseBreakdownCapability(connection, order),
+            financial_history=SQLiteUserDataFinancialHistoryCapability(connection, order),
         )
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
