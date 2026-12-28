@@ -30,6 +30,7 @@ def _candidate(**changes):
         "currency": "XTR",
         "amount": 100,
         "last_charge_id": "renewal-charge",
+        "auto_renew": "enabled",
         "state": "active",
         "original_payment_matches": True,
     }
