@@ -25,7 +25,7 @@ Migrate `/carry_task` from the legacy direct-storage helper to the paid follow-u
 
 New file: `tests/test_paid_task_carry_forward_uow.py`.
 
-Five test functions cover eight execution cases:
+Five test functions cover seven pytest cases:
 - successful copy into the active plan and atomic reminder creation, including repeat rejection;
 - missing privacy consent, blocked fence and missing entitlement;
 - duplicate title rejection;
