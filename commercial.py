@@ -3959,12 +3959,12 @@ async def reminder_worker(bot):
                     # Re-check immediately before sending: the due list may have been
                     # fetched before the user revoked consent or disabled reminders.
                     if not has_privacy_consent(user_id):
-                        set_reminders(user_id, False)
+                        update_reminder_settings_uow(user_id, enabled=False)
                         continue
                     # A subscription may expire after reminders were enabled.
                     # Re-check entitlement at delivery time and stop paid reminders.
                     if get_subscription(user_id) is None:
-                        set_reminders(user_id, False)
+                        update_reminder_settings_uow(user_id, enabled=False)
                         continue
                     if not is_reminder_due(user_id):
                         continue
@@ -3988,10 +3988,10 @@ async def reminder_worker(bot):
                 delivery_attempted = False
                 try:
                     if not has_privacy_consent(user_id):
-                        set_reminders(user_id, False)
+                        update_reminder_settings_uow(user_id, enabled=False)
                         continue
                     if get_subscription(user_id) is None:
-                        set_reminders(user_id, False)
+                        update_reminder_settings_uow(user_id, enabled=False)
                         continue
                     if not is_task_reminder_due(user_id, task_id):
                         continue
