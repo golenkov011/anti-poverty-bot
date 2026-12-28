@@ -17,6 +17,7 @@ from transaction_uow import (
     PaidFollowupTaskCompletionResult,
     DiagnosticProgressRecord,
     FinancialHistorySnapshot,
+    UserTaskSnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -76,6 +77,47 @@ class SQLiteUserDataPrivacyConsentCapability:
             (user_id, privacy_version),
         ).fetchone()
         return fence is not None and not bool(fence[0]) and acceptance is not None
+
+    def get_active_tasks(
+        self, *, user_id: int, privacy_version: str
+    ) -> tuple[UserTaskSnapshot, ...] | None:
+        """Read this user's active task list under current consent and open fence."""
+        if not self._connection.in_transaction:
+            raise RuntimeError("active task read requires its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for active task reads")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return None
+        acceptance = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if acceptance is None:
+            return None
+        rows = self._connection.execute(
+            "SELECT task_id,title,due_at,status,completed_at,created_at FROM action_tasks "
+            "WHERE user_id=? AND status IN ('open','done') ORDER BY due_at,created_at",
+            (user_id,),
+        ).fetchall()
+        return tuple(
+            UserTaskSnapshot(
+                task_id=str(row[0]),
+                title=str(row[1]),
+                due_at=str(row[2]),
+                status=str(row[3]),
+                completed_at=str(row[4]) if row[4] is not None else None,
+                created_at=str(row[5]),
+            )
+            for row in rows
+        )
 
 
 class SQLiteUserDataDiagnosticProgressCapability:
