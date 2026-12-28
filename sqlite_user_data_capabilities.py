@@ -973,10 +973,10 @@ class SQLiteUserDataReminderSettingsCapability:
                 enabled=False,
             )
         return ReminderSettingsSnapshot(
-            interval_hours=int(row["interval_hours"]),
-            timezone_name=str(row["timezone_name"]),
-            daily_time=str(row["daily_time"]),
-            enabled=bool(row["enabled"]),
+            interval_hours=int(row[0]),
+            timezone_name=str(row[1]),
+            daily_time=str(row[2]),
+            enabled=bool(row[3]),
         )
 
     def get_settings(
@@ -1093,14 +1093,14 @@ class SQLiteUserDataReminderSettingsCapability:
                 (user_id,),
             ).fetchall()
             for reminder in sent:
-                last_sent = datetime.fromisoformat(str(reminder["last_sent_at"]).replace("Z", "+00:00"))
+                last_sent = datetime.fromisoformat(str(reminder[1]).replace("Z", "+00:00"))
                 if last_sent.tzinfo is None:
                     last_sent = last_sent.replace(tzinfo=timezone.utc)
                 self._connection.execute(
                     "UPDATE task_reminders SET next_at=? WHERE task_id=? AND user_id=? AND enabled=1",
                     (
                         (last_sent.astimezone(timezone.utc) + timedelta(hours=next_interval)).isoformat(),
-                        reminder["task_id"], user_id,
+                        reminder[0], user_id,
                     ),
                 )
         return self._read_settings(user_id)
