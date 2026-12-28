@@ -501,6 +501,33 @@ class UserPrivacyAcceptance:
 
 
 @dataclass(frozen=True, slots=True)
+class ReminderSettingsSnapshot:
+    """Consent-scoped reminder preferences and their enabled state."""
+
+    interval_hours: int
+    timezone_name: str
+    daily_time: str
+    enabled: bool
+
+
+@runtime_checkable
+class UserDataReminderSettingsCapability(Protocol):
+    def get_settings(
+        self, *, user_id: int, privacy_version: str
+    ) -> ReminderSettingsSnapshot | None:
+        """Read reminder preferences only under current consent and an open fence."""
+        ...
+
+    def update_settings(
+        self, *, user_id: int, privacy_version: str, now: datetime,
+        enabled: bool | None = None, interval_hours: int | None = None,
+        timezone_name: str | None = None, daily_time: str | None = None,
+    ) -> ReminderSettingsSnapshot | None:
+        """Update preferences atomically; disabling remains possible without paid access."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
 class DiagnosticProgressRecord:
     """Raw versioned diagnostic progress payload read under current privacy consent."""
 
@@ -687,6 +714,7 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     paid_followup: UserDataPaidFollowupCapability
     ai_consent: UserDataAIConsentCapability
     diagnostic_progress: UserDataDiagnosticProgressCapability
+    reminder_settings: UserDataReminderSettingsCapability
 
 
 @runtime_checkable
