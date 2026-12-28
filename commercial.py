@@ -3223,6 +3223,12 @@ async def show_archived_plan_tasks(message: Message):
             f"Старый срок: {due_label} · ID: {task['task_id']}\\n"
             f"Перенос: /carry_task {task['task_id']} 7"
         )
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Archived task delivery authorization failed")
+        return
     await _answer_telegram_blocks(message, blocks)
 
 
@@ -3267,6 +3273,12 @@ async def carry_archived_task(message: Message):
         )
         return
     due_at = utc_now() + timedelta(days=days)
+    try:
+        if not authorize_sensitive_data_delivery(message.from_user.id):
+            return
+    except Exception:
+        log_exception_safely("Archived task carry-forward delivery authorization failed")
+        return
     await message.answer(
         "Задача добавлена в текущий план. Старую запись сохранил в архиве; "
         "новый срок зафиксирован и не будет автоматически сдвигаться.\\n"
