@@ -587,6 +587,14 @@ class SQLiteUserDataPaidFollowupCapability:
             for row in rows
         )
 
+    def authorize_paid_followup_delivery(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> bool:
+        """Recheck current consent, open fence and paid entitlement before delivery."""
+        return self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        )
+
     def rebalance_overdue_tasks(
         self, *, user_id: int, privacy_version: str, now: datetime
     ) -> int | None:
