@@ -276,6 +276,17 @@ def _reserve(
 
         if chain_resolution.status is RefundChainResolutionStatus.FOUND:
             assert chain_resolution.candidate is not None
+            if (
+                request.charge_id in {
+                    chain_resolution.candidate.initial_charge_id,
+                    chain_resolution.candidate.last_charge_id,
+                }
+                and chain_resolution.candidate.auto_renew != "disabled"
+            ):
+                # Refunding a charge that anchors or currently advances this chain
+                # must not proceed while the provider-chain auto-renew state is
+                # enabled or unknown, even if the subscription row says disabled.
+                return RefundResultStatus.NEEDS_REVIEW, None
             workflow_id = keyring.workflow_id(
                 key_version=key_version,
                 purpose="subscription-chain",
