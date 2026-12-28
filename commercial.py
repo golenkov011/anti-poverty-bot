@@ -112,6 +112,8 @@ from commercial_storage import (
     get_plan_adherence,
     get_task_schedule_history,
     get_repeatedly_rescheduled_tasks,
+    _user_data_transaction_manager,
+    PRIVACY_NOTICE_VERSION,
 )
 from diagnostic import diagnose
 from storage import get_user
@@ -3477,10 +3479,31 @@ def _format_financial_snapshot_comparison(latest: dict, previous: dict) -> list[
 
 @router.message(Command("progress"))
 async def show_progress(message: Message):
-    if not await _require_paid_followup(message, "Контроль прогресса и динамики финансов"):
+    try:
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            snapshot = uow.paid_followup.get_progress_snapshot(
+                user_id=message.from_user.id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
+            )
+    except Exception as exc:
+        logging.error(
+            "Atomic paid progress read failed (exception_type=%s)", type(exc).__name__
+        )
+        await message.answer(
+            "Не удалось безопасно проверить доступ и загрузить прогресс. "
+            "Данные не изменены; попробуй позже."
+        )
         return
-    done, total = task_progress(message.from_user.id)
-    snapshots = get_financial_snapshots(message.from_user.id, 2)
+    if snapshot is None:
+        await message.answer(
+            "Для просмотра прогресса нужны действующее согласие на обработку данных "
+            "и активная платная подписка. Проверь /privacy, /accept_privacy и /plans."
+        )
+        return
+    done, total = snapshot.done, snapshot.total
+    snapshots = snapshot.financial_snapshots
     if not total and not snapshots:
         await message.answer("Прогресс появится после прохождения диагностики.")
         return
@@ -3488,42 +3511,55 @@ async def show_progress(message: Message):
     if total:
         percent = round(done * 100 / total)
         lines.append(f"Выполнение плана: {done} из {total} задач ({percent}%).")
-        adherence = get_plan_adherence(message.from_user.id)
         lines.append(
             "Соблюдение сроков: "
-            f"вовремя — {adherence['completed_on_time']}, "
-            f"с опозданием — {adherence['completed_late']}; "
-            f"просрочено открытых — {adherence['open_overdue']}."
+            f"вовремя — {snapshot.completed_on_time}, "
+            f"с опозданием — {snapshot.completed_late}; "
+            f"просрочено открытых — {snapshot.open_overdue}."
         )
-        repeated = get_repeatedly_rescheduled_tasks(message.from_user.id)
+        repeated = snapshot.repeated_tasks
         if repeated:
             lines.append(
                 "Есть задачи с повторными переносами срока. Проверь, не изменились ли "
                 "обстоятельства и не слишком ли велик объём:"
             )
-            for task in repeated:
+            for task_id, title, change_count in repeated:
                 lines.append(
-                    f"• {task['title']} — переносов: {task['change_count']}.\n"
-                    f"ID: {task['task_id']}."
+                    f"• {title} — переносов: {change_count}.\n"
+                    f"ID: {task_id}."
                 )
             lines.append(
                 "Я не менял эти задачи автоматически. История: /task_history ID."
             )
-        if adherence["completed_late"]:
+        if snapshot.completed_late:
             lines.append(
                 "Среднее опоздание среди завершённых с опозданием задач: "
-                f"{adherence['average_late_days']} дн."
+                f"{snapshot.average_late_days} дн."
             )
     if snapshots:
         latest = snapshots[0]
-        balance = Decimal(latest["balance_kopecks"]) / Decimal(100)
+        recorded_at, income, balance_kopecks, debt_ratio, reserve_months, risk_level = latest
+        balance = Decimal(balance_kopecks) / Decimal(100)
         lines.append(
-            f"Последняя проверка ({latest['recorded_at'][:10]}): "
-            f"месячный баланс {balance:,.2f} ₽; уровень риска: {latest['risk_level']}."
+            f"Последняя проверка ({recorded_at[:10]}): "
+            f"месячный баланс {balance:,.2f} ₽; уровень риска: {risk_level}."
         )
         if len(snapshots) > 1:
             previous = snapshots[1]
-            lines.extend(_format_financial_snapshot_comparison(latest, previous))
+            def _snapshot_dict(item):
+                return {
+                    "recorded_at": item[0],
+                    "income_kopecks": item[1],
+                    "balance_kopecks": item[2],
+                    "debt_ratio": item[3],
+                    "reserve_months": item[4],
+                    "risk_level": item[5],
+                }
+            lines.extend(
+                _format_financial_snapshot_comparison(
+                    _snapshot_dict(latest), _snapshot_dict(previous)
+                )
+            )
         else:
             lines.append("Для сравнения динамики пройди повторную диагностику позже.")
     lines.append("Подробный список шагов: /plan.")
