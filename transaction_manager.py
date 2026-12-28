@@ -43,6 +43,7 @@ from transaction_uow import (
     UserDataPaidFollowupCapability,
     UserDataAIConsentCapability,
     UserDataDiagnosticProgressCapability,
+    UserDataReminderSettingsCapability,
 )
 
 
@@ -122,6 +123,7 @@ class _UserDataUnitOfWork:
     paid_followup: UserDataPaidFollowupCapability
     ai_consent: UserDataAIConsentCapability
     diagnostic_progress: UserDataDiagnosticProgressCapability
+    reminder_settings: UserDataReminderSettingsCapability
 
 
 class DefaultTransactionManager:
@@ -201,6 +203,8 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide an AI consent capability")
             if not isinstance(capabilities.diagnostic_progress, UserDataDiagnosticProgressCapability):
                 raise TypeError("backend did not provide a diagnostic progress capability")
+            if not isinstance(capabilities.reminder_settings, UserDataReminderSettingsCapability):
+                raise TypeError("backend did not provide a reminder settings capability")
             return _UserDataUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
@@ -209,6 +213,7 @@ class DefaultTransactionManager:
                 paid_followup=capabilities.paid_followup,
                 ai_consent=capabilities.ai_consent,
                 diagnostic_progress=capabilities.diagnostic_progress,
+                reminder_settings=capabilities.reminder_settings,
             )
 
         return self._unit_of_work(read_only=False, build=build)
