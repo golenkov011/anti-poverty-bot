@@ -48,6 +48,7 @@ from transaction_uow import (
     UserDataAIConsentCapability,
     UserDataDiagnosticProgressCapability,
     UserDataFinancialHistoryCapability,
+    UserDataDiagnosticFinalizationCapability,
 )
 
 
