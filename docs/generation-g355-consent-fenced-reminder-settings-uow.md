@@ -8,7 +8,7 @@ Move user-facing reminder preference reads and writes into the existing purpose-
 
 ## Contract and composition
 
-- Added `ReminderSettingsSnapshot` and `UserDataReminderSettingsCapability` to `transaction_uow.py`.
+- Added `ReminderSettingsSnapshot` and `UserDataReminderSettingsCapability` as backend-neutral contracts. During G356, the preference contracts were extracted into `user_data_preference_contracts.py`; `transaction_uow.py` composes them into USER_DATA.
 - Exposed the capability only through `UserDataComposedUnitOfWork` / `UserDataCapabilitySet`.
 - `transaction_manager.py` validates and composes the capability as part of USER_DATA.
 - SQLite builder wires a dedicated adapter in `sqlite_user_data_reminder_capability.py`; the feature-specific adapter is isolated from the already-large general user-data capability module.
