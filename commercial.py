@@ -54,7 +54,7 @@ from commercial_storage import (
     utc_now,
     get_due_reminders,
     is_reminder_due,
-    get_due_task_reminders,
+    get_due_task_reminder_candidates,
     get_task_reminder_delivery_snapshot,
     advance_task_reminder,
     get_financial_snapshots,
@@ -4084,7 +4084,7 @@ async def reminder_worker(bot):
                     )
                     # Avoid tight retry loops for blocked or unreachable chats.
                     advance_reminder(user_id)
-            for reminder in get_due_task_reminders():
+            for reminder in get_due_task_reminder_candidates():
                 user_id = int(reminder["user_id"])
                 task_id = reminder["task_id"]
                 delivery_attempted = False
