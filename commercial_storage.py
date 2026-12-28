@@ -3685,6 +3685,58 @@ def get_expense_breakdown(user_id: int):
     return {"items": items, "updated_at": row["updated_at"], "expires_at": row["expires_at"]}
 
 
+def save_expense_breakdown_uow(user_id: int, items: list[dict]) -> bool | None:
+    """Persist a completed expense breakdown under current consent and paid entitlement."""
+    normalized_items = tuple(
+        (item.get("category"), item.get("amount_kopecks"))
+        if isinstance(item, dict) else item
+        for item in items
+    ) if isinstance(items, list) else items
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.expense_breakdowns.save_breakdown(
+            user_id=user_id,
+            items=normalized_items,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+        )
+
+
+def get_expense_breakdown_uow(user_id: int):
+    """Read a saved expense breakdown only under the current privacy acceptance."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        acceptance = uow.privacy_consent.get_privacy_acceptance(user_id=user_id)
+        if (
+            fence.dispatch_blocked
+            or acceptance is None
+            or acceptance.version != PRIVACY_NOTICE_VERSION
+        ):
+            raise PermissionError("current privacy consent is required for expense breakdown access")
+        record = uow.expense_breakdowns.get_breakdown(
+            user_id=user_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+        )
+        if record is None:
+            return None
+        return {
+            "items": [
+                {"category": category, "amount_kopecks": amount}
+                for category, amount in record.items
+            ],
+            "updated_at": record.updated_at.isoformat(),
+            "expires_at": record.expires_at.isoformat(),
+        }
+
+
+def delete_expense_breakdown_uow(user_id: int) -> bool:
+    """Delete the saved expense report even after consent revoke or plan expiry."""
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.expense_breakdowns.delete_breakdown(user_id=user_id)
+
+
 def cleanup_expired_expense_breakdowns() -> int:
     """Physically remove every completed expense record past its 30-day expiry."""
     now = _iso(utc_now())
