@@ -88,4 +88,4 @@ A3 защитил основные lifecycle-команды и добавил п
 
 A4.1 has now implemented one concrete vertical slice for `/progress`. See `docs/generation-g345-a4-1-atomic-paid-progress.md`.
 
-The `/progress` handler now obtains one immutable projection through the USER_DATA UoW. SQLite checks the same user's unlocked/blocked fence state, current privacy version, active unexpired subscription, and progress data in one transaction. Other paid follow-up handlers remain outside this migration and are not represented as fixed by A4.1. Tests were authored but not executed.
+The `/progress` handler now obtains one immutable projection through the USER_DATA UoW. SQLite checks the same user's existing, non-blocked fence, current privacy version, active unexpired subscription, and progress data in one transaction. Other paid follow-up handlers remain outside this migration and are not represented as fixed by A4.1. Tests were authored but not executed.
