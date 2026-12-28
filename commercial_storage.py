@@ -2170,6 +2170,20 @@ def get_archived_open_tasks_with_consent(user_id: int, limit: int = 30):
         )
 
 
+def get_task_schedule_history_with_consent(user_id: int, task_id: str):
+    """Read an owned task's schedule history under one same-user paid-access UoW."""
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("user_id must be a positive integer")
+    with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        return uow.paid_followup.get_task_schedule_history(
+            user_id=user_id,
+            task_id=task_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+        )
+
+
 def authorize_sensitive_data_delivery(user_id: int) -> bool:
     """Recheck current privacy consent and authorization immediately before sending diagnostic data."""
     if type(user_id) is not int or user_id <= 0:
