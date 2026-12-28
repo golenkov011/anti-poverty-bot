@@ -97,12 +97,8 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
-    set_reminders,
-    get_reminder_interval_hours,
-    get_reminder_settings,
-    set_reminder_interval_hours,
-    set_reminder_timezone,
-    set_reminder_daily_time,
+    get_reminder_settings_uow,
+    update_reminder_settings_uow,
     task_progress,
     get_plan_adherence,
     get_task_schedule_history,
@@ -3588,15 +3584,36 @@ async def reminders(message: Message):
                     if not value.isdigit():
                         raise ValueError("interval")
                     interval_hours = int(value)
-                    set_reminder_interval_hours(message.from_user.id, interval_hours)
+                    updated = update_reminder_settings_uow(
+                        message.from_user.id, interval_hours=interval_hours
+                    )
+                    if updated is None:
+                        await message.answer(
+                            "Не удалось подтвердить действующее согласие и платный доступ. Настройки не изменены."
+                        )
+                        return
                     result = f"Повторы: раз в {interval_hours} ч."
                 elif key == "time":
                     if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
                         raise ValueError("time")
-                    set_reminder_daily_time(message.from_user.id, value)
+                    updated = update_reminder_settings_uow(
+                        message.from_user.id, daily_time=value
+                    )
+                    if updated is None:
+                        await message.answer(
+                            "Не удалось подтвердить действующее согласие и платный доступ. Настройки не изменены."
+                        )
+                        return
                     result = f"Ежедневное время: {value}."
                 else:
-                    set_reminder_timezone(message.from_user.id, value)
+                    updated = update_reminder_settings_uow(
+                        message.from_user.id, timezone_name=value
+                    )
+                    if updated is None:
+                        await message.answer(
+                            "Не удалось подтвердить действующее согласие и платный доступ. Настройки не изменены."
+                        )
+                        return
                     result = f"Часовой пояс: {value}."
             except ValueError:
                 await message.answer(
@@ -3620,7 +3637,20 @@ async def reminders(message: Message):
             return
 
     if len(parts) != 2 or parts[1].strip().lower() not in {"on", "off", "вкл", "выкл"}:
-        settings = get_reminder_settings(message.from_user.id)
+        try:
+            settings = get_reminder_settings_uow(message.from_user.id)
+        except PermissionError:
+            await message.answer(
+                "Для просмотра настроек необходимо действующее согласие. Открой /privacy и при необходимости /accept_privacy."
+            )
+            return
+        except Exception as exc:
+            logging.error(
+                "Reminder settings read failed (exception_type=%s)",
+                type(exc).__name__,
+            )
+            await message.answer("Не удалось безопасно прочитать настройки напоминаний. Попробуй позже.")
+            return
         await message.answer(
             "Напоминания: /reminders on или /reminders off. "
             "/reminders interval 24|48|72|168 — частота повторов в часах; "
@@ -3634,11 +3664,25 @@ async def reminders(message: Message):
     # Turning reminders off remains available after subscription expiry.
     if enabled and not await _require_paid_followup(message, "Напоминания"):
         return
-    set_reminders(message.from_user.id, enabled)
+    try:
+        settings = update_reminder_settings_uow(
+            message.from_user.id, enabled=enabled
+        )
+    except Exception as exc:
+        logging.error(
+            "Reminder toggle failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer("Не удалось изменить настройки напоминаний. Попробуй позже.")
+        return
+    if settings is None:
+        await message.answer(
+            "Не удалось подтвердить действующее согласие и платный доступ. Напоминания не включены."
+        )
+        return
     if not enabled:
         await message.answer("Напоминания выключены.")
         return
-    settings = get_reminder_settings(message.from_user.id)
     await message.answer(
         f"Напоминания включены. Ежедневный обзор — {settings['daily_time']} "
         f"({settings['timezone_name']}), повторы — раз в {settings['interval_hours']} ч; "
