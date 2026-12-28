@@ -103,6 +103,7 @@ from commercial_storage import (
     get_repeatedly_rescheduled_tasks,
     _user_data_transaction_manager,
     authorize_sensitive_data_delivery,
+    authorize_paid_followup_delivery,
     PRIVACY_NOTICE_VERSION,
 )
 from diagnostic import diagnose
@@ -4069,7 +4070,7 @@ async def reminder_worker(bot):
                     if not is_reminder_due(user_id):
                         continue
                     try:
-                        if not authorize_sensitive_data_delivery(user_id):
+                        if not authorize_paid_followup_delivery(user_id):
                             update_reminder_settings_uow(user_id, enabled=False)
                             continue
                     except Exception as exc:
@@ -4106,7 +4107,7 @@ async def reminder_worker(bot):
                     if not is_task_reminder_due(user_id, task_id):
                         continue
                     try:
-                        if not authorize_sensitive_data_delivery(user_id):
+                        if not authorize_paid_followup_delivery(user_id):
                             update_reminder_settings_uow(user_id, enabled=False)
                             continue
                     except Exception as exc:
