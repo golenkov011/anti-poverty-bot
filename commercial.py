@@ -4048,6 +4048,16 @@ async def reminder_worker(bot):
                         continue
                     if not is_reminder_due(user_id):
                         continue
+                    try:
+                        if not authorize_sensitive_data_delivery(user_id):
+                            update_reminder_settings_uow(user_id, enabled=False)
+                            continue
+                    except Exception as exc:
+                        logging.error(
+                            "Reminder delivery authorization failed (exception_type=%s)",
+                            type(exc).__name__,
+                        )
+                        continue
                     await bot.send_message(
                         user_id,
                         "Небольшая проверка финансового плана: открой /calendar, "
@@ -4074,6 +4084,16 @@ async def reminder_worker(bot):
                         update_reminder_settings_uow(user_id, enabled=False)
                         continue
                     if not is_task_reminder_due(user_id, task_id):
+                        continue
+                    try:
+                        if not authorize_sensitive_data_delivery(user_id):
+                            update_reminder_settings_uow(user_id, enabled=False)
+                            continue
+                    except Exception as exc:
+                        logging.error(
+                            "Task reminder delivery authorization failed (exception_type=%s)",
+                            type(exc).__name__,
+                        )
                         continue
                     due_at = datetime.fromisoformat(reminder["due_at"])
                     delivery_attempted = True
