@@ -48,6 +48,7 @@ _FINGERPRINT_SCHEMA = PaymentFingerprintSchema(
 class CancellationActorKind(StrEnum):
     USER = "user"
     ADMIN = "admin"
+    ACCOUNT_CLOSE = "account_close"
 
 
 class CancellationResultStatus(StrEnum):
@@ -81,8 +82,11 @@ class CancellationRequest:
             raise ValueError("initial_charge_id is too long")
         if not isinstance(self.actor_kind, CancellationActorKind):
             raise TypeError("actor_kind must be a CancellationActorKind")
-        if self.actor_kind is CancellationActorKind.USER and self.actor_id != self.user_id:
-            raise ValueError("user cancellation actor must match the subscription owner")
+        if self.actor_kind in {
+            CancellationActorKind.USER,
+            CancellationActorKind.ACCOUNT_CLOSE,
+        } and self.actor_id != self.user_id:
+            raise ValueError("user/account-close cancellation actor must match the subscription owner")
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,11 +124,19 @@ def _actor_ref_hash(request: CancellationRequest, keyring: PaymentHMACKeyring) -
     return hmac.new(keyring.active_key, payload, hashlib.sha256).hexdigest()
 
 
-def _lock_user(uow, user_id: int, *, require_dispatch_allowed: bool) -> None:
-    fence = uow.authorization_fence.lock_authorization_fence(user_id)
-    if require_dispatch_allowed and fence.dispatch_blocked:
+def _lock_user(
+    uow, request: CancellationRequest, *, require_dispatch_allowed: bool
+) -> None:
+    fence = uow.authorization_fence.lock_authorization_fence(request.user_id)
+    if request.actor_kind is CancellationActorKind.ACCOUNT_CLOSE:
+        if (
+            not fence.dispatch_blocked
+            or fence.reason is not AuthorizationFenceReason.ACCOUNT_CLOSE
+        ):
+            raise PermissionError("account-close cancellation requires the ACCOUNT_CLOSE fence")
+    elif require_dispatch_allowed and fence.dispatch_blocked:
         raise PermissionError("authorization fence blocks new cancellation dispatch")
-    uow.payment.lock_payment_scope(user_id)
+    uow.payment.lock_payment_scope(request.user_id)
 
 
 def _identity_aliases(keyring: PaymentHMACKeyring, request: CancellationRequest) -> tuple[ExternalOperationIdentity, ...]:
@@ -177,10 +189,13 @@ def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
     aliases = _identity_aliases(keyring, request)
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
-        _lock_user(uow, request.user_id, require_dispatch_allowed=True)
+        _lock_user(uow, request, require_dispatch_allowed=True)
         snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
             user_id=request.user_id,
             initial_charge_id=request.initial_charge_id,
+            allow_blocked_after_confirmed_effect=(
+                request.actor_kind is CancellationActorKind.ACCOUNT_CLOSE
+            ),
         )
         if snapshot is None:
             return None, None
@@ -263,7 +278,7 @@ def _claim(
 ):
     actor_hash = _actor_ref_hash(request, keyring)
     with _manager().subscription_cancellation_unit_of_work() as uow:
-        _lock_user(uow, request.user_id, require_dispatch_allowed=True)
+        _lock_user(uow, request, require_dispatch_allowed=True)
         coordinator = _coordinator(uow)
         current = uow.external_operations.get_operation(operation_id)
         if current is None or current.envelope.user_id != request.user_id:
@@ -271,6 +286,9 @@ def _claim(
         snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
             user_id=request.user_id,
             initial_charge_id=request.initial_charge_id,
+            allow_blocked_after_confirmed_effect=(
+                request.actor_kind is CancellationActorKind.ACCOUNT_CLOSE
+            ),
         )
         if snapshot is None:
             return None
@@ -355,7 +373,7 @@ def _finalize(
         if confirmed_success else ExternalOperationStatus.UNKNOWN
     )
     with _manager().subscription_cancellation_unit_of_work() as uow:
-        _lock_user(uow, request.user_id, require_dispatch_allowed=False)
+        _lock_user(uow, request, require_dispatch_allowed=False)
         if confirmed_success:
             updated = uow.subscription_cancellation.disable_auto_renew(
                 snapshot=snapshot,
