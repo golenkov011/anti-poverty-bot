@@ -3358,7 +3358,7 @@ async def show_task_schedule_history(message: Message):
     except Exception:
         log_exception_safely("Task history delivery authorization failed")
         return
-    await _answer_telegram_blocks(message, ["\\n".join(lines)])
+    await _answer_telegram_blocks(message, ["\n".join(lines)])
 
 @router.message(Command("done"))
 async def mark_task_done(message: Message):
