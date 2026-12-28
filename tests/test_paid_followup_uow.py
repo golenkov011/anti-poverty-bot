@@ -741,3 +741,84 @@ def test_task_reminder_delivery_snapshot_requires_same_user_fence_lock_first():
                 user_id=7, task_id=task_id, privacy_version=PRIVACY_VERSION, now=NOW
             )
     connection.close()
+
+
+def test_ai_context_profile_is_read_only_when_privacy_ai_consent_and_paid_access_share_one_uow():
+    connection = _connection()
+    connection.execute(
+        "CREATE TABLE ai_consents (user_id INTEGER PRIMARY KEY, consented_at TEXT NOT NULL)"
+    )
+    connection.execute(
+        "CREATE TABLE user_answers (user_id INTEGER PRIMARY KEY, income_kopecks INTEGER NOT NULL,"
+        "essential_expenses_kopecks INTEGER NOT NULL,discretionary_expenses_kopecks INTEGER NOT NULL,"
+        "debt_payment_kopecks INTEGER NOT NULL,savings_kopecks INTEGER NOT NULL,"
+        "has_overdue INTEGER NOT NULL,tracks_expenses INTEGER NOT NULL,has_budget INTEGER NOT NULL,"
+        "impulse_spending INTEGER NOT NULL,income_stability TEXT NOT NULL,current_step TEXT NOT NULL)"
+    )
+    connection.execute("INSERT INTO ai_consents VALUES (7,?)", (NOW.isoformat(),))
+    connection.execute(
+        "INSERT INTO user_answers VALUES (7,5000000,2000000,500000,300000,1000000,0,1,1,0,'stable','complete')"
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        privacy_allowed = uow.privacy_consent.authorize_sensitive_data_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+        ai_allowed = uow.ai_consent.has_ai_consent(user_id=7)
+        paid = uow.paid_followup.get_progress_snapshot(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+        profile = (
+            uow.diagnostic_progress.get_completed_profile(
+                user_id=7, privacy_version=PRIVACY_VERSION
+            )
+            if privacy_allowed and ai_allowed and paid is not None
+            else None
+        )
+    assert privacy_allowed is True
+    assert ai_allowed is True
+    assert paid is not None and paid.plan == "helper"
+    assert profile is not None and profile.income_kopecks == 5000000
+    connection.close()
+
+
+def test_ai_context_profile_is_not_read_when_separate_ai_consent_is_missing():
+    connection = _connection()
+    connection.execute(
+        "CREATE TABLE ai_consents (user_id INTEGER PRIMARY KEY, consented_at TEXT NOT NULL)"
+    )
+    connection.execute(
+        "CREATE TABLE user_answers (user_id INTEGER PRIMARY KEY, income_kopecks INTEGER NOT NULL,"
+        "essential_expenses_kopecks INTEGER NOT NULL,discretionary_expenses_kopecks INTEGER NOT NULL,"
+        "debt_payment_kopecks INTEGER NOT NULL,savings_kopecks INTEGER NOT NULL,"
+        "has_overdue INTEGER NOT NULL,tracks_expenses INTEGER NOT NULL,has_budget INTEGER NOT NULL,"
+        "impulse_spending INTEGER NOT NULL,income_stability TEXT NOT NULL,current_step TEXT NOT NULL)"
+    )
+    connection.execute(
+        "INSERT INTO user_answers VALUES (7,5000000,2000000,500000,300000,1000000,0,1,1,0,'stable','complete')"
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        privacy_allowed = uow.privacy_consent.authorize_sensitive_data_delivery(
+            user_id=7, privacy_version=PRIVACY_VERSION
+        )
+        ai_allowed = uow.ai_consent.has_ai_consent(user_id=7)
+        paid = uow.paid_followup.get_progress_snapshot(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+        profile = (
+            uow.diagnostic_progress.get_completed_profile(
+                user_id=7, privacy_version=PRIVACY_VERSION
+            )
+            if privacy_allowed and ai_allowed and paid is not None
+            else None
+        )
+    assert privacy_allowed is True
+    assert ai_allowed is False
+    assert paid is not None
+    assert profile is None
+    connection.close()
