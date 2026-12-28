@@ -16,6 +16,7 @@ from transaction_uow import (
     PaidFollowupProgressSnapshot,
     PaidFollowupTaskCompletionResult,
     DiagnosticProgressRecord,
+    FinancialHistorySnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -881,4 +882,55 @@ class SQLiteUserDataLifecycleCapability:
             "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=? "
             "WHERE user_id=?",
             (updated_at, transition.user_id),
+        )
+
+
+class SQLiteUserDataFinancialHistoryCapability:
+    """Read bounded financial snapshots inside the caller-owned USER_DATA transaction."""
+
+    def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def get_snapshots(
+        self, *, user_id: int, privacy_version: str, limit: int
+    ) -> tuple[FinancialHistorySnapshot, ...] | None:
+        if not self._connection.in_transaction:
+            raise RuntimeError("financial history capability requires its owning transaction")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("authorization fence must be locked first for financial history")
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if type(limit) is not int or not 1 <= limit <= 12:
+            raise ValueError("financial history limit must be between 1 and 12")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return None
+        acceptance = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if acceptance is None:
+            return None
+        rows = self._connection.execute(
+            "SELECT recorded_at,income_kopecks,balance_kopecks,debt_ratio,"
+            "reserve_months,risk_level FROM financial_snapshots "
+            "WHERE user_id=? ORDER BY recorded_at DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        return tuple(
+            FinancialHistorySnapshot(
+                recorded_at=str(row[0]),
+                income_kopecks=int(row[1]),
+                balance_kopecks=int(row[2]),
+                debt_ratio=str(row[3]) if row[3] is not None else None,
+                reserve_months=str(row[4]) if row[4] is not None else None,
+                risk_level=str(row[5]),
+            )
+            for row in rows
         )
