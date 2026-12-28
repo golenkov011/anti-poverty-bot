@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import commercial_storage
 from sqlite_payment_capabilities import sqlite_capability_builder
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
@@ -596,3 +597,30 @@ def test_account_close_begin_creates_only_a_blocked_fence_for_legacy_user(tmp_pa
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone() == (1, 1, "account_close")
     observer.close()
+
+
+
+def test_commercial_storage_privacy_revoke_uses_the_shared_user_data_uow(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "commercial-storage-revoke.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.close()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+
+    commercial_storage.revoke_privacy_consent(7)
+
+    observer = sqlite3.connect(db_path)
+    fence = observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (2, 1, "privacy_revoke")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+def test_commercial_storage_lifecycle_fails_closed_without_postgres_adapter(monkeypatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "postgres")
+    with pytest.raises(commercial_storage.StorageError, match="PostgreSQL user-data lifecycle adapter"):
+        commercial_storage.revoke_privacy_consent(7)
