@@ -54,8 +54,8 @@ Lifecycle capability принимает явный `AuthorizationFenceTransition
 1. требует `ACCOUNT_CLOSE` и заблокированный fence;
 2. требует типизированный `AccountCloseCancellationReceipt`;
 3. связывает receipt с тем же user_id;
-4. для `SUCCEEDED` / `ALREADY_DISABLED` сверяет точный `initial_charge_id` с текущей локальной subscription chain;
-5. для `NO_ACTIVE_SUBSCRIPTION` проверяет, что локальная подписка не находится в состоянии active;
+4. для `SUCCEEDED` / `ALREADY_DISABLED` сверяет точный `initial_charge_id` с текущей локальной subscription, требует локальный `auto_renew=0`, а при наличии chain row требует `auto_renew='disabled'`;
+5. для `NO_ACTIVE_SUBSCRIPTION` проверяет, что локальная подписка не active и не auto-renewing, а в provider-chain registry нет состояния `enabled` или `unknown`;
 6. переводит fence в постоянное blocked-состояние `ACCOUNT_CLOSE`;
 7. удаляет продуктовые данные и terms/privacy acceptance;
 8. переводит локальную subscription в `cancelled`, `auto_renew=0`;
@@ -89,9 +89,10 @@ Receipt является внутренним typed handoff-контрактом
 - cancellation receipt другого пользователя отклоняется;
 - cancellation receipt с другим subscription charge отклоняется;
 - ложный `NO_ACTIVE_SUBSCRIPTION` receipt отклоняется при active subscription;
+- account close отклоняется, если локальная подписка отменена, но provider-chain state остаётся `unknown`;
 - базовые A1 проверки read/write purpose, missing fence, consent read и UoW rollback сохранены.
 
-Всего в `tests/test_user_data_uow.py` — 16 тестов; в `tests/test_user_data_uow_contracts.py` — 2 теста. Итого 18 тестов написано.
+Всего в `tests/test_user_data_uow.py` — 17 тестов; в `tests/test_user_data_uow_contracts.py` — 2 теста. Итого 19 тестов написано.
 
 ## 7. Что намеренно не входит в A2
 
