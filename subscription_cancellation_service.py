@@ -446,7 +446,7 @@ async def execute_subscription_cancellation(
     *,
     telegram_call: TelegramCancellationCall,
 ) -> CancellationResult:
-    """Run T1, T2, one external call, and atomic T3 for user/admin callers."""
+    """Run T1, T2, one external call, and atomic T3 for user/admin/account-close callers."""
     if not callable(telegram_call):
         raise TypeError("telegram_call must be callable")
     keyring = load_payment_hmac_keyring()
