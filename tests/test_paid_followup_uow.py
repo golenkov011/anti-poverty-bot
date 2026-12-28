@@ -807,18 +807,20 @@ def test_ai_context_profile_is_not_read_when_separate_ai_consent_is_missing():
             user_id=7, privacy_version=PRIVACY_VERSION
         )
         ai_allowed = uow.ai_consent.has_ai_consent(user_id=7)
-        paid = uow.paid_followup.get_progress_snapshot(
-            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        paid = (
+            uow.paid_followup.get_progress_snapshot(
+                user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+            )
+            if privacy_allowed and ai_allowed else None
         )
         profile = (
             uow.diagnostic_progress.get_completed_profile(
                 user_id=7, privacy_version=PRIVACY_VERSION
             )
-            if privacy_allowed and ai_allowed and paid is not None
-            else None
+            if paid is not None else None
         )
     assert privacy_allowed is True
     assert ai_allowed is False
-    assert paid is not None
+    assert paid is None
     assert profile is None
     connection.close()
