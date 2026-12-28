@@ -3740,7 +3740,7 @@ def test_external_operations_queue_is_admin_only_read_only_and_redacted(monkeypa
 
     admin = FakeMessage("/ops_external_pending", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_external_operations_pending(admin))
-    output = "\\n".join(admin.answers)
+    output = "\n".join(admin.answers)
     assert calls == [50]
     assert "EXTERNAL OPERATIONS" in output
     assert "UNKNOWN" in output
