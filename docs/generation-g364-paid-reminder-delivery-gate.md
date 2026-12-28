@@ -11,8 +11,8 @@ The reminder worker performed separate legacy privacy-consent and subscription r
 - Added `UserDataPaidFollowupCapability.authorize_paid_followup_delivery`.
 - SQLite implementation delegates to the shared authoritative paid-access check, requiring the caller-owned USER_DATA transaction, same-user Authorization Fence first, exact current privacy version, unblocked fence and active unexpired subscription.
 - Added `commercial_storage.authorize_paid_followup_delivery`.
-- Both daily and task reminder workers now use the paid-access gate immediately before their Telegram send. Existing earlier checks remain as preflight/cleanup behavior; the new UoW check is authoritative.
-- If the final gate denies access, reminder settings are disabled and no reminder message is sent.
+- Both daily and task reminder workers now use the paid-access gate before reading reminder due-state and before their Telegram send. Removed the separate legacy consent/subscription preflight reads from these worker paths; the UoW is authoritative.
+- If the gate denies access, reminder settings are disabled and no reminder message is sent. If the gate encounters a database error, the worker fails closed and skips the send without changing reminder settings.
 
 ## Tests authored
 
