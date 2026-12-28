@@ -6,7 +6,7 @@ import re
 import uuid
 
 from app.safe_logging import log_exception_safely
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router, Bot
@@ -49,7 +49,7 @@ from commercial_storage import (
     add_plan_tasks,
     advance_reminder,
     complete_task,
-    begin_ai_request,
+    fail_ai_request_by_id,
     settle_ai_request_by_id,
     utc_now,
     get_due_reminders,
@@ -69,7 +69,6 @@ from commercial_storage import (
     get_subscription,
     get_subscription_for_cancellation,
     has_accepted_terms,
-    has_ai_consent,
     has_privacy_consent,
     list_tasks,
     get_plan_calendar,
@@ -100,8 +99,6 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
-    revoke_ai_consent,
-    set_ai_consent,
     set_reminders,
     get_reminder_interval_hours,
     get_reminder_settings,
@@ -3656,13 +3653,22 @@ async def reminders(message: Message):
 
 @router.message(Command("ai_consent"))
 async def ai_consent(message: Message):
-    if not has_privacy_consent(message.from_user.id):
+    try:
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            uow.ai_consent.set_ai_consent(
+                user_id=message.from_user.id, now=utc_now()
+            )
+    except PermissionError:
         await message.answer(
             "Сначала ознакомься с /privacy или отправь /accept_privacy, затем нажми кнопку согласия. "
             "Без этого согласия нельзя включить передачу данных внешнему ИИ."
         )
         return
-    set_ai_consent(message.from_user.id)
+    except Exception as exc:
+        logging.error("AI consent update failed (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось сохранить согласие. Попробуй позже; ИИ не включён.")
+        return
     await message.answer(
         "Согласие сохранено. При команде /ask в настроенный внешний ИИ-провайдер "
         "будут передаваться твой вопрос и обезличенные показатели бюджета "
@@ -3676,8 +3682,17 @@ async def ai_consent(message: Message):
 
 @router.message(Command("ai_revoke"))
 async def ai_revoke(message: Message):
-    revoke_ai_consent(message.from_user.id)
-    await message.answer("Согласие на передачу данных ИИ отозвано.")
+    try:
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            uow.ai_consent.revoke_ai_consent(
+                user_id=message.from_user.id, now=utc_now()
+            )
+    except Exception as exc:
+        logging.error("AI consent revoke failed (exception_type=%s)", type(exc).__name__)
+        await message.answer("Не удалось подтвердить отзыв согласия. Попробуй ещё раз.")
+        return
+    await message.answer("Согласие на передачу данных ИИ отозвано. Новые запросы не будут отправляться.")
 
 
 @router.message(Command("ask"))
@@ -3785,9 +3800,27 @@ async def ask_ai(message: Message):
         }
         safe_question = _redact_question(question)[:800]
         reserve_kopecks = estimate_max_cost_kopecks(safe_question, summary)
-        request_id = begin_ai_request(
-            message.from_user.id, limit, reserve_kopecks, reservation_period
-        )
+        try:
+            configured_global_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
+            configured_budget = Decimal(os.getenv("AI_MONTHLY_BUDGET_RUB", "0").strip())
+            budget_kopecks = int(
+                (configured_budget * 100).to_integral_value(rounding=ROUND_FLOOR)
+            )
+        except (InvalidOperation, ValueError):
+            configured_global_limit = 0
+            budget_kopecks = 0
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            request_id = uow.ai_consent.reserve_ai_request(
+                user_id=message.from_user.id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+                now=utc_now(),
+                user_limit=limit,
+                global_limit=configured_global_limit,
+                reserve_kopecks=reserve_kopecks,
+                budget_kopecks=budget_kopecks,
+                period=reservation_period,
+            )
         if request_id is None:
             await message.answer(
                 "Месячный бюджет ИИ или лимит запросов исчерпан либо недостаточен."
@@ -3799,6 +3832,21 @@ async def ask_ai(message: Message):
         return
 
     try:
+        with _user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(message.from_user.id)
+            dispatch_allowed = uow.ai_consent.authorize_ai_dispatch(
+                user_id=message.from_user.id,
+                request_id=request_id,
+                privacy_version=PRIVACY_NOTICE_VERSION,
+            )
+        if not dispatch_allowed:
+            if not fail_ai_request_by_id(request_id):
+                logging.error("AI reservation release failed after dispatch denial")
+            await message.answer(
+                "Согласие на обработку или передачу данных ИИ изменилось. "
+                "Запрос не отправлен; при необходимости проверь /ai_consent и /privacy."
+            )
+            return
         answer, input_tokens, output_tokens, cost_kopecks = await answer_financial_question(
             safe_question, summary
         )
