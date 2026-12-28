@@ -114,3 +114,47 @@ def test_uncertain_ai_provider_failure_keeps_request_reservation_for_reconciliat
         message.answers[-1].lower()
     )
     assert "request-123" not in message.answers[-1]
+
+
+
+def test_paid_followup_requires_privacy_consent_before_entitlement_lookup(monkeypatch):
+    import asyncio
+
+    subscription_lookups = []
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(
+        commercial,
+        "get_subscription",
+        lambda user_id: subscription_lookups.append(user_id) or {"plan": "helper"},
+    )
+
+    message = FakeMessage("/calendar")
+    allowed = asyncio.run(commercial._require_paid_followup(message, "Календарь"))
+
+    assert allowed is False
+    assert subscription_lookups == []
+    assert "/privacy" in message.answers[-1]
+    assert "/accept_privacy" in message.answers[-1]
+
+
+def test_paid_followup_fails_closed_when_privacy_consent_cannot_be_checked(monkeypatch):
+    import asyncio
+
+    subscription_lookups = []
+
+    def fail_consent_lookup(user_id):
+        raise RuntimeError("private storage details")
+
+    monkeypatch.setattr(commercial, "has_privacy_consent", fail_consent_lookup)
+    monkeypatch.setattr(
+        commercial,
+        "get_subscription",
+        lambda user_id: subscription_lookups.append(user_id) or {"plan": "helper"},
+    )
+
+    message = FakeMessage("/calendar")
+    allowed = asyncio.run(commercial._require_paid_followup(message, "Календарь"))
+
+    assert allowed is False
+    assert subscription_lookups == []
+    assert "согласие" in message.answers[-1].lower()
