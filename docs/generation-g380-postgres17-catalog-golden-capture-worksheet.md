@@ -123,7 +123,7 @@ SELECT
     p.proname AS function_name,
     pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_arguments,
     l.lanname AS language_name,
-    pg_catalog.format_type(p.prorettype, NULL) AS return_type,
+    tn.nspname || '.' || rt.typname AS return_type_identity,
     p.prosecdef AS security_definer,
     p.proisstrict AS is_strict,
     p.provolatile AS volatility,
@@ -135,6 +135,10 @@ JOIN pg_catalog.pg_namespace AS n
   ON n.oid = p.pronamespace
 JOIN pg_catalog.pg_language AS l
   ON l.oid = p.prolang
+JOIN pg_catalog.pg_type AS rt
+  ON rt.oid = p.prorettype
+JOIN pg_catalog.pg_namespace AS tn
+  ON tn.oid = rt.typnamespace
 WHERE n.nspname = $1
   AND p.proname = 'reject_schema_migrations_mutation'
   AND p.pronargs = 0
@@ -144,7 +148,7 @@ ORDER BY p.oid;
 Acceptance:
 - exactly one matching zero-argument function;
 - language_name is plpgsql;
-- return type resolves to pg_catalog.trigger;
+- return_type_identity is exactly pg_catalog.trigger;
 - all function attributes match G376/R2;
 - exact source_body is captured without trimming, newline conversion, or display-layer normalization.
 
