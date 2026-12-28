@@ -42,6 +42,7 @@ from transaction_uow import (
     UserDataLifecycleCapability,
     UserDataPaidFollowupCapability,
     UserDataAIConsentCapability,
+    UserDataDiagnosticProgressCapability,
 )
 
 
@@ -120,6 +121,7 @@ class _UserDataUnitOfWork:
     lifecycle: UserDataLifecycleCapability
     paid_followup: UserDataPaidFollowupCapability
     ai_consent: UserDataAIConsentCapability
+    diagnostic_progress: UserDataDiagnosticProgressCapability
 
 
 class DefaultTransactionManager:
@@ -197,6 +199,8 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide a paid follow-up capability")
             if not isinstance(capabilities.ai_consent, UserDataAIConsentCapability):
                 raise TypeError("backend did not provide an AI consent capability")
+            if not isinstance(capabilities.diagnostic_progress, UserDataDiagnosticProgressCapability):
+                raise TypeError("backend did not provide a diagnostic progress capability")
             return _UserDataUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
@@ -204,6 +208,7 @@ class DefaultTransactionManager:
                 lifecycle=capabilities.lifecycle,
                 paid_followup=capabilities.paid_followup,
                 ai_consent=capabilities.ai_consent,
+                diagnostic_progress=capabilities.diagnostic_progress,
             )
 
         return self._unit_of_work(read_only=False, build=build)
