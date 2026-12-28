@@ -40,6 +40,8 @@ from readiness_contracts import (
     SchemaReadinessStatus,
 )
 from transaction_manager import DefaultTransactionManager
+from sqlite_transaction_lock_order import SQLiteTransactionLockOrder as _SQLiteLockOrder
+from sqlite_user_data_capabilities import SQLiteUserDataPrivacyConsentCapability
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
@@ -53,7 +55,6 @@ from transaction_uow import (
     SubscriptionChainCandidate,
     SubscriptionCancellationSnapshot,
     UserDataCapabilitySet,
-    UserPrivacyAcceptance,
 )
 from user_authorization_fence import (
     AuthorizationFenceConflict,
@@ -202,15 +203,6 @@ def _operation_values(record: ExternalOperationRecord) -> tuple[Any, ...]:
     )
 
 
-class _SQLiteLockOrder:
-    """Shared per-UoW state; prevents payment locking before the user fence."""
-
-    def __init__(self) -> None:
-        self.fence_user_id: int | None = None
-        self.fence_dispatch_blocked: bool | None = None
-        self.payment_user_id: int | None = None
-
-
 class SQLiteAuthorizationFenceCapability:
     def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
         self._connection = connection
@@ -271,34 +263,6 @@ class SQLiteAuthorizationFenceCapability:
             raise AuthorizationFenceConflict("authorization fence compare-and-swap failed")
         self._order.fence_dispatch_blocked = updated.dispatch_blocked
         return updated
-
-
-class SQLiteUserDataPrivacyConsentCapability:
-    """Read existing privacy-consent state only after the same user's fence is locked."""
-
-    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
-        self._connection = connection
-        self._order = order
-
-    def get_privacy_acceptance(self, *, user_id: int) -> UserPrivacyAcceptance | None:
-        _require_active_transaction(self._connection)
-        if type(user_id) is not int or user_id <= 0:
-            raise ValueError("user_id must be a positive integer")
-        if self._order.fence_user_id != user_id:
-            raise RuntimeError("authorization fence must be locked first for privacy-consent access")
-        cursor = self._connection.execute(
-            "SELECT user_id,accepted_at,version FROM privacy_acceptances WHERE user_id=?",
-            (user_id,),
-        )
-        row = _row_dict(cursor, cursor.fetchone())
-        if row is None:
-            return None
-        accepted_at = _load_dt(row["accepted_at"])
-        if accepted_at is None:
-            raise RuntimeError("privacy acceptance timestamp is missing")
-        return UserPrivacyAcceptance(
-            user_id=row["user_id"], accepted_at=accepted_at, version=row["version"],
-        )
 
 
 class SQLitePaymentTransactionCapability:
