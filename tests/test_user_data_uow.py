@@ -168,7 +168,7 @@ def test_user_data_uow_propagates_body_failure():
 def test_user_data_session_route_rejects_read_only():
     connection = _connection_with_lifecycle_rows()
     factory = SQLiteTransactionSessionFactory(
-        _connection_factory=lambda: connection,
+        _connection_factory=connection.new_connection,
         _capability_builder=sqlite_capability_builder,
     )
     session = factory()
