@@ -756,6 +756,7 @@ class UserDataCapabilitySet:
     privacy_consent: UserDataPrivacyConsentCapability
     lifecycle: UserDataLifecycleCapability
     paid_followup: UserDataPaidFollowupCapability
+    ai_consent: UserDataAIConsentCapability
 
 
 @dataclass(frozen=True, slots=True)
