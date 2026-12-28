@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -7,6 +8,7 @@ import pytest
 from sqlite_payment_capabilities import sqlite_capability_builder
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_manager import DefaultTransactionManager
+from transaction_uow import DiagnosticFinalizationCommand
 
 
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
@@ -49,6 +51,36 @@ def _connection(*, consent=True, blocked=False):
             snapshot_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, recorded_at TEXT NOT NULL,
             income_kopecks INTEGER NOT NULL, balance_kopecks INTEGER NOT NULL,
             debt_ratio TEXT, reserve_months TEXT, risk_level TEXT NOT NULL
+        );
+        CREATE TABLE user_answers (
+            user_id INTEGER PRIMARY KEY, income_kopecks INTEGER NOT NULL,
+            essential_expenses_kopecks INTEGER NOT NULL,
+            discretionary_expenses_kopecks INTEGER NOT NULL,
+            debt_payment_kopecks INTEGER NOT NULL, savings_kopecks INTEGER NOT NULL,
+            has_overdue INTEGER NOT NULL, tracks_expenses INTEGER NOT NULL,
+            has_budget INTEGER NOT NULL, impulse_spending INTEGER NOT NULL,
+            income_stability TEXT NOT NULL, current_step TEXT NOT NULL
+        );
+        CREATE TABLE action_tasks (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
+            due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+            completed_at TEXT, plan_id TEXT NOT NULL
+        );
+        CREATE TABLE task_reminders (
+            task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
+            next_at TEXT NOT NULL, last_sent_at TEXT
+        );
+        CREATE TABLE action_plan_revisions (
+            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, previous_plan_id TEXT,
+            source TEXT NOT NULL, created_at TEXT NOT NULL,
+            previous_open_count INTEGER NOT NULL, previous_done_count INTEGER NOT NULL,
+            new_task_count INTEGER NOT NULL
+        );
+        CREATE TABLE plan_diagnostic_links (
+            plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, snapshot_id TEXT NOT NULL,
+            recorded_at TEXT NOT NULL, income_kopecks INTEGER NOT NULL,
+            balance_kopecks INTEGER NOT NULL, debt_ratio TEXT, reserve_months TEXT,
+            risk_level TEXT NOT NULL
         );
         """
     )
@@ -208,4 +240,121 @@ def test_financial_history_requires_fence_and_bounded_limit():
             uow.financial_history.get_snapshots(
                 user_id=7, privacy_version=PRIVACY_VERSION, limit=13
             )
+    connection.close()
+
+
+def _diagnostic_finalization_command(*, plan_id=None, snapshot_id=None):
+    answers = {
+        "user_id": 7,
+        "income_kopecks": 5000000,
+        "essential_expenses_kopecks": 1200000,
+        "discretionary_expenses_kopecks": 300000,
+        "debt_payment_kopecks": 400000,
+        "savings_kopecks": 800000,
+        "has_overdue": False,
+        "tracks_expenses": True,
+        "has_budget": True,
+        "impulse_spending": False,
+        "income_stability": "unstable",
+        "current_step": "complete",
+    }
+    progress = dict(answers)
+    progress["income_stability"] = "stable"
+    progress["current_step"] = "stability"
+    progress["schema_version"] = 2
+    progress["last_message_id"] = 123
+    return DiagnosticFinalizationCommand(
+        user_id=7,
+        privacy_version=PRIVACY_VERSION,
+        answers_json=json.dumps(answers),
+        balance_kopecks=1000000,
+        debt_ratio="0.08",
+        reserve_months="0.67",
+        risk_level="medium",
+        task_titles=("Составить бюджет", "Сформировать резерв"),
+        due_days=(7, 14),
+        now=NOW,
+        plan_id=plan_id or uuid.uuid4().hex,
+        snapshot_id=snapshot_id or uuid.uuid4().hex,
+    ), progress
+
+
+def _insert_final_progress(connection, progress):
+    connection.execute(
+        "INSERT INTO diagnostic_progress VALUES (?,?,?)",
+        (7, json.dumps(progress), "stability"),
+    )
+    connection.commit()
+
+
+def test_diagnostic_finalization_commits_profile_snapshot_and_plan_atomically():
+    connection = _connection()
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is True
+
+    profile = connection.execute(
+        "SELECT income_stability,current_step FROM user_answers WHERE user_id=7"
+    ).fetchone()
+    assert tuple(profile) == ("unstable", "complete")
+    assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks WHERE status='open'").fetchone()[0] == 2
+    assert connection.execute("SELECT COUNT(*) FROM task_reminders WHERE enabled=1").fetchone()[0] == 2
+    assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM plan_diagnostic_links").fetchone()[0] == 1
+    connection.close()
+
+
+def test_diagnostic_finalization_exact_retry_is_idempotent():
+    connection = _connection()
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is True
+    retry, _ = _diagnostic_finalization_command()
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=retry) is False
+    assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks").fetchone()[0] == 2
+    connection.close()
+
+
+def test_diagnostic_finalization_fails_closed_without_current_consent():
+    connection = _connection(consent=False)
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is False
+    assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    connection.close()
+
+
+def test_diagnostic_finalization_rolls_back_every_write_on_plan_failure():
+    connection = _connection()
+    command, progress = _diagnostic_finalization_command()
+    _insert_final_progress(connection, progress)
+    connection.execute(
+        "CREATE TRIGGER reject_plan_revision BEFORE INSERT ON action_plan_revisions "
+        "BEGIN SELECT RAISE(ABORT,'forced plan revision failure'); END"
+    )
+    connection.commit()
+    manager = _manager(connection)
+    with pytest.raises(sqlite3.IntegrityError, match="forced plan revision failure"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM diagnostic_progress").fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks").fetchone()[0] == 0
     connection.close()
