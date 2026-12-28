@@ -5,7 +5,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER_SQL_PATH = ROOT / "migrations" / "postgres_schema_migrations_ledger_v1.sql"
-FENCE_SQL_PATH = ROOT / "migrations" / "postgres_user_authorization_fence_v1.sql"
 MANIFEST_PATH = ROOT / "migrations" / "postgres_migration_manifest_v1.json"
 
 
