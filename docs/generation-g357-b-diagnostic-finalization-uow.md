@@ -17,10 +17,12 @@ Move the complete diagnostic finalization operation behind a purpose-bound USER_
 - Preserved the final-step progress match, submitted income-stability answer, idempotent retry check, snapshot retention limit, prior-plan archival, reminder state, task scheduling, plan revision and diagnostic link.
 - Replaced the legacy multi-table transaction in `commercial_storage.finalize_diagnostic` with the USER_DATA UoW.
 - Updated the diagnostic comparison and `/financial_history` rendering to consume the typed financial-history snapshot objects returned by G357-A. This also removes the remaining direct legacy financial-history read from diagnostic completion.
+- Consent failure is surfaced as a storage error rather than the boolean idempotent-retry result, so the existing Telegram handler cannot mistake a rejected finalization for a successful diagnostic.
+- Kept the new SQLite finalization adapter in a dedicated module rather than expanding the already-large general user-data adapter file.
 
 ## Tests authored
 
-Added focused tests for:
+Added seven focused test functions for:
 - successful atomic finalization of profile, snapshot, tasks, reminders, revision and diagnostic link;
 - exact idempotent retry without duplicate snapshot or tasks;
 - missing privacy consent and blocked Authorization Fence;
