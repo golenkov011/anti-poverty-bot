@@ -1208,6 +1208,7 @@ async def p_stability(message: Message, state: FSMContext):
             result,
             task_titles,
             horizon_days=horizon_days,
+            expected_subscription_plan=subscription["plan"] if subscription else None,
         )
     except (sqlite3.Error, StorageError):
         log_exception_safely("Cannot atomically finalize diagnostic and action plan")
