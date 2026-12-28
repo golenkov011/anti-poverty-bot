@@ -611,3 +611,40 @@ class UserDataContext:
 5. Статический аудит не доказывает runtime корректность. Тесты, миграции, backup/restore и fault injection остаются обязательными и должны быть выполнены в разрешённое окно.
 
 Статус: карта добавлена в проектную документацию; runtime-код не изменён; тесты и GitHub Actions не запускались; production, Infrlo, Neon production и secrets не затронуты.
+
+
+## 22. Граница доверия legacy backfill helpers (28.12.2026)
+
+Повторная проверка `legacy_generation_migration.py`, `legacy_migration_batch_planner.py` и `tools/generation_migration_scope_validator.py` подтверждает, что это безопасные чистые helpers для классификации и планирования, но не полноценный механизм проверки источника или выполнения миграции.
+
+### 22.1. Что helpers действительно проверяют
+
+- `classify_legacy_row` разрешает `MAP_PRODUCT` только для PRODUCT-таблицы из allowlist, с валидным owner ID, переданным mapping, `mapping.verified == True` и точным совпадением legacy owner.
+- Payment, Operational и Consent Evidence остаются отдельными bounded contexts; MIXED и неодобренные PRODUCT-строки отправляются в quarantine.
+- SHA-256 поля проверяются на формат lowercase hex; агрегированный отчёт не выдаёт row keys, owner IDs или payload.
+- Batch planner проверяет полноту профилей утверждённого manifest, арифметику aggregate counts, классы таблиц, parent dependencies и детерминированный topological order.
+- Scope validator сопоставляет класс таблицы с ownership manifest и требует generation parent dependency для product rows.
+
+### 22.2. Что helpers не доказывают
+
+- `mapping.verified` — доверенное булево утверждение вызывающего кода, а не самостоятельная криптографическая проверка.
+- `consent_evidence_ref_hash` проверяется по формату; helper не загружает и не проверяет соответствующее доказательство согласия.
+- `LegacyRowIdentity.source_snapshot_id` сохраняется в DTO, но текущая функция классификации не сверяет его с идентификатором/контрольной суммой snapshot, из которого получен mapping.
+- `row_key_hash` и `row_fingerprint` валидируются по формату, но helper не пересчитывает их по реальным строкам.
+- Planner получает готовые aggregate counts и parent names; он не сканирует реальную БД, не сверяет строки и не выполняет SQL.
+- Unit tests используют искусственные объекты и не подтверждают классификацию реального production snapshot.
+
+### 22.3. Обязательные входные доказательства для будущего backfill
+
+До любого фактического применения mapping отдельный read-only profiler/verifier должен подтвердить и связать между собой:
+1. точный source snapshot ID, тип/версию схемы и контрольную сумму snapshot;
+2. воспроизводимый row key/fingerprint для каждой классифицируемой строки;
+3. точную связь legacy owner с generation mapping и основание этой связи;
+4. наличие и допустимость consent evidence там, где оно требуется политикой;
+5. полное покрытие ownership manifest, включая новые/смешанные/платёжные/операционные таблицы;
+6. равенство сумм mapped + quarantined + separate исходному row count по каждой таблице и всей БД;
+7. отдельное утверждение mapping/quarantine отчёта до записи DDL/backfill.
+
+Если любой источник, snapshot, mapping или evidence не совпадает, строка должна остаться в quarantine; нельзя подменять отсутствие доказательства ручным `verified=True` без документированного решения и аудита.
+
+Этот раздел фиксирует границу доверия текущих чистых helpers. Он не разрешает читать production snapshot, создавать mapping, выполнять backfill, менять схему или запускать миграции.
