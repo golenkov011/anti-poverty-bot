@@ -21,6 +21,7 @@ from transaction_uow import (
     ArchivedTaskSnapshot,
     TaskScheduleEventSnapshot,
     TaskScheduleHistorySnapshot,
+    PlanHistorySnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -433,6 +434,63 @@ class SQLiteUserDataPaidFollowupCapability:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         return expires_at > now
+
+    def get_plan_history(
+        self, *, user_id: int, privacy_version: str, now: datetime, limit: int
+    ) -> tuple[PlanHistorySnapshot, ...] | None:
+        """Read prior plan summaries and linked diagnostic facts under paid access."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("plan history limit must be between 1 and 20")
+        rows = self._connection.execute(
+            "SELECT tasks.plan_id,MIN(tasks.created_at) AS created_at,COUNT(*) AS total, "
+            "SUM(CASE WHEN tasks.status='archived_done' THEN 1 ELSE 0 END) AS completed, "
+            "MIN(tasks.due_at) AS first_due_at,MAX(tasks.due_at) AS last_due_at, "
+            "revision.source AS next_revision_source,revision.created_at AS revised_at, "
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count, "
+            "MAX(link.recorded_at) AS diagnostic_recorded_at, "
+            "MAX(link.snapshot_id) AS diagnostic_snapshot_id, "
+            "MAX(link.income_kopecks) AS diagnostic_income_kopecks, "
+            "MAX(link.balance_kopecks) AS diagnostic_balance_kopecks, "
+            "MAX(link.debt_ratio) AS diagnostic_debt_ratio, "
+            "MAX(link.reserve_months) AS diagnostic_reserve_months, "
+            "MAX(link.risk_level) AS diagnostic_risk_level "
+            "FROM action_tasks AS tasks LEFT JOIN action_plan_revisions AS revision "
+            "ON revision.previous_plan_id=tasks.plan_id "
+            "LEFT JOIN plan_diagnostic_links AS link "
+            "ON link.plan_id=tasks.plan_id AND link.user_id=tasks.user_id "
+            "WHERE tasks.user_id=? AND tasks.status IN ('archived','archived_done') "
+            "GROUP BY tasks.plan_id,revision.source,revision.created_at,"
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count "
+            "ORDER BY created_at DESC,tasks.plan_id DESC LIMIT ?",
+            (user_id, limit),
+        ).fetchall()
+        return tuple(
+            PlanHistorySnapshot(
+                plan_id=str(row[0]),
+                created_at=str(row[1]),
+                total=int(row[2] or 0),
+                completed=int(row[3] or 0),
+                first_due_at=str(row[4]),
+                last_due_at=str(row[5]),
+                next_revision_source=str(row[6]) if row[6] is not None else None,
+                revised_at=str(row[7]) if row[7] is not None else None,
+                previous_open_count=int(row[8]) if row[8] is not None else None,
+                previous_done_count=int(row[9]) if row[9] is not None else None,
+                new_task_count=int(row[10]) if row[10] is not None else None,
+                diagnostic_recorded_at=str(row[11]) if row[11] is not None else None,
+                diagnostic_snapshot_id=str(row[12]) if row[12] is not None else None,
+                diagnostic_income_kopecks=int(row[13]) if row[13] is not None else None,
+                diagnostic_balance_kopecks=int(row[14]) if row[14] is not None else None,
+                diagnostic_debt_ratio=float(row[15]) if row[15] is not None else None,
+                diagnostic_reserve_months=float(row[16]) if row[16] is not None else None,
+                diagnostic_risk_level=str(row[17]) if row[17] is not None else None,
+            )
+            for row in rows
+        )
 
     def get_task_schedule_history(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
