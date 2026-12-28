@@ -45,6 +45,12 @@ def _connection(*, consent=True, blocked=False):
         CREATE TABLE privacy_acceptances (
             user_id INTEGER PRIMARY KEY, accepted_at TEXT NOT NULL, version TEXT NOT NULL
         );
+        CREATE TABLE subscriptions (
+            user_id INTEGER PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
+            starts_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+            telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL DEFAULT 1,
+            last_payment_charge_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+        );
         CREATE TABLE diagnostic_progress (
             user_id INTEGER PRIMARY KEY, answers_json TEXT NOT NULL, current_step TEXT NOT NULL
         );
@@ -244,7 +250,7 @@ def test_financial_history_requires_fence_and_bounded_limit():
     connection.close()
 
 
-def _diagnostic_finalization_command(*, plan_id=None, snapshot_id=None):
+def _diagnostic_finalization_command(*, plan_id=None, snapshot_id=None, expected_subscription_plan=None):
     answers = {
         "user_id": 7,
         "income_kopecks": 5000000,
@@ -277,6 +283,7 @@ def _diagnostic_finalization_command(*, plan_id=None, snapshot_id=None):
         now=NOW,
         plan_id=plan_id or uuid.uuid4().hex,
         snapshot_id=snapshot_id or uuid.uuid4().hex,
+        expected_subscription_plan=expected_subscription_plan,
     ), progress
 
 
@@ -669,4 +676,63 @@ def test_completed_diagnostic_profile_does_not_expose_in_progress_answers():
             user_id=7, privacy_version=PRIVACY_VERSION
         )
     assert profile is None
+    connection.close()
+
+
+def test_diagnostic_finalization_rejects_subscription_plan_changed_after_preflight():
+    connection = _connection()
+    now = NOW.isoformat()
+    connection.execute(
+        "INSERT INTO subscriptions VALUES (7,'helper','active',?,?, 'charge-1',1,'charge-1',?)",
+        (now, (NOW.replace(day=29)).isoformat(), now),
+    )
+    command, progress = _diagnostic_finalization_command(expected_subscription_plan="premium")
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with pytest.raises(StorageError, match="subscription changed"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks").fetchone()[0] == 0
+    connection.close()
+
+
+def test_diagnostic_finalization_rejects_subscription_expired_before_atomic_commit():
+    connection = _connection()
+    now = NOW.isoformat()
+    expired = NOW.replace(day=27).isoformat()
+    connection.execute(
+        "INSERT INTO subscriptions VALUES (7,'premium','active',?,?, 'charge-1',1,'charge-1',?)",
+        (expired, expired, now),
+    )
+    command, progress = _diagnostic_finalization_command(expected_subscription_plan="premium")
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with pytest.raises(StorageError, match="subscription changed"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.diagnostic_finalization.finalize_diagnostic(command=command)
+    assert connection.execute("SELECT COUNT(*) FROM user_answers").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 0
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks").fetchone()[0] == 0
+    connection.close()
+
+
+def test_diagnostic_finalization_accepts_matching_active_subscription_plan():
+    connection = _connection()
+    now = NOW.isoformat()
+    expires = NOW.replace(day=29).isoformat()
+    connection.execute(
+        "INSERT INTO subscriptions VALUES (7,'premium','active',?,?, 'charge-1',1,'charge-1',?)",
+        (now, expires, now),
+    )
+    command, progress = _diagnostic_finalization_command(expected_subscription_plan="premium")
+    _insert_final_progress(connection, progress)
+    manager = _manager(connection)
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        assert uow.diagnostic_finalization.finalize_diagnostic(command=command) is True
+    assert connection.execute("SELECT COUNT(*) FROM action_tasks WHERE title LIKE 'Контрольная точка 90 дней%'").fetchone()[0] == 0
     connection.close()
