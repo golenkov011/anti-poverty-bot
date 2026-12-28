@@ -542,6 +542,18 @@ class AccountCloseCancellationReceipt:
 class UserDataLifecycleCapability(Protocol):
     """Atomic privacy revoke/account-close mutations inside the caller-owned UoW."""
 
+    def revoke_privacy_consent_for_user(
+        self, *, user_id: int, now: datetime
+    ) -> None:
+        """Create a blocked legacy fence if absent, revoke consent and erase data."""
+        ...
+
+    def begin_account_close_for_user(
+        self, *, user_id: int, now: datetime
+    ) -> UserAuthorizationFenceRecord:
+        """Persist ACCOUNT_CLOSE before any external cancellation call."""
+        ...
+
     def revoke_privacy_consent(
         self, *, transition: AuthorizationFenceTransition
     ) -> None:
