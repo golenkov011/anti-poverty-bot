@@ -32,9 +32,11 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 ### Plan creation and task carry-forward
 
 - `/carry_task` was migrated in G352 to the paid follow-up USER_DATA capability; the legacy helper remains but the inspected command no longer calls it.
-- `commercial.py` still calls `add_plan_tasks` for premium plan creation.
-- `add_plan_tasks` includes exact paid-charge and latest-premium-subscription validation before archiving the previous plan and inserting the new plan. Migrating it requires a narrow payment-proof capability composed with the user-data fence and a reviewed lock order; it must not be reduced to a separate preflight read.
-- The `/done`, `/reschedule`, and `/carry_task` commands are migrated; premium plan creation is not.
+- Premium plan creation was migrated in G353 to `PaymentSettlementCapability.create_premium_plan`, using the existing fenced FINALIZE payment UoW.
+- The capability revalidates the current privacy-consent version, exact paid Premium charge, active Premium subscription and latest-charge identity under the Authorization Fence then Payment lock order.
+- It preserves deterministic charge-derived plan identity, prior-plan archival, reminder disabling, new task/reminder creation and revision history.
+- The runtime helper still reads the profile after a consent preflight to derive task titles; the authoritative plan write rechecks consent and payment proof atomically.
+- The `/done`, `/reschedule`, `/carry_task`, and Premium plan-creation paths are now transaction-bound in the inspected runtime.
 
 ### Reminder settings and delivery
 
@@ -62,10 +64,10 @@ Static source inventory on the active integration branch. Inspected `bot.py`, `c
 ## Priority order
 
 1. Diagnostic progress read/write/delete migration is completed in G351; concurrent revoke/write runtime tests remain unexecuted.
-2. Design and migrate premium plan creation with a narrow, transaction-bound paid-charge proof; carry-forward is completed in G352.
+2. Premium plan creation is completed in G353; carry-forward is completed in G352.
 3. Migrate reminder settings reads/writes; A4.4 delivery lease remains blocked on schema approval.
 4. Migrate financial snapshot and expense-breakdown writers/readers.
-5. Inventory and fence all remaining AI usage/admin reconciliation operations by their accounting purpose, without suppressing confirmed provider-cost settlement.
+5. Continue repository-wide inventory of AI usage/admin reconciliation and other remaining writers, without suppressing confirmed provider-cost settlement.
 6. Only after repository-wide callsite proof, remove unused legacy deletion/profile helpers.
 
 ## Verification limitations
