@@ -1201,6 +1201,8 @@ async def p_stability(message: Message, state: FSMContext):
 
     try:
         subscription = get_subscription(message.from_user.id)
+        if subscription is not None and subscription["plan"] not in {"helper", "premium"}:
+            raise StorageError("Active subscription has an unsupported plan")
         horizon_days = 90 if subscription and subscription["plan"] == "premium" else 30
         task_titles = build_action_plan_titles(result.plan, subscription)
         finalize_diagnostic(
