@@ -22,6 +22,7 @@ from transaction_uow import (
     TaskScheduleEventSnapshot,
     TaskScheduleHistorySnapshot,
     PlanHistorySnapshot,
+    TaskReminderDeliverySnapshot,
 )
 from user_authorization_fence import (
     AuthorizationFenceReason,
@@ -593,6 +594,34 @@ class SQLiteUserDataPaidFollowupCapability:
         """Recheck current consent, open fence and paid entitlement before delivery."""
         return self._has_paid_access(
             user_id=user_id, privacy_version=privacy_version, now=now
+        )
+
+    def get_task_reminder_delivery_snapshot(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> TaskReminderDeliverySnapshot | None:
+        """Fetch task content only for a currently due reminder under paid access."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+            raise ValueError("Invalid task reminder identifier")
+        now_iso = now.astimezone(timezone.utc).isoformat()
+        row = self._connection.execute(
+            "SELECT tasks.task_id,tasks.title,tasks.due_at "
+            "FROM task_reminders AS reminders "
+            "JOIN action_tasks AS tasks "
+            "ON tasks.task_id=reminders.task_id AND tasks.user_id=reminders.user_id "
+            "JOIN user_reminders AS settings ON settings.user_id=reminders.user_id "
+            "WHERE reminders.user_id=? AND reminders.task_id=? "
+            "AND reminders.enabled=1 AND settings.enabled=1 "
+            "AND tasks.status='open' AND reminders.next_at<=?",
+            (user_id, task_id, now_iso),
+        ).fetchone()
+        if row is None:
+            return None
+        return TaskReminderDeliverySnapshot(
+            task_id=str(row[0]), title=str(row[1]), due_at=str(row[2])
         )
 
     def rebalance_overdue_tasks(
