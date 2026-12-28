@@ -132,10 +132,10 @@ class SQLiteUserDataPaidFollowupCapability:
             "UPDATE task_reminders SET enabled=0 WHERE task_id=? AND user_id=?",
             (task_id, user_id),
         )
-        # Reuse the established calendar algorithm on this same connection and transaction.
-        from commercial_storage import _rebalance_overdue_tasks_in_transaction
-        adjusted = _rebalance_overdue_tasks_in_transaction(
-            self._connection, user_id, now
+        # Reuse the canonical scheduling policy on this same connection and transaction.
+        from task_schedule import rebalance_overdue_tasks_in_transaction
+        adjusted = rebalance_overdue_tasks_in_transaction(
+            self._connection, user_id, now, lambda connection, query, params: connection.execute(query, params)
         )
         counts = self._connection.execute(
             "SELECT COUNT(*),SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) "
