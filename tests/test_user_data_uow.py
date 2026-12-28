@@ -547,6 +547,7 @@ def test_privacy_revoke_cannot_replace_account_close_fence(tmp_path):
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone()
     assert fence == (2, 1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 0
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     observer.close()
 
