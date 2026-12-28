@@ -22,6 +22,7 @@ from transaction_uow import (
     SubscriptionUpdateApplicationCapability,
     AuthorizationFenceCapability,
     PaymentTransactionCapability,
+    UserDataCapabilitySet,
 )
 
 
@@ -36,7 +37,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability,
+    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability,
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -126,6 +127,22 @@ class SQLiteTransactionSession:
                     # cleanup to the manager, which owns session.close().
                     _add_cleanup_note(exc, "SQLite begin cleanup rollback", rollback_error)
             raise
+
+    def user_data_capabilities(self) -> UserDataCapabilitySet:
+        """Build only user-data and fence capabilities for a fresh write transaction."""
+        self._require_active()
+        if self._read_only is not False:
+            raise RuntimeError("User data capabilities require a write transaction")
+        if self._capabilities_built:
+            raise RuntimeError("SQLite transaction capabilities were already built")
+
+        capabilities = self._capability_builder(
+            self._connection, TransactionPurpose.USER_DATA
+        )
+        if not isinstance(capabilities, UserDataCapabilitySet):
+            raise TypeError("SQLite capability builder returned an invalid user-data capability set")
+        self._capabilities_built = True
+        return capabilities
 
     def payment_capabilities(self, *, purpose: TransactionPurpose) -> PaymentCapabilitySet:
         """Build the payment-only capability set for an active write transaction."""
