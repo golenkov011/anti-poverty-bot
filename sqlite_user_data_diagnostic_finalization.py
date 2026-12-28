@@ -16,29 +16,6 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
         self._connection = connection
         self._order = order
 
-    def authorize_diagnostic_delivery(
-        self, *, user_id: int, privacy_version: str
-    ) -> bool:
-        """Recheck consent and authorization in the caller's transaction before Telegram delivery."""
-        if not self._connection.in_transaction:
-            raise RuntimeError("diagnostic delivery authorization requires its owning transaction")
-        if type(user_id) is not int or user_id <= 0:
-            raise ValueError("diagnostic delivery user_id must be a positive integer")
-        if not isinstance(privacy_version, str) or not privacy_version.strip():
-            raise ValueError("diagnostic delivery privacy_version is required")
-        if self._order.fence_user_id != user_id:
-            raise RuntimeError("authorization fence must be locked first for diagnostic delivery")
-
-        fence = self._connection.execute(
-            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
-            (user_id,),
-        ).fetchone()
-        acceptance = self._connection.execute(
-            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
-            (user_id, privacy_version),
-        ).fetchone()
-        return fence is not None and not bool(fence[0]) and acceptance is not None
-
     def finalize_diagnostic(self, *, command: DiagnosticFinalizationCommand) -> bool:
         if not self._connection.in_transaction:
             raise RuntimeError("diagnostic finalization requires its owning transaction")
