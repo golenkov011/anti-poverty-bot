@@ -24,7 +24,7 @@ Authority and limits:
 
 The following are recommendations for a future owner approval. They are not recorded as approved until the owner explicitly approves the exact packet and scope.
 
-### O373-01 — PostgreSQL fence representation
+### O372A-01 — PostgreSQL fence representation
 
 Recommended logical-to-physical mapping:
 
@@ -46,7 +46,7 @@ Use PostgreSQL-native BOOLEAN, not SQLite INTEGER 0/1. Keep the existing domain 
 
 Reason to keep `updated_at` as TEXT in the first parity slice: current SQLite fence storage and the approved logical contract serialize timestamps as text. Moving it to TIMESTAMPTZ would require an explicit conversion/round-trip contract and is not needed to solve the missing-table blocker. The adapter must serialize one canonical UTC form for newly written fence values and safely parse supported existing values; no silent normalization of unknown rows.
 
-### O373-02 — Initial fence state and bootstrap
+### O372A-02 — Initial fence state and bootstrap
 
 Recommended invariant:
 - a newly bootstrapped fence is always version=0, blocked=true, reason=NULL;
@@ -66,7 +66,7 @@ Special cases:
 
 For a genuinely empty new database, the migration candidate set may be empty. This must be established by approved target inspection, not assumed from the name of a branch, project or environment.
 
-### O373-03 — Existing-user consent and new-user lifecycle
+### O372A-03 — Existing-user consent and new-user lifecycle
 
 Keep the migration and runtime lifecycle separate.
 
@@ -94,7 +94,7 @@ Existing user with consent row but no fence:
 - use the explicit consent lifecycle only after the product's user-facing re-consent path is approved and available;
 - do not backfill an unblocked state.
 
-### O373-04 — Ownership and referential integrity
+### O372A-04 — Ownership and referential integrity
 
 Recommended enforcement layers:
 - database: primary keys, unique constraints, NOT NULL, positive numeric bounds, stable enums, row-local state checks, and foreign keys where existing data and deletion semantics prove safe;
@@ -113,7 +113,7 @@ Use RESTRICT/NO ACTION as the initial deletion posture. Do not use cascading del
 
 No FK is approved by this packet. Each candidate requires row-count/orphan analysis and a specific delete/update action decision.
 
-### O373-05 — Boolean, integer and timestamp compatibility
+### O372A-05 — Boolean, integer and timestamp compatibility
 
 - Fence `dispatch_blocked` is PostgreSQL BOOLEAN.
 - `user_answers` already declares native BOOLEAN fields; bind Python bool values there.
@@ -123,7 +123,7 @@ No FK is approved by this packet. Each candidate requires row-count/orphan analy
 - Keep `expense_breakdowns.data_json` as TEXT for initial parity; JSONB is a separate schema and adapter change.
 - Do not use a global bool/int or timestamp conversion that ignores the declared column contract.
 
-### O373-06 — Index design
+### O372A-06 — Index design
 
 Retain existing primary/unique keys and indexes. A query-driven index review should at least evaluate:
 
@@ -180,14 +180,14 @@ The following decisions should be approved as a complete packet or explicitly re
 
 | ID | Recommended choice | Boundary |
 |---|---|---|
-| O373-01 | PostgreSQL fence uses BIGINT + BOOLEAN + TEXT with exact domain CHECK invariants | No SQL authoring/execution |
-| O373-02 | Bootstrap every candidate user to version-zero blocked; never auto-restore from legacy consent | No target read or data write |
-| O373-03 | New-user bootstrap + explicit consent grant are one USER_DATA transaction; legacy consent without fence remains blocked | No runtime implementation |
-| O373-04 | Layered constraints; FK candidates individually proven; RESTRICT/NO ACTION, no cascade | No FK/index DDL |
-| O373-05 | Per-column bool/integer mapping; preserve TEXT timestamps/JSON initially | No type migration/backfill |
-| O373-06 | Query-driven candidate indexes only; avoid duplicates | No index DDL |
-| O373-07 | PostgreSQL-specific migration ledger/runner/readiness review; startup readiness read-only | No runner implementation |
-| O373-08 | Exact isolated test target must be separately named and approved before inspection or execution | No Neon/Infrlo access |
+| O372A-01 | PostgreSQL fence uses BIGINT + BOOLEAN + TEXT with exact domain CHECK invariants | No SQL authoring/execution |
+| O372A-02 | Bootstrap every candidate user to version-zero blocked; never auto-restore from legacy consent | No target read or data write |
+| O372A-03 | New-user bootstrap + explicit consent grant are one USER_DATA transaction; legacy consent without fence remains blocked | No runtime implementation |
+| O372A-04 | Layered constraints; FK candidates individually proven; RESTRICT/NO ACTION, no cascade | No FK/index DDL |
+| O372A-05 | Per-column bool/integer mapping; preserve TEXT timestamps/JSON initially | No type migration/backfill |
+| O372A-06 | Query-driven candidate indexes only; avoid duplicates | No index DDL |
+| O372A-07 | PostgreSQL-specific migration ledger/runner/readiness review; startup readiness read-only | No runner implementation |
+| O372A-08 | Exact isolated test target must be separately named and approved before inspection or execution | No Neon/Infrlo access |
 
 Owner approval of these design choices would still not authorize:
 - executable DDL or migration payload authoring;
