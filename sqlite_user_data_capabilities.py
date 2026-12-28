@@ -118,11 +118,23 @@ class SQLiteUserDataLifecycleCapability:
             raise TypeError("cancellation must be an AccountCloseCancellationReceipt")
         if cancellation.user_id != transition.user_id:
             raise ValueError("cancellation receipt does not match the account owner")
-        if cancellation.outcome not in {
-            AccountCloseCancellationOutcome.SUCCEEDED,
-            AccountCloseCancellationOutcome.ALREADY_DISABLED,
-        }:
-            raise ValueError("account close requires a terminal cancellation result")
+        if cancellation.outcome is AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION:
+            subscription = self._connection.execute(
+                "SELECT status FROM subscriptions WHERE user_id=?",
+                (transition.user_id,),
+            ).fetchone()
+            if subscription is not None and subscription[0] == "active":
+                raise ValueError("active subscription requires exact cancellation evidence")
+        else:
+            subscription = self._connection.execute(
+                "SELECT telegram_charge_id FROM subscriptions WHERE user_id=?",
+                (transition.user_id,),
+            ).fetchone()
+            if (
+                subscription is None
+                or subscription[0] != cancellation.initial_charge_id
+            ):
+                raise ValueError("cancellation receipt does not match the current subscription chain")
         if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         self._authorization_fence.transition_authorization_fence(transition)
