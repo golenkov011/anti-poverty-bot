@@ -49,6 +49,7 @@ from sqlite_user_data_capabilities import (
     SQLiteUserDataDiagnosticProgressCapability,
 )
 from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
+from sqlite_user_data_expense_capability import SQLiteUserDataExpenseBreakdownCapability
 from sqlite_transaction_session import SQLiteTransactionSessionFactory
 from transaction_uow import (
     PaymentCapabilitySet,
@@ -2326,6 +2327,7 @@ def sqlite_capability_builder(
             ai_consent=SQLiteUserDataAIConsentCapability(connection, order),
             diagnostic_progress=SQLiteUserDataDiagnosticProgressCapability(connection, order),
             reminder_settings=SQLiteUserDataReminderSettingsCapability(connection, order),
+            expense_breakdowns=SQLiteUserDataExpenseBreakdownCapability(connection, order),
         )
     if purpose is TransactionPurpose.INBOX_RECEIVE:
         return SQLitePaymentEventCapability(connection)
