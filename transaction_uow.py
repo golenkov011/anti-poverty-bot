@@ -573,6 +573,7 @@ class DiagnosticFinalizationCommand:
     now: datetime
     plan_id: str
     snapshot_id: str
+    expected_subscription_plan: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.user_id) is not int or self.user_id <= 0:
@@ -585,6 +586,8 @@ class DiagnosticFinalizationCommand:
             raise ValueError("diagnostic finalization balance is outside the supported range")
         if not isinstance(self.risk_level, str) or not self.risk_level or len(self.risk_level) > 64:
             raise ValueError("diagnostic finalization risk level must be bounded")
+        if self.expected_subscription_plan not in {None, "helper", "premium"}:
+            raise ValueError("diagnostic finalization subscription plan is invalid")
         if not isinstance(self.task_titles, tuple) or not self.task_titles or len(self.task_titles) > 100:
             raise ValueError("diagnostic finalization requires a bounded non-empty task tuple")
         if any(not isinstance(title, str) or not title.strip() or len(title.strip()) > 500 for title in self.task_titles):
