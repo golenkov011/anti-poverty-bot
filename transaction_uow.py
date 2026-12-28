@@ -542,6 +542,12 @@ class AccountCloseCancellationReceipt:
 class UserDataLifecycleCapability(Protocol):
     """Atomic privacy revoke/account-close mutations inside the caller-owned UoW."""
 
+    def accept_privacy_consent_for_user(
+        self, *, user_id: int, version: str, now: datetime
+    ) -> None:
+        """Persist explicit consent and restore dispatch in the same transaction."""
+        ...
+
     def revoke_privacy_consent_for_user(
         self, *, user_id: int, now: datetime
     ) -> None:
