@@ -4090,6 +4090,9 @@ async def reminder_worker(bot):
                 delivery_attempted = False
                 try:
                     try:
+                        if not authorize_paid_followup_delivery(user_id):
+                            update_reminder_settings_uow(user_id, enabled=False)
+                            continue
                         snapshot = get_task_reminder_delivery_snapshot(user_id, task_id)
                     except Exception as exc:
                         logging.error(
