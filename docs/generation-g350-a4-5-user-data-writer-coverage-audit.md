@@ -1,0 +1,74 @@
+# Generation G350 — A4.5 user-data writer/reader coverage audit
+
+Date: 2026-12-28
+
+## Scope and method
+
+Static source inventory on the active integration branch. Inspected `bot.py`, `commercial.py`, `commercial_storage.py`, `storage.py`, `sqlite_user_data_capabilities.py`, and `sqlite_payment_capabilities.py`. This is a source audit, not a runtime trace or proof that no other dynamic caller exists.
+
+## Current transaction-bound paths
+
+| Data / operation | Current boundary |
+|---|---|
+| Privacy consent acceptance, revoke, account close | A3 USER_DATA lifecycle UoW in SQLite; PostgreSQL fail-closed |
+| Paid progress snapshot | A4.1 USER_DATA paid-follow-up capability |
+| Mark task done + reminder disable + calendar adaptation | A4.1 USER_DATA paid-follow-up capability |
+| Manual task reschedule + history + reminder update | A4.1 USER_DATA paid-follow-up capability |
+| AI consent opt-in/revoke | A4.2 AI-only capability in USER_DATA UoW |
+| AI quota reservation + request creation | A4.2 same transaction as consent/entitlement checks |
+| AI provider dispatch authorization | A4.2 immediate pre-provider UoW checkpoint |
+| AI answer delivery authorization | A4.3 post-settlement UoW checkpoint |
+| Payment, refund and Telegram subscription update flows | Existing purpose-specific payment UoWs; outside this user-data inventory |
+
+## Remaining direct or legacy paths
+
+### Diagnostic profile and in-progress questionnaire
+
+- `bot.py` calls `save_progress` while advancing diagnostic steps and `delete_progress` on cancellation. These functions in `storage.py` open their own transactions and do not acquire the Authorization Fence.
+- The diagnostic start flow performs a separate privacy-consent read before collecting or loading answers. A consent revoke can race a later legacy progress write unless each writer is moved behind a transaction-bound capability.
+- `storage.py` still defines `save_user`, `complete_diagnostic`, and `delete_user`. No direct callsite for these three helpers was found in the inspected `bot.py` and `commercial.py`; they remain legacy callable surfaces until a repository-wide callsite/test audit permits safe removal.
+
+### Plan creation and task carry-forward
+
+- `commercial.py` still calls `add_plan_tasks` and `carry_forward_archived_task`.
+- Both storage functions in `commercial_storage.py` write action-plan/task/reminder rows through their own database transactions, not the new USER_DATA UoW.
+- The `/done` and `/reschedule` commands are migrated, but plan creation and carry-forward are not.
+
+### Reminder settings and delivery
+
+- `/reminders on/off`, interval, timezone and daily-time changes call legacy storage functions that write `user_reminders` and may update `task_reminders` outside the USER_DATA UoW.
+- Reminder worker due-list reads, eligibility rechecks, and post-send advancement are separate storage transactions. No durable claim/lease exists; G349 records why a source-only workaround is unsafe.
+- A4.4 requires additive claim/lease schema and adapters before implementation.
+
+### Financial snapshots and expense data
+
+- Financial snapshot and expense-breakdown writes remain in legacy `commercial_storage.py` transactions.
+- They are not yet composed with a current-consent check and same-user Authorization Fence lock in one USER_DATA UoW.
+
+### AI usage settlement and reconciliation
+
+- AI request reservation is now transaction-bound to AI consent.
+- Post-provider usage settlement and admin reconciliation remain separate accounting/reconciliation transactions. They must continue to settle confirmed provider costs even if the user revokes consent after dispatch; this is not permission to send additional data to the provider or deliver the answer.
+
+## Legacy deletion helpers
+
+- `commercial_storage.delete_account_data` remains a direct multi-table delete plus local subscription update, without the A3 ACCOUNT_CLOSE fence/cancellation receipt flow.
+- The only occurrence found in the inspected application files was the function definition in `commercial_storage.py`; no callsite was found in `bot.py` or `commercial.py`.
+- `storage.delete_user` deletes diagnostic rows directly and has no callsite found in the inspected runtime modules.
+- Neither helper is removed in this audit. Dead-code removal needs a full repository/test callsite review and is kept separate from behavior changes.
+
+## Priority order
+
+1. Migrate diagnostic progress writers/readers to purpose-bound capabilities; include concurrent revoke/write tests.
+2. Migrate plan creation and carry-forward task writes.
+3. Migrate reminder settings reads/writes; A4.4 delivery lease remains blocked on schema approval.
+4. Migrate financial snapshot and expense-breakdown writers/readers.
+5. Inventory and fence all remaining AI usage/admin reconciliation operations by their accounting purpose, without suppressing confirmed provider-cost settlement.
+6. Only after repository-wide callsite proof, remove unused legacy deletion/profile helpers.
+
+## Verification limitations
+
+- Static inspection only; no tests, build, lint or runtime execution.
+- No database or production access.
+- No schema, DDL, migration, Telegram, provider, merge or deployment changes.
+- PostgreSQL USER_DATA adapter remains absent and fail-closed.
