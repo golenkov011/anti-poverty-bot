@@ -748,6 +748,12 @@ class UserDataAIConsentCapability(Protocol):
         """Recheck AI/privacy consent and reservation immediately before provider dispatch."""
         ...
 
+    def authorize_ai_answer_delivery(
+        self, *, user_id: int, request_id: str, privacy_version: str
+    ) -> bool:
+        """Recheck consent and settled request immediately before delivering the answer."""
+        ...
+
 
 class UserDataCapabilitySet:
     """Exact capabilities exposed only to the USER_DATA transaction purpose."""
