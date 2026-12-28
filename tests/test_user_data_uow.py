@@ -12,6 +12,7 @@ from transaction_uow import (
     AccountCloseCancellationReceipt,
     TransactionPurpose,
     UserDataCapabilitySet,
+    UserDataLifecycleCapability,
     UserPrivacyAcceptance,
 )
 from user_authorization_fence import (
@@ -92,6 +93,7 @@ def test_user_data_uow_is_a_write_purpose_with_its_own_exact_capability_set():
         assert uow.purpose is TransactionPurpose.USER_DATA
         assert uow.authorization_fence is not None
         assert uow.privacy_consent is not None
+        assert isinstance(uow.lifecycle, UserDataLifecycleCapability)
         assert not hasattr(uow, "payment")
         assert not hasattr(uow, "external_operations")
         assert connection.in_transaction
@@ -161,6 +163,7 @@ def test_user_data_capability_builder_returns_a_narrow_capability_set():
     connection.execute("BEGIN IMMEDIATE")
     capabilities = sqlite_capability_builder(connection, TransactionPurpose.USER_DATA)
     assert isinstance(capabilities, UserDataCapabilitySet)
+    assert isinstance(capabilities.lifecycle, UserDataLifecycleCapability)
     assert not hasattr(capabilities, "payment")
     assert not hasattr(capabilities, "external_operations")
     connection.rollback()
@@ -332,4 +335,31 @@ def test_user_data_lifecycle_rolls_back_fence_transition_when_product_delete_fai
     ).fetchone()
     assert fence == (1, 0, "authorized_restore")
     assert connection.execute("SELECT COUNT(*) FROM privacy_acceptances WHERE user_id=7").fetchone()[0] == 1
+    connection.close()
+
+
+
+def test_account_close_rejects_cancellation_receipt_for_another_user():
+    connection = _connection_with_lifecycle_rows()
+    _seed_user_product_data(connection)
+    manager = _manager(connection)
+
+    with pytest.raises(ValueError, match="does not match the account owner"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.lifecycle.close_account(
+                transition=_blocked_transition(AuthorizationFenceReason.ACCOUNT_CLOSE),
+                cancellation=AccountCloseCancellationReceipt(
+                    user_id=8,
+                    outcome=AccountCloseCancellationOutcome.ALREADY_DISABLED,
+                    verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+                ),
+                now=datetime(2026, 12, 28, tzinfo=timezone.utc),
+            )
+
+    fence = connection.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone()
+    assert fence == (1, 0, "authorized_restore")
+    assert connection.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
     connection.close()
