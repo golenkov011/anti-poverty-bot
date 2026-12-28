@@ -624,3 +624,90 @@ def test_commercial_storage_lifecycle_fails_closed_without_postgres_adapter(monk
     monkeypatch.setenv("STORAGE_BACKEND", "postgres")
     with pytest.raises(commercial_storage.StorageError, match="PostgreSQL user-data lifecycle adapter"):
         commercial_storage.revoke_privacy_consent(7)
+
+
+
+def test_commercial_storage_account_close_commits_fence_then_finalizes_with_exact_receipt(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "commercial-storage-account-close.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute(
+        "INSERT INTO telegram_subscription_chains (user_id,initial_charge_id,auto_renew) "
+        "VALUES (7,'charge-7','enabled')"
+    )
+    setup.commit()
+    setup.close()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+
+    fence = commercial_storage.begin_account_close(7)
+    assert fence.dispatch_blocked is True
+    assert fence.reason is AuthorizationFenceReason.ACCOUNT_CLOSE
+    state = commercial_storage.get_account_close_subscription_state(7)
+    assert state["subscription"]["telegram_charge_id"] == "charge-7"
+    assert state["chain_auto_renew"] == "enabled"
+
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        "UPDATE subscriptions SET auto_renew=0 WHERE user_id=7"
+    )
+    connection.execute(
+        "UPDATE telegram_subscription_chains SET auto_renew='disabled' "
+        "WHERE user_id=7 AND initial_charge_id='charge-7'"
+    )
+    connection.commit()
+    connection.close()
+
+    commercial_storage.finalize_account_close(
+        7,
+        AccountCloseCancellationReceipt(
+            user_id=7,
+            outcome=AccountCloseCancellationOutcome.SUCCEEDED,
+            verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+            initial_charge_id="charge-7",
+        ),
+    )
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone() == (3, 1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute(
+        "SELECT status,auto_renew FROM subscriptions WHERE user_id=7"
+    ).fetchone() == ("cancelled", 0)
+    assert observer.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+def test_commercial_storage_account_close_keeps_fence_and_data_if_provider_chain_unknown(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "commercial-storage-unknown-chain.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute(
+        "UPDATE subscriptions SET status='cancelled',auto_renew=0 WHERE user_id=7"
+    )
+    setup.execute(
+        "INSERT INTO telegram_subscription_chains (user_id,initial_charge_id,auto_renew) "
+        "VALUES (7,'charge-7','unknown')"
+    )
+    setup.commit()
+    setup.close()
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+
+    commercial_storage.begin_account_close(7)
+    receipt = AccountCloseCancellationReceipt(
+        user_id=7,
+        outcome=AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION,
+        verified_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValueError, match="enabled or unknown provider chain"):
+        commercial_storage.finalize_account_close(7, receipt)
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
+    ).fetchone() == (1, "account_close")
+    assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
