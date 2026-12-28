@@ -128,11 +128,20 @@ class SQLiteUserDataLifecycleCapability:
             raise ValueError("cancellation receipt does not match the account owner")
         if cancellation.outcome is AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION:
             subscription = self._connection.execute(
-                "SELECT status FROM subscriptions WHERE user_id=?",
+                "SELECT status,auto_renew FROM subscriptions WHERE user_id=?",
                 (transition.user_id,),
             ).fetchone()
-            if subscription is not None and subscription[0] == "active":
-                raise ValueError("active subscription requires exact cancellation evidence")
+            if subscription is not None and (
+                subscription[0] == "active" or bool(subscription[1])
+            ):
+                raise ValueError("active or auto-renewing subscription requires exact cancellation evidence")
+            active_chain = self._connection.execute(
+                "SELECT initial_charge_id FROM telegram_subscription_chains "
+                "WHERE user_id=? AND auto_renew IN ('enabled','unknown') LIMIT 1",
+                (transition.user_id,),
+            ).fetchone()
+            if active_chain is not None:
+                raise ValueError("enabled or unknown provider chain requires exact cancellation evidence")
         else:
             subscription = self._connection.execute(
                 "SELECT telegram_charge_id FROM subscriptions WHERE user_id=?",
@@ -143,6 +152,13 @@ class SQLiteUserDataLifecycleCapability:
                 or subscription[0] != cancellation.initial_charge_id
             ):
                 raise ValueError("cancellation receipt does not match the current subscription chain")
+            chain = self._connection.execute(
+                "SELECT auto_renew FROM telegram_subscription_chains "
+                "WHERE user_id=? AND initial_charge_id=?",
+                (transition.user_id, cancellation.initial_charge_id),
+            ).fetchone()
+            if chain is not None and chain[0] != "disabled":
+                raise ValueError("provider chain is not locally confirmed disabled")
         if (
             not isinstance(now, datetime)
             or now.tzinfo is None
