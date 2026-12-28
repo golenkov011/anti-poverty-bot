@@ -29,6 +29,7 @@ from transaction_uow import (
 )
 from commercial_storage import (
     finalize_diagnostic,
+    authorize_diagnostic_delivery,
     get_subscription,
     get_account_close_subscription_state,
     begin_account_close,
@@ -1202,9 +1203,29 @@ async def p_stability(message: Message, state: FSMContext):
             "временно недоступно. История не изменена."
         )
 
+    try:
+        if not authorize_diagnostic_delivery(message.from_user.id):
+            await state.clear()
+            return
+    except Exception:
+        log_exception_safely("Diagnostic result delivery authorization failed")
+        await state.clear()
+        return
+
     await message.answer(
         result_text,
         reply_markup=get_kb("Начать диагностику"),
     )
+
+    # Recheck separately: consent may be revoked after the first Telegram send.
+    try:
+        if not authorize_diagnostic_delivery(message.from_user.id):
+            await state.clear()
+            return
+    except Exception:
+        log_exception_safely("Diagnostic comparison delivery authorization failed")
+        await state.clear()
+        return
+
     await message.answer(comparison_text)
     await state.clear()
