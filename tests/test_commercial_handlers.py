@@ -2848,7 +2848,9 @@ async def test_tariff_callback_uses_clicking_user_identity(monkeypatch):
         calls.append((message, plan, user_id))
 
     monkeypatch.setattr(commercial, "_buy", fake_buy)
+    monkeypatch.setattr(commercial, "Message", FakeMessage)
     message = FakeMessage("/plans", FakeBot(), user_id=1)
+    message.chat = SimpleNamespace(type="private", id=9002)
 
     class Query:
         data = "buy:premium"
@@ -2887,6 +2889,7 @@ async def test_terms_callback_records_acceptance_only_after_button_press(monkeyp
     accepted = []
     monkeypatch.setattr(commercial, "accept_terms", lambda user_id, version: accepted.append((user_id, version)))
     message = FakeMessage("/terms", FakeBot(), user_id=1)
+    message.chat = SimpleNamespace(type="private", id=9011)
 
     class Query:
         data = "accept_terms"
@@ -2905,6 +2908,62 @@ async def test_terms_callback_records_acceptance_only_after_button_press(monkeyp
     assert accepted == [(9011, commercial.TERMS_VERSION)]
     assert query.answers[0][0] == ("Подтверждение сохранено.",)
     assert "Подтверждение ознакомления" in message.answers[0]
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chat_type,chat_id", [("group", -100123), ("supergroup", -100456), ("private", 9013)])
+async def test_terms_callback_rejects_non_private_or_foreign_chat(monkeypatch, chat_type, chat_id):
+    accepted = []
+    monkeypatch.setattr(commercial, "accept_terms", lambda user_id, version: accepted.append((user_id, version)))
+    message = FakeMessage("/terms", FakeBot(), user_id=1)
+    message.chat = SimpleNamespace(type=chat_type, id=chat_id)
+
+    class Query:
+        data = "accept_terms"
+        from_user = SimpleNamespace(id=9012)
+
+        def __init__(self):
+            self.message = message
+            self.answers = []
+
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    query = Query()
+    await commercial.accept_terms_callback(query)
+
+    assert accepted == []
+    assert query.answers
+    assert "личном чате" in query.answers[0][0][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chat_type,chat_id", [("group", -100123), ("supergroup", -100456), ("private", 9013)])
+async def test_buy_callback_rejects_non_private_or_foreign_chat(monkeypatch, chat_type, chat_id):
+    calls = []
+    monkeypatch.setattr(commercial, "_buy", lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(commercial, "Message", FakeMessage)
+    message = FakeMessage("/plans", FakeBot(), user_id=1)
+    message.chat = SimpleNamespace(type=chat_type, id=chat_id)
+
+    class Query:
+        data = "buy:premium"
+        from_user = SimpleNamespace(id=9012)
+
+        def __init__(self):
+            self.message = message
+            self.answers = []
+
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    query = Query()
+    await commercial.buy_plan_callback(query)
+
+    assert calls == []
+    assert query.answers
+    assert "личном чате" in query.answers[0][0][0]
 
 
 @pytest.mark.asyncio
