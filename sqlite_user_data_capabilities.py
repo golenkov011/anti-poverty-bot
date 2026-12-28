@@ -5,7 +5,12 @@ import sqlite3
 from datetime import datetime, timezone
 
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder
-from transaction_uow import AuthorizationFenceCapability, UserPrivacyAcceptance
+from transaction_uow import (
+    AccountCloseCancellationOutcome,
+    AccountCloseCancellationReceipt,
+    AuthorizationFenceCapability,
+    UserPrivacyAcceptance,
+)
 from user_authorization_fence import (
     AuthorizationFenceReason,
     AuthorizationFenceTransition,
@@ -104,10 +109,20 @@ class SQLiteUserDataLifecycleCapability:
         self._delete_product_rows(user_id=transition.user_id, tables=self._REVOKE_TABLES)
 
     def close_account(
-        self, *, transition: AuthorizationFenceTransition, now: datetime
+        self, *, transition: AuthorizationFenceTransition,
+        cancellation: AccountCloseCancellationReceipt, now: datetime
     ) -> None:
-        """Persist the account-close tombstone and erase account data atomically."""
+        """Persist close only after a verified terminal provider-cancellation result."""
         self._require_fence(transition, AuthorizationFenceReason.ACCOUNT_CLOSE)
+        if not isinstance(cancellation, AccountCloseCancellationReceipt):
+            raise TypeError("cancellation must be an AccountCloseCancellationReceipt")
+        if cancellation.user_id != transition.user_id:
+            raise ValueError("cancellation receipt does not match the account owner")
+        if cancellation.outcome not in {
+            AccountCloseCancellationOutcome.SUCCEEDED,
+            AccountCloseCancellationOutcome.ALREADY_DISABLED,
+        }:
+            raise ValueError("account close requires a terminal cancellation result")
         if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         self._authorization_fence.transition_authorization_fence(transition)
