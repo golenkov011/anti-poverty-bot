@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import storage
 import commercial_storage
@@ -890,6 +891,50 @@ def test_first_payment_recovery_rejects_malformed_recurring_consent(commercial_d
     assert prepare_payment_recovery_confirmation(charge, 9001) is None
     assert list_payment_recovery_confirmations() == []
     assert get_subscription(user_id) is None
+
+
+def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial_db):
+    user_id = 8844
+    payload = "recovery-close-race-payload"
+    charge = "recovery-close-race-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+
+    fence_written = Event()
+    allow_close_commit = Event()
+
+    def close_account():
+        with commercial_storage._user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.lifecycle.begin_account_close_for_user(
+                user_id=user_id, now=utc_now()
+            )
+            fence_written.set()
+            if not allow_close_commit.wait(timeout=10):
+                raise TimeoutError("test did not release account-close transaction")
+
+    def claim_recovery():
+        if not fence_written.wait(timeout=10):
+            raise TimeoutError("account-close fence was not written")
+        return claim_payment_recovery_confirmation(charge, 9001, False)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        close_future = pool.submit(close_account)
+        assert fence_written.wait(timeout=10)
+        claim_future = pool.submit(claim_recovery)
+        allow_close_commit.set()
+        close_future.result(timeout=10)
+        assert claim_future.result(timeout=10) is False
+
+    assert get_subscription(user_id) is None
+    with storage.get_db() as conn:
+        fence = conn.execute(
+            "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert fence["dispatch_blocked"] == 1
+    assert fence["reason"] == "account_close"
 
 
 def test_payment_recovery_confirmation_cannot_be_claimed_after_privacy_revoke(commercial_db):
