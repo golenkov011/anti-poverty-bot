@@ -16,6 +16,10 @@ from datetime import datetime, timedelta, timezone, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from models import MAX_MONEY_KOPECKS
+from payment_entitlement_evidence import (
+    PaymentEntitlementEvidenceStatus,
+    verify_existing_paid_entitlement,
+)
 from task_schedule import rebalance_overdue_tasks_in_transaction as _rebalance_overdue_tasks_in_transaction
 
 from storage import (
@@ -1605,146 +1609,13 @@ def _has_exact_committed_payment_entitlement(
     charge_id: str,
     event,
 ) -> bool:
-    """Verify one inbox event against its paid intent, payment, subscription and chain.
-
-    The caller must hold the per-user payment lock and pass the event re-read
-    after acquiring it. This function performs no writes.
-    """
-    if (
-        event is None
-        or event["status"] not in {"received", "needs_review"}
-        or event["currency"] != "XTR"
-        or event["is_recurring"] != 1
-        or event["is_first_recurring"] not in (0, 1)
-        or event["expires_at"] is None
-    ):
-        return False
-
-    payment = _execute(
-        conn,
-        "SELECT user_id,payload,plan,currency,amount,status,created_at "
-        "FROM payments WHERE charge_id=?",
-        (charge_id,),
-    ).fetchone()
-    if (
-        payment is None
-        or payment["user_id"] != event["user_id"]
-        or payment["payload"] != event["payload"]
-        or payment["currency"] != event["currency"]
-        or payment["amount"] != event["amount"]
-        or payment["status"] != "paid"
-    ):
-        return False
-
-    intent = _execute(
-        conn,
-        "SELECT user_id,plan,currency,amount,status "
-        "FROM payment_intents WHERE payload=?",
-        (event["payload"],),
-    ).fetchone()
-    if (
-        intent is None
-        or intent["user_id"] != event["user_id"]
-        or intent["plan"] != payment["plan"]
-        or intent["currency"] != event["currency"]
-        or intent["amount"] != event["amount"]
-        or intent["status"] != "paid"
-    ):
-        return False
-
-    review = _execute(
-        conn,
-        "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at "
-        "FROM confirmed_payment_reviews WHERE charge_id=?",
-        (charge_id,),
-    ).fetchone()
-    if review is not None and (
-        review["user_id"] != event["user_id"]
-        or review["payload"] != event["payload"]
-        or review["currency"] != event["currency"]
-        or review["amount"] != event["amount"]
-        or review["is_recurring"] != event["is_recurring"]
-        or review["is_first_recurring"] != event["is_first_recurring"]
-        or review["expires_at"] != event["expires_at"]
-    ):
-        return False
-
-    subscription = _execute(
-        conn,
-        "SELECT user_id,plan,status,telegram_charge_id,last_payment_charge_id,expires_at "
-        "FROM subscriptions WHERE user_id=?",
-        (event["user_id"],),
-    ).fetchone()
-    if (
-        subscription is None
-        or subscription["status"] != "active"
-        or subscription["plan"] != payment["plan"]
-        or not subscription["last_payment_charge_id"]
-    ):
-        return False
-
-    chains = _execute(
-        conn,
-        "SELECT initial_charge_id,last_charge_id,plan,currency,amount,expires_at,state "
-        "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
-        (event["user_id"], event["payload"]),
-    ).fetchall()
-    if len(chains) != 1:
-        return False
-    chain = chains[0]
-    if (
-        chain["state"] != "active"
-        or chain["initial_charge_id"] != subscription["telegram_charge_id"]
-        or chain["last_charge_id"] != subscription["last_payment_charge_id"]
-        or chain["plan"] != payment["plan"]
-        or chain["currency"] != payment["currency"]
-        or chain["amount"] != payment["amount"]
-        or chain["expires_at"] is None
-        or chain["expires_at"] != subscription["expires_at"]
-    ):
-        return False
-
-    event_expiry = datetime.fromisoformat(event["expires_at"])
-    chain_expiry = datetime.fromisoformat(chain["expires_at"])
-    if event_expiry.tzinfo is None:
-        event_expiry = event_expiry.replace(tzinfo=timezone.utc)
-    if chain_expiry.tzinfo is None:
-        chain_expiry = chain_expiry.replace(tzinfo=timezone.utc)
-    if event_expiry > chain_expiry:
-        return False
-
-    if event["is_first_recurring"] == 1:
-        if chain["initial_charge_id"] != charge_id:
-            return False
-    elif chain["initial_charge_id"] == charge_id:
-        return False
-
-    if chain["last_charge_id"] == charge_id:
-        if chain["expires_at"] != event["expires_at"]:
-            return False
-    else:
-        # A later renewal may have advanced the same verified chain before
-        # this earlier inbox event is finalized.
-        latest_payment = _execute(
-            conn,
-            "SELECT user_id,payload,plan,currency,amount,status,created_at "
-            "FROM payments WHERE charge_id=?",
-            (chain["last_charge_id"],),
-        ).fetchone()
-        if (
-            latest_payment is None
-            or latest_payment["user_id"] != event["user_id"]
-            or latest_payment["payload"] != event["payload"]
-            or latest_payment["plan"] != payment["plan"]
-            or latest_payment["currency"] != payment["currency"]
-            or latest_payment["amount"] != payment["amount"]
-            or latest_payment["status"] != "paid"
-            or latest_payment["created_at"] < payment["created_at"]
-            or chain_expiry <= event_expiry
-        ):
-            return False
-
-    return True
+    """Compatibility wrapper around the canonical read-only entitlement proof."""
+    result = verify_existing_paid_entitlement(
+        lambda sql, params: _execute(conn, sql, params),
+        charge_id=charge_id,
+        event=event,
+    )
+    return result is PaymentEntitlementEvidenceStatus.VERIFIED
 
 
 def mark_telegram_payment_event_processed(charge_id: str) -> bool:

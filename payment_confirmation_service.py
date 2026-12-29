@@ -6,11 +6,13 @@ import sqlite3
 from datetime import datetime, timezone
 
 from sqlite_payment_capabilities import create_sqlite_transaction_manager
+from commercial_storage import get_telegram_payment_event
 from storage import _backend
 from transaction_uow import (
     PaymentSettlementResult,
     PaymentSettlementStatus,
     PaymentEventReviewStatus,
+    PaymentEventReconciliationStatus,
     TransactionPurpose,
 )
 
@@ -91,6 +93,43 @@ def promote_telegram_payment_event_to_review(
             charge_id=charge_id,
             user_id=user_id,
             reason=reason,
+            now=now,
+        )
+
+
+def reconcile_telegram_payment_event_as_processed(
+    *, charge_id: str,
+) -> PaymentEventReconciliationStatus:
+    """Reconcile one durable inbox event only when its exact paid access exists.
+
+    The first read identifies which user's fence to acquire. The capability then
+    re-reads all evidence inside the same caller-owned transaction.
+    """
+    if (
+        not isinstance(charge_id, str)
+        or not charge_id
+        or charge_id != charge_id.strip()
+        or len(charge_id) > 256
+    ):
+        raise ValueError("charge_id must be a bounded exact string")
+    event = get_telegram_payment_event(charge_id)
+    if event is None:
+        return PaymentEventReconciliationStatus.NOT_FOUND
+    user_id = event["user_id"]
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("durable payment event has an invalid owner identity")
+
+    now = _now()
+    with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        if fence.dispatch_blocked:
+            return PaymentEventReconciliationStatus.FENCE_BLOCKED
+        uow.payment.lock_payment_scope(user_id)
+        if uow.settlement is None:
+            raise RuntimeError("payment-settlement capability is unavailable")
+        return uow.settlement.mark_payment_event_processed_from_existing_entitlement(
+            charge_id=charge_id,
+            user_id=user_id,
             now=now,
         )
 

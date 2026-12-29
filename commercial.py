@@ -33,8 +33,13 @@ from payment_confirmation_service import (
     review_telegram_payment_event,
     settle_telegram_payment_event,
     create_premium_plan_for_payment,
+    reconcile_telegram_payment_event_as_processed,
 )
-from transaction_uow import PaymentEventReviewStatus, PaymentSettlementStatus
+from transaction_uow import (
+    PaymentEventReviewStatus,
+    PaymentEventReconciliationStatus,
+    PaymentSettlementStatus,
+)
 from subscription_update_service import (
     record_subscription_update,
     apply_subscription_update,
@@ -73,7 +78,6 @@ from commercial_storage import (
     get_tasks_with_consent,
     get_plan_history_with_consent,
     get_archived_open_tasks_with_consent,
-    reconcile_payment_event_as_processed,
     get_telegram_payment_event,
     list_pending_telegram_payment_events,
     list_pending_ai_requests,
@@ -4258,21 +4262,46 @@ async def admin_reconcile_payment_event(message: Message):
         return
     charge_id = parts[1].strip()
     try:
-        reconciled = reconcile_payment_event_as_processed(charge_id)
+        outcome = reconcile_telegram_payment_event_as_processed(
+            charge_id=charge_id,
+        )
     except Exception as exc:
         logging.error(
             "Could not reconcile Telegram payment event (exception_type=%s)",
             type(exc).__name__,
         )
-        await message.answer("Не удалось проверить уже выданный доступ. Запись не изменена.")
-        return
-    if not reconciled:
         await message.answer(
-            "Нельзя подтвердить, что этот платёж уже выдал точный оплаченный доступ. "
-            "Событие оставлено без изменений; используй /payment_event_review для ручной проверки."
+            "Результат не подтверждён. Проверь /payment_events; не повторяй сверку, "
+            "пока не убедишься в текущем статусе события."
         )
         return
-    await message.answer(
-        "Событие помечено processed: найден точный оплаченный платёж и уже существующая "
-        "подписка с совпадающими сроком и цепочкой. Новый доступ не выдавался."
-    )
+
+    if outcome is PaymentEventReconciliationStatus.PROCESSED:
+        await message.answer(
+            "Событие обработано: найден точный оплаченный платёж и действующая подписка "
+            "с совпадающими сроками и цепочкой. Новый доступ не выдавался."
+        )
+    elif outcome is PaymentEventReconciliationStatus.ALREADY_PROCESSED:
+        await message.answer("Событие уже обработано. Повторных изменений не было.")
+    elif outcome is PaymentEventReconciliationStatus.NOT_FOUND:
+        await message.answer("Платёжное событие не найдено. Никакие записи не изменены.")
+    elif outcome is PaymentEventReconciliationStatus.NOT_RECONCILABLE:
+        await message.answer(
+            "Недостаточно доказательств существующего оплаченного доступа. "
+            "Событие оставлено без изменений; используй /payment_event_review."
+        )
+    elif outcome is PaymentEventReconciliationStatus.CONFLICT:
+        await message.answer(
+            "Обнаружено противоречие в платёжных записях. Ничего не изменено; "
+            "проверь /payment_events и передай событие на ручную проверку."
+        )
+    elif outcome is PaymentEventReconciliationStatus.FENCE_BLOCKED:
+        await message.answer(
+            "Операция заблокирована защитой учётной записи. Ничего не изменено; "
+            "сначала нужно разобраться с ограничением доступа."
+        )
+    else:
+        await message.answer(
+            "Неизвестный результат сверки. Ничего дополнительно не предпринимай; "
+            "проверь /payment_events."
+        )

@@ -217,6 +217,14 @@ class PaymentEventReviewStatus(StrEnum):
     NOT_FOUND = "NOT_FOUND"
     NOT_REVIEWABLE = "NOT_REVIEWABLE"
 
+class PaymentEventReconciliationStatus(StrEnum):
+    PROCESSED = "PROCESSED"
+    ALREADY_PROCESSED = "ALREADY_PROCESSED"
+    NOT_FOUND = "NOT_FOUND"
+    NOT_RECONCILABLE = "NOT_RECONCILABLE"
+    CONFLICT = "CONFLICT"
+    FENCE_BLOCKED = "FENCE_BLOCKED"
+
 
 @dataclass(frozen=True, slots=True)
 class PaymentSettlementResult:
@@ -326,6 +334,12 @@ class PaymentSettlementCapability(Protocol):
         self, *, charge_id: str, user_id: int, reason: str, now: datetime,
     ) -> PaymentEventReviewStatus:
         """Record a review-only inbox transition without creating payment or entitlement rows."""
+        ...
+
+    def mark_payment_event_processed_from_existing_entitlement(
+        self, *, charge_id: str, user_id: int, now: datetime,
+    ) -> PaymentEventReconciliationStatus:
+        """Resolve an inbox event only when its exact paid entitlement already exists."""
         ...
 
 

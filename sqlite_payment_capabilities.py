@@ -40,6 +40,10 @@ from readiness_contracts import (
     SchemaReadinessStatus,
 )
 from transaction_manager import DefaultTransactionManager
+from payment_entitlement_evidence import (
+    PaymentEntitlementEvidenceStatus,
+    verify_existing_paid_entitlement,
+)
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder as _SQLiteLockOrder
 from sqlite_user_data_capabilities import (
     SQLiteUserDataLifecycleCapability,
@@ -61,6 +65,7 @@ from transaction_uow import (
     PaymentSettlementResult,
     PaymentSettlementStatus,
     PaymentEventReviewStatus,
+    PaymentEventReconciliationStatus,
     TransactionPurpose,
     SubscriptionUpdateReceipt,
     SubscriptionChainCandidate,
@@ -1569,6 +1574,90 @@ class SQLitePaymentSettlementCapability:
         if updated.rowcount != 1:
             raise RuntimeError("payment event review compare-and-swap failed")
         return PaymentEventReviewStatus.REVIEW_RECORDED
+
+    def mark_payment_event_processed_from_existing_entitlement(
+        self, *, charge_id: str, user_id: int, now: datetime,
+    ) -> PaymentEventReconciliationStatus:
+        """Resolve only inbox/review status after proving already-active paid access."""
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if (
+            not isinstance(charge_id, str)
+            or not charge_id
+            or charge_id != charge_id.strip()
+            or len(charge_id) > 256
+        ):
+            raise ValueError("charge_id must be a bounded exact string")
+        self._require_payment_lock(user_id)
+        event = self._connection.execute(
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+            "is_first_recurring,expires_at,status FROM telegram_payment_events "
+            "WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None:
+            return PaymentEventReconciliationStatus.NOT_FOUND
+        if event["user_id"] != user_id:
+            return PaymentEventReconciliationStatus.CONFLICT
+
+        review = self._connection.execute(
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if review is not None and (
+            review["user_id"] != event["user_id"]
+            or review["payload"] != event["payload"]
+            or review["currency"] != event["currency"]
+            or review["amount"] != event["amount"]
+            or review["is_recurring"] != event["is_recurring"]
+            or review["is_first_recurring"] != event["is_first_recurring"]
+            or review["expires_at"] != event["expires_at"]
+        ):
+            return PaymentEventReconciliationStatus.CONFLICT
+
+        if event["status"] == "processed":
+            if review is not None and review["status"] != "resolved":
+                return PaymentEventReconciliationStatus.CONFLICT
+            return PaymentEventReconciliationStatus.ALREADY_PROCESSED
+        if event["status"] not in {"received", "needs_review"}:
+            return PaymentEventReconciliationStatus.NOT_RECONCILABLE
+        if review is not None and (
+            event["status"] != "needs_review"
+            or review["status"] != "needs_review"
+        ):
+            return PaymentEventReconciliationStatus.CONFLICT
+
+        evidence = verify_existing_paid_entitlement(
+            self._connection.execute,
+            charge_id=charge_id,
+            event=event,
+            required_review_status="needs_review",
+        )
+        if evidence is PaymentEntitlementEvidenceStatus.CONFLICT:
+            return PaymentEventReconciliationStatus.CONFLICT
+        if evidence is not PaymentEntitlementEvidenceStatus.VERIFIED:
+            return PaymentEventReconciliationStatus.NOT_RECONCILABLE
+
+        now_text = self._timestamp(now)
+        if review is not None:
+            resolved = self._connection.execute(
+                "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+                "WHERE charge_id=? AND status='needs_review'",
+                (now_text, charge_id),
+            )
+            if resolved.rowcount != 1:
+                raise RuntimeError("payment review resolution compare-and-swap failed")
+
+        updated = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='processed',"
+            "failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND user_id=? AND status=?",
+            (now_text, charge_id, user_id, event["status"]),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("payment event reconciliation compare-and-swap failed")
+        return PaymentEventReconciliationStatus.PROCESSED
 
     def settle_confirmed_payment(
         self, *, charge_id: str, user_id: int, now: datetime,
