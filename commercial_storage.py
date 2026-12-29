@@ -1101,7 +1101,10 @@ def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100)
             "FROM confirmed_payment_reviews WHERE user_id=? AND status='needs_review' "
             "ORDER BY created_at LIMIT ?",
             (user_id, limit),
-        ).fetchall()def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
+        ).fetchall()
+
+
+def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact first-payment recovery only under an open authorization fence."""
     if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid payment recovery identity")
@@ -3626,7 +3629,10 @@ def mark_payment_refunded(charge_id: str) -> bool:
             ),
         )
         conn.commit()
-        return Truedef prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int):
+        return True
+
+
+def prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact renewal recovery only under an open authorization fence."""
     if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid renewal recovery identity")
