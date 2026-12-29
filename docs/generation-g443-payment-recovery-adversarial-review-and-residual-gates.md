@@ -64,9 +64,11 @@ The recovery path refuses PostgreSQL. Do not enable production recovery on Postg
 
 The admin command still asks an operator to inspect Telegram and select `enabled` or `disabled`. The current confirmation row does not durably distinguish an exact provider receipt from a manual observation or retain proof of the observation. The hybrid provider-evidence policy is therefore not complete. This review does not expand into that separate evidence workstream.
 
-### P1 — other admin payment write surfaces
+### P1 — remaining admin payment write surfaces
 
-The G329 administrative payment-review bypass remains a separate write boundary. This change does not claim that every admin payment operation now uses the fenced recovery service.
+The earlier G329 direct-storage bypass in the `/payment_event_review` handler was already corrected: the runtime path now delegates to the fenced admin review service. That correction is separate from this recovery change and its tests have not been re-run here.
+
+This review does not prove that every other admin payment operation follows the same lifecycle policy. The remaining surfaces identified by G433 still require a purpose-by-purpose access and lifecycle review.
 
 ### P1 — legal/product approval
 
@@ -89,4 +91,4 @@ The retained recurring-consent evidence purpose, access policy, retention period
 3. Run the full suite without weakening assertions.
 4. Review any failures and make only evidence-based fixes.
 5. Keep PostgreSQL recovery unavailable until adapter parity is separately implemented and verified.
-6. Resolve fence bootstrap, provider-evidence provenance, G329 admin review boundary and legal/product retention gates before payment release.
+6. Resolve fence bootstrap, provider-evidence provenance, remaining G433 admin-surface policies and legal/product retention gates before payment release.
