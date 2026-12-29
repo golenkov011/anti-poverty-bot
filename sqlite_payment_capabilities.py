@@ -2071,6 +2071,19 @@ class SQLiteSubscriptionCancellationCapability:
             raise RuntimeError("exact subscription chain cancellation lost its compare-and-swap")
         return True
 
+    def get_chain_cancel_confirmation_status(
+        self, *, initial_charge_id: str, user_id: int
+    ) -> str | None:
+        self._require_lock(user_id)
+        row = self._connection.execute(
+            "SELECT user_id,status FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+        if row is None or row["user_id"] != user_id:
+            return None
+        return row["status"]
+
     def acknowledge_chain_cancel_confirmation(
         self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
     ) -> str:

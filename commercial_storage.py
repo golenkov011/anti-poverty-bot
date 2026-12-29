@@ -1552,8 +1552,11 @@ def list_acknowledged_chain_cancel_confirmations(limit: int = 100):
             conn,
             "SELECT initial_charge_id,user_id,admin_id,created_at,status,"
             "reviewed_by_admin_id,reviewed_at "
-            "FROM subscription_cancel_confirmations "
-            "WHERE status='acknowledged_unresolved' ORDER BY reviewed_at DESC LIMIT ?",
+            "FROM subscription_cancel_confirmations c "
+            "WHERE c.status='acknowledged_unresolved' "
+            "AND NOT EXISTS (SELECT 1 FROM user_authorization_fences f "
+            "WHERE f.user_id=c.user_id AND f.dispatch_blocked=1) "
+            "ORDER BY c.reviewed_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
 

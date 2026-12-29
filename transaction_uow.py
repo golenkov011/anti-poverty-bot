@@ -450,6 +450,12 @@ class SubscriptionCancellationCapability(Protocol):
     ) -> bool:
         ...
 
+    def get_chain_cancel_confirmation_status(
+        self, *, initial_charge_id: str, user_id: int
+    ) -> str | None:
+        """Read one exact queue status under the cancellation UoW locks."""
+        ...
+
     def acknowledge_chain_cancel_confirmation(
         self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
     ) -> str:

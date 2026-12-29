@@ -422,6 +422,13 @@ def test_operator_acknowledgement_is_idempotent_and_preserves_original_review_ti
 ):
     _seed_review_acknowledgement_case(cancellation_db)
     first = cancellation.acknowledge_chain_cancel_review(INITIAL_CHARGE_ID, ADMIN_ID)
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE external_operations SET status='succeeded',completed_at=? "
+            "WHERE operation_type=?",
+            (NOW.isoformat(), "telegram_subscription_auto_renew_cancel"),
+        )
+        connection.commit()
     second = cancellation.acknowledge_chain_cancel_review(INITIAL_CHARGE_ID, ADMIN_ID)
 
     assert first is cancellation.CancellationReviewAcknowledgementStatus.ACKNOWLEDGED

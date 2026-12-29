@@ -233,6 +233,17 @@ def acknowledge_chain_cancel_review(
         if fence.dispatch_blocked:
             return CancellationReviewAcknowledgementStatus.FENCE_BLOCKED
         uow.payment.lock_payment_scope(user_id)
+        confirmation_status = uow.subscription_cancellation.get_chain_cancel_confirmation_status(
+            initial_charge_id=initial_charge_id,
+            user_id=user_id,
+        )
+        if confirmation_status == "acknowledged_unresolved":
+            return CancellationReviewAcknowledgementStatus.ALREADY_ACKNOWLEDGED
+        if confirmation_status is None:
+            return CancellationReviewAcknowledgementStatus.NOT_FOUND
+        if confirmation_status != "processing":
+            return CancellationReviewAcknowledgementStatus.CONFLICT
+
         snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
             user_id=user_id,
             initial_charge_id=initial_charge_id,

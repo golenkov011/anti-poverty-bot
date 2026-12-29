@@ -671,6 +671,45 @@ def test_acknowledged_chain_cancel_confirmation_is_retained_and_not_reopened(
     assert history[0]["status"] == "acknowledged_unresolved"
 
 
+def test_acknowledged_chain_cancel_history_hides_lifecycle_blocked_users(
+    commercial_db,
+):
+    user_id = 8302
+    charge = "chain-cancel-blocked-history"
+    payload = "chain-cancel-blocked-history-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscription_cancel_confirmations "
+            "SET status='acknowledged_unresolved',reviewed_by_admin_id=?,reviewed_at=? "
+            "WHERE initial_charge_id=?",
+            (9001, utc_now().isoformat(), charge),
+        )
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,2,1,'account_close',?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "authorization_version=2,dispatch_blocked=1,reason='account_close',updated_at=excluded.updated_at",
+            (user_id, utc_now().isoformat()),
+        )
+        conn.commit()
+
+    assert list_acknowledged_chain_cancel_confirmations(limit=100) == []
+
+
 def test_init_commercial_db_adds_review_columns_to_legacy_confirmation_table(
     tmp_path, monkeypatch,
 ):
