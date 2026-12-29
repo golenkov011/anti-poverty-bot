@@ -8,12 +8,14 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 
 import pytest
 
 import payment_confirmation_service as payment_service
-from transaction_uow import PaymentSettlementStatus
+from transaction_uow import PaymentEventReconciliationStatus, PaymentSettlementStatus
 from user_authorization_fence import AuthorizationFenceConflict
 
 
@@ -587,3 +589,422 @@ def test_late_exact_renewal_event_is_processed_after_a_later_renewal(
     assert _one(
         payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews"
     )[0] == 0
+
+
+def _seed_existing_entitlement(
+    path: Path,
+    *,
+    charge_id: str = CHARGE_FIRST,
+    payload: str = PAYLOAD,
+    event_expiry: datetime = EXPIRY_FIRST,
+    is_first_recurring: bool = True,
+    event_created_at: datetime = NOW,
+    chain_initial_charge_id: str | None = None,
+    chain_last_charge_id: str | None = None,
+    chain_expiry: datetime | None = None,
+    latest_created_at: datetime | None = None,
+    event_status: str = "received",
+    review_status: str | None = None,
+    review_payload: str | None = None,
+) -> None:
+    """Seed an already-paid entitlement without settling the inbox event."""
+    _seed_intent(path, status="paid")
+    _record(
+        charge_id=charge_id,
+        payload=payload,
+        is_first_recurring=is_first_recurring,
+        expires_at=event_expiry,
+    )
+    initial_charge = chain_initial_charge_id or charge_id
+    latest_charge = chain_last_charge_id or charge_id
+    final_expiry = chain_expiry or event_expiry
+
+    payments = {initial_charge: NOW, charge_id: event_created_at}
+    if latest_charge not in payments:
+        payments[latest_charge] = latest_created_at or (event_created_at + timedelta(days=30))
+
+    with closing(_connect(path)) as connection:
+        for payment_charge, created_at in payments.items():
+            connection.execute(
+                "INSERT INTO payments "
+                "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+                "VALUES (?,?,?,?,?,?,'paid',?)",
+                (
+                    payment_charge, payload, USER_ID, PLAN, "XTR", AMOUNT,
+                    created_at.isoformat(),
+                ),
+            )
+        connection.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+            "last_payment_charge_id,updated_at) VALUES (?,?, 'active',?,?,?,?,?,?)",
+            (
+                USER_ID, PLAN, NOW.isoformat(), final_expiry.isoformat(),
+                initial_charge, 1, latest_charge, NOW.isoformat(),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'enabled','active',?,?)",
+            (
+                initial_charge, USER_ID, payload, PLAN, "XTR", AMOUNT, latest_charge,
+                NOW.isoformat(), final_expiry.isoformat(), NOW.isoformat(), NOW.isoformat(),
+            ),
+        )
+        if event_status != "received":
+            connection.execute(
+                "UPDATE telegram_payment_events SET status=? WHERE charge_id=?",
+                (event_status, charge_id),
+            )
+        if review_status is not None:
+            connection.execute(
+                "INSERT INTO confirmed_payment_reviews "
+                "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+                "expires_at,reason,status,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    charge_id, USER_ID, review_payload or payload, "XTR", AMOUNT, 1,
+                    int(is_first_recurring), event_expiry.isoformat(),
+                    "test review", review_status, NOW.isoformat(),
+                ),
+            )
+        connection.commit()
+
+
+def _reconcile(charge_id: str = CHARGE_FIRST):
+    return payment_service.reconcile_telegram_payment_event_as_processed(
+        charge_id=charge_id,
+    )
+
+
+def test_reconciliation_marks_only_exact_existing_entitlement_without_changing_entitlement_rows(
+    payment_db: Path,
+):
+    _seed_existing_entitlement(payment_db)
+    before_payment = _one(
+        payment_db,
+        "SELECT charge_id,user_id,payload,plan,currency,amount,status,created_at "
+        "FROM payments WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )
+    before_subscription = _one(
+        payment_db,
+        "SELECT user_id,plan,status,expires_at,telegram_charge_id,last_payment_charge_id "
+        "FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )
+    before_chain = _one(
+        payment_db,
+        "SELECT initial_charge_id,last_charge_id,state,expires_at "
+        "FROM telegram_subscription_chains WHERE user_id=?",
+        (USER_ID,),
+    )
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.PROCESSED
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"
+    assert tuple(before_payment) == tuple(_one(
+        payment_db,
+        "SELECT charge_id,user_id,payload,plan,currency,amount,status,created_at "
+        "FROM payments WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    ))
+    assert tuple(before_subscription) == tuple(_one(
+        payment_db,
+        "SELECT user_id,plan,status,expires_at,telegram_charge_id,last_payment_charge_id "
+        "FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    ))
+    assert tuple(before_chain) == tuple(_one(
+        payment_db,
+        "SELECT initial_charge_id,last_charge_id,state,expires_at "
+        "FROM telegram_subscription_chains WHERE user_id=?",
+        (USER_ID,),
+    ))
+
+
+def test_reconciliation_resolves_exact_review_and_event_atomically(payment_db: Path):
+    _seed_existing_entitlement(
+        payment_db, event_status="needs_review", review_status="needs_review",
+    )
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.PROCESSED
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"
+    review = _one(
+        payment_db,
+        "SELECT status,resolved_at FROM confirmed_payment_reviews WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )
+    assert review["status"] == "resolved"
+    assert review["resolved_at"] is not None
+
+
+def test_reconciliation_allows_legacy_needs_review_event_without_review_row(payment_db: Path):
+    _seed_existing_entitlement(payment_db, event_status="needs_review")
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.PROCESSED
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"
+    assert _one(payment_db, "SELECT COUNT(*) FROM confirmed_payment_reviews")[0] == 0
+
+
+def test_reconciliation_is_idempotent_for_already_processed_event(payment_db: Path):
+    _seed_existing_entitlement(payment_db, event_status="processed")
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.ALREADY_PROCESSED
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"
+
+
+def test_reconciliation_returns_not_found_without_creating_records(payment_db: Path):
+    result = _reconcile("missing-charge")
+
+    assert result is PaymentEventReconciliationStatus.NOT_FOUND
+    assert _one(payment_db, "SELECT COUNT(*) FROM payments")[0] == 0
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+
+
+def test_reconciliation_refuses_when_exact_entitlement_is_missing(payment_db: Path):
+    _record()
+    _seed_intent(payment_db, status="paid")
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.NOT_RECONCILABLE
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+
+
+def test_reconciliation_refuses_refunded_and_refund_pending_payments(payment_db: Path):
+    for status in ("refunded", "refund_pending"):
+        _seed_existing_entitlement(payment_db)
+        with closing(_connect(payment_db)) as connection:
+            connection.execute(
+                "UPDATE payments SET status=? WHERE charge_id=?",
+                (status, CHARGE_FIRST),
+            )
+            connection.commit()
+
+        result = _reconcile()
+
+        assert result is PaymentEventReconciliationStatus.NOT_RECONCILABLE
+        assert _one(
+            payment_db,
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+            (CHARGE_FIRST,),
+        )[0] == "received"
+        with closing(_connect(payment_db)) as connection:
+            connection.execute("DELETE FROM confirmed_payment_reviews")
+            connection.execute("DELETE FROM telegram_payment_events")
+            connection.execute("DELETE FROM telegram_subscription_chains")
+            connection.execute("DELETE FROM subscriptions")
+            connection.execute("DELETE FROM payments")
+            connection.execute("DELETE FROM payment_intents")
+            connection.commit()
+
+
+def test_reconciliation_fails_closed_on_review_identity_conflict(payment_db: Path):
+    _seed_existing_entitlement(
+        payment_db,
+        event_status="needs_review",
+        review_status="needs_review",
+        review_payload="different-payload",
+    )
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.CONFLICT
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+    assert _one(
+        payment_db,
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_reconciliation_rejects_review_row_when_event_is_not_in_review(payment_db: Path):
+    _seed_existing_entitlement(
+        payment_db, event_status="received", review_status="needs_review",
+    )
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.CONFLICT
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+
+
+def test_reconciliation_rejects_already_resolved_review_for_unprocessed_event(payment_db: Path):
+    _seed_existing_entitlement(
+        payment_db, event_status="needs_review", review_status="resolved",
+    )
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.CONFLICT
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_reconciliation_refuses_when_authorization_fence_is_blocked(payment_db: Path):
+    _seed_existing_entitlement(
+        payment_db, event_status="needs_review", review_status="needs_review",
+    )
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.FENCE_BLOCKED
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+    assert _one(
+        payment_db,
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_reconciliation_fails_closed_when_authorization_fence_is_missing(payment_db: Path):
+    _seed_existing_entitlement(payment_db)
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "DELETE FROM user_authorization_fences WHERE user_id=?", (USER_ID,)
+        )
+        connection.commit()
+
+    with pytest.raises(AuthorizationFenceConflict, match="authorization fence is missing"):
+        _reconcile()
+
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+
+
+def test_reconciliation_rolls_back_review_resolution_if_event_transition_fails(
+    payment_db: Path,
+):
+    _seed_existing_entitlement(
+        payment_db, event_status="needs_review", review_status="needs_review",
+    )
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_reconciled_event BEFORE UPDATE OF status "
+            "ON telegram_payment_events WHEN NEW.status='processed' "
+            "BEGIN SELECT RAISE(ABORT,'test-only reconciliation failure'); END"
+        )
+        connection.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="test-only reconciliation failure"):
+        _reconcile()
+
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+    assert _one(
+        payment_db,
+        "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_reconciliation_accepts_earlier_event_after_later_renewal(payment_db: Path):
+    later_charge = "telegram-charge-later-wpb3"
+    _seed_existing_entitlement(
+        payment_db,
+        charge_id=CHARGE_RENEWAL,
+        event_expiry=EXPIRY_RENEWAL,
+        is_first_recurring=False,
+        event_created_at=NOW + timedelta(days=30),
+        chain_initial_charge_id=CHARGE_FIRST,
+        chain_last_charge_id=later_charge,
+        chain_expiry=NOW + timedelta(days=90),
+        latest_created_at=NOW + timedelta(days=60),
+    )
+
+    result = _reconcile(CHARGE_RENEWAL)
+
+    assert result is PaymentEventReconciliationStatus.PROCESSED
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_RENEWAL,),
+    )[0] == "processed"
+    assert _one(
+        payment_db,
+        "SELECT last_payment_charge_id FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )[0] == later_charge
+
+
+def test_concurrent_reconciliation_is_idempotent(payment_db: Path, monkeypatch: pytest.MonkeyPatch):
+    _seed_existing_entitlement(payment_db)
+    original_read = payment_service.get_telegram_payment_event
+    barrier = Barrier(2)
+
+    def synchronized_read(charge_id: str):
+        event = original_read(charge_id)
+        barrier.wait(timeout=10)
+        return event
+
+    monkeypatch.setattr(payment_service, "get_telegram_payment_event", synchronized_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: _reconcile(), range(2)))
+
+    assert set(results) == {
+        PaymentEventReconciliationStatus.PROCESSED,
+        PaymentEventReconciliationStatus.ALREADY_PROCESSED,
+    }
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "processed"

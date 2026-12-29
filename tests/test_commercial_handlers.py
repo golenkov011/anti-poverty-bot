@@ -1855,8 +1855,8 @@ def test_payment_event_reconcile_command_is_admin_only_and_does_not_grant_access
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     calls = []
     monkeypatch.setattr(
-        commercial, "reconcile_payment_event_as_processed",
-        lambda charge: calls.append(charge) or True,
+        commercial, "reconcile_telegram_payment_event_as_processed",
+        lambda charge_id: calls.append(charge_id) or commercial.PaymentEventReconciliationStatus.PROCESSED,
     )
     bot = FakeBot()
     denied = FakeMessage("/payment_event_reconcile stale-charge", bot, user_id=9002)
@@ -3971,3 +3971,53 @@ def test_subscription_handler_does_not_double_apply_after_ambiguous_t2_commit(
         "record", "apply",
         "record", "apply", "reconcile",
     ]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_text"),
+    [
+        (commercial.PaymentEventReconciliationStatus.ALREADY_PROCESSED, "уже обработано"),
+        (commercial.PaymentEventReconciliationStatus.NOT_FOUND, "не найдено"),
+        (commercial.PaymentEventReconciliationStatus.NOT_RECONCILABLE, "недостаточно доказательств"),
+        (commercial.PaymentEventReconciliationStatus.CONFLICT, "противоречие"),
+        (commercial.PaymentEventReconciliationStatus.FENCE_BLOCKED, "заблокирована защитой"),
+    ],
+)
+def test_payment_event_reconcile_command_explains_typed_outcome(
+    monkeypatch, status, expected_text,
+):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(
+        commercial, "reconcile_telegram_payment_event_as_processed",
+        lambda charge_id: status,
+    )
+    message = FakeMessage(
+        "/payment_event_reconcile stale-charge", FakeBot(), user_id=9001
+    )
+
+    asyncio.run(commercial.admin_reconcile_payment_event(message))
+
+    assert expected_text in message.answers[-1].lower()
+
+
+def test_payment_event_reconcile_command_does_not_claim_success_on_unknown_result(
+    monkeypatch,
+):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+
+    def fail_with_unknown_outcome(charge_id):
+        raise RuntimeError("commit outcome unknown")
+
+    monkeypatch.setattr(
+        commercial, "reconcile_telegram_payment_event_as_processed",
+        fail_with_unknown_outcome,
+    )
+    message = FakeMessage(
+        "/payment_event_reconcile stale-charge", FakeBot(), user_id=9001
+    )
+
+    asyncio.run(commercial.admin_reconcile_payment_event(message))
+
+    assert "результат не подтверждён" in message.answers[-1].lower()
+    assert "проверь /payment_events" in message.answers[-1].lower()
+    assert "повторно" in message.answers[-1].lower()
