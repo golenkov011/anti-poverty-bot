@@ -845,6 +845,44 @@ def test_payment_recovery_is_blocked_after_account_close_fence(commercial_db):
     assert get_subscription(user_id) is None
 
 
+def test_first_payment_recovery_uses_retained_payment_consent_when_intent_evidence_is_absent(commercial_db):
+    user_id = 8841
+    payload = "recovery-retained-consent-payload"
+    charge = "recovery-retained-consent-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET status='paid',recurring_consent_version=NULL,"
+            "recurring_consent_text_hash=NULL,recurring_consent_accepted_at=NULL,"
+            "recurring_consent_action_id=NULL,recurring_consent_period_days=NULL "
+            "WHERE payload=?",
+            (payload,),
+        )
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) VALUES (?,?,?,?,? ,?,'paid',?,?,?,?,?)",
+            (
+                charge, payload, user_id, "helper", "XTR", 300,
+                utc_now().isoformat(), "2026-12-29-v1", "b" * 64,
+                utc_now().isoformat(), "retained-payment-consent", 30,
+            ),
+        )
+        conn.commit()
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id)["auto_renew"] == 1
+    payment = get_payment_by_charge_id(charge)
+    assert payment["recurring_consent_version"] == "2026-12-29-v1"
+    assert payment["recurring_consent_action_id"] == "retained-payment-consent"
+
+
 def test_first_payment_recovery_rejects_mismatched_existing_chain_identity(commercial_db):
     user_id = 8830
     payload = "recovery-chain-identity-payload"
