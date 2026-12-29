@@ -78,12 +78,12 @@ def _classify_current_event(
     event = get_telegram_payment_event(charge_id)
     if event is None:
         return PaymentEventReviewOutcome.NOT_FOUND
-    if event.get("user_id") != expected_user_id:
+    if event["user_id"] != expected_user_id:
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
-    status = event.get("status")
+    status = event["status"]
     if status == "processed":
         payment = get_payment_by_charge_id(charge_id)
-        if payment is not None and payment.get("status") == "refunded":
+        if payment is not None and payment["status"] == "refunded":
             return PaymentEventReviewOutcome.ALREADY_REFUNDED
         return PaymentEventReviewOutcome.ALREADY_PROCESSED
     if status == "needs_review":
@@ -109,7 +109,7 @@ def promote_payment_event_to_review(
     if event is None:
         return PaymentEventReviewOutcome.NOT_FOUND
     user_id = event.get("user_id")
-    if type(user_id) is not int or user_id <= 0 or event.get("charge_id") != charge_id:
+    if type(user_id) is not int or user_id <= 0 or event["charge_id"] != charge_id:
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
 
     status = event.get("status")
