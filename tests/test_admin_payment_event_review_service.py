@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -248,6 +250,13 @@ def payment_review_db(tmp_path, monkeypatch):
     monkeypatch.setenv("SQLITE_DB_PATH", db_path)
     monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "TEST-V1")
     monkeypatch.setenv("PAYMENT_HMAC_KEY_TEST-V1", "ab" * 32)
+    with sqlite3.connect(db_path) as connection:
+        schema = (
+            Path(__file__).resolve().parents[1]
+            / "migrations"
+            / "sqlite_external_operation_schema_v1.sql"
+        )
+        connection.executescript(schema.read_text(encoding="utf-8"))
     storage.init_db()
     cs.init_commercial_db()
     with storage.get_db() as conn:
