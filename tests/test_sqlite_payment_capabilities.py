@@ -757,3 +757,44 @@ def test_payment_recovery_fails_closed_when_authorization_fence_is_blocked():
 
     connection.rollback()
     connection.close()
+
+
+
+def test_payment_recovery_does_not_create_a_missing_authorization_fence():
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY,
+            authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL,
+            reason TEXT,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE confirmed_payment_reviews (
+            charge_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL
+        );
+        CREATE TABLE payment_recovery_confirmations (
+            charge_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL
+        );
+        INSERT INTO confirmed_payment_reviews (charge_id,user_id)
+        VALUES ('charge-without-fence',1);
+        """
+    )
+    connection.commit()
+    connection.execute("BEGIN IMMEDIATE")
+    fence, payment, recovery = sqlite_caps.sqlite_capability_builder(
+        connection, TransactionPurpose.PAYMENT_RECOVERY
+    )
+
+    with pytest.raises(sqlite_caps.AuthorizationFenceConflict, match="missing"):
+        fence.lock_authorization_fence(1)
+
+    assert connection.execute(
+        "SELECT COUNT(*) FROM user_authorization_fences"
+    ).fetchone()[0] == 0
+    connection.rollback()
+    connection.close()
