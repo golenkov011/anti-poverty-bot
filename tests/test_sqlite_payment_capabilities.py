@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -668,6 +669,91 @@ def test_refund_finalization_reopens_processed_event_with_conflicting_identity()
     assert connection.execute(
         "SELECT status FROM payments WHERE charge_id='charge-1'"
     ).fetchone()[0] == "refunded"
+
+    connection.rollback()
+    connection.close()
+
+
+
+def _payment_recovery_capabilities(connection, *, dispatch_blocked=False):
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE user_authorization_fences (
+            user_id INTEGER PRIMARY KEY,
+            authorization_version INTEGER NOT NULL,
+            dispatch_blocked INTEGER NOT NULL,
+            reason TEXT,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE confirmed_payment_reviews (
+            charge_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL
+        );
+        CREATE TABLE payment_recovery_confirmations (
+            charge_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL
+        );
+        """
+    )
+    connection.execute(
+        "INSERT INTO user_authorization_fences "
+        "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+        "VALUES (1,0,?,'test','2026-12-29T00:00:00+00:00')",
+        (1 if dispatch_blocked else 0,),
+    )
+    connection.execute(
+        "INSERT INTO confirmed_payment_reviews (charge_id,user_id) VALUES ('charge-1',1)"
+    )
+    connection.commit()
+    connection.execute("BEGIN IMMEDIATE")
+    return sqlite_caps.sqlite_capability_builder(
+        connection, TransactionPurpose.PAYMENT_RECOVERY
+    )
+
+
+def test_payment_recovery_builder_returns_only_fence_payment_and_recovery():
+    connection = sqlite3.connect(":memory:")
+    fence, payment, recovery = _payment_recovery_capabilities(connection)
+
+    assert isinstance(fence, sqlite_caps.SQLiteAuthorizationFenceCapability)
+    assert isinstance(payment, sqlite_caps.SQLitePaymentTransactionCapability)
+    assert isinstance(recovery, sqlite_caps.SQLitePaymentRecoveryCapability)
+    assert recovery.get_user_id(charge_id="charge-1") == 1
+
+    connection.rollback()
+    connection.close()
+
+
+def test_payment_recovery_requires_fence_before_payment_scope():
+    connection = sqlite3.connect(":memory:")
+    fence, payment, recovery = _payment_recovery_capabilities(connection)
+
+    with pytest.raises(RuntimeError, match="authorization fence first"):
+        recovery.prepare_first_payment(
+            charge_id="charge-1", admin_id=7, user_id=1,
+            now=datetime.now(timezone.utc),
+        )
+    with pytest.raises(RuntimeError, match="authorization fence before payment scope"):
+        payment.lock_payment_scope(1)
+
+    connection.rollback()
+    connection.close()
+
+
+def test_payment_recovery_fails_closed_when_authorization_fence_is_blocked():
+    connection = sqlite3.connect(":memory:")
+    fence, payment, recovery = _payment_recovery_capabilities(
+        connection, dispatch_blocked=True
+    )
+    fence.lock_authorization_fence(1)
+    payment.lock_payment_scope(1)
+
+    with pytest.raises(sqlite_caps.AuthorizationFenceConflict):
+        recovery.prepare_first_payment(
+            charge_id="charge-1", admin_id=7, user_id=1,
+            now=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+        )
 
     connection.rollback()
     connection.close()
