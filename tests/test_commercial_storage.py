@@ -4770,3 +4770,29 @@ def test_payment_recovery_does_not_reassign_confirmation_to_a_different_owner(co
         ).fetchone()
     assert tuple(confirmation) == (user_id + 1, 9002, "pending", None)
     assert get_subscription(user_id) is None
+
+
+
+def test_renewal_recovery_is_blocked_after_account_close_fence(commercial_db):
+    user_id = 8895
+    payload = "renewal-close-payload"
+    first_charge = "renewal-close-first"
+    renewal_charge = "renewal-close-next"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+    _seed_recoverable_confirmed_renewal_payment(
+        user_id, payload, first_charge, renewal_charge,
+        first_expiry, renewal_expiry, with_consent=True,
+    )
+
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    commercial_storage.begin_account_close(user_id)
+
+    with pytest.raises(ValueError, match="blocked by the authorization fence"):
+        recover_confirmed_renewal_payment(renewal_charge, 9001)
+    subscription = get_subscription(user_id)
+    assert subscription["expires_at"] == first_expiry.isoformat()
+    assert subscription["last_payment_charge_id"] == first_charge
+    assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
+    assert len(list_confirmed_payment_reviews(user_id)) == 1
