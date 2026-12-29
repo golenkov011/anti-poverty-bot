@@ -335,11 +335,11 @@ class SQLitePaymentRecoveryCapability:
         _require_active_transaction(self._connection)
         if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 512:
             return None
+        # The review row is the authoritative owner for a recovery case.
+        # A stale confirmation is never allowed to supply or override ownership.
         row = self._connection.execute(
-            "SELECT user_id FROM confirmed_payment_reviews WHERE charge_id=? "
-            "UNION ALL SELECT user_id FROM payment_recovery_confirmations WHERE charge_id=? "
-            "LIMIT 1",
-            (charge_id, charge_id),
+            "SELECT user_id FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
         ).fetchone()
         if row is None or type(row[0]) is not int or row[0] <= 0:
             return None
@@ -607,6 +607,12 @@ class SQLitePaymentRecoveryCapability:
         mode = self._first_mode(candidate, now)
         if mode is None or candidate["user_id"] != user_id:
             return None
+        existing_confirmation = self._connection.execute(
+            "SELECT user_id FROM payment_recovery_confirmations WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing_confirmation is not None and existing_confirmation["user_id"] != user_id:
+            return None
         expiry = datetime.fromisoformat(candidate["expires_at"])
         if expiry.tzinfo is None:
             expiry = expiry.replace(tzinfo=timezone.utc)
@@ -656,6 +662,12 @@ class SQLitePaymentRecoveryCapability:
         if candidate is None or candidate["user_id"] != user_id:
             return None
         if self._renewal_state(candidate, now) is None:
+            return None
+        existing_confirmation = self._connection.execute(
+            "SELECT user_id FROM payment_recovery_confirmations WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing_confirmation is not None and existing_confirmation["user_id"] != user_id:
             return None
         stale = _dump_dt(now - timedelta(minutes=10))
         self._connection.execute(
