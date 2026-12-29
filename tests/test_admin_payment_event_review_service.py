@@ -33,7 +33,7 @@ def _event(status="received", user_id=777):
 
 
 def _install_common(
-    monkeypatch, *, events, payment=None,
+    monkeypatch, *, events,
     review_result=review_service.PaymentEventReviewStatus.REVIEW_RECORDED,
 ):
     monkeypatch.setattr(review_service, "load_payment_hmac_keyring", _keyring)
@@ -41,11 +41,6 @@ def _install_common(
         review_service,
         "get_telegram_payment_event",
         lambda charge_id: events.pop(0) if events else None,
-    )
-    monkeypatch.setattr(
-        review_service,
-        "get_payment_by_charge_id",
-        lambda charge_id: payment,
     )
     calls = []
     monkeypatch.setattr(
@@ -93,7 +88,7 @@ def test_already_processed_non_refunded_event_is_not_reopened(monkeypatch):
     calls = _install_common(
         monkeypatch,
         events=[_event(status="processed")],
-        payment={"status": "paid"},
+        review_result=review_service.PaymentEventReviewStatus.ALREADY_PROCESSED,
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -111,7 +106,7 @@ def test_already_refunded_processed_event_is_reported_as_refunded(monkeypatch):
     calls = _install_common(
         monkeypatch,
         events=[_event(status="processed")],
-        payment={"status": "refunded"},
+        review_result=review_service.PaymentEventReviewStatus.ALREADY_REFUNDED,
     )
 
     result = review_service.promote_payment_event_to_review(
