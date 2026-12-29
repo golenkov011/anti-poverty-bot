@@ -4561,3 +4561,184 @@ def test_payment_recovery_fails_closed_when_backend_is_postgres(monkeypatch):
 
     with pytest.raises(storage.StorageError, match="PostgreSQL payment recovery adapter is not implemented"):
         prepare_payment_recovery_confirmation("untrusted-charge", 9001)
+
+
+
+def _seed_recoverable_confirmed_renewal_payment(
+    user_id, payload, first_charge, renewal_charge, first_expiry,
+    renewal_expiry, *, with_consent,
+):
+    _seed_test_open_fence(user_id)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert record_telegram_payment_event(
+        charge_id=first_charge, payload=payload, user_id=user_id,
+        currency="XTR", amount=300, is_recurring=True,
+        is_first_recurring=True, expires_at=first_expiry,
+    )
+    assert activate_subscription(
+        charge_id=first_charge, payload=payload, user_id=user_id,
+        plan="helper", currency="XTR", amount=300, expires_at=first_expiry,
+    )
+    if with_consent:
+        with storage.get_db() as conn:
+            conn.execute(
+                "UPDATE payments SET recurring_consent_version=?,"
+                "recurring_consent_text_hash=?,recurring_consent_accepted_at=?,"
+                "recurring_consent_action_id=?,recurring_consent_period_days=? "
+                "WHERE charge_id=?",
+                (
+                    "2026-12-29-v1", "d" * 64, utc_now().isoformat(),
+                    "renewal-recovery-consent", 30, first_charge,
+                ),
+            )
+            conn.commit()
+
+    assert record_telegram_payment_event(
+        charge_id=renewal_charge, payload=payload, user_id=user_id,
+        currency="XTR", amount=300, is_recurring=True,
+        is_first_recurring=False, expires_at=renewal_expiry,
+    )
+    assert mark_telegram_payment_event_review(
+        renewal_charge, "simulated interrupted renewal activation"
+    )
+    assert record_confirmed_payment_for_review(
+        charge_id=renewal_charge, payload=payload, user_id=user_id,
+        currency="XTR", amount=300, is_recurring=True,
+        is_first_recurring=False, expires_at=renewal_expiry,
+        reason="Simulated interrupted renewal activation",
+    )
+
+
+def test_renewal_recovery_cannot_enable_auto_renew_without_original_consent(commercial_db):
+    user_id = 8891
+    payload = "renewal-no-consent-payload"
+    first_charge = "renewal-no-consent-first"
+    renewal_charge = "renewal-no-consent-next"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+    _seed_recoverable_confirmed_renewal_payment(
+        user_id, payload, first_charge, renewal_charge,
+        first_expiry, renewal_expiry, with_consent=False,
+    )
+
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, False)
+    assert recover_confirmed_renewal_payment(renewal_charge, 9001)
+
+    subscription = get_subscription(user_id)
+    assert subscription["last_payment_charge_id"] == renewal_charge
+    assert subscription["expires_at"] == renewal_expiry.isoformat()
+    assert subscription["auto_renew"] == 0
+    chain = get_telegram_subscription_chain(first_charge)
+    assert chain["last_charge_id"] == renewal_charge
+    assert chain["auto_renew"] == "disabled"
+    assert get_telegram_payment_event_status(renewal_charge) == "processed"
+
+
+def test_renewal_recovery_is_blocked_when_privacy_revoke_wins(commercial_db):
+    user_id = 8892
+    payload = "renewal-revoke-payload"
+    first_charge = "renewal-revoke-first"
+    renewal_charge = "renewal-revoke-next"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+    _seed_recoverable_confirmed_renewal_payment(
+        user_id, payload, first_charge, renewal_charge,
+        first_expiry, renewal_expiry, with_consent=True,
+    )
+
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    commercial_storage.revoke_privacy_consent(user_id)
+
+    with pytest.raises(ValueError, match="blocked by the authorization fence"):
+        recover_confirmed_renewal_payment(renewal_charge, 9001)
+    subscription = get_subscription(user_id)
+    assert subscription["expires_at"] == first_expiry.isoformat()
+    assert subscription["last_payment_charge_id"] == first_charge
+    assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
+    assert len(list_confirmed_payment_reviews(user_id)) == 1
+    assert list_payment_recovery_confirmations() == []
+
+
+def test_privacy_revoke_transaction_serializes_before_first_payment_recovery(commercial_db, monkeypatch):
+    from sqlite_payment_capabilities import create_sqlite_transaction_manager
+
+    user_id = 8893
+    payload = "recovery-revoke-race-payload"
+    charge = "recovery-revoke-race-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
+
+    fence_written = Event()
+    recovery_begin_attempted = Event()
+    allow_revoke_commit = Event()
+
+    def revoke_privacy():
+        with commercial_storage._user_data_transaction_manager().user_data_unit_of_work() as uow:
+            uow.lifecycle.revoke_privacy_consent_for_user(
+                user_id=user_id, now=utc_now()
+            )
+            fence_written.set()
+            if not allow_revoke_commit.wait(timeout=10):
+                raise TimeoutError("test did not release privacy-revoke transaction")
+
+    class RecoveryConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if sql == "BEGIN IMMEDIATE":
+                recovery_begin_attempted.set()
+            return super().execute(sql, parameters)
+
+    def recovery_connection():
+        connection = sqlite3.connect(storage.DB_PATH, factory=RecoveryConnection)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    monkeypatch.setattr(
+        commercial_storage,
+        "_payment_recovery_transaction_manager",
+        lambda: create_sqlite_transaction_manager(recovery_connection),
+    )
+
+    def recover_payment():
+        if not fence_written.wait(timeout=10):
+            raise TimeoutError("privacy-revoke fence was not written")
+        return recover_confirmed_first_payment(charge, 9001)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        revoke_future = pool.submit(revoke_privacy)
+        assert fence_written.wait(timeout=10)
+        recovery_future = pool.submit(recover_payment)
+        assert recovery_begin_attempted.wait(timeout=10)
+        assert not recovery_future.done()
+        allow_revoke_commit.set()
+        revoke_future.result(timeout=10)
+        with pytest.raises(ValueError, match="blocked by the authorization fence"):
+            recovery_future.result(timeout=10)
+
+    with storage.get_db() as conn:
+        fence = conn.execute(
+            "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        assert tuple(fence) == (1, "privacy_revoke")
+        assert conn.execute(
+            "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge,),
+        ).fetchone()[0] == "needs_review"
+        assert conn.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+            (charge,),
+        ).fetchone()[0] == "needs_review"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM subscriptions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM payment_recovery_confirmations WHERE charge_id=?",
+            (charge,),
+        ).fetchone()[0] == 0
