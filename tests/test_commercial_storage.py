@@ -2585,6 +2585,18 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
         amount=300,
         expires_at=first_expiry,
     )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payments SET recurring_consent_version=?,"
+            "recurring_consent_text_hash=?,recurring_consent_accepted_at=?,"
+            "recurring_consent_action_id=?,recurring_consent_period_days=? "
+            "WHERE charge_id=?",
+            (
+                "2026-12-29-v1", "c" * 64, utc_now().isoformat(),
+                "renewal-consent-action", 30, first_charge,
+            ),
+        )
+        conn.commit()
 
     renewal_event = {
         "charge_id": renewal_charge,
@@ -2615,20 +2627,19 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
     candidate = prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001)
     assert candidate is not None
     assert candidate["is_first_recurring"] == 0
-    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
-    assert claim_payment_recovery_confirmation(renewal_charge, 9001, False)
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True)
     assert recover_confirmed_renewal_payment(renewal_charge, 9001)
 
     subscription = get_subscription(user_id)
     assert subscription["telegram_charge_id"] == first_charge
     assert subscription["last_payment_charge_id"] == renewal_charge
     assert subscription["expires_at"] == renewal_expiry.isoformat()
-    assert subscription["auto_renew"] == 0
+    assert subscription["auto_renew"] == 1
     chain = get_telegram_subscription_chain(first_charge)
     assert chain["initial_charge_id"] == first_charge
     assert chain["last_charge_id"] == renewal_charge
     assert chain["expires_at"] == renewal_expiry.isoformat()
-    assert chain["auto_renew"] == "disabled"
+    assert chain["auto_renew"] == "enabled"
     assert get_telegram_payment_event_status(renewal_charge) == "processed"
     assert list_confirmed_payment_reviews(user_id) == []
     assert list_payment_recovery_confirmations() == []
