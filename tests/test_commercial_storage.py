@@ -4929,3 +4929,64 @@ def test_two_concurrent_recovery_claims_consume_one_confirmation(commercial_db):
     assert recover_confirmed_first_payment(charge, 9001)
     assert get_telegram_payment_event_status(charge) == "processed"
     assert list_payment_recovery_confirmations() == []
+
+
+
+def test_recovery_prepare_is_blocked_after_privacy_revoke_for_first_and_renewal(commercial_db):
+    first_user = 8898
+    first_payload = "prepare-revoke-first-payload"
+    first_charge = "prepare-revoke-first-charge"
+    _seed_recoverable_confirmed_first_payment(
+        first_user, first_payload, first_charge, utc_now() + timedelta(days=30)
+    )
+
+    renewal_user = 8899
+    renewal_payload = "prepare-revoke-renewal-payload"
+    renewal_first_charge = "prepare-revoke-renewal-first"
+    renewal_charge = "prepare-revoke-renewal-next"
+    renewal_first_expiry = utc_now() + timedelta(days=20)
+    _seed_recoverable_confirmed_renewal_payment(
+        renewal_user, renewal_payload, renewal_first_charge, renewal_charge,
+        renewal_first_expiry, renewal_first_expiry + timedelta(days=30),
+        with_consent=True,
+    )
+
+    commercial_storage.revoke_privacy_consent(first_user)
+    commercial_storage.revoke_privacy_consent(renewal_user)
+
+    assert prepare_payment_recovery_confirmation(first_charge, 9001) is None
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is None
+    assert list_payment_recovery_confirmations() == []
+
+
+def test_recovery_claim_is_blocked_after_account_close_for_first_and_renewal(commercial_db):
+    first_user = 8900
+    first_payload = "claim-close-first-payload"
+    first_charge = "claim-close-first-charge"
+    _seed_recoverable_confirmed_first_payment(
+        first_user, first_payload, first_charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(first_charge, 9001) is not None
+
+    renewal_user = 8901
+    renewal_payload = "claim-close-renewal-payload"
+    renewal_first_charge = "claim-close-renewal-first"
+    renewal_charge = "claim-close-renewal-next"
+    renewal_first_expiry = utc_now() + timedelta(days=20)
+    _seed_recoverable_confirmed_renewal_payment(
+        renewal_user, renewal_payload, renewal_first_charge, renewal_charge,
+        renewal_first_expiry, renewal_first_expiry + timedelta(days=30),
+        with_consent=True,
+    )
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
+
+    commercial_storage.begin_account_close(first_user)
+    commercial_storage.begin_account_close(renewal_user)
+
+    assert not claim_payment_recovery_confirmation(first_charge, 9001, False)
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    pending = {row["charge_id"]: row for row in list_payment_recovery_confirmations()}
+    assert pending[first_charge]["status"] == "pending"
+    assert pending[first_charge]["auto_renew"] is None
+    assert pending[renewal_charge]["status"] == "pending"
+    assert pending[renewal_charge]["auto_renew"] is None
