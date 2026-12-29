@@ -252,6 +252,38 @@ def _seed_cancellation_operation(path: Path, *, running: bool) -> None:
             )
 
 
+
+def test_provider_active_state_cannot_enable_auto_renew_without_user_consent(
+    update_db: Path,
+):
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            "UPDATE payments SET recurring_consent_text_hash=NULL "
+            "WHERE charge_id=?",
+            (INITIAL_CHARGE_ID,),
+        )
+        connection.commit()
+
+    assert _record_update(update_id=1400, state="active") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1400, user_id=USER_ID,
+    ) == "needs_review"
+
+    assert _one(
+        update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
+    )[0] == 1
+    assert _one(
+        update_db,
+        "SELECT auto_renew FROM telegram_subscription_chains WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )[0] == "enabled"
+    assert _one(
+        update_db,
+        "SELECT status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1400),
+    )[0] == "needs_review"
+
 def test_late_active_update_cannot_reenable_review_required_chain(update_db: Path):
     with closing(_connect(update_db)) as connection:
         connection.execute(

@@ -177,6 +177,62 @@ def _one(path: Path, query: str, args: tuple = ()):
         return connection.execute(query, args).fetchone()
 
 
+
+def test_first_recurring_payment_without_explicit_consent_is_reviewed(payment_db: Path):
+    _seed_intent(payment_db)
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE payment_intents SET recurring_consent_version=NULL,"
+            "recurring_consent_text_hash=NULL,recurring_consent_accepted_at=NULL,"
+            "recurring_consent_action_id=NULL,recurring_consent_period_days=NULL "
+            "WHERE payload=?",
+            (PAYLOAD,),
+        )
+        connection.commit()
+
+    assert _record() is True
+    result = _settle()
+
+    assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
+    assert _one(payment_db, "SELECT COUNT(*) FROM subscriptions")[0] == 0
+    payment = _one(
+        payment_db,
+        "SELECT recurring_consent_version,recurring_consent_text_hash "
+        "FROM payments WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )
+    assert tuple(payment) == (None, None)
+    assert _one(
+        payment_db, "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "needs_review"
+
+
+def test_renewal_without_original_retained_consent_is_reviewed(payment_db: Path):
+    _seed_intent(payment_db)
+    assert _record() is True
+    assert _settle().status is PaymentSettlementStatus.ACTIVATED
+
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "UPDATE payments SET recurring_consent_text_hash=NULL WHERE charge_id=?",
+            (CHARGE_FIRST,),
+        )
+        connection.commit()
+
+    assert _record(
+        charge_id=CHARGE_RENEWAL,
+        is_first_recurring=False,
+        expires_at=EXPIRY_RENEWAL,
+    ) is True
+    result = _settle(charge_id=CHARGE_RENEWAL)
+
+    assert result.status is PaymentSettlementStatus.REVIEW_REQUIRED
+    assert _one(
+        payment_db, "SELECT expires_at FROM subscriptions WHERE user_id=?",
+        (USER_ID,),
+    )[0] == EXPIRY_FIRST.isoformat()
+
 def test_t1_receipt_is_durable_without_an_authorization_fence(payment_db: Path):
     with closing(_connect(payment_db)) as connection:
         connection.execute(

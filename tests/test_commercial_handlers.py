@@ -4037,3 +4037,96 @@ def test_payment_event_reconcile_command_does_not_claim_success_on_unknown_resul
     assert "результат не подтверждён" in message.answers[-1].lower()
     assert "проверь /payment_events" in message.answers[-1].lower()
     assert "повторно" in message.answers[-1].lower()
+
+
+@pytest.mark.asyncio
+async def test_buy_shows_recurring_disclosure_before_invoice_or_reservation(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_ENABLED", "1")
+    monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
+    monkeypatch.setenv("SUPPORT_CONTACT", "@support")
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: None)
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda *_: False)
+    monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", lambda *_: asyncio.sleep(0, result=False))
+    monkeypatch.setattr(commercial, "_plan_price", lambda _plan: 300)
+    reservations = []
+    monkeypatch.setattr(
+        commercial, "reserve_payment_invoice_operation",
+        lambda **kwargs: reservations.append(kwargs),
+    )
+    message = FakeMessage("/buy_helper", FakeBot())
+
+    await commercial._buy(message, "helper")
+
+    assert reservations == []
+    assert "автоматически продлевается каждые 30 дней" in message.answers[0]
+    assert "/cancel_subscription" in message.answers[0]
+    markup = message.answer_kwargs[0]["reply_markup"]
+    assert markup.inline_keyboard[0][0].callback_data == (
+        f"recurring_accept:helper:300:{commercial.RECURRING_CONSENT_VERSION}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_recurring_consent_callback_accepts_only_exact_current_disclosure(monkeypatch):
+    calls = []
+    monkeypatch.setattr(commercial, "_plan_price", lambda _plan: 300)
+    monkeypatch.setattr(
+        commercial, "_buy",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    disclosure = commercial._recurring_consent_disclosure("helper", 300)
+    message = FakeMessage(disclosure, FakeBot())
+    message.chat = SimpleNamespace(type="private", id=9001)
+
+    class Query:
+        data = f"recurring_accept:helper:300:{commercial.RECURRING_CONSENT_VERSION}"
+        id = "callback-query-accepted"
+        from_user = SimpleNamespace(id=9001)
+        def __init__(self):
+            self.message = message
+            self.answers = []
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    query = Query()
+    await commercial.accept_recurring_consent(query)
+
+    assert query.answers == [((), {})]
+    assert calls == [(
+        (message, "helper"),
+        {"user_id": 9001, "recurring_consent_action_id": "callback-query-accepted"},
+    )]
+
+
+@pytest.mark.asyncio
+async def test_recurring_consent_callback_rejects_stale_disclosure(monkeypatch):
+    calls = []
+    monkeypatch.setattr(commercial, "_plan_price", lambda _plan: 350)
+    monkeypatch.setattr(
+        commercial, "_buy",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    message = FakeMessage(
+        commercial._recurring_consent_disclosure("helper", 300), FakeBot()
+    )
+    message.chat = SimpleNamespace(type="private", id=9001)
+
+    class Query:
+        data = f"recurring_accept:helper:300:{commercial.RECURRING_CONSENT_VERSION}"
+        id = "callback-query-stale"
+        from_user = SimpleNamespace(id=9001)
+        def __init__(self):
+            self.message = message
+            self.answers = []
+        async def answer(self, *args, **kwargs):
+            self.answers.append((args, kwargs))
+
+    query = Query()
+    await commercial.accept_recurring_consent(query)
+
+    assert calls == []
+    assert query.answers[0][1]["show_alert"] is True
+    assert "изменились" in query.answers[0][0][0]
