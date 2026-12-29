@@ -2369,7 +2369,6 @@ async def admin_payment_events(message: Message):
         )
         lines.append(
             f"Charge ID: {row['charge_id']} · пользователь: {row['user_id']}\n"
-            f"Payload: {row['payload']}\n"
             f"Сумма: {row['amount']} {row['currency']} · {first}\n"
             f"Срок из Telegram: {row['expires_at'] or 'не получен'}\n"
             f"Статус: {row['status']} · причина: {row['failure_reason'] or 'не указана'}\n"
@@ -2523,7 +2522,6 @@ async def admin_subscription_audit(message: Message):
             lines.append(
                 f"• {chain['plan']}: {chain['amount']} XTR; "
                 f"платежей в цепочке: {chain['payment_count']}\n"
-                f"  payload: {chain['payload']}\n"
                 f"  примеры charge ID: {', '.join(chain['charge_ids'])}; "
                 f"последняя дата в просмотренной истории: {latest}"
             )
