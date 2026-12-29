@@ -164,6 +164,7 @@ class PostgresTransactionSession:
         result = self._build(purpose)
         if not isinstance(result, PaymentCapabilitySet):
             raise TypeError("PostgreSQL builder returned an invalid payment capability set")
+        self._mark_built()
         return result
 
     def payment_refund_capabilities(self) -> PaymentRefundCapabilitySet:
@@ -173,6 +174,7 @@ class PostgresTransactionSession:
         result = self._build(TransactionPurpose.REFUND)
         if not isinstance(result, PaymentRefundCapabilitySet):
             raise TypeError("PostgreSQL builder returned an invalid refund capability set")
+        self._mark_built()
         return result
 
     def payment_inbox_capability(self) -> PaymentEventCapability:
@@ -182,6 +184,7 @@ class PostgresTransactionSession:
         result = self._build(TransactionPurpose.INBOX_RECEIVE)
         if not isinstance(result, PaymentEventCapability):
             raise TypeError("PostgreSQL builder returned an invalid inbox capability")
+        self._mark_built()
         return result
 
     def subscription_update_inbox_capability(self) -> SubscriptionUpdateInboxCapability:
@@ -195,6 +198,7 @@ class PostgresTransactionSession:
             raise TypeError(
                 "PostgreSQL builder returned an invalid subscription-update inbox capability"
             )
+        self._mark_built()
         return result
 
     def subscription_update_application_capabilities(
@@ -220,6 +224,7 @@ class PostgresTransactionSession:
             raise TypeError(
                 "PostgreSQL builder returned invalid subscription-update application capabilities"
             )
+        self._mark_built()
         return result
 
     def readiness_capability(self) -> ReadinessQueryCapability:
@@ -230,6 +235,7 @@ class PostgresTransactionSession:
         result = self._build(TransactionPurpose.READINESS)
         if not isinstance(result, ReadinessQueryCapability):
             raise TypeError("PostgreSQL builder returned an invalid readiness capability")
+        self._mark_built()
         return result
 
     def commit(self) -> None:
