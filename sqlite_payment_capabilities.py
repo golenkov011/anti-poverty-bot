@@ -221,6 +221,7 @@ def _operation_values(record: ExternalOperationRecord) -> tuple[Any, ...]:
 
 
 _RECURRING_CONSENT_PERIOD_DAYS = 30
+_RECURRING_CONSENT_VERSION = "2026-12-29-v1"
 
 
 def _has_recurring_consent(row, *, now: datetime | None = None) -> bool:
@@ -233,7 +234,7 @@ def _has_recurring_consent(row, *, now: datetime | None = None) -> bool:
     action_id = row["recurring_consent_action_id"]
     period_days = row["recurring_consent_period_days"]
     if (
-        not isinstance(version, str) or not version.strip() or len(version) > 64
+        version != _RECURRING_CONSENT_VERSION
         or not isinstance(text_hash, str)
         or re.fullmatch(r"[0-9a-f]{64}", text_hash) is None
         or not isinstance(action_id, str) or not action_id.strip() or len(action_id) > 256
