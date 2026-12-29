@@ -779,6 +779,23 @@ def test_reconciliation_is_idempotent_for_already_processed_event(payment_db: Pa
     )[0] == "processed"
 
 
+def test_reconciliation_fails_closed_before_storage_read_when_backend_is_postgres(monkeypatch):
+    monkeypatch.setattr(payment_service, "_backend", lambda: "postgres")
+    reads = []
+    monkeypatch.setattr(
+        payment_service,
+        "get_telegram_payment_event",
+        lambda charge_id: reads.append(charge_id),
+    )
+
+    with pytest.raises(RuntimeError, match="requires the approved SQLite"):
+        payment_service.reconcile_telegram_payment_event_as_processed(
+            charge_id="postgres-must-not-be-read",
+        )
+
+    assert reads == []
+
+
 def test_reconciliation_returns_not_found_without_creating_records(payment_db: Path):
     result = _reconcile("missing-charge")
 
