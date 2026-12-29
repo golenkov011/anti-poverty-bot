@@ -10,6 +10,7 @@ import admin_payment_event_review_service as review_service
 import commercial_storage as cs
 import storage
 from payment_hmac_keyring import PaymentHMACKeyring
+from user_authorization_fence import AuthorizationFenceConflict
 
 
 def _keyring():
@@ -494,7 +495,7 @@ def test_missing_authorization_fence_blocks_admin_review_write(payment_review_db
         )
         conn.commit()
 
-    with pytest.raises(Exception, match="authorization fence is missing"):
+    with pytest.raises(AuthorizationFenceConflict, match="authorization fence is missing"):
         review_service.promote_payment_event_to_review(
             charge_id="charge-review-no-fence",
             actor_id=9001,
