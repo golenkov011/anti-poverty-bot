@@ -2,7 +2,7 @@
 
 Date: 2026-12-29  
 Branch: `integration/final-diagnostic-polling-postgres-2026-12-21`  
-Base HEAD: `8a714b3f1392ec33d740a1e74e195fea017c9e67`  
+Source HEAD reviewed: `02dbfa826e62e50fb985d2ce0964840c0ca4ef16`  
 Scope: approved source-code and test changes for G433/G434 payment-recovery fencing, plus recurring-consent enforcement.  
 Status: source implementation drafted; runtime verification remains pending.
 
@@ -86,10 +86,10 @@ These tests exercise serialized states, not a fully concurrent race test. Postgr
 - UoW contract: recovery is a distinct write-only purpose and exposes only fence/payment/recovery capabilities.
 - SQLite session/manager: recovery capability construction, one-shot boundary, commit and cleanup behavior.
 - SQLite capability: fence-before-payment order, blocked fence, missing fence, and NULL legacy owner.
-- Commercial storage: consent-present auto-renew recovery, consent-absent paid-period recovery with auto-renew disabled, retained payment-ledger consent fallback, privacy-revoke/account-close blocking, and PostgreSQL fail-closed behavior.
+- Commercial storage: consent-present auto-renew recovery, consent-absent paid-period recovery with auto-renew disabled, malformed-consent rejection, retained payment-ledger consent fallback, privacy-revoke/account-close blocking, and PostgreSQL fail-closed behavior.
 - Existing recovery fixtures now seed an explicitly valid test-only `authorized_restore` fence. This is test setup only; it is not production bootstrap logic.
 
-**No tests were executed.** Source inspection and GitHub file/ref verification are not substitutes for pytest or runtime verification.
+A final source-only test was added after the initial G442 commit to reject malformed recurring-consent evidence before recovery preparation. **No tests were executed.** Source inspection and GitHub file/ref verification are not substitutes for pytest or runtime verification.
 
 ## 6. Important remaining blockers
 
