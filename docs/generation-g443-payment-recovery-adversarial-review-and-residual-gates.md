@@ -3,7 +3,7 @@
 Date: 2026-12-29  
 Branch: `integration/final-diagnostic-polling-postgres-2026-12-21`  
 Reviewed source commit: `a6714cb1df6d270c34e2103fd55556e2c8e4175e`  
-Current branch HEAD at this documentation update: `bc0346bf8fcf3dcc9bc3f268b48c090d47c7a101`  
+Current branch HEAD at this documentation update: `4be94072f20f3852879cf2a087560862cd4e1d59`  
 Scope: approved source-only G433/G434 recovery implementation and focused regression coverage.  
 Status: source review and tests authored; runtime verification remains pending.
 
@@ -39,6 +39,8 @@ Added to `tests/test_commercial_storage.py`:
 7. All six recovery write entry points fail closed on PostgreSQL before opening a database connection. The old PostgreSQL integration tests that asserted successful recovery were removed because no PostgreSQL recovery adapter exists.
 8. Recovery-first serialization against privacy revoke is covered with independent SQLite connections: recovery commits first, then revoke commits its blocked fence.
 9. Two concurrent recovery claims against one charge consume at most one confirmation.
+10. First-payment and renewal preparation both refuse after `PRIVACY_REVOKE`.
+11. First-payment and renewal claim both refuse after `ACCOUNT_CLOSE` without changing the pending confirmation.
 
 These tests are source additions only. They have not been executed.
 
@@ -52,7 +54,8 @@ These tests are source additions only. They have not been executed.
 - Review and inbox resolution occur in the same transaction as the entitlement mutation.
 - The read-only operator queue remains outside this write UoW and is not covered by this implementation.
 - The obsolete PostgreSQL positive-path recovery integration tests were removed; a focused fail-closed test now covers prepare, claim, release, first-payment finalize, renewal prepare and renewal finalize. No PostgreSQL recovery success test should return until a real adapter exists.
-- Both lifecycle-wins and recovery-wins SQLite serialization orders now have focused coverage, and a duplicate-claim race asserts one-shot confirmation consumption. These are authored tests, not executed tests.
+- Both lifecycle-wins and recovery-wins SQLite serialization orders now have focused coverage, and a duplicate-claim race asserts one-shot confirmation consumption.
+- Prepare after `PRIVACY_REVOKE` and claim after `ACCOUNT_CLOSE` are now covered for both first-payment and renewal recovery. These are authored tests, not executed tests.
 
 Static inspection is not a runtime proof. No passing test result is claimed.
 
