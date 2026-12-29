@@ -4742,3 +4742,31 @@ def test_privacy_revoke_transaction_serializes_before_first_payment_recovery(com
             "SELECT COUNT(*) FROM payment_recovery_confirmations WHERE charge_id=?",
             (charge,),
         ).fetchone()[0] == 0
+
+
+
+def test_payment_recovery_does_not_reassign_confirmation_to_a_different_owner(commercial_db):
+    user_id = 8894
+    payload = "recovery-owner-conflict-payload"
+    charge = "recovery-owner-conflict-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (?,?,? ,?,'pending')",
+            (charge, user_id + 1, 9002, utc_now().isoformat()),
+        )
+        conn.commit()
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+    with storage.get_db() as conn:
+        confirmation = conn.execute(
+            "SELECT user_id,admin_id,status,auto_renew "
+            "FROM payment_recovery_confirmations WHERE charge_id=?",
+            (charge,),
+        ).fetchone()
+    assert tuple(confirmation) == (user_id + 1, 9002, "pending", None)
+    assert get_subscription(user_id) is None
