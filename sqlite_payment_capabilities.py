@@ -1512,20 +1512,14 @@ class SQLitePaymentSettlementCapability:
             if payment["status"] == "refunded":
                 return PaymentEventReviewStatus.ALREADY_REFUNDED
 
-        if event["status"] == "processed":
-            return PaymentEventReviewStatus.ALREADY_PROCESSED
-        if event["status"] == "needs_review":
-            return PaymentEventReviewStatus.ALREADY_IN_REVIEW
-        if event["status"] != "received":
-            return PaymentEventReviewStatus.NOT_REVIEWABLE
-
         existing = self._connection.execute(
             "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
             "expires_at,status,reason FROM confirmed_payment_reviews WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
+        exact_review_identity = False
         if existing is not None:
-            exact_identity = (
+            exact_review_identity = (
                 existing["user_id"] == event["user_id"]
                 and existing["payload"] == event["payload"]
                 and existing["currency"] == event["currency"]
@@ -1534,7 +1528,18 @@ class SQLitePaymentSettlementCapability:
                 and existing["is_first_recurring"] == event["is_first_recurring"]
                 and existing["expires_at"] == event["expires_at"]
             )
-            if not exact_identity or existing["status"] != "needs_review":
+
+        if event["status"] == "processed":
+            return PaymentEventReviewStatus.ALREADY_PROCESSED
+        if event["status"] == "needs_review":
+            if exact_review_identity and existing["status"] == "needs_review":
+                return PaymentEventReviewStatus.ALREADY_IN_REVIEW
+            return PaymentEventReviewStatus.NOT_REVIEWABLE
+        if event["status"] != "received":
+            return PaymentEventReviewStatus.NOT_REVIEWABLE
+
+        if existing is not None:
+            if not exact_review_identity or existing["status"] != "needs_review":
                 return PaymentEventReviewStatus.NOT_REVIEWABLE
             updated = self._connection.execute(
                 "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
