@@ -173,7 +173,8 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS subscription_cancel_confirmations ("
             "initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
             "admin_id BIGINT NOT NULL, created_at TEXT NOT NULL, "
-            "status TEXT NOT NULL DEFAULT 'pending')",
+            "status TEXT NOT NULL DEFAULT 'pending', "
+            "reviewed_by_admin_id BIGINT, reviewed_at TEXT)",
             "CREATE TABLE IF NOT EXISTS confirmed_payment_reviews ("
             "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, payload TEXT NOT NULL, "
             "currency TEXT NOT NULL, amount BIGINT NOT NULL, is_recurring INTEGER NOT NULL, "
@@ -309,6 +310,13 @@ def init_commercial_db() -> None:
                     "WHERE table_schema='public' AND table_name='payment_recovery_confirmations'",
                 ).fetchall()
             }
+            subscription_cancel_columns = {
+                row["column_name"] for row in _execute(
+                    conn,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema='public' AND table_name='subscription_cancel_confirmations'",
+                ).fetchall()
+            }
             user_reminder_columns = {
                 row["column_name"] for row in _execute(
                     conn,
@@ -349,6 +357,11 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(payment_recovery_confirmations)"
                 ).fetchall()
             }
+            subscription_cancel_columns = {
+                row["name"] for row in conn.execute(
+                    "PRAGMA table_info(subscription_cancel_confirmations)"
+                ).fetchall()
+            }
             user_reminder_columns = {
                 row["name"] for row in conn.execute(
                     "PRAGMA table_info(user_reminders)"
@@ -359,6 +372,16 @@ def init_commercial_db() -> None:
                     "PRAGMA table_info(action_tasks)"
                 ).fetchall()
             }
+        if "reviewed_by_admin_id" not in subscription_cancel_columns:
+            _execute(
+                conn,
+                "ALTER TABLE subscription_cancel_confirmations ADD COLUMN reviewed_by_admin_id BIGINT",
+            )
+        if "reviewed_at" not in subscription_cancel_columns:
+            _execute(
+                conn,
+                "ALTER TABLE subscription_cancel_confirmations ADD COLUMN reviewed_at TEXT",
+            )
         if "schedule_locked" not in action_task_columns:
             _execute(
                 conn,
@@ -1464,7 +1487,8 @@ def prepare_chain_cancel_confirmation(
             "ON CONFLICT(initial_charge_id) DO UPDATE SET "
             "user_id=excluded.user_id,admin_id=excluded.admin_id,"
             "created_at=excluded.created_at,status='pending' "
-            "WHERE subscription_cancel_confirmations.status!='processing'",
+            "WHERE subscription_cancel_confirmations.status NOT IN "
+            "('processing','acknowledged_unresolved')",
             (initial_charge_id, user_id, admin_id, now),
         )
         conn.commit()
@@ -1517,6 +1541,21 @@ def list_chain_cancel_confirmations(limit: int = 100):
             (limit,),
         ).fetchall()
 
+
+
+def list_acknowledged_chain_cancel_confirmations(limit: int = 100):
+    """Read-only history of operator-acknowledged unresolved cancellation cases."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("Confirmation limit must be between 1 and 500")
+    with get_db() as conn:
+        return _execute(
+            conn,
+            "SELECT initial_charge_id,user_id,admin_id,created_at,status,"
+            "reviewed_by_admin_id,reviewed_at "
+            "FROM subscription_cancel_confirmations "
+            "WHERE status='acknowledged_unresolved' ORDER BY reviewed_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
 
 
 def finish_chain_cancel_confirmation(
