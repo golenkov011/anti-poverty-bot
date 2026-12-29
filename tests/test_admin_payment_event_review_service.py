@@ -19,6 +19,11 @@ def _keyring():
     )
 
 
+def _count(db, table):
+    with storage.get_db() as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
 def _event(status="received", user_id=777):
     return {
         "charge_id": "charge-sensitive-123",
@@ -42,7 +47,7 @@ def _install_common(monkeypatch, *, events, payment=None, review_result=True):
     calls = []
     monkeypatch.setattr(
         review_service,
-        "review_telegram_payment_event",
+        "promote_telegram_payment_event_to_review",
         lambda **kwargs: calls.append(kwargs) or review_result,
     )
     return calls
@@ -134,7 +139,7 @@ def test_existing_review_is_idempotent_and_does_not_rewrite_reason(monkeypatch):
 def test_new_review_uses_fenced_service_and_persists_only_versioned_hmac_references(monkeypatch):
     calls = _install_common(
         monkeypatch,
-        events=[_event(status="received"), _event(status="needs_review")],
+        events=[_event(status="received")],
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -160,9 +165,8 @@ def test_new_review_uses_fenced_service_and_persists_only_versioned_hmac_referen
 def test_refunded_event_consumed_by_fenced_review_is_not_reported_as_reviewed(monkeypatch):
     calls = _install_common(
         monkeypatch,
-        events=[_event(status="received"), _event(status="processed")],
-        payment={"status": "refunded"},
-        review_result=True,
+        events=[_event(status="received")],
+        review_result=review_service.PaymentEventReviewOutcome.ALREADY_REFUNDED,
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -179,8 +183,8 @@ def test_refunded_event_consumed_by_fenced_review_is_not_reported_as_reviewed(mo
 def test_fenced_race_that_already_moved_event_to_review_is_reported_idempotently(monkeypatch):
     calls = _install_common(
         monkeypatch,
-        events=[_event(status="received"), _event(status="needs_review")],
-        review_result=False,
+        events=[_event(status="received")],
+        review_result=review_service.PaymentEventReviewOutcome.ALREADY_IN_REVIEW,
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -197,8 +201,8 @@ def test_fenced_race_that_already_moved_event_to_review_is_reported_idempotently
 def test_fenced_refusal_without_terminal_state_does_not_claim_success(monkeypatch):
     calls = _install_common(
         monkeypatch,
-        events=[_event(status="received"), _event(status="received")],
-        review_result=False,
+        events=[_event(status="received")],
+        review_result=review_service.PaymentEventReviewOutcome.NOT_REVIEWABLE,
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -308,6 +312,10 @@ def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_grantin
 
     assert event["status"] == "needs_review"
     assert review["status"] == "needs_review"
+    assert _count(payment_review_db, "payments") == 0
+    assert _count(payment_review_db, "subscriptions") == 0
+    assert _count(payment_review_db, "telegram_subscription_chains") == 0
+    assert _count(payment_review_db, "payment_intents") == 0
     assert "actor_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
     assert "request_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
     assert "9001" not in review["reason"]
