@@ -429,3 +429,89 @@ def test_duplicate_admin_review_keeps_original_audit_reference(payment_review_db
     assert review_count == 1
     assert _count("payments") == 0
     assert _count("subscriptions") == 0
+
+
+def test_review_write_rolls_back_when_inbox_transition_fails(payment_review_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id="charge-review-rollback",
+        payload="review-rollback-payload",
+        user_id=778,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "CREATE TRIGGER reject_admin_review_event_update "
+            "BEFORE UPDATE OF status ON telegram_payment_events "
+            "WHEN NEW.status='needs_review' "
+            "BEGIN SELECT RAISE(ABORT,'review transition rejected'); END"
+        )
+        conn.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="review transition rejected"):
+        review_service.promote_payment_event_to_review(
+            charge_id="charge-review-rollback",
+            actor_id=9001,
+            request_chat_id=9001,
+            request_message_id=51,
+        )
+
+    with storage.get_db() as conn:
+        event_status = conn.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-review-rollback",),
+        ).fetchone()["status"]
+        review_count = conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-review-rollback",),
+        ).fetchone()[0]
+
+    assert event_status == "received"
+    assert review_count == 0
+    assert _count("payments") == 0
+
+
+def test_missing_authorization_fence_blocks_admin_review_write(payment_review_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id="charge-review-no-fence",
+        payload="review-no-fence-payload",
+        user_id=778,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "DELETE FROM user_authorization_fences WHERE user_id=?",
+            (778,),
+        )
+        conn.commit()
+
+    with pytest.raises(Exception, match="authorization fence is missing"):
+        review_service.promote_payment_event_to_review(
+            charge_id="charge-review-no-fence",
+            actor_id=9001,
+            request_chat_id=9001,
+            request_message_id=52,
+        )
+
+    with storage.get_db() as conn:
+        event_status = conn.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-review-no-fence",),
+        ).fetchone()["status"]
+        review_count = conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-review-no-fence",),
+        ).fetchone()[0]
+
+    assert event_status == "received"
+    assert review_count == 0
+    assert _count("payments") == 0
