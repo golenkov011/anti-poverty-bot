@@ -3,7 +3,12 @@ from types import SimpleNamespace
 import pytest
 
 import postgres_transaction_session as postgres_session
-from transaction_uow import TransactionPurpose, UserDataCapabilitySet
+from transaction_uow import (
+    PaymentCapabilitySet,
+    PaymentRefundCapabilitySet,
+    TransactionPurpose,
+    UserDataCapabilitySet,
+)
 
 
 class _Status:
@@ -71,6 +76,42 @@ def _factory(connection, builder=_builder):
         connection_factory=lambda: connection,
         capability_builder=builder,
     )
+
+
+def test_payment_capability_set_is_returned_once(fake_driver):
+    connection = _FakeConnection()
+    expected = PaymentCapabilitySet(*([object()] * 4))
+    session = _factory(
+        connection, lambda conn, purpose: expected
+    )()
+    session.begin(read_only=False)
+
+    assert session.payment_capabilities(
+        purpose=TransactionPurpose.PREPARE
+    ) is expected
+    with pytest.raises(RuntimeError, match="already built"):
+        session.payment_capabilities(
+            purpose=TransactionPurpose.PREPARE
+        )
+
+    session.rollback()
+    session.close()
+
+
+def test_refund_capability_set_is_returned_once(fake_driver):
+    connection = _FakeConnection()
+    expected = PaymentRefundCapabilitySet(*([object()] * 4))
+    session = _factory(
+        connection, lambda conn, purpose: expected
+    )()
+    session.begin(read_only=False)
+
+    assert session.payment_refund_capabilities() is expected
+    with pytest.raises(RuntimeError, match="already built"):
+        session.payment_refund_capabilities()
+
+    session.rollback()
+    session.close()
 
 
 def test_factory_rejects_non_callable_dependencies(fake_driver):
