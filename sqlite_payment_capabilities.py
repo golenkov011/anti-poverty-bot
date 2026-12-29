@@ -779,11 +779,13 @@ class SQLitePaymentRecoveryCapability:
             or confirmation["user_id"] != user_id or confirmation["status"] != "processing"
             or confirmation["auto_renew"] not in (0, 1)
         ):
-            return False
+            raise ValueError("Payment recovery was not confirmed by this administrator")
         candidate = self._candidate(charge_id)
         mode = self._first_mode(candidate, now)
-        if mode is None or candidate["user_id"] != user_id or not self._first_chain_matches(candidate):
-            return False
+        if mode is None or candidate["user_id"] != user_id:
+            raise ValueError("Payment review evidence is missing or inconsistent")
+        if not self._first_chain_matches(candidate):
+            raise ValueError("Payment recovery chain identity is inconsistent")
         if confirmation["auto_renew"] == 1 and self._first_consent_state(candidate, now) is not True:
             return False
         expiry = datetime.fromisoformat(candidate["expires_at"])
@@ -894,11 +896,11 @@ class SQLitePaymentRecoveryCapability:
             or confirmation["user_id"] != user_id or confirmation["status"] != "processing"
             or confirmation["auto_renew"] not in (0, 1)
         ):
-            return False
+            raise ValueError("Renewal recovery was not confirmed by this administrator")
         candidate = self._candidate(charge_id)
         state = self._renewal_state(candidate, now)
         if state is None or candidate["user_id"] != user_id:
-            return False
+            raise ValueError("Renewal payment evidence is missing or inconsistent")
         current, original, chain_rows = state
         auto_renew = confirmation["auto_renew"]
         if auto_renew == 1 and self._payment_consent_state(original, now) is not True:
