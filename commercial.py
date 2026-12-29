@@ -2208,8 +2208,8 @@ async def admin_payment_event_review(message: Message):
             type(exc).__name__,
         )
         await message.answer(
-            "Не удалось перенести событие в журнал ручной сверки. "
-            "Доступ не активирован; проверь /payment_events."
+            "Не удалось подтвердить результат переноса. Доступ не активирован. "
+            "Проверь /payment_events; если событие уже в очереди, повторно переносить его не нужно."
         )
         return
 
@@ -2218,8 +2218,8 @@ async def admin_payment_event_review(message: Message):
         return
     if outcome is PaymentEventReviewStatus.ALREADY_REFUNDED:
         await message.answer(
-            "Этот платёж уже возвращён. Событие закрыто без повторной активации "
-            "и без создания записи ручного подтверждения."
+            "Этот платёж уже возвращён. Событие не перенесено в ручную проверку "
+            "и не изменено."
         )
         return
     if outcome is PaymentEventReviewStatus.ALREADY_PROCESSED:
