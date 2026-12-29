@@ -234,7 +234,7 @@ def test_missing_hmac_keyring_fails_closed_before_mutation(monkeypatch):
     )
     monkeypatch.setattr(
         review_service,
-        "review_telegram_payment_event",
+        "promote_telegram_payment_event_to_review",
         lambda **kwargs: calls.append(kwargs) or True,
     )
 
