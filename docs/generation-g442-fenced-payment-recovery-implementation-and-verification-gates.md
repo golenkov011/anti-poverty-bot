@@ -133,8 +133,8 @@ Before this work can be considered release-ready:
 
 ## 8. Explicit non-actions
 
-- No SQLite, PostgreSQL, Neon, Infrlo or production database was opened or modified.
-- No DDL or migration was executed or added.
+- No SQLite, PostgreSQL, Neon, Infrlo or production database was opened or modified. The test-only SQLite fixture DDL was authored but not run.
+- No production/target database DDL was executed, and no production migration artifact was added. Test-only SQLite schema setup exists in isolated test fixtures but was not executed.
 - No Telegram/provider API was called.
 - No tests, compile, GitHub Actions or runtime checks were run.
 - No payment settings, secrets, environment variables or deployment settings were changed.
