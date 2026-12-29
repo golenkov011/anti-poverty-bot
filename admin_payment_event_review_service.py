@@ -113,11 +113,11 @@ def promote_payment_event_to_review(
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
 
     status = event["status"]
-    if status in {"processed", "needs_review"}:
+    if status == "processed":
         return _classify_event_snapshot(
             event=event, charge_id=charge_id, expected_user_id=user_id,
         )
-    if status != "received":
+    if status not in {"received", "needs_review"}:
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
 
     reason = _audit_reason(
