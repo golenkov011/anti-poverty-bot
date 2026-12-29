@@ -1017,7 +1017,7 @@ def test_payment_event_review_command_uses_typed_service_without_granting_access
     monkeypatch.setattr(
         commercial,
         "promote_payment_event_to_review",
-        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewOutcome.REVIEW_RECORDED,
+        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewStatus.REVIEW_RECORDED,
     )
     bot = FakeBot()
     denied = FakeMessage("/payment_event_review event-review-charge", bot, user_id=9002)
@@ -1044,7 +1044,7 @@ def test_payment_event_review_reports_already_processed_without_mutation(monkeyp
     monkeypatch.setattr(
         commercial,
         "promote_payment_event_to_review",
-        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewOutcome.ALREADY_PROCESSED,
+        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewStatus.ALREADY_PROCESSED,
     )
     message = FakeMessage("/payment_event_review already-done", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(message))
@@ -1058,7 +1058,7 @@ def test_payment_event_review_reports_refunded_terminal_event_truthfully(monkeyp
     monkeypatch.setattr(
         commercial,
         "promote_payment_event_to_review",
-        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewOutcome.ALREADY_REFUNDED,
+        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewStatus.ALREADY_REFUNDED,
     )
     message = FakeMessage("/payment_event_review refunded-charge", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(message))
@@ -1073,7 +1073,7 @@ def test_payment_event_review_does_not_claim_success_when_service_refuses(monkey
     monkeypatch.setattr(
         commercial,
         "promote_payment_event_to_review",
-        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewOutcome.NOT_REVIEWABLE,
+        lambda **kwargs: calls.append(kwargs) or commercial.PaymentEventReviewStatus.NOT_REVIEWABLE,
     )
     message = FakeMessage("/payment_event_review event-review-race", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(message))

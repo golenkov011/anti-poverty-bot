@@ -6,22 +6,11 @@ typed outcomes, and bounded HMAC references for operator/request attribution.
 """
 from __future__ import annotations
 
-from enum import Enum
-
 from commercial_storage import get_payment_by_charge_id, get_telegram_payment_event
 from external_operation import build_external_reference_digest
 from payment_confirmation_service import promote_telegram_payment_event_to_review
 from transaction_uow import PaymentEventReviewStatus
 from payment_hmac_keyring import load_payment_hmac_keyring
-
-
-class PaymentEventReviewOutcome(str, Enum):
-    REVIEW_RECORDED = "review_recorded"
-    ALREADY_IN_REVIEW = "already_in_review"
-    ALREADY_PROCESSED = "already_processed"
-    ALREADY_REFUNDED = "already_refunded"
-    NOT_FOUND = "not_found"
-    NOT_REVIEWABLE = "not_reviewable"
 
 
 def _validate_request(
@@ -75,20 +64,20 @@ def _audit_reason(*, actor_id: int, chat_id: int, message_id: int) -> str:
 
 def _classify_event_snapshot(
     *, event, charge_id: str, expected_user_id: int,
-) -> PaymentEventReviewOutcome:
+) -> PaymentEventReviewStatus:
     if event is None:
-        return PaymentEventReviewOutcome.NOT_FOUND
+        return PaymentEventReviewStatus.NOT_FOUND
     if event["user_id"] != expected_user_id:
-        return PaymentEventReviewOutcome.NOT_REVIEWABLE
+        return PaymentEventReviewStatus.NOT_REVIEWABLE
     payment = get_payment_by_charge_id(charge_id)
     if payment is not None and payment["status"] == "refunded":
-        return PaymentEventReviewOutcome.ALREADY_REFUNDED
+        return PaymentEventReviewStatus.ALREADY_REFUNDED
     status = event["status"]
     if status == "processed":
-        return PaymentEventReviewOutcome.ALREADY_PROCESSED
+        return PaymentEventReviewStatus.ALREADY_PROCESSED
     if status == "needs_review":
-        return PaymentEventReviewOutcome.ALREADY_IN_REVIEW
-    return PaymentEventReviewOutcome.NOT_REVIEWABLE
+        return PaymentEventReviewStatus.ALREADY_IN_REVIEW
+    return PaymentEventReviewStatus.NOT_REVIEWABLE
 
 
 def promote_payment_event_to_review(
@@ -97,7 +86,7 @@ def promote_payment_event_to_review(
     actor_id: int,
     request_chat_id: int,
     request_message_id: int,
-) -> PaymentEventReviewOutcome:
+) -> PaymentEventReviewStatus:
     """Promote one exact inbox event through the existing fenced review capability."""
     _validate_request(
         charge_id=charge_id,
@@ -107,10 +96,10 @@ def promote_payment_event_to_review(
     )
     event = get_telegram_payment_event(charge_id)
     if event is None:
-        return PaymentEventReviewOutcome.NOT_FOUND
+        return PaymentEventReviewStatus.NOT_FOUND
     user_id = event["user_id"]
     if type(user_id) is not int or user_id <= 0 or event["charge_id"] != charge_id:
-        return PaymentEventReviewOutcome.NOT_REVIEWABLE
+        return PaymentEventReviewStatus.NOT_REVIEWABLE
 
     status = event["status"]
     if status == "processed":
@@ -118,7 +107,7 @@ def promote_payment_event_to_review(
             event=event, charge_id=charge_id, expected_user_id=user_id,
         )
     if status not in {"received", "needs_review"}:
-        return PaymentEventReviewOutcome.NOT_REVIEWABLE
+        return PaymentEventReviewStatus.NOT_REVIEWABLE
 
     reason = _audit_reason(
         actor_id=actor_id,
@@ -132,4 +121,4 @@ def promote_payment_event_to_review(
     )
     if not isinstance(result, PaymentEventReviewStatus):
         raise TypeError("payment review capability returned an invalid status")
-    return PaymentEventReviewOutcome[result.name]
+    return result

@@ -85,7 +85,7 @@ def test_missing_event_is_not_created_or_reviewed(monkeypatch):
         request_message_id=17,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.NOT_FOUND
+    assert result is review_service.PaymentEventReviewStatus.NOT_FOUND
     assert calls == []
 
 
@@ -103,7 +103,7 @@ def test_already_processed_non_refunded_event_is_not_reopened(monkeypatch):
         request_message_id=18,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.ALREADY_PROCESSED
+    assert result is review_service.PaymentEventReviewStatus.ALREADY_PROCESSED
     assert calls == []
 
 
@@ -121,7 +121,7 @@ def test_already_refunded_processed_event_is_reported_as_refunded(monkeypatch):
         request_message_id=19,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.ALREADY_REFUNDED
+    assert result is review_service.PaymentEventReviewStatus.ALREADY_REFUNDED
     assert calls == []
 
 
@@ -139,7 +139,7 @@ def test_existing_review_is_idempotent_and_does_not_rewrite_reason(monkeypatch):
         request_message_id=20,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.ALREADY_IN_REVIEW
+    assert result is review_service.PaymentEventReviewStatus.ALREADY_IN_REVIEW
     assert len(calls) == 1
 
 
@@ -156,7 +156,7 @@ def test_new_review_uses_fenced_service_and_persists_only_versioned_hmac_referen
         request_message_id=21,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.REVIEW_RECORDED
+    assert result is review_service.PaymentEventReviewStatus.REVIEW_RECORDED
     assert len(calls) == 1
     assert calls[0]["charge_id"] == "charge-sensitive-123"
     assert calls[0]["user_id"] == 777
@@ -183,7 +183,7 @@ def test_refunded_event_race_is_reported_as_refunded_not_reviewed(monkeypatch):
         request_message_id=22,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.ALREADY_REFUNDED
+    assert result is review_service.PaymentEventReviewStatus.ALREADY_REFUNDED
     assert len(calls) == 1
 
 
@@ -201,7 +201,7 @@ def test_fenced_race_that_already_moved_event_to_review_is_reported_idempotently
         request_message_id=23,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.ALREADY_IN_REVIEW
+    assert result is review_service.PaymentEventReviewStatus.ALREADY_IN_REVIEW
     assert len(calls) == 1
 
 
@@ -219,7 +219,7 @@ def test_fenced_refusal_without_terminal_state_does_not_claim_success(monkeypatc
         request_message_id=24,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.NOT_REVIEWABLE
+    assert result is review_service.PaymentEventReviewStatus.NOT_REVIEWABLE
     assert len(calls) == 1
 
 
@@ -302,7 +302,7 @@ def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_grantin
         request_message_id=31,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.REVIEW_RECORDED
+    assert result is review_service.PaymentEventReviewStatus.REVIEW_RECORDED
     with storage.get_db() as conn:
         event = conn.execute(
             "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id=?",
@@ -363,7 +363,7 @@ def test_refunded_payment_is_not_promoted_or_modified(payment_review_db):
         request_message_id=32,
     )
 
-    assert result is review_service.PaymentEventReviewOutcome.ALREADY_REFUNDED
+    assert result is review_service.PaymentEventReviewStatus.ALREADY_REFUNDED
     with storage.get_db() as conn:
         event = conn.execute(
             "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id=?",

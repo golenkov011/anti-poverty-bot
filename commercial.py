@@ -26,10 +26,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
-from admin_payment_event_review_service import (
-    PaymentEventReviewOutcome,
-    promote_payment_event_to_review,
-)
+from admin_payment_event_review_service import promote_payment_event_to_review
 from external_operation import ExternalOperationStatus
 from payment_confirmation_service import (
     record_telegram_payment_event as record_durable_telegram_payment_event,
@@ -37,7 +34,7 @@ from payment_confirmation_service import (
     settle_telegram_payment_event,
     create_premium_plan_for_payment,
 )
-from transaction_uow import PaymentSettlementStatus
+from transaction_uow import PaymentEventReviewStatus, PaymentSettlementStatus
 from subscription_update_service import (
     record_subscription_update,
     apply_subscription_update,
@@ -2216,24 +2213,24 @@ async def admin_payment_event_review(message: Message):
         )
         return
 
-    if outcome is PaymentEventReviewOutcome.NOT_FOUND:
+    if outcome is PaymentEventReviewStatus.NOT_FOUND:
         await message.answer("Событие с таким charge_id не найдено. Данные не изменены.")
         return
-    if outcome is PaymentEventReviewOutcome.ALREADY_REFUNDED:
+    if outcome is PaymentEventReviewStatus.ALREADY_REFUNDED:
         await message.answer(
             "Этот платёж уже возвращён. Событие закрыто без повторной активации "
             "и без создания записи ручного подтверждения."
         )
         return
-    if outcome is PaymentEventReviewOutcome.ALREADY_PROCESSED:
+    if outcome is PaymentEventReviewStatus.ALREADY_PROCESSED:
         await message.answer("Событие уже обработано. Повторная сверка не требуется.")
         return
-    if outcome is PaymentEventReviewOutcome.ALREADY_IN_REVIEW:
+    if outcome is PaymentEventReviewStatus.ALREADY_IN_REVIEW:
         await message.answer(
             "Событие уже находится в очереди ручной проверки. Доступ не активирован."
         )
         return
-    if outcome is not PaymentEventReviewOutcome.REVIEW_RECORDED:
+    if outcome is not PaymentEventReviewStatus.REVIEW_RECORDED:
         await message.answer(
             "Не удалось атомарно перевести событие в ручную проверку. "
             "Данные не изменены; проверь /payment_events."
