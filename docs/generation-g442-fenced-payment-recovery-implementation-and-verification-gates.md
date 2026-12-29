@@ -2,7 +2,7 @@
 
 Date: 2026-12-29  
 Branch: `integration/final-diagnostic-polling-postgres-2026-12-21`  
-Source HEAD reviewed: `02dbfa826e62e50fb985d2ce0964840c0ca4ef16`  
+Source HEAD reviewed: `a4f416b55d28b9880eff08e7b10844d7fd43f5e7`  
 Scope: approved source-code and test changes for G433/G434 payment-recovery fencing, plus recurring-consent enforcement.  
 Status: source implementation drafted; runtime verification remains pending.
 
@@ -79,7 +79,7 @@ The source tests now cover these sequential lifecycle cases:
 - missing fence is not created by the recovery capability and remains blocked;
 - an invalid legacy confirmation with no owner ID is not used to infer a user.
 
-These tests exercise serialized states, not a fully concurrent race test. PostgreSQL race tests remain blocked because the PostgreSQL recovery adapter does not exist.
+A deterministic SQLite concurrency test holds the account-close transaction after its fence transition, starts a recovery claim that blocks on `BEGIN IMMEDIATE`, then commits account close and verifies the claim is refused. PostgreSQL race tests remain blocked because the PostgreSQL recovery adapter does not exist.
 
 ## 5. Source tests added or updated
 
@@ -89,7 +89,7 @@ These tests exercise serialized states, not a fully concurrent race test. Postgr
 - Commercial storage: consent-present auto-renew recovery, consent-absent paid-period recovery with auto-renew disabled, malformed-consent rejection, retained payment-ledger consent fallback, privacy-revoke/account-close blocking, and PostgreSQL fail-closed behavior.
 - Existing recovery fixtures now seed an explicitly valid test-only `authorized_restore` fence. This is test setup only; it is not production bootstrap logic.
 
-A final source-only test was added after the initial G442 commit to reject malformed recurring-consent evidence before recovery preparation. **No tests were executed.** Source inspection and GitHub file/ref verification are not substitutes for pytest or runtime verification.
+Source-only regression tests added after the initial G442 commit cover malformed recurring-consent rejection and a deterministic SQLite recovery-versus-account-close race. **No tests were executed.** Source inspection and GitHub file/ref verification are not substitutes for pytest or runtime verification.
 
 ## 6. Important remaining blockers
 
