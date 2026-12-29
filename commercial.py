@@ -1286,14 +1286,9 @@ async def admin_confirm_chain_cancellation(message: Message):
         await message.answer("Не удалось проверить подтверждение. Telegram не вызывался.")
         return
     if not claimed:
-        failure_message = (
+        await message.answer(
             "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
         )
-        if auto_renew:
-            failure_message += (
-                " Автопродление нельзя включить без отдельного подтверждённого согласия пользователя."
-            )
-        await message.answer(failure_message)
         return
 
     try:
@@ -1955,8 +1950,7 @@ async def admin_confirm_ai_request_review(message: Message):
         return
     if not claimed:
         await message.answer(
-            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору. "
-            "Автопродление нельзя включить без отдельного подтверждённого согласия пользователя."
+            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
         )
         return
     try:
@@ -2230,9 +2224,14 @@ async def admin_confirm_payment_recovery(message: Message):
         await message.answer("Не удалось проверить подтверждение. Доступ не изменён.")
         return
     if not claimed:
-        await message.answer(
+        failure_message = (
             "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
         )
+        if auto_renew:
+            failure_message += (
+                " Автопродление нельзя включить без отдельного подтверждённого согласия пользователя."
+            )
+        await message.answer(failure_message)
         return
     try:
         recovered = recover_confirmed_first_payment(charge_id, admin_id)
@@ -4323,9 +4322,14 @@ async def admin_confirm_payment_renewal_recovery(message: Message):
         await message.answer("Не удалось проверить подтверждение. Доступ не изменён.")
         return
     if not claimed:
-        await message.answer(
+        failure_message = (
             "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
         )
+        if auto_renew:
+            failure_message += (
+                " Автопродление нельзя включить без отдельного подтверждённого согласия пользователя."
+            )
+        await message.answer(failure_message)
         return
     try:
         recovered = recover_confirmed_renewal_payment(charge_id, admin_id)
