@@ -220,6 +220,36 @@ def _operation_values(record: ExternalOperationRecord) -> tuple[Any, ...]:
     )
 
 
+_RECURRING_CONSENT_PERIOD_DAYS = 30
+
+
+def _has_recurring_consent(row, *, now: datetime | None = None) -> bool:
+    """Validate retained affirmative consent evidence, never provider state."""
+    if row is None:
+        return False
+    version = row["recurring_consent_version"]
+    text_hash = row["recurring_consent_text_hash"]
+    accepted_at = row["recurring_consent_accepted_at"]
+    action_id = row["recurring_consent_action_id"]
+    period_days = row["recurring_consent_period_days"]
+    if (
+        not isinstance(version, str) or not version.strip() or len(version) > 64
+        or not isinstance(text_hash, str)
+        or re.fullmatch(r"[0-9a-f]{64}", text_hash) is None
+        or not isinstance(action_id, str) or not action_id.strip() or len(action_id) > 256
+        or type(period_days) is not int or period_days != _RECURRING_CONSENT_PERIOD_DAYS
+        or not isinstance(accepted_at, str)
+    ):
+        return False
+    try:
+        accepted = datetime.fromisoformat(accepted_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if accepted.tzinfo is None or accepted.utcoffset() is None:
+        return False
+    return now is None or accepted.astimezone(timezone.utc) <= now.astimezone(timezone.utc)
+
+
 class SQLiteAuthorizationFenceCapability:
     def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
         self._connection = connection
@@ -1129,12 +1159,16 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         if state not in {"canceled", "active", "failed"}:
             raise ValueError("unsupported subscription state")
         chain = self._connection.execute(
-            "SELECT initial_charge_id,state FROM telegram_subscription_chains "
-            "WHERE initial_charge_id=? AND user_id=?",
+            "SELECT initial_charge_id,invoice_payload,plan,currency,amount,state "
+            "FROM telegram_subscription_chains WHERE initial_charge_id=? AND user_id=?",
             (chain_initial_charge_id, user_id),
         ).fetchone()
         payment = self._connection.execute(
-            "SELECT charge_id FROM payments WHERE charge_id=? AND user_id=? AND status='paid'",
+            "SELECT charge_id,payload,plan,currency,amount,status,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days "
+            "FROM payments WHERE charge_id=? AND user_id=? AND status='paid'",
             (chain_initial_charge_id, user_id),
         ).fetchone()
         subscription = self._connection.execute(
@@ -1142,10 +1176,24 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             "WHERE user_id=? AND status='active' AND telegram_charge_id=?",
             (user_id, chain_initial_charge_id),
         ).fetchone()
-        if chain is None or payment is None or subscription is None:
+        if (
+            chain is None or payment is None or subscription is None
+            or payment["payload"] != chain["invoice_payload"]
+            or payment["plan"] != chain["plan"]
+            or payment["currency"] != chain["currency"]
+            or payment["amount"] != chain["amount"]
+        ):
             self.mark_update_review(
                 bot_identity=bot_identity, update_id=update_id, user_id=user_id,
                 reason="Subscription chain no longer matches a confirmed active subscription",
+                chain_initial_charge_id=chain_initial_charge_id, now=now,
+            )
+            return "needs_review"
+
+        if state == "active" and not _has_recurring_consent(payment, now=now):
+            self.mark_update_review(
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
+                reason="Provider reports active auto-renew but exact recurring user consent is missing",
                 chain_initial_charge_id=chain_initial_charge_id, now=now,
             )
             return "needs_review"
@@ -1747,7 +1795,10 @@ class SQLitePaymentSettlementCapability:
             return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED)
 
         intent = self._connection.execute(
-            "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+            "SELECT user_id,plan,currency,amount,status,recurring_consent_version,"
+            "recurring_consent_text_hash,recurring_consent_accepted_at,"
+            "recurring_consent_action_id,recurring_consent_period_days "
+            "FROM payment_intents WHERE payload=?",
             (event["payload"],),
         ).fetchone()
         valid = (
@@ -1756,6 +1807,7 @@ class SQLitePaymentSettlementCapability:
             and intent is not None and intent["user_id"] == user_id
             and intent["currency"] == event["currency"] and intent["amount"] == event["amount"]
             and intent["plan"] in {"helper", "premium"}
+            and _has_recurring_consent(intent, now=now)
         )
         if not valid:
             self._review(event, reason="Telegram payment event or invoice intent did not match", now=now)
@@ -1880,10 +1932,20 @@ class SQLitePaymentSettlementCapability:
                 self._review(event, reason="Renewal has no matching active subscription", now=now)
                 return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
             original = self._connection.execute(
-                "SELECT charge_id,created_at FROM payments WHERE charge_id=? AND payload=? "
+                "SELECT charge_id,created_at,recurring_consent_version,"
+                "recurring_consent_text_hash,recurring_consent_accepted_at,"
+                "recurring_consent_action_id,recurring_consent_period_days "
+                "FROM payments WHERE charge_id=? AND payload=? "
                 "AND user_id=? AND status='paid'",
                 (current["telegram_charge_id"],event["payload"],user_id),
             ).fetchone()
+            if not _has_recurring_consent(original, now=now):
+                self._review(
+                    event,
+                    reason="Renewal has no valid recurring-consent evidence on its original payment",
+                    now=now,
+                )
+                return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
             latest = self._connection.execute(
                 "SELECT charge_id,plan,currency,amount FROM payments WHERE charge_id=? AND payload=? "
                 "AND user_id=? AND status='paid'",
@@ -1927,10 +1989,22 @@ class SQLitePaymentSettlementCapability:
                 self._review(event, reason="Renewal conflicts with the active subscription chain", now=now)
                 return PaymentSettlementResult(PaymentSettlementStatus.REVIEW_REQUIRED, plan)
 
+        consent_source = intent if first else original
         self._connection.execute(
-            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,created_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (charge_id,event["payload"],user_id,plan,event["currency"],event["amount"],now_text),
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) "
+            "VALUES (?,?,?,?,?,?, ?,?,?,?,?,?)",
+            (
+                charge_id,event["payload"],user_id,plan,event["currency"],event["amount"],
+                now_text,consent_source["recurring_consent_version"],
+                consent_source["recurring_consent_text_hash"],
+                consent_source["recurring_consent_accepted_at"],
+                consent_source["recurring_consent_action_id"],
+                consent_source["recurring_consent_period_days"],
+            ),
         )
         if first:
             updated = self._connection.execute(
