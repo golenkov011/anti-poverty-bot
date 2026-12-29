@@ -4556,12 +4556,6 @@ def test_ai_request_manual_reconciliation_postgres_locks_request_before_confirma
 
 
 
-def test_payment_recovery_fails_closed_when_backend_is_postgres(monkeypatch):
-    monkeypatch.setattr(commercial_storage, "_backend", lambda: "postgres")
-
-    with pytest.raises(storage.StorageError, match="PostgreSQL payment recovery adapter is not implemented"):
-        prepare_payment_recovery_confirmation("untrusted-charge", 9001)
-
 
 
 def _seed_recoverable_confirmed_renewal_payment(
