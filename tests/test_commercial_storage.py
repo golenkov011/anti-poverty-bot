@@ -75,6 +75,7 @@ from commercial_storage import (
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
     list_chain_cancel_confirmations,
+    list_acknowledged_chain_cancel_confirmations,
     mark_telegram_subscription_chain_cancelled,
     mark_payment_refund_pending,
     mark_payment_refunded,
@@ -628,6 +629,74 @@ def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expi
     assert chain["expires_at"] == expiry.isoformat()
     assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
 
+
+
+def test_acknowledged_chain_cancel_confirmation_is_retained_and_not_reopened(
+    commercial_db,
+):
+    user_id = 8301
+    charge = "chain-cancel-reviewed-original"
+    payload = "chain-cancel-reviewed-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+    reviewed_at = utc_now().isoformat()
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE subscription_cancel_confirmations "
+            "SET status='acknowledged_unresolved',reviewed_by_admin_id=?,reviewed_at=? "
+            "WHERE initial_charge_id=?",
+            (9002, reviewed_at, charge),
+        )
+        conn.commit()
+
+    assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert list_chain_cancel_confirmations(limit=100) == []
+    history = list_acknowledged_chain_cancel_confirmations(limit=100)
+    assert len(history) == 1
+    assert history[0]["initial_charge_id"] == charge
+    assert history[0]["admin_id"] == 9001
+    assert history[0]["reviewed_by_admin_id"] == 9002
+    assert history[0]["reviewed_at"] == reviewed_at
+    assert history[0]["status"] == "acknowledged_unresolved"
+
+
+def test_init_commercial_db_adds_review_columns_to_legacy_confirmation_table(
+    tmp_path, monkeypatch,
+):
+    path = tmp_path / "legacy-commercial.sqlite3"
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(
+            "CREATE TABLE subscription_cancel_confirmations ("
+            "initial_charge_id TEXT PRIMARY KEY,user_id BIGINT NOT NULL,"
+            "admin_id BIGINT NOT NULL,created_at TEXT NOT NULL,"
+            "status TEXT NOT NULL DEFAULT 'pending')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    monkeypatch.setattr(storage, "DB_PATH", str(path))
+
+    init_commercial_db()
+
+    with storage.get_db() as conn:
+        columns = {
+            row["name"] for row in conn.execute(
+                "PRAGMA table_info(subscription_cancel_confirmations)"
+            ).fetchall()
+        }
+    assert {"reviewed_by_admin_id", "reviewed_at"} <= columns
 
 
 @pytest.mark.parametrize("missing_record", ["chain", "subscription"])

@@ -1208,8 +1208,8 @@ async def admin_chain_cancel_pending(message: Message):
         )
         for row in rows[:30]:
             lines.append(
-                f"Исходный charge ID: {row['initial_charge_id']}\\n"
-                f"Пользователь: {row['user_id']} · администратор: {row['admin_id']}\\n"
+                f"Исходный charge ID: {row['initial_charge_id']}\n"
+                f"Пользователь: {row['user_id']} · администратор: {row['admin_id']}\n"
                 f"Создано: {row['created_at']} · статус: {row['status']}"
             )
         if len(rows) > 30:
@@ -1218,8 +1218,8 @@ async def admin_chain_cancel_pending(message: Message):
         lines.append("ИСТОРИЯ: РАССМОТРЕНО, РЕЗУЛЬТАТ ОСТАЛСЯ НЕРАЗРЕШЁННЫМ")
         for row in history[:30]:
             lines.append(
-                f"Исходный charge ID: {row['initial_charge_id']}\\n"
-                f"Пользователь: {row['user_id']} · создано: {row['created_at']}\\n"
+                f"Исходный charge ID: {row['initial_charge_id']}\n"
+                f"Пользователь: {row['user_id']} · создано: {row['created_at']}\n"
                 f"Проверил: {row['reviewed_by_admin_id']} · время: {row['reviewed_at']}"
             )
         if len(history) > 30:
@@ -1229,7 +1229,7 @@ async def admin_chain_cancel_pending(message: Message):
             "Для processing сначала проверь состояние автопродления непосредственно в Telegram. "
             "Не запускай подтверждение повторно вслепую."
         )
-    await message.answer("\\n\\n".join(lines)[:3900])
+    await message.answer("\n\n".join(lines)[:3900])
 
 
 @router.message(Command("ack_chain_cancel_review"))
@@ -3446,8 +3446,8 @@ async def show_archived_plan_tasks(message: Message):
             due_label = "дата не распознана"
             logging.warning("Archived task has invalid due_at")
         blocks.append(
-            f"{index}. {task.title}\\n"
-            f"Старый срок: {due_label} · ID: {task.task_id}\\n"
+            f"{index}. {task.title}\n"
+            f"Старый срок: {due_label} · ID: {task.task_id}\n"
             f"Перенос: /carry_task {task.task_id} 7"
         )
     await _answer_telegram_blocks(message, blocks)
@@ -3501,8 +3501,8 @@ async def carry_archived_task(message: Message):
         return
     await message.answer(
         "Задача добавлена в текущий план. Старую запись сохранил в архиве; "
-        "новый срок зафиксирован и не будет автоматически сдвигаться.\\n"
-        f"Новый ID: {new_task_id} · срок: {due_at:%d.%m.%Y}.\\n"
+        "новый срок зафиксирован и не будет автоматически сдвигаться.\n"
+        f"Новый ID: {new_task_id} · срок: {due_at:%d.%m.%Y}.\n"
         "Проверить: /plan или /calendar."
     )
 
