@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 import admin_payment_event_review_service as review_service
+import commercial_storage as cs
+import storage
 from payment_hmac_keyring import PaymentHMACKeyring
 
 
@@ -234,3 +238,62 @@ def test_missing_hmac_keyring_fails_closed_before_mutation(monkeypatch):
         )
 
     assert calls == []
+
+
+@pytest.fixture
+def payment_review_db(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "admin-payment-review.sqlite3")
+    monkeypatch.setattr(storage, "DB_PATH", db_path)
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("SQLITE_DB_PATH", db_path)
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "test-v1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_test-v1", "ab" * 32)
+    storage.init_db()
+    cs.init_commercial_db()
+
+
+def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_granting_access(
+    payment_review_db,
+):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id="charge-audit-integration",
+        payload="unmatched-review-payload",
+        user_id=778,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    result = review_service.promote_payment_event_to_review(
+        charge_id="charge-audit-integration",
+        actor_id=9001,
+        request_chat_id=9001,
+        request_message_id=31,
+    )
+
+    assert result is review_service.PaymentEventReviewOutcome.REVIEW_RECORDED
+    with storage.get_db() as conn:
+        event = conn.execute(
+            "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-audit-integration",),
+        ).fetchone()
+        review = conn.execute(
+            "SELECT status,reason FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-audit-integration",),
+        ).fetchone()
+        subscription = conn.execute(
+            "SELECT status FROM subscriptions WHERE user_id=?",
+            (778,),
+        ).fetchone()
+
+    assert event["status"] == "needs_review"
+    assert review["status"] == "needs_review"
+    assert "actor_ref=hmac-sha256-v1:test-v1:" in review["reason"]
+    assert "request_ref=hmac-sha256-v1:test-v1:" in review["reason"]
+    assert "9001" not in review["reason"]
+    assert "9001:31" not in review["reason"]
+    assert "charge-audit-integration" not in review["reason"]
+    assert subscription is None
