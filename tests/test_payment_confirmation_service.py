@@ -689,6 +689,12 @@ def test_reconciliation_marks_only_exact_existing_entitlement_without_changing_e
         "FROM payments WHERE charge_id=?",
         (CHARGE_FIRST,),
     )
+    before_intent = _one(
+        payment_db,
+        "SELECT payload,user_id,plan,currency,amount,status,created_at "
+        "FROM payment_intents WHERE payload=?",
+        (PAYLOAD,),
+    )
     before_subscription = _one(
         payment_db,
         "SELECT user_id,plan,status,expires_at,telegram_charge_id,last_payment_charge_id "
@@ -715,6 +721,12 @@ def test_reconciliation_marks_only_exact_existing_entitlement_without_changing_e
         "SELECT charge_id,user_id,payload,plan,currency,amount,status,created_at "
         "FROM payments WHERE charge_id=?",
         (CHARGE_FIRST,),
+    ))
+    assert tuple(before_intent) == tuple(_one(
+        payment_db,
+        "SELECT payload,user_id,plan,currency,amount,status,created_at "
+        "FROM payment_intents WHERE payload=?",
+        (PAYLOAD,),
     ))
     assert tuple(before_subscription) == tuple(_one(
         payment_db,
