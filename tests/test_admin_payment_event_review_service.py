@@ -250,6 +250,14 @@ def payment_review_db(tmp_path, monkeypatch):
     monkeypatch.setenv("PAYMENT_HMAC_KEY_TEST-V1", "ab" * 32)
     storage.init_db()
     cs.init_commercial_db()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,?,?,?,?)",
+            (778, 1, 0, None, "2026-12-29T00:00:00.000000Z"),
+        )
+        conn.commit()
 
 
 def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_granting_access(
