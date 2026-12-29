@@ -240,6 +240,10 @@ def test_second_live_intent_is_not_reserved(payment_db: Path):
         amount=AMOUNT,
         payload="ab:premium:731:test-operation-0002",
         subscription_period_days=PERIOD_DAYS,
+        recurring_consent_version=CONSENT_VERSION,
+        recurring_consent_text_hash=CONSENT_HASH,
+        recurring_consent_accepted_at=NOW,
+        recurring_consent_action_id=CONSENT_ACTION_ID,
     )
 
     assert isinstance(first_operation, UUID)
