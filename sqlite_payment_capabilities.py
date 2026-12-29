@@ -410,6 +410,20 @@ class SQLitePaymentRecoveryCapability:
             return False
         return True if _has_recurring_consent(payment, now=now) else None
 
+    @staticmethod
+    def _first_consent_state(candidate, now: datetime) -> bool | None:
+        intent_state = SQLitePaymentRecoveryCapability._intent_consent_state(candidate, now)
+        if intent_state is not False:
+            return intent_state
+        payment = {
+            "recurring_consent_version": candidate["payment_consent_version"],
+            "recurring_consent_text_hash": candidate["payment_consent_hash"],
+            "recurring_consent_accepted_at": candidate["payment_consent_at"],
+            "recurring_consent_action_id": candidate["payment_consent_action_id"],
+            "recurring_consent_period_days": candidate["payment_consent_period_days"],
+        }
+        return SQLitePaymentRecoveryCapability._payment_consent_state(payment, now)
+
     def _first_mode(self, candidate, now: datetime) -> str | None:
         if (
             candidate is None
@@ -689,7 +703,7 @@ class SQLitePaymentRecoveryCapability:
             return False
         if auto_renew:
             consented = (
-                self._intent_consent_state(candidate, now) is True
+                self._first_consent_state(candidate, now) is True
                 if first_mode is not None
                 else self._payment_consent_state(renewal_state[1], now) is True
             )
@@ -737,7 +751,9 @@ class SQLitePaymentRecoveryCapability:
             return False
         actual = tuple(existing)
         if all(value is None for value in expected):
-            return all(value is None for value in actual)
+            if all(value is None for value in actual):
+                return True
+            return self._payment_consent_state(existing, now) is True
         if not self._intent_has_consent(candidate, now):
             return False
         if all(value is None for value in actual):
@@ -768,7 +784,7 @@ class SQLitePaymentRecoveryCapability:
         mode = self._first_mode(candidate, now)
         if mode is None or candidate["user_id"] != user_id or not self._first_chain_matches(candidate):
             return False
-        if confirmation["auto_renew"] == 1 and self._intent_consent_state(candidate, now) is not True:
+        if confirmation["auto_renew"] == 1 and self._first_consent_state(candidate, now) is not True:
             return False
         expiry = datetime.fromisoformat(candidate["expires_at"])
         if expiry.tzinfo is None:
