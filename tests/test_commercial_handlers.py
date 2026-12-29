@@ -1119,6 +1119,34 @@ def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
 
 
 
+def test_chain_cancel_pending_displays_acknowledged_unresolved_history(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "list_chain_cancel_confirmations", lambda **_: [])
+    monkeypatch.setattr(
+        commercial,
+        "list_acknowledged_chain_cancel_confirmations",
+        lambda **_: [{
+            "initial_charge_id": "reviewed-chain-id",
+            "user_id": 777,
+            "admin_id": 9001,
+            "created_at": "2026-12-22T07:00:00+00:00",
+            "status": "acknowledged_unresolved",
+            "reviewed_by_admin_id": 9001,
+            "reviewed_at": "2026-12-29T12:00:00+00:00",
+        }],
+    )
+    message = FakeMessage("/chain_cancel_pending", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.admin_chain_cancel_pending(message))
+
+    output = message.answers[-1]
+    assert "ИСТОРИЯ" in output
+    assert "reviewed-chain-id" in output
+    assert "acknowledged_unresolved" not in output
+    assert "Проверил: 9001" in output
+    assert message.bot.cancellations == [] and message.bot.refunds == []
+
+
 def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge(monkeypatch):
     import subscription_cancellation_service as cancellation_service
 

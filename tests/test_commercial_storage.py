@@ -687,6 +687,8 @@ def test_init_commercial_db_adds_review_columns_to_legacy_confirmation_table(
     finally:
         connection.close()
     monkeypatch.setattr(storage, "DB_PATH", str(path))
+    monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
+    storage.init_db()
 
     init_commercial_db()
 

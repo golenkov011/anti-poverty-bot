@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -435,6 +436,36 @@ def test_operator_acknowledgement_is_idempotent_and_preserves_original_review_ti
     assert confirmation["reviewed_by_admin_id"] == ADMIN_ID
     assert confirmation["reviewed_at"] == NOW.isoformat()
     assert confirmation["status"] == "acknowledged_unresolved"
+
+
+def test_concurrent_operator_acknowledgements_are_idempotent(
+    cancellation_db: Path,
+):
+    _seed_review_acknowledgement_case(cancellation_db)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _index: cancellation.acknowledge_chain_cancel_review(
+                INITIAL_CHARGE_ID, ADMIN_ID
+            ),
+            range(2),
+        ))
+
+    assert sorted(result.value for result in results) == [
+        "acknowledged",
+        "already_acknowledged",
+    ]
+    confirmation = _one(
+        cancellation_db,
+        "SELECT COUNT(*),MAX(reviewed_by_admin_id),MAX(reviewed_at) "
+        "FROM subscription_cancel_confirmations "
+        "WHERE initial_charge_id=? AND status='acknowledged_unresolved'",
+        (INITIAL_CHARGE_ID,),
+    )
+    assert confirmation[0] == 1
+    assert confirmation[1] == ADMIN_ID
+    assert confirmation[2] == NOW.isoformat()
+    assert _operation(cancellation_db)["status"] == "needs_review"
 
 
 def test_operator_acknowledgement_rejects_unknown_external_operation(
