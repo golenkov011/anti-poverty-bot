@@ -450,6 +450,12 @@ class SubscriptionCancellationCapability(Protocol):
     ) -> bool:
         ...
 
+    def acknowledge_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
+    ) -> str:
+        """Acknowledge one unresolved queue row without changing its external operation."""
+        ...
+
 @runtime_checkable
 class PaymentExternalOperationCapability(Protocol):
     """Restricted ExternalOperation surface available inside a Payment UoW.

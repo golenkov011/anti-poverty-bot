@@ -2071,6 +2071,48 @@ class SQLiteSubscriptionCancellationCapability:
             raise RuntimeError("exact subscription chain cancellation lost its compare-and-swap")
         return True
 
+    def acknowledge_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
+    ) -> str:
+        self._require_lock(user_id)
+        if (
+            not isinstance(initial_charge_id, str)
+            or not initial_charge_id
+            or len(initial_charge_id) > 512
+            or type(user_id) is not int
+            or user_id <= 0
+            or type(admin_id) is not int
+            or admin_id <= 0
+        ):
+            raise ValueError("invalid cancellation review acknowledgement identity")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("review acknowledgement time must be timezone-aware")
+        row = self._connection.execute(
+            "SELECT user_id,status,reviewed_by_admin_id,reviewed_at "
+            "FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+        if row is None or row["user_id"] != user_id:
+            return "not_found"
+        if row["status"] == "acknowledged_unresolved":
+            if row["reviewed_by_admin_id"] is None or row["reviewed_at"] is None:
+                return "conflict"
+            return "already_acknowledged"
+        if (
+            row["status"] != "processing"
+            or row["reviewed_by_admin_id"] is not None
+            or row["reviewed_at"] is not None
+        ):
+            return "conflict"
+        updated = self._connection.execute(
+            "UPDATE subscription_cancel_confirmations "
+            "SET status='acknowledged_unresolved',reviewed_by_admin_id=?,reviewed_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND status='processing' "
+            "AND reviewed_by_admin_id IS NULL AND reviewed_at IS NULL",
+            (admin_id, _dump_dt(now), initial_charge_id, user_id),
+        )
+        return "acknowledged" if updated.rowcount == 1 else "conflict"
+
 
 class SQLitePaymentSettlementCapability:
     """T2 fenced settlement and review ledger, sharing one payment UoW."""

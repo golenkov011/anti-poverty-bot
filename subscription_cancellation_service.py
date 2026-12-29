@@ -61,6 +61,14 @@ class CancellationResultStatus(StrEnum):
     NEEDS_REVIEW = "needs_review"
 
 
+class CancellationReviewAcknowledgementStatus(StrEnum):
+    ACKNOWLEDGED = "acknowledged"
+    ALREADY_ACKNOWLEDGED = "already_acknowledged"
+    NOT_FOUND = "not_found"
+    CONFLICT = "conflict"
+    FENCE_BLOCKED = "fence_blocked"
+
+
 @dataclass(frozen=True, slots=True)
 class CancellationRequest:
     user_id: int
@@ -184,6 +192,93 @@ def _coordinator(uow) -> ExternalOperationCoordinator:
         clock=_now,
         lease_policy=lambda _domain, _operation_type: timedelta(minutes=5),
     )
+
+
+def acknowledge_chain_cancel_review(
+    initial_charge_id: str, admin_id: int
+) -> CancellationReviewAcknowledgementStatus:
+    """Close one reviewed queue row while preserving its NEEDS_REVIEW operation."""
+    if (
+        not isinstance(initial_charge_id, str)
+        or not initial_charge_id
+        or initial_charge_id != initial_charge_id.strip()
+        or len(initial_charge_id) > 512
+        or type(admin_id) is not int
+        or admin_id <= 0
+    ):
+        raise ValueError("invalid cancellation review acknowledgement identity")
+    if _backend() != "sqlite":
+        raise RuntimeError("cancellation review acknowledgement requires the approved SQLite adapter")
+
+    # This locator read obtains only the owner ID needed to acquire the fence.
+    # The row and owner are revalidated inside the fenced transaction below.
+    connection = _connection_factory()
+    try:
+        owner = connection.execute(
+            "SELECT user_id FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    if owner is None:
+        return CancellationReviewAcknowledgementStatus.NOT_FOUND
+    user_id = owner["user_id"]
+    if type(user_id) is not int or user_id <= 0:
+        return CancellationReviewAcknowledgementStatus.CONFLICT
+
+    keyring = load_payment_hmac_keyring()
+    with _manager().subscription_cancellation_unit_of_work() as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        if fence.dispatch_blocked:
+            return CancellationReviewAcknowledgementStatus.FENCE_BLOCKED
+        uow.payment.lock_payment_scope(user_id)
+        snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
+            user_id=user_id,
+            initial_charge_id=initial_charge_id,
+        )
+        if snapshot is None:
+            return CancellationReviewAcknowledgementStatus.CONFLICT
+
+        aliases = keyring.payment_identity_aliases(
+            user_id=user_id,
+            provider=_PROVIDER,
+            operation_type=_OPERATION_TYPE,
+            reference_kind=_REFERENCE_KIND,
+            provider_reference=initial_charge_id,
+        )
+        try:
+            operation = _find_existing(uow, aliases)
+        except ExternalOperationIdentityConflict:
+            return CancellationReviewAcknowledgementStatus.CONFLICT
+        expected_workflow_id = keyring.workflow_id(
+            key_version=load_payment_workflow_key_version(),
+            purpose="subscription-chain",
+            user_id=user_id,
+            reference=initial_charge_id,
+        )
+        if operation is None or expected_workflow_id is None:
+            return CancellationReviewAcknowledgementStatus.CONFLICT
+        if (
+            operation.envelope.domain is not ExternalOperationDomain.PAYMENT
+            or operation.envelope.user_id != user_id
+            or operation.envelope.provider != _PROVIDER
+            or operation.envelope.operation_type != _OPERATION_TYPE
+            or operation.envelope.fingerprint_schema_version != 1
+            or operation.envelope.fingerprint != _fingerprint(snapshot)
+            or operation.envelope.workflow_id != expected_workflow_id
+            or operation.envelope.canonical_identity not in aliases
+            or operation.status is not ExternalOperationStatus.NEEDS_REVIEW
+        ):
+            return CancellationReviewAcknowledgementStatus.CONFLICT
+
+        result = uow.subscription_cancellation.acknowledge_chain_cancel_confirmation(
+            initial_charge_id=initial_charge_id,
+            user_id=user_id,
+            admin_id=admin_id,
+            now=_now(),
+        )
+        return CancellationReviewAcknowledgementStatus(result)
 
 
 def _reserve(request: CancellationRequest, keyring: PaymentHMACKeyring):
