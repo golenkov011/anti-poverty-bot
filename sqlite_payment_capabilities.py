@@ -388,6 +388,28 @@ class SQLitePaymentRecoveryCapability:
     def _payment_has_consent(payment, now: datetime) -> bool:
         return _has_recurring_consent(payment, now=now)
 
+    @staticmethod
+    def _intent_consent_state(candidate, now: datetime) -> bool | None:
+        values = (
+            candidate["intent_consent_version"], candidate["intent_consent_hash"],
+            candidate["intent_consent_at"], candidate["intent_consent_action_id"],
+            candidate["intent_consent_period_days"],
+        )
+        if all(value is None for value in values):
+            return False
+        return True if SQLitePaymentRecoveryCapability._intent_has_consent(candidate, now) else None
+
+    @staticmethod
+    def _payment_consent_state(payment, now: datetime) -> bool | None:
+        values = (
+            payment["recurring_consent_version"], payment["recurring_consent_text_hash"],
+            payment["recurring_consent_accepted_at"], payment["recurring_consent_action_id"],
+            payment["recurring_consent_period_days"],
+        )
+        if all(value is None for value in values):
+            return False
+        return True if _has_recurring_consent(payment, now=now) else None
+
     def _first_mode(self, candidate, now: datetime) -> str | None:
         if (
             candidate is None
@@ -408,7 +430,7 @@ class SQLitePaymentRecoveryCapability:
             or candidate["intent_user_id"] != candidate["user_id"]
             or candidate["intent_currency"] != candidate["currency"]
             or candidate["intent_amount"] != candidate["amount"]
-            or not self._intent_has_consent(candidate, now)
+            or self._intent_consent_state(candidate, now) is None
         ):
             return None
         payment_fields = (
@@ -528,7 +550,6 @@ class SQLitePaymentRecoveryCapability:
             original is None or original["plan"] != candidate["intent_plan"]
             or original["currency"] != candidate["currency"]
             or original["amount"] != candidate["amount"]
-            or not self._payment_has_consent(original, now)
         ):
             return None
         chains = self._connection.execute(
@@ -662,8 +683,18 @@ class SQLitePaymentRecoveryCapability:
         if not (timedelta(0) <= now - created_at.astimezone(timezone.utc) <= timedelta(minutes=10)):
             return False
         candidate = self._candidate(charge_id)
-        if self._first_mode(candidate, now) is None and self._renewal_state(candidate, now) is None:
+        first_mode = self._first_mode(candidate, now)
+        renewal_state = None if first_mode is not None else self._renewal_state(candidate, now)
+        if first_mode is None and renewal_state is None:
             return False
+        if auto_renew:
+            consented = (
+                self._intent_consent_state(candidate, now) is True
+                if first_mode is not None
+                else self._payment_consent_state(renewal_state[1], now) is True
+            )
+            if not consented:
+                return False
         updated = self._connection.execute(
             "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=?,created_at=? "
             "WHERE charge_id=? AND admin_id=? AND user_id=? AND status='pending' AND created_at=?",
@@ -705,6 +736,10 @@ class SQLitePaymentRecoveryCapability:
         if existing is None:
             return False
         actual = tuple(existing)
+        if all(value is None for value in expected):
+            return all(value is None for value in actual)
+        if not self._intent_has_consent(candidate, now):
+            return False
         if all(value is None for value in actual):
             updated = self._connection.execute(
                 "UPDATE payments SET recurring_consent_version=?,recurring_consent_text_hash=?,"
@@ -716,7 +751,7 @@ class SQLitePaymentRecoveryCapability:
                 (*expected, charge_id, user_id),
             )
             return updated.rowcount == 1
-        return actual == expected and self._intent_has_consent(candidate, now)
+        return actual == expected
 
     def recover_first_payment(
         self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
@@ -732,6 +767,8 @@ class SQLitePaymentRecoveryCapability:
         candidate = self._candidate(charge_id)
         mode = self._first_mode(candidate, now)
         if mode is None or candidate["user_id"] != user_id or not self._first_chain_matches(candidate):
+            return False
+        if confirmation["auto_renew"] == 1 and self._intent_consent_state(candidate, now) is not True:
             return False
         expiry = datetime.fromisoformat(candidate["expires_at"])
         if expiry.tzinfo is None:
@@ -847,8 +884,10 @@ class SQLitePaymentRecoveryCapability:
         if state is None or candidate["user_id"] != user_id:
             return False
         current, original, chain_rows = state
-        now_text = _dump_dt(now)
         auto_renew = confirmation["auto_renew"]
+        if auto_renew == 1 and self._payment_consent_state(original, now) is not True:
+            return False
+        now_text = _dump_dt(now)
         updated = self._connection.execute(
             "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,auto_renew=?,updated_at=? "
             "WHERE user_id=? AND status='active' AND telegram_charge_id=? AND expires_at=?",
