@@ -3446,8 +3446,8 @@ async def show_archived_plan_tasks(message: Message):
             due_label = "дата не распознана"
             logging.warning("Archived task has invalid due_at")
         blocks.append(
-            f"{index}. {task.title}\n"
-            f"Старый срок: {due_label} · ID: {task.task_id}\n"
+            f"{index}. {task.title}\\n"
+            f"Старый срок: {due_label} · ID: {task.task_id}\\n"
             f"Перенос: /carry_task {task.task_id} 7"
         )
     await _answer_telegram_blocks(message, blocks)
@@ -3501,8 +3501,8 @@ async def carry_archived_task(message: Message):
         return
     await message.answer(
         "Задача добавлена в текущий план. Старую запись сохранил в архиве; "
-        "новый срок зафиксирован и не будет автоматически сдвигаться.\n"
-        f"Новый ID: {new_task_id} · срок: {due_at:%d.%m.%Y}.\n"
+        "новый срок зафиксирован и не будет автоматически сдвигаться.\\n"
+        f"Новый ID: {new_task_id} · срок: {due_at:%d.%m.%Y}.\\n"
         "Проверить: /plan или /calendar."
     )
 
