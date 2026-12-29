@@ -46,6 +46,10 @@ from subscription_update_service import (
     apply_subscription_update,
     reconcile_canceled_subscription_operation,
 )
+from subscription_cancellation_service import (
+    CancellationReviewAcknowledgementStatus,
+    acknowledge_chain_cancel_review,
+)
 from payment_intent_service import (
     reserve_payment_invoice_operation,
     start_payment_invoice_operation,
@@ -100,6 +104,7 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
+    list_acknowledged_chain_cancel_confirmations,
     get_reminder_settings_uow,
     update_reminder_settings_uow,
     task_progress,
@@ -1174,13 +1179,14 @@ async def successful_payment(message: Message):
 
 @router.message(Command("chain_cancel_pending"))
 async def admin_chain_cancel_pending(message: Message):
-    """Read-only queue for cancellation confirmations requiring operator review."""
+    """Read-only active queue and history of operator-acknowledged cases."""
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
     if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
         await message.answer("Команда доступна только администратору.")
         return
     try:
         rows = list_chain_cancel_confirmations(limit=100)
+        history = list_acknowledged_chain_cancel_confirmations(limit=100)
     except Exception as exc:
         logging.error(
             "Could not read chain cancellation confirmation queue (exception_type=%s)",
@@ -1188,27 +1194,92 @@ async def admin_chain_cancel_pending(message: Message):
         )
         await message.answer("Не удалось прочитать очередь. Данные не изменены.")
         return
-    if not rows:
-        await message.answer("Очередь подтверждений отмены подписок пуста.")
+    if not rows and not history:
+        await message.answer("Активная очередь и история рассмотренных отмен пусты.")
         return
     lines = [
         "ПОДТВЕРЖДЕНИЯ ОТМЕНЫ TELEGRAM SUBSCRIPTION",
         "Только чтение. Команда не вызывает Telegram и не меняет статусы.",
-        "processing означает неопределённый исход или незавершённую локальную синхронизацию.",
     ]
-    for row in rows[:30]:
+    if rows:
+        lines.append("АКТИВНАЯ ОЧЕРЕДЬ")
         lines.append(
-            f"Исходный charge ID: {row['initial_charge_id']}\n"
-            f"Пользователь: {row['user_id']} · администратор: {row['admin_id']}\n"
-            f"Создано: {row['created_at']} · статус: {row['status']}"
+            "processing означает неопределённый исход или незавершённую локальную синхронизацию."
         )
-    if len(rows) > 30:
-        lines.append("Показаны первые 30 записей из 100.")
-    lines.append(
-        "Для processing сначала проверь состояние автопродления непосредственно в Telegram. "
-        "Не запускай подтверждение повторно вслепую."
-    )
-    await message.answer("\n\n".join(lines)[:3900])
+        for row in rows[:30]:
+            lines.append(
+                f"Исходный charge ID: {row['initial_charge_id']}\\n"
+                f"Пользователь: {row['user_id']} · администратор: {row['admin_id']}\\n"
+                f"Создано: {row['created_at']} · статус: {row['status']}"
+            )
+        if len(rows) > 30:
+            lines.append("Показаны первые 30 записей из 100.")
+    if history:
+        lines.append("ИСТОРИЯ: РАССМОТРЕНО, РЕЗУЛЬТАТ ОСТАЛСЯ НЕРАЗРЕШЁННЫМ")
+        for row in history[:30]:
+            lines.append(
+                f"Исходный charge ID: {row['initial_charge_id']}\\n"
+                f"Пользователь: {row['user_id']} · создано: {row['created_at']}\\n"
+                f"Проверил: {row['reviewed_by_admin_id']} · время: {row['reviewed_at']}"
+            )
+        if len(history) > 30:
+            lines.append("Показаны первые 30 записей истории из 100.")
+    if rows:
+        lines.append(
+            "Для processing сначала проверь состояние автопродления непосредственно в Telegram. "
+            "Не запускай подтверждение повторно вслепую."
+        )
+    await message.answer("\\n\\n".join(lines)[:3900])
+
+
+@router.message(Command("ack_chain_cancel_review"))
+async def admin_ack_chain_cancel_review(message: Message):
+    """Close one reviewed queue row without resolving or redispatching its operation."""
+    admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
+    if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
+        await message.answer("Команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or parts[2].upper() != "UNRESOLVED":
+        await message.answer(
+            "Формат: /ack_chain_cancel_review ORIGINAL_CHARGE_ID UNRESOLVED"
+        )
+        return
+    charge_id = parts[1].strip()
+    try:
+        result = acknowledge_chain_cancel_review(charge_id, message.from_user.id)
+    except Exception as exc:
+        logging.error(
+            "Could not acknowledge cancellation review (exception_type=%s)",
+            type(exc).__name__,
+        )
+        await message.answer(
+            "Не удалось закрыть запись очереди. Результат отмены не подтверждён; "
+            "не повторяй запрос к Telegram."
+        )
+        return
+
+    if result is CancellationReviewAcknowledgementStatus.ACKNOWLEDGED:
+        await message.answer(
+            "Запись очереди закрыта как рассмотренная. Результат внешней отмены "
+            "остаётся неразрешённым. ExternalOperation не изменена; Telegram повторно "
+            "не вызывался; подписка и оплаченный доступ не менялись."
+        )
+    elif result is CancellationReviewAcknowledgementStatus.ALREADY_ACKNOWLEDGED:
+        await message.answer(
+            "Эта запись уже закрыта как рассмотренная. Результат отмены остаётся "
+            "неразрешённым; дополнительных действий не выполнялось."
+        )
+    elif result is CancellationReviewAcknowledgementStatus.NOT_FOUND:
+        await message.answer("Запись подтверждения не найдена. Никакие данные не изменены.")
+    elif result is CancellationReviewAcknowledgementStatus.FENCE_BLOCKED:
+        await message.answer(
+            "Действие заблокировано защитой учётной записи. Никакие данные не изменены."
+        )
+    else:
+        await message.answer(
+            "Запись не соответствует условиям ручного закрытия. Она оставлена без изменений."
+        )
 
 
 @router.message(Command("cancel_chain"))

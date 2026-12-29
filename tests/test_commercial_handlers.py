@@ -1096,6 +1096,11 @@ def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
         commercial, "list_chain_cancel_confirmations",
         lambda **kwargs: calls.append(kwargs) or rows,
     )
+    history_calls = []
+    monkeypatch.setattr(
+        commercial, "list_acknowledged_chain_cancel_confirmations",
+        lambda **kwargs: history_calls.append(kwargs) or [],
+    )
     bot = FakeBot()
     denied = FakeMessage("/chain_cancel_pending", bot, user_id=9002)
     asyncio.run(commercial.admin_chain_cancel_pending(denied))
@@ -1106,6 +1111,7 @@ def test_chain_cancel_pending_command_is_admin_only_and_read_only(monkeypatch):
     admin = FakeMessage("/chain_cancel_pending", bot, user_id=9001)
     asyncio.run(commercial.admin_chain_cancel_pending(admin))
     assert calls == [{"limit": 100}]
+    assert history_calls == [{"limit": 100}]
     assert "pending-chain-id" in admin.answers[0]
     assert "processing" in admin.answers[0]
     assert "не вызывает Telegram" in admin.answers[0]
@@ -1822,6 +1828,77 @@ def test_chain_cancel_reconciliation_rejects_manual_assertions(monkeypatch):
     assert "ручное подтверждение статуса" in admin.answers[0].lower()
     assert "никакие записи не изменены" in admin.answers[0].lower()
     assert bot.cancellations == []
+
+
+def test_ack_chain_cancel_review_is_admin_only_and_requires_explicit_unresolved_token(
+    monkeypatch,
+):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    calls = []
+    monkeypatch.setattr(
+        commercial,
+        "acknowledge_chain_cancel_review",
+        lambda *args: calls.append(args)
+        or commercial.CancellationReviewAcknowledgementStatus.ACKNOWLEDGED,
+    )
+    bot = FakeBot()
+    denied = FakeMessage(
+        "/ack_chain_cancel_review exact-charge UNRESOLVED", bot, user_id=9002
+    )
+    asyncio.run(commercial.admin_ack_chain_cancel_review(denied))
+    assert "только администратору" in denied.answers[0]
+    assert calls == []
+
+    malformed = FakeMessage(
+        "/ack_chain_cancel_review exact-charge", bot, user_id=9001
+    )
+    asyncio.run(commercial.admin_ack_chain_cancel_review(malformed))
+    assert "формат" in malformed.answers[0].lower()
+    assert calls == []
+
+    admin = FakeMessage(
+        "/ack_chain_cancel_review exact-charge UNRESOLVED", bot, user_id=9001
+    )
+    asyncio.run(commercial.admin_ack_chain_cancel_review(admin))
+    assert calls == [("exact-charge", 9001)]
+    output = admin.answers[-1].lower()
+    assert "остаётся неразрешённым" in output
+    assert "telegram повторно не вызывался" in output
+    assert bot.cancellations == [] and bot.refunds == []
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (
+            commercial.CancellationReviewAcknowledgementStatus.ALREADY_ACKNOWLEDGED,
+            "уже закрыта",
+        ),
+        (
+            commercial.CancellationReviewAcknowledgementStatus.FENCE_BLOCKED,
+            "действие заблокировано",
+        ),
+        (
+            commercial.CancellationReviewAcknowledgementStatus.CONFLICT,
+            "не соответствует условиям",
+        ),
+    ],
+)
+def test_ack_chain_cancel_review_explains_non_success_outcomes(
+    monkeypatch, result, expected,
+):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    monkeypatch.setattr(commercial, "acknowledge_chain_cancel_review", lambda *_: result)
+    message = FakeMessage(
+        "/ack_chain_cancel_review exact-charge UNRESOLVED",
+        FakeBot(),
+        user_id=9001,
+    )
+
+    asyncio.run(commercial.admin_ack_chain_cancel_review(message))
+
+    assert expected in message.answers[-1].lower()
+    assert message.bot.cancellations == [] and message.bot.refunds == []
 
 
 def test_already_refunded_command_only_reconciles_local_review_records(monkeypatch):
