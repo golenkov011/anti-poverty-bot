@@ -32,7 +32,10 @@ def _event(status="received", user_id=777):
     }
 
 
-def _install_common(monkeypatch, *, events, payment=None, review_result=True):
+def _install_common(
+    monkeypatch, *, events, payment=None,
+    review_result=review_service.PaymentEventReviewOutcome.REVIEW_RECORDED,
+):
     monkeypatch.setattr(review_service, "load_payment_hmac_keyring", _keyring)
     monkeypatch.setattr(
         review_service,
@@ -162,7 +165,7 @@ def test_new_review_uses_fenced_service_and_persists_only_versioned_hmac_referen
     assert len(reason) <= 500
 
 
-def test_refunded_event_consumed_by_fenced_review_is_not_reported_as_reviewed(monkeypatch):
+def test_refunded_event_race_is_reported_as_refunded_not_reviewed(monkeypatch):
     calls = _install_common(
         monkeypatch,
         events=[_event(status="received")],
