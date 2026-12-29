@@ -893,7 +893,9 @@ def test_first_payment_recovery_rejects_malformed_recurring_consent(commercial_d
     assert get_subscription(user_id) is None
 
 
-def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial_db):
+def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial_db, monkeypatch):
+    from sqlite_payment_capabilities import create_sqlite_transaction_manager
+
     user_id = 8844
     payload = "recovery-close-race-payload"
     charge = "recovery-close-race-charge"
@@ -903,7 +905,7 @@ def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
 
     fence_written = Event()
-    claim_started = Event()
+    claim_begin_attempted = Event()
     allow_close_commit = Event()
 
     def close_account():
@@ -915,17 +917,36 @@ def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial
             if not allow_close_commit.wait(timeout=10):
                 raise TimeoutError("test did not release account-close transaction")
 
+    class RecoveryConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if sql == "BEGIN IMMEDIATE":
+                claim_begin_attempted.set()
+            return super().execute(sql, parameters)
+
+    def recovery_connection():
+        connection = sqlite3.connect(
+            storage.DB_PATH, factory=RecoveryConnection
+        )
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    monkeypatch.setattr(
+        commercial_storage,
+        "_payment_recovery_transaction_manager",
+        lambda: create_sqlite_transaction_manager(recovery_connection),
+    )
+
     def claim_recovery():
         if not fence_written.wait(timeout=10):
             raise TimeoutError("account-close fence was not written")
-        claim_started.set()
         return claim_payment_recovery_confirmation(charge, 9001, False)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         close_future = pool.submit(close_account)
         assert fence_written.wait(timeout=10)
         claim_future = pool.submit(claim_recovery)
-        assert claim_started.wait(timeout=10)
+        assert claim_begin_attempted.wait(timeout=10)
+        assert not claim_future.done()
         allow_close_commit.set()
         close_future.result(timeout=10)
         assert claim_future.result(timeout=10) is False
