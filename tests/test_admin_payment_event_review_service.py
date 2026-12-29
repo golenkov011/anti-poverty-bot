@@ -325,7 +325,62 @@ def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_grantin
     assert _count(payment_review_db, "payment_intents") == 0
     assert "actor_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
     assert "request_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
+    assert event["failure_reason"] == review["reason"]
     assert "9001" not in review["reason"]
     assert "9001:31" not in review["reason"]
     assert "charge-audit-integration" not in review["reason"]
     assert subscription is None
+
+
+def test_refunded_payment_is_not_promoted_or_modified(payment_review_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id="charge-already-refunded",
+        payload="refunded-review-payload",
+        user_id=778,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                "charge-already-refunded", "refunded-review-payload", 778,
+                "helper", "XTR", 300, "refunded", "2026-12-29T00:00:00Z",
+            ),
+        )
+        conn.commit()
+
+    result = review_service.promote_payment_event_to_review(
+        charge_id="charge-already-refunded",
+        actor_id=9001,
+        request_chat_id=9001,
+        request_message_id=32,
+    )
+
+    assert result is review_service.PaymentEventReviewOutcome.ALREADY_REFUNDED
+    with storage.get_db() as conn:
+        event = conn.execute(
+            "SELECT status,failure_reason FROM telegram_payment_events WHERE charge_id=?",
+            ("charge-already-refunded",),
+        ).fetchone()
+        payment = conn.execute(
+            "SELECT status FROM payments WHERE charge_id=?",
+            ("charge-already-refunded",),
+        ).fetchone()
+        review_count = conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-already-refunded",),
+        ).fetchone()[0]
+
+    assert event["status"] == "received"
+    assert event["failure_reason"] is None
+    assert payment["status"] == "refunded"
+    assert review_count == 0
+    assert _count(payment_review_db, "subscriptions") == 0
+    assert _count(payment_review_db, "telegram_subscription_chains") == 0
