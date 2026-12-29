@@ -92,6 +92,29 @@ class _ExternalOperations:
         return None
 
 
+class _Recovery:
+    def get_user_id(self, **kwargs):
+        return None
+
+    def prepare_first_payment(self, **kwargs):
+        return None
+
+    def prepare_renewal_payment(self, **kwargs):
+        return None
+
+    def claim_confirmation(self, **kwargs):
+        return False
+
+    def release_confirmation(self, **kwargs):
+        return False
+
+    def recover_first_payment(self, **kwargs):
+        return False
+
+    def recover_renewal_payment(self, **kwargs):
+        return False
+
+
 class _Readiness:
     def get_external_operation_readiness(self, context):
         return None
@@ -159,6 +182,8 @@ def _builder(connection, purpose):
             external_operations=_ExternalOperations(),
             refund=_Refund(),
         )
+    if purpose is TransactionPurpose.PAYMENT_RECOVERY:
+        return (_Fence(), _Payment(), _Recovery())
     return _payment_capabilities()
 
 
@@ -566,3 +591,38 @@ def test_manager_failed_begin_rollback_failure_closes_connection_as_final_bounda
     )
     with pytest.raises(sqlite3.ProgrammingError):
         connection.execute("SELECT 1")
+
+
+
+def test_recovery_capabilities_use_separate_one_shot_session_route():
+    connection = _connection()
+    session = SQLiteTransactionSession(connection, _builder)
+    session.begin(read_only=False)
+
+    fence, payment, recovery = session.payment_recovery_capabilities()
+
+    assert isinstance(fence, _Fence)
+    assert isinstance(payment, _Payment)
+    assert isinstance(recovery, _Recovery)
+    with pytest.raises(RuntimeError, match="already built"):
+        session.payment_recovery_capabilities()
+    session.rollback()
+    session.close()
+
+
+def test_manager_recovery_uow_exposes_only_fenced_recovery_capabilities():
+    connection = _connection()
+    manager = DefaultTransactionManager(_factory(connection))
+
+    with manager.payment_recovery_unit_of_work() as uow:
+        assert uow.purpose is TransactionPurpose.PAYMENT_RECOVERY
+        assert isinstance(uow.authorization_fence, _Fence)
+        assert isinstance(uow.payment, _Payment)
+        assert isinstance(uow.recovery, _Recovery)
+        assert not hasattr(uow, "payment_intents")
+        assert not hasattr(uow, "settlement")
+        assert not hasattr(uow, "external_operations")
+
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert connection.close_calls == 1
