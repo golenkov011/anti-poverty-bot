@@ -1518,7 +1518,10 @@ class SQLitePaymentSettlementCapability:
             )
         if existing is None:
             intent = self._connection.execute(
-                "SELECT user_id,plan,currency,amount,status FROM payment_intents WHERE payload=?",
+                "SELECT user_id,plan,currency,amount,status,recurring_consent_version,"
+                "recurring_consent_text_hash,recurring_consent_accepted_at,"
+                "recurring_consent_action_id,recurring_consent_period_days "
+                "FROM payment_intents WHERE payload=?",
                 (event["payload"],),
             ).fetchone()
             matches = (
@@ -1539,11 +1542,25 @@ class SQLitePaymentSettlementCapability:
                         (charge_id,event["user_id"],event["payload"],intent["plan"],event["currency"],
                          event["amount"],charge_id,now_text,event["expires_at"],reason[:500],now_text,now_text),
                     )
+                consent_source = (
+                    intent if _has_recurring_consent(intent, now=now) else None
+                )
                 self._connection.execute(
-                    "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
-                    "VALUES (?,?,?,?,?,?,'paid',?) ON CONFLICT(charge_id) DO NOTHING",
-                    (charge_id,event["payload"],event["user_id"],intent["plan"],event["currency"],
-                     event["amount"],now_text),
+                    "INSERT INTO payments "
+                    "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
+                    "recurring_consent_version,recurring_consent_text_hash,"
+                    "recurring_consent_accepted_at,recurring_consent_action_id,"
+                    "recurring_consent_period_days) "
+                    "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?) ON CONFLICT(charge_id) DO NOTHING",
+                    (
+                        charge_id,event["payload"],event["user_id"],intent["plan"],
+                        event["currency"],event["amount"],now_text,
+                        consent_source["recurring_consent_version"] if consent_source else None,
+                        consent_source["recurring_consent_text_hash"] if consent_source else None,
+                        consent_source["recurring_consent_accepted_at"] if consent_source else None,
+                        consent_source["recurring_consent_action_id"] if consent_source else None,
+                        consent_source["recurring_consent_period_days"] if consent_source else None,
+                    ),
                 )
                 if event["is_first_recurring"] == 1 and intent["status"] in {"pending","expired","checkout"}:
                     self._connection.execute(
