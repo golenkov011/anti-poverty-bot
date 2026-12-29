@@ -24,7 +24,7 @@ def _validate_request(
         not isinstance(charge_id, str)
         or not charge_id
         or charge_id != charge_id.strip()
-        or len(charge_id) > 512
+        or len(charge_id) > 256
     ):
         raise ValueError("charge_id must be canonical, non-empty and bounded")
     if type(actor_id) is not int or actor_id <= 0:
@@ -62,7 +62,7 @@ def _audit_reason(*, actor_id: int, chat_id: int, message_id: int) -> str:
     return reason
 
 
-def _classify_event_snapshot(
+def _classify_processed_event(
     *, event, charge_id: str, expected_user_id: int,
 ) -> PaymentEventReviewStatus:
     if event is None:
@@ -72,12 +72,7 @@ def _classify_event_snapshot(
     payment = get_payment_by_charge_id(charge_id)
     if payment is not None and payment["status"] == "refunded":
         return PaymentEventReviewStatus.ALREADY_REFUNDED
-    status = event["status"]
-    if status == "processed":
-        return PaymentEventReviewStatus.ALREADY_PROCESSED
-    if status == "needs_review":
-        return PaymentEventReviewStatus.ALREADY_IN_REVIEW
-    return PaymentEventReviewStatus.NOT_REVIEWABLE
+    return PaymentEventReviewStatus.ALREADY_PROCESSED
 
 
 def promote_payment_event_to_review(
@@ -87,7 +82,11 @@ def promote_payment_event_to_review(
     request_chat_id: int,
     request_message_id: int,
 ) -> PaymentEventReviewStatus:
-    """Promote one exact inbox event through the existing fenced review capability."""
+    """Promote one exact inbox event through the existing fenced review capability.
+
+    The caller must authenticate and authorize actor_id. Here it is used only
+    for bounded audit attribution; it is not an authorization credential.
+    """
     _validate_request(
         charge_id=charge_id,
         actor_id=actor_id,
@@ -103,7 +102,7 @@ def promote_payment_event_to_review(
 
     status = event["status"]
     if status == "processed":
-        return _classify_event_snapshot(
+        return _classify_processed_event(
             event=event, charge_id=charge_id, expected_user_id=user_id,
         )
     if status not in {"received", "needs_review"}:
