@@ -33,6 +33,9 @@ INITIAL_CHARGE_ID = "telegram-charge-first-wpb43"
 PLAN = "premium"
 CURRENCY = "XTR"
 AMOUNT = 250
+CONSENT_VERSION = "2026-12-29-v1"
+CONSENT_HASH = "b" * 64
+CONSENT_ACTION_ID = "provider-update-consent"
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
 STARTS_AT = NOW - timedelta(days=1)
 EXPIRES_AT = NOW + timedelta(days=29)
@@ -57,7 +60,12 @@ def _create_database(path: Path) -> None:
                 charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
                 user_id BIGINT NOT NULL, plan TEXT NOT NULL,
                 currency TEXT NOT NULL, amount BIGINT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL
+                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL,
+                recurring_consent_version TEXT,
+                recurring_consent_text_hash TEXT,
+                recurring_consent_accepted_at TEXT,
+                recurring_consent_action_id TEXT,
+                recurring_consent_period_days BIGINT
             );
             CREATE TABLE subscriptions (
                 user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL,
@@ -101,11 +109,15 @@ def _create_database(path: Path) -> None:
         )
         connection.execute(
             "INSERT INTO payments "
-            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
-            "VALUES (?,?,?,?,?,?,'paid',?)",
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) "
+            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?)",
             (
                 INITIAL_CHARGE_ID, PAYLOAD, USER_ID, PLAN, CURRENCY, AMOUNT,
-                NOW.isoformat(),
+                NOW.isoformat(), CONSENT_VERSION, CONSENT_HASH, NOW.isoformat(),
+                CONSENT_ACTION_ID, 30,
             ),
         )
         connection.execute(

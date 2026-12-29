@@ -28,6 +28,9 @@ CHARGE_RENEWAL = "telegram-charge-renewal-wpb3"
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
 EXPIRY_FIRST = NOW + timedelta(days=30)
 EXPIRY_RENEWAL = NOW + timedelta(days=60)
+CONSENT_VERSION = "2026-12-29-v1"
+CONSENT_HASH = "a" * 64
+CONSENT_ACTION_ID = "telegram-callback-consent"
 
 
 def _create_database(path: Path) -> None:
@@ -45,13 +48,23 @@ def _create_database(path: Path) -> None:
                 payload TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
                 plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL,
                 status TEXT NOT NULL, created_at TEXT NOT NULL,
-                checkout_claimed_at TEXT, checkout_query_id TEXT
+                checkout_claimed_at TEXT, checkout_query_id TEXT,
+                recurring_consent_version TEXT,
+                recurring_consent_text_hash TEXT,
+                recurring_consent_accepted_at TEXT,
+                recurring_consent_action_id TEXT,
+                recurring_consent_period_days BIGINT
             );
             CREATE TABLE payments (
                 charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
                 user_id BIGINT NOT NULL, plan TEXT NOT NULL,
                 currency TEXT NOT NULL, amount BIGINT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL
+                status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL,
+                recurring_consent_version TEXT,
+                recurring_consent_text_hash TEXT,
+                recurring_consent_accepted_at TEXT,
+                recurring_consent_action_id TEXT,
+                recurring_consent_period_days BIGINT
             );
             CREATE TABLE subscriptions (
                 user_id BIGINT PRIMARY KEY, plan TEXT NOT NULL, status TEXT NOT NULL,
@@ -146,9 +159,15 @@ def _seed_intent(path: Path, *, status: str = "checkout") -> None:
     with closing(_connect(path)) as connection:
         connection.execute(
             "INSERT INTO payment_intents "
-            "(payload,user_id,plan,currency,amount,status,created_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, status, NOW.isoformat()),
+            "(payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, status, NOW.isoformat(),
+                CONSENT_VERSION, CONSENT_HASH, NOW.isoformat(), CONSENT_ACTION_ID, 30,
+            ),
         )
         connection.commit()
 
