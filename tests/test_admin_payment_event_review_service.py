@@ -12,8 +12,8 @@ from payment_hmac_keyring import PaymentHMACKeyring
 
 def _keyring():
     return PaymentHMACKeyring(
-        active_version="test-v1",
-        keys=(("test-v1", b"k" * 32),),
+        active_version="TEST-V1",
+        keys=(("TEST-V1", b"k" * 32),),
     )
 
 
@@ -147,8 +147,8 @@ def test_new_review_uses_fenced_service_and_persists_only_versioned_hmac_referen
     assert calls[0]["charge_id"] == "charge-sensitive-123"
     assert calls[0]["user_id"] == 777
     reason = calls[0]["reason"]
-    assert "actor_ref=hmac-sha256-v1:test-v1:" in reason
-    assert "request_ref=hmac-sha256-v1:test-v1:" in reason
+    assert "actor_ref=hmac-sha256-v1:TEST-V1:" in reason
+    assert "request_ref=hmac-sha256-v1:TEST-V1:" in reason
     assert "9001" not in reason
     assert "9001:21" not in reason
     assert "charge-sensitive-123" not in reason
@@ -246,8 +246,8 @@ def payment_review_db(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", db_path)
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
     monkeypatch.setenv("SQLITE_DB_PATH", db_path)
-    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "test-v1")
-    monkeypatch.setenv("PAYMENT_HMAC_KEY_test-v1", "ab" * 32)
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "TEST-V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_TEST-V1", "ab" * 32)
     storage.init_db()
     cs.init_commercial_db()
 
@@ -291,8 +291,8 @@ def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_grantin
 
     assert event["status"] == "needs_review"
     assert review["status"] == "needs_review"
-    assert "actor_ref=hmac-sha256-v1:test-v1:" in review["reason"]
-    assert "request_ref=hmac-sha256-v1:test-v1:" in review["reason"]
+    assert "actor_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
+    assert "request_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
     assert "9001" not in review["reason"]
     assert "9001:31" not in review["reason"]
     assert "charge-audit-integration" not in review["reason"]
