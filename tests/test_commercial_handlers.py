@@ -4073,10 +4073,10 @@ async def test_buy_shows_recurring_disclosure_before_invoice_or_reservation(monk
 async def test_recurring_consent_callback_accepts_only_exact_current_disclosure(monkeypatch):
     calls = []
     monkeypatch.setattr(commercial, "_plan_price", lambda _plan: 300)
-    monkeypatch.setattr(
-        commercial, "_buy",
-        lambda *args, **kwargs: calls.append((args, kwargs)),
-    )
+    async def fake_buy(*args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(commercial, "_buy", fake_buy)
     disclosure = commercial._recurring_consent_disclosure("helper", 300)
     message = FakeMessage(disclosure, FakeBot())
     message.chat = SimpleNamespace(type="private", id=9001)
