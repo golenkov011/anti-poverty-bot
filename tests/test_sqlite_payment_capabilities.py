@@ -692,7 +692,7 @@ def _payment_recovery_capabilities(connection, *, dispatch_blocked=False):
         );
         CREATE TABLE payment_recovery_confirmations (
             charge_id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL
+            user_id INTEGER
         );
         """
     )
@@ -725,6 +725,18 @@ def test_payment_recovery_builder_returns_only_fence_payment_and_recovery():
     assert isinstance(recovery, sqlite_caps.SQLitePaymentRecoveryCapability)
     assert recovery.get_user_id(charge_id="charge-1") == 1
 
+    connection.rollback()
+    connection.close()
+
+
+def test_payment_recovery_rejects_legacy_confirmation_without_owner_id():
+    connection = sqlite3.connect(":memory:")
+    fence, payment, recovery = _payment_recovery_capabilities(connection)
+    connection.execute(
+        "INSERT INTO payment_recovery_confirmations (charge_id,user_id) "
+        "VALUES ('legacy-null-owner',NULL)"
+    )
+    assert recovery.get_user_id(charge_id="legacy-null-owner") is None
     connection.rollback()
     connection.close()
 
