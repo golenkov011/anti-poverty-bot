@@ -3225,7 +3225,7 @@ class SQLiteExternalOperationReadinessCapability:
 
 def sqlite_capability_builder(
     connection: sqlite3.Connection, purpose: TransactionPurpose
-) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | UserDataCapabilitySet:
+) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | UserDataCapabilitySet | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLitePaymentRecoveryCapability]:
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
@@ -3258,6 +3258,13 @@ def sqlite_capability_builder(
             SQLiteAuthorizationFenceCapability(connection, order),
             SQLitePaymentTransactionCapability(connection, order),
             SQLiteSubscriptionUpdateApplicationCapability(connection, order),
+        )
+    if purpose is TransactionPurpose.PAYMENT_RECOVERY:
+        order = _SQLiteLockOrder()
+        return (
+            SQLiteAuthorizationFenceCapability(connection, order),
+            SQLitePaymentTransactionCapability(connection, order),
+            SQLitePaymentRecoveryCapability(connection, order),
         )
     if purpose is TransactionPurpose.REFUND:
         order = _SQLiteLockOrder()
