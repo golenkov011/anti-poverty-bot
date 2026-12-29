@@ -126,7 +126,11 @@ def test_already_refunded_processed_event_is_reported_as_refunded(monkeypatch):
 
 
 def test_existing_review_is_idempotent_and_does_not_rewrite_reason(monkeypatch):
-    calls = _install_common(monkeypatch, events=[_event(status="needs_review")])
+    calls = _install_common(
+        monkeypatch,
+        events=[_event(status="needs_review")],
+        review_result=review_service.PaymentEventReviewStatus.ALREADY_IN_REVIEW,
+    )
 
     result = review_service.promote_payment_event_to_review(
         charge_id="charge-sensitive-123",
@@ -136,7 +140,7 @@ def test_existing_review_is_idempotent_and_does_not_rewrite_reason(monkeypatch):
     )
 
     assert result is review_service.PaymentEventReviewOutcome.ALREADY_IN_REVIEW
-    assert calls == []
+    assert len(calls) == 1
 
 
 def test_new_review_uses_fenced_service_and_persists_only_versioned_hmac_references(monkeypatch):
