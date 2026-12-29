@@ -1286,10 +1286,14 @@ async def admin_confirm_chain_cancellation(message: Message):
         await message.answer("Не удалось проверить подтверждение. Telegram не вызывался.")
         return
     if not claimed:
-        await message.answer(
-            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору. "
-            "Автопродление нельзя включить без отдельного подтверждённого согласия пользователя."
+        failure_message = (
+            "Подтверждение отсутствует, истекло, уже использовано или принадлежит другому администратору."
         )
+        if auto_renew:
+            failure_message += (
+                " Автопродление нельзя включить без отдельного подтверждённого согласия пользователя."
+            )
+        await message.answer(failure_message)
         return
 
     try:
