@@ -656,32 +656,6 @@ async def _buy(
     if amount is None:
         await message.answer("Цена тарифа не настроена. Покупка временно недоступна.")
         return
-    disclosure = _recurring_consent_disclosure(plan, amount)
-    if recurring_consent_action_id is None:
-        await message.answer(
-            disclosure,
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[
-                    InlineKeyboardButton(
-                        text="Согласен на автопродление и продолжить",
-                        callback_data=(
-                            f"recurring_accept:{plan}:{amount}:{RECURRING_CONSENT_VERSION}"
-                        ),
-                    )
-                ]]
-            ),
-        )
-        return
-    if message.text != disclosure:
-        await message.answer(
-            "Условия автопродления изменились. Запроси покупку тарифа заново, "
-            "прочитай актуальное уведомление и подтверди его."
-        )
-        return
-    recurring_consent_text_hash = hashlib.sha256(
-        disclosure.encode("utf-8")
-    ).hexdigest()
-    recurring_consent_accepted_at = utc_now()
     try:
         unresolved_payment = has_unresolved_payment_activity(user_id)
     except Exception as exc:
@@ -719,6 +693,32 @@ async def _buy(
             "сервиса. Не оплачивай повторно. Напиши /paysupport для сверки и восстановления доступа."
         )
         return
+    disclosure = _recurring_consent_disclosure(plan, amount)
+    if recurring_consent_action_id is None:
+        await message.answer(
+            disclosure,
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="Согласен на автопродление и продолжить",
+                        callback_data=(
+                            f"recurring_accept:{plan}:{amount}:{RECURRING_CONSENT_VERSION}"
+                        ),
+                    )
+                ]]
+            ),
+        )
+        return
+    if message.text != disclosure:
+        await message.answer(
+            "Условия автопродления изменились. Запроси покупку тарифа заново, "
+            "прочитай актуальное уведомление и подтверди его."
+        )
+        return
+    recurring_consent_text_hash = hashlib.sha256(
+        disclosure.encode("utf-8")
+    ).hexdigest()
+    recurring_consent_accepted_at = utc_now()
     payload = f"ab:{plan}:{user_id}:{uuid.uuid4().hex[:16]}"
     try:
         operation_id = reserve_payment_invoice_operation(
