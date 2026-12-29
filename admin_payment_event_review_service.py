@@ -72,10 +72,9 @@ def _audit_reason(*, actor_id: int, chat_id: int, message_id: int) -> str:
     return reason
 
 
-def _classify_current_event(
-    *, charge_id: str, expected_user_id: int,
+def _classify_event_snapshot(
+    *, event, charge_id: str, expected_user_id: int,
 ) -> PaymentEventReviewOutcome:
-    event = get_telegram_payment_event(charge_id)
     if event is None:
         return PaymentEventReviewOutcome.NOT_FOUND
     if event["user_id"] != expected_user_id:
@@ -108,13 +107,13 @@ def promote_payment_event_to_review(
     event = get_telegram_payment_event(charge_id)
     if event is None:
         return PaymentEventReviewOutcome.NOT_FOUND
-    user_id = event.get("user_id")
+    user_id = event["user_id"]
     if type(user_id) is not int or user_id <= 0 or event["charge_id"] != charge_id:
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
 
-    status = event.get("status")
+    status = event["status"]
     if status == "processed":
-        return _classify_current_event(charge_id=charge_id, expected_user_id=user_id)
+        return _classify_event_snapshot(event=event, charge_id=charge_id, expected_user_id=user_id)
     if status == "needs_review":
         return PaymentEventReviewOutcome.ALREADY_IN_REVIEW
     if status != "received":
@@ -130,7 +129,9 @@ def promote_payment_event_to_review(
         user_id=user_id,
         reason=reason,
     )
-    current = _classify_current_event(
+    current_event = get_telegram_payment_event(charge_id)
+    current = _classify_event_snapshot(
+        event=current_event,
         charge_id=charge_id,
         expected_user_id=user_id,
     )
