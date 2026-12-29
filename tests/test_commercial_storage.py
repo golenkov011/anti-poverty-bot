@@ -1107,6 +1107,29 @@ def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(comme
     assert prepare_payment_recovery_confirmation(charge, 9001) is None
 
 
+def test_payment_recovery_queue_excludes_terminal_confirmation_statuses(commercial_db):
+    with storage.get_db() as conn:
+        for charge_id, status in (
+            ("recovery-queue-pending", "pending"),
+            ("recovery-queue-processing", "processing"),
+            ("recovery-queue-resolved", "resolved"),
+            ("recovery-queue-expired", "expired"),
+        ):
+            conn.execute(
+                "INSERT INTO payment_recovery_confirmations "
+                "(charge_id,user_id,admin_id,created_at,status) VALUES (?,?,?,? ,?)",
+                (charge_id, 9901, 9001, utc_now().isoformat(), status),
+            )
+        conn.commit()
+
+    rows = list_payment_recovery_confirmations()
+    assert {row["charge_id"] for row in rows} == {
+        "recovery-queue-pending",
+        "recovery-queue-processing",
+    }
+    assert {row["status"] for row in rows} == {"pending", "processing"}
+
+
 def test_payment_recovery_confirmation_lease_can_be_reclaimed_only_when_stale(commercial_db):
     user_id = 8815
     charge = "recovery-lease-charge"
