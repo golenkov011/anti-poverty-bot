@@ -113,7 +113,7 @@ def _create_database(path: Path) -> None:
             "recurring_consent_version,recurring_consent_text_hash,"
             "recurring_consent_accepted_at,recurring_consent_action_id,"
             "recurring_consent_period_days) "
-            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?)",
+            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
             (
                 INITIAL_CHARGE_ID, PAYLOAD, USER_ID, PLAN, CURRENCY, AMOUNT,
                 NOW.isoformat(), CONSENT_VERSION, CONSENT_HASH, NOW.isoformat(),
