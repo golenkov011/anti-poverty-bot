@@ -690,7 +690,7 @@ class SQLitePaymentRecoveryCapability:
             (charge_id,),
         ).fetchone()
 
-    def _retain_first_payment_consent(self, candidate, charge_id: str, user_id: int, now: str) -> bool:
+    def _retain_first_payment_consent(self, candidate, charge_id: str, user_id: int, now: datetime) -> bool:
         existing = self._connection.execute(
             "SELECT recurring_consent_version,recurring_consent_text_hash,"
             "recurring_consent_accepted_at,recurring_consent_action_id,"
@@ -716,7 +716,7 @@ class SQLitePaymentRecoveryCapability:
                 (*expected, charge_id, user_id),
             )
             return updated.rowcount == 1
-        return actual == expected and self._intent_has_consent(candidate, datetime.now(timezone.utc))
+        return actual == expected and self._intent_has_consent(candidate, now)
 
     def recover_first_payment(
         self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
@@ -790,8 +790,10 @@ class SQLitePaymentRecoveryCapability:
             )
             if intent_update.rowcount != 1:
                 raise ValueError("failed payment intent changed before recovery commit")
+            if not self._retain_first_payment_consent(candidate, charge_id, user_id, now):
+                return False
         elif mode == "existing_payment_record":
-            if not self._retain_first_payment_consent(candidate, charge_id, user_id, now_text):
+            if not self._retain_first_payment_consent(candidate, charge_id, user_id, now):
                 return False
 
         auto_renew = confirmation["auto_renew"]
