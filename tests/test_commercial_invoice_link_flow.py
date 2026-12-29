@@ -73,6 +73,7 @@ def _buy_harness(monkeypatch, provider_error: Exception | None = None):
 
     bot = SimpleNamespace(create_invoice_link=AsyncMock(side_effect=create_invoice_link))
     message = SimpleNamespace(
+        text=commercial._recurring_consent_disclosure("premium", AMOUNT),
         bot=bot,
         from_user=SimpleNamespace(id=USER_ID),
         answer=AsyncMock(side_effect=answer),
@@ -85,7 +86,10 @@ def test_telegram_invoice_link_is_requested_after_running_state_and_finalized_af
 ):
     events, bot, message = _buy_harness(monkeypatch)
 
-    asyncio.run(commercial._buy(message, "premium", user_id=USER_ID))
+    asyncio.run(commercial._buy(
+        message, "premium", user_id=USER_ID,
+        recurring_consent_action_id="callback-query-test",
+    ))
 
     assert events == [
         "reserve",

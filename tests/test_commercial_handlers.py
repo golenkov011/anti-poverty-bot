@@ -1372,6 +1372,11 @@ def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(
+        commercial, "get_payment_intent",
+        lambda _payload: {"user_id": 9001, "plan": "helper", "amount": 300},
+    )
+    monkeypatch.setattr(commercial, "_plan_price", lambda _plan: 300)
     claims = []
     monkeypatch.setattr(
         commercial,
@@ -1381,6 +1386,7 @@ def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
     query = FakePreCheckoutQuery()
     asyncio.run(commercial.validate_pre_checkout(query))
 
+    disclosure = commercial._recurring_consent_disclosure("helper", 300)
     assert claims == [{
         "payload": "checkout-payload",
         "user_id": 9001,
@@ -1389,6 +1395,11 @@ def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
         "query_id": "query-1",
         "allowed_plans": tuple(commercial.PLANS),
         "subscription_period_days": 30,
+        "expected_recurring_consent_version": commercial.RECURRING_CONSENT_VERSION,
+        "expected_recurring_consent_text_hash": commercial.hashlib.sha256(
+            disclosure.encode("utf-8")
+        ).hexdigest(),
+        "expected_recurring_consent_period_days": 30,
     }]
     assert query.answers == [{
         "ok": False,
@@ -1402,6 +1413,11 @@ def test_precheckout_uses_atomic_claim_for_every_provider_query(monkeypatch):
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(
+        commercial, "get_payment_intent",
+        lambda _payload: {"user_id": 9001, "plan": "helper", "amount": 300},
+    )
+    monkeypatch.setattr(commercial, "_plan_price", lambda _plan: 300)
     claims = []
 
     def claim(**kwargs):
