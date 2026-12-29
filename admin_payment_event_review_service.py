@@ -6,7 +6,7 @@ typed outcomes, and bounded HMAC references for operator/request attribution.
 """
 from __future__ import annotations
 
-from commercial_storage import get_payment_by_charge_id, get_telegram_payment_event
+from commercial_storage import get_telegram_payment_event
 from external_operation import build_external_reference_digest
 from payment_confirmation_service import promote_telegram_payment_event_to_review
 from transaction_uow import PaymentEventReviewStatus
@@ -62,19 +62,6 @@ def _audit_reason(*, actor_id: int, chat_id: int, message_id: int) -> str:
     return reason
 
 
-def _classify_processed_event(
-    *, event, charge_id: str, expected_user_id: int,
-) -> PaymentEventReviewStatus:
-    if event is None:
-        return PaymentEventReviewStatus.NOT_FOUND
-    if event["user_id"] != expected_user_id:
-        return PaymentEventReviewStatus.NOT_REVIEWABLE
-    payment = get_payment_by_charge_id(charge_id)
-    if payment is not None and payment["status"] == "refunded":
-        return PaymentEventReviewStatus.ALREADY_REFUNDED
-    return PaymentEventReviewStatus.ALREADY_PROCESSED
-
-
 def promote_payment_event_to_review(
     *,
     charge_id: str,
@@ -98,14 +85,6 @@ def promote_payment_event_to_review(
         return PaymentEventReviewStatus.NOT_FOUND
     user_id = event["user_id"]
     if type(user_id) is not int or user_id <= 0 or event["charge_id"] != charge_id:
-        return PaymentEventReviewStatus.NOT_REVIEWABLE
-
-    status = event["status"]
-    if status == "processed":
-        return _classify_processed_event(
-            event=event, charge_id=charge_id, expected_user_id=user_id,
-        )
-    if status not in {"received", "needs_review"}:
         return PaymentEventReviewStatus.NOT_REVIEWABLE
 
     reason = _audit_reason(
