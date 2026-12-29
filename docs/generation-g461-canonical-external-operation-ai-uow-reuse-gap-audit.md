@@ -35,7 +35,7 @@ All source files below were read from the active integration branch at parent `9
 | `sqlite_payment_capabilities.py` | `453051a722053ef47c912ca121c6153322699671` | Concrete SQLite capability implementation and purpose allowlist. |
 | `sqlite_transaction_session.py` | `769bae2b7c0806917f346b78f807817c8a8647fc` | SQLite session delegates purpose-specific capability construction. |
 | `postgres_transaction_session.py` | `b1a713353d8bea847523b85c6d75e9037fa5b3a5` | PostgreSQL session has injected capability builder, not concrete AI adapters. |
-| `commercial_storage.py` | `[current branch blob verified in source retrieval]` | Legacy AI tables and direct-storage reservation/settlement functions. |
+| `commercial_storage.py` | ``c54f0f7b7cc9a7c509678ff845f08cb102aa1abf`` | Legacy AI tables and direct-storage reservation/settlement functions. |
 | `ai_assistant.py` | `09dde00bc9ecdabc917d8b17958996670fce72e0` | Provider request is issued by the AI adapter; no durable ExternalOperation marker is passed into it. |
 | `migrations/sqlite_external_operation_schema_v1.sql` | `595e2cf9d5819cd241e8cb9de8fdf0a53b279624` | SQLite domain CHECK constraints accept only three current domains. |
 | `migrations/postgres_external_operation_schema_v2.sql` | `099061ecb4b6d49be3546994035856cc689fad46` | PostgreSQL domain CHECK constraints accept only three current domains. |
