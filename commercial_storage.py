@@ -122,13 +122,19 @@ def init_commercial_db() -> None:
             "CREATE TABLE IF NOT EXISTS payment_intents ("
             "payload TEXT PRIMARY KEY, user_id BIGINT NOT NULL, plan TEXT NOT NULL, "
             "currency TEXT NOT NULL, amount BIGINT NOT NULL, status TEXT NOT NULL, "
-            "created_at TEXT NOT NULL, checkout_claimed_at TEXT, checkout_query_id TEXT)",
+            "created_at TEXT NOT NULL, checkout_claimed_at TEXT, checkout_query_id TEXT, "
+            "recurring_consent_version TEXT, recurring_consent_text_hash TEXT, "
+            "recurring_consent_accepted_at TEXT, recurring_consent_action_id TEXT, "
+            "recurring_consent_period_days BIGINT)",
             "CREATE TABLE IF NOT EXISTS payment_user_locks ("
             "user_id BIGINT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS payments ("
             "charge_id TEXT PRIMARY KEY, payload TEXT NOT NULL, user_id BIGINT NOT NULL, "
             "plan TEXT NOT NULL, currency TEXT NOT NULL, amount BIGINT NOT NULL, "
-            "status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL)",
+            "status TEXT NOT NULL DEFAULT 'paid', created_at TEXT NOT NULL, "
+            "recurring_consent_version TEXT, recurring_consent_text_hash TEXT, "
+            "recurring_consent_accepted_at TEXT, recurring_consent_action_id TEXT, "
+            "recurring_consent_period_days BIGINT)",
             "CREATE TABLE IF NOT EXISTS telegram_subscription_chains ("
             "initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, "
             "invoice_payload TEXT NOT NULL, plan TEXT NOT NULL, currency TEXT NOT NULL, "
@@ -383,6 +389,17 @@ def init_commercial_db() -> None:
                 conn,
                 "ALTER TABLE payment_recovery_confirmations ADD COLUMN auto_renew INTEGER",
             )
+        for column, sql_type in (
+            ("recurring_consent_version", "TEXT"),
+            ("recurring_consent_text_hash", "TEXT"),
+            ("recurring_consent_accepted_at", "TEXT"),
+            ("recurring_consent_action_id", "TEXT"),
+            ("recurring_consent_period_days", "BIGINT"),
+        ):
+            if column not in intent_columns:
+                _execute(conn, f"ALTER TABLE payment_intents ADD COLUMN {column} {sql_type}")
+            if column not in payment_columns:
+                _execute(conn, f"ALTER TABLE payments ADD COLUMN {column} {sql_type}")
         if "checkout_claimed_at" not in intent_columns:
             _execute(
                 conn,

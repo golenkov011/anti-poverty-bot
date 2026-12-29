@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -90,11 +91,27 @@ def _require_owned_payment_operation(uow, operation_id: UUID, user_id: int):
 
 def reserve_payment_invoice_operation(
     *, user_id: int, plan: str, amount: int, payload: str,
-    subscription_period_days: int,
+    subscription_period_days: int, recurring_consent_version: str,
+    recurring_consent_text_hash: str, recurring_consent_accepted_at: datetime,
+    recurring_consent_action_id: str,
 ) -> UUID | None:
     """Reserve the legacy intent and ExternalOperation PREPARED atomically."""
     if type(subscription_period_days) is not int or subscription_period_days <= 0:
         raise ValueError("subscription_period_days must be a positive integer")
+    if (
+        not isinstance(recurring_consent_version, str)
+        or not recurring_consent_version.strip()
+        or len(recurring_consent_version) > 64
+        or not isinstance(recurring_consent_text_hash, str)
+        or re.fullmatch(r"[0-9a-f]{64}", recurring_consent_text_hash) is None
+        or not isinstance(recurring_consent_accepted_at, datetime)
+        or recurring_consent_accepted_at.tzinfo is None
+        or recurring_consent_accepted_at.utcoffset() is None
+        or not isinstance(recurring_consent_action_id, str)
+        or not recurring_consent_action_id.strip()
+        or len(recurring_consent_action_id) > 256
+    ):
+        raise ValueError("recurring consent evidence is invalid")
     keyring = load_payment_hmac_keyring()
     aliases = keyring.payment_identity_aliases(
         user_id=user_id,
@@ -142,6 +159,11 @@ def reserve_payment_invoice_operation(
         _lock_payment_user(uow, user_id)
         reserved = uow.payment_intents.reserve_payment_intent(
             user_id=user_id, plan=plan, amount=amount, payload=payload, now=now,
+            recurring_consent_version=recurring_consent_version,
+            recurring_consent_text_hash=recurring_consent_text_hash,
+            recurring_consent_accepted_at=recurring_consent_accepted_at,
+            recurring_consent_action_id=recurring_consent_action_id,
+            recurring_consent_period_days=subscription_period_days,
         )
         if not reserved:
             return None
@@ -218,7 +240,8 @@ def finish_payment_invoice_operation(
 def claim_payment_intent_checkout(
     *, payload: str, user_id: int, currency: str, amount: int,
     query_id: str, allowed_plans: tuple[str, ...],
-    subscription_period_days: int,
+    subscription_period_days: int, expected_recurring_consent_version: str,
+    expected_recurring_consent_text_hash: str,
 ) -> bool:
     """Verify the created invoice operation and claim checkout in one local UoW."""
     keyring = load_payment_hmac_keyring()
@@ -277,4 +300,7 @@ def claim_payment_intent_checkout(
             query_id=query_id,
             allowed_plans=allowed_plans,
             now=now,
+            expected_recurring_consent_version=expected_recurring_consent_version,
+            expected_recurring_consent_text_hash=expected_recurring_consent_text_hash,
+            expected_recurring_consent_period_days=subscription_period_days,
         )

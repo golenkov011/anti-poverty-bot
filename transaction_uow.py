@@ -173,13 +173,19 @@ class PaymentIntentCapability(Protocol):
     """Atomic legacy payment-intent rows inside the caller-owned payment UoW."""
 
     def reserve_payment_intent(
-        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
+        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime,
+        recurring_consent_version: str, recurring_consent_text_hash: str,
+        recurring_consent_accepted_at: datetime, recurring_consent_action_id: str,
+        recurring_consent_period_days: int,
     ) -> bool:
         ...
 
     def claim_payment_intent_for_checkout(
         self, *, payload: str, user_id: int, currency: str, amount: int,
         query_id: str, allowed_plans: tuple[str, ...], now: datetime,
+        expected_recurring_consent_version: str,
+        expected_recurring_consent_text_hash: str,
+        expected_recurring_consent_period_days: int,
     ) -> bool:
         ...
 

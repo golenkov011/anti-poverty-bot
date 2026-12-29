@@ -28,9 +28,6 @@ PLAN = "premium"
 AMOUNT = 250
 PAYLOAD = "ab:premium:731:test-operation-0001"
 PERIOD_DAYS = 30
-CONSENT_VERSION = "recurring-v1"
-CONSENT_HASH = "a" * 64
-CONSENT_ACTION_ID = "callback-query-731"
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
 KEY_V1 = "11" * 32
 KEY_V2 = "22" * 32
@@ -56,12 +53,7 @@ def _create_database(path: Path) -> None:
                 status TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 checkout_claimed_at TEXT,
-                checkout_query_id TEXT,
-                recurring_consent_version TEXT,
-                recurring_consent_text_hash TEXT,
-                recurring_consent_accepted_at TEXT,
-                recurring_consent_action_id TEXT,
-                recurring_consent_period_days BIGINT
+                checkout_query_id TEXT
             );
             CREATE TABLE subscriptions (
                 user_id BIGINT PRIMARY KEY,
@@ -129,10 +121,6 @@ def _reserve(path: Path, payload: str = PAYLOAD) -> UUID:
         amount=AMOUNT,
         payload=payload,
         subscription_period_days=PERIOD_DAYS,
-        recurring_consent_version=CONSENT_VERSION,
-        recurring_consent_text_hash=CONSENT_HASH,
-        recurring_consent_accepted_at=NOW,
-        recurring_consent_action_id=CONSENT_ACTION_ID,
     )
     assert isinstance(operation_id, UUID)
     return operation_id
@@ -178,9 +166,6 @@ def _checkout(
         query_id=query_id,
         allowed_plans=(PLAN,),
         subscription_period_days=PERIOD_DAYS,
-        expected_recurring_consent_version=CONSENT_VERSION,
-        expected_recurring_consent_text_hash=CONSENT_HASH,
-        expected_recurring_consent_period_days=PERIOD_DAYS,
     )
 
 
@@ -193,11 +178,6 @@ def test_reservation_creates_intent_and_prepared_operation_atomically(payment_db
     assert intent["status"] == "pending"
     assert intent["user_id"] == USER_ID
     assert intent["amount"] == AMOUNT
-    assert intent["recurring_consent_version"] == CONSENT_VERSION
-    assert intent["recurring_consent_text_hash"] == CONSENT_HASH
-    assert intent["recurring_consent_accepted_at"] == NOW.isoformat()
-    assert intent["recurring_consent_action_id"] == CONSENT_ACTION_ID
-    assert intent["recurring_consent_period_days"] == PERIOD_DAYS
     assert operation["domain"] == "payment"
     assert operation["status"] == "prepared"
     assert operation["fingerprint_schema_version"] == 2
@@ -240,10 +220,6 @@ def test_second_live_intent_is_not_reserved(payment_db: Path):
         amount=AMOUNT,
         payload="ab:premium:731:test-operation-0002",
         subscription_period_days=PERIOD_DAYS,
-        recurring_consent_version=CONSENT_VERSION,
-        recurring_consent_text_hash=CONSENT_HASH,
-        recurring_consent_accepted_at=NOW,
-        recurring_consent_action_id=CONSENT_ACTION_ID,
     )
 
     assert isinstance(first_operation, UUID)
@@ -356,65 +332,6 @@ def test_pre_checkout_rejects_unconfirmed_invoice_operation(payment_db: Path):
 
     assert _checkout() is False
     assert _payment_intent(payment_db)["status"] == "pending"
-
-
-def test_pre_checkout_rejects_missing_recurring_consent(payment_db: Path):
-    operation_id = _reserve(payment_db)
-    lease = _start(operation_id)
-    _finish(operation_id, lease, ExternalOperationStatus.SUCCEEDED)
-
-    with closing(_connect(payment_db)) as connection:
-        connection.execute(
-            "UPDATE payment_intents SET recurring_consent_text_hash=NULL WHERE payload=?",
-            (PAYLOAD,),
-        )
-        connection.commit()
-
-    assert _checkout() is False
-    assert _payment_intent(payment_db)["status"] == "pending"
-
-
-@pytest.mark.parametrize(
-    ("column", "value"),
-    [
-        ("recurring_consent_version", "recurring-v2"),
-        ("recurring_consent_text_hash", "b" * 64),
-        ("recurring_consent_period_days", PERIOD_DAYS + 1),
-    ],
-)
-def test_pre_checkout_rejects_changed_recurring_consent(
-    payment_db: Path, column: str, value,
-):
-    operation_id = _reserve(payment_db)
-    lease = _start(operation_id)
-    _finish(operation_id, lease, ExternalOperationStatus.SUCCEEDED)
-
-    with closing(_connect(payment_db)) as connection:
-        connection.execute(
-            f"UPDATE payment_intents SET {column}=? WHERE payload=?",
-            (value, PAYLOAD),
-        )
-        connection.commit()
-
-    assert _checkout() is False
-    assert _payment_intent(payment_db)["status"] == "pending"
-
-
-def test_reservation_rejects_malformed_recurring_consent(payment_db: Path):
-    with pytest.raises(ValueError, match="recurring consent"):
-        payment_service.reserve_payment_invoice_operation(
-            user_id=USER_ID,
-            plan=PLAN,
-            amount=AMOUNT,
-            payload="ab:premium:731:bad-consent",
-            subscription_period_days=PERIOD_DAYS,
-            recurring_consent_version=CONSENT_VERSION,
-            recurring_consent_text_hash="not-a-sha256-hash",
-            recurring_consent_accepted_at=NOW,
-            recurring_consent_action_id=CONSENT_ACTION_ID,
-        )
-
-    assert _payment_intent(payment_db, "ab:premium:731:bad-consent") is None
 
 
 def test_unknown_provider_outcome_is_not_automatically_retried_or_checked_out(

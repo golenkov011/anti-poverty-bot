@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import hashlib
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -669,7 +670,10 @@ class SQLitePaymentIntentCapability:
         return len(task_titles)
 
     def reserve_payment_intent(
-        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime
+        self, *, user_id: int, plan: str, amount: int, payload: str, now: datetime,
+        recurring_consent_version: str, recurring_consent_text_hash: str,
+        recurring_consent_accepted_at: datetime, recurring_consent_action_id: str,
+        recurring_consent_period_days: int,
     ) -> bool:
         self._require_payment_lock(user_id)
         if type(user_id) is not int or user_id <= 0:
@@ -680,6 +684,23 @@ class SQLitePaymentIntentCapability:
             raise ValueError("amount must be a positive bounded integer")
         if not isinstance(payload, str) or not payload or len(payload) > 128:
             raise ValueError("payload must be a bounded non-empty string")
+        if (
+            not isinstance(recurring_consent_version, str)
+            or not recurring_consent_version.strip()
+            or len(recurring_consent_version) > 64
+            or not isinstance(recurring_consent_text_hash, str)
+            or re.fullmatch(r"[0-9a-f]{64}", recurring_consent_text_hash) is None
+            or not isinstance(recurring_consent_accepted_at, datetime)
+            or recurring_consent_accepted_at.tzinfo is None
+            or recurring_consent_accepted_at.utcoffset() is None
+            or recurring_consent_accepted_at.astimezone(timezone.utc) > now.astimezone(timezone.utc)
+            or not isinstance(recurring_consent_action_id, str)
+            or not recurring_consent_action_id.strip()
+            or len(recurring_consent_action_id) > 256
+            or type(recurring_consent_period_days) is not int
+            or recurring_consent_period_days <= 0
+        ):
+            raise ValueError("recurring consent evidence is invalid")
         now_text = self._timestamp(now)
         cutoff = self._timestamp(now - timedelta(minutes=30))
         checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
@@ -702,15 +723,26 @@ class SQLitePaymentIntentCapability:
             return False
         self._connection.execute(
             "INSERT INTO payment_intents "
-            "(payload,user_id,plan,currency,amount,status,created_at) "
-            "VALUES (?,?,?,?,?,'pending',?)",
-            (payload, user_id, plan, "XTR", amount, now_text),
+            "(payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) "
+            "VALUES (?,?,?,?,?,'pending',?,?,?,?,?,?)",
+            (
+                payload, user_id, plan, "XTR", amount, now_text,
+                recurring_consent_version, recurring_consent_text_hash,
+                self._timestamp(recurring_consent_accepted_at),
+                recurring_consent_action_id, recurring_consent_period_days,
+            ),
         )
         return True
 
     def claim_payment_intent_for_checkout(
         self, *, payload: str, user_id: int, currency: str, amount: int,
         query_id: str, allowed_plans: tuple[str, ...], now: datetime,
+        expected_recurring_consent_version: str,
+        expected_recurring_consent_text_hash: str,
+        expected_recurring_consent_period_days: int,
     ) -> bool:
         self._require_payment_lock(user_id)
         if not isinstance(payload, str) or not payload or len(payload) > 128:
@@ -733,18 +765,43 @@ class SQLitePaymentIntentCapability:
             (user_id, checkout_cutoff),
         )
         cursor = self._connection.execute(
-            "SELECT status,created_at,checkout_claimed_at,checkout_query_id,plan "
+            "SELECT status,created_at,checkout_claimed_at,checkout_query_id,plan,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days "
             "FROM payment_intents WHERE payload=? AND user_id=? AND currency=? AND amount=?",
             (payload, user_id, currency, amount),
         )
         intent = _row_dict(cursor, cursor.fetchone())
         if intent is None or intent["plan"] not in allowed_plans:
             return False
+        consent_at_value = intent["recurring_consent_accepted_at"]
+        if not (
+            intent["recurring_consent_version"] == expected_recurring_consent_version
+            and intent["recurring_consent_text_hash"] == expected_recurring_consent_text_hash
+            and intent["recurring_consent_period_days"] == expected_recurring_consent_period_days
+            and isinstance(intent["recurring_consent_action_id"], str)
+            and bool(intent["recurring_consent_action_id"].strip())
+            and isinstance(consent_at_value, str)
+        ):
+            return False
+        try:
+            consent_at = datetime.fromisoformat(consent_at_value.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if consent_at.tzinfo is None or consent_at.utcoffset() is None:
+            return False
+        consent_at = consent_at.astimezone(timezone.utc)
         created_at = datetime.fromisoformat(intent["created_at"])
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=timezone.utc)
-        invoice_age = now - created_at.astimezone(timezone.utc)
-        if not timedelta(0) <= invoice_age <= timedelta(minutes=30):
+        created_at = created_at.astimezone(timezone.utc)
+        invoice_age = now.astimezone(timezone.utc) - created_at
+        if (
+            not timedelta(0) <= invoice_age <= timedelta(minutes=30)
+            or consent_at > created_at
+            or consent_at > now.astimezone(timezone.utc)
+        ):
             return False
         if intent["status"] == "checkout" and intent["checkout_query_id"] == query_id:
             return True
