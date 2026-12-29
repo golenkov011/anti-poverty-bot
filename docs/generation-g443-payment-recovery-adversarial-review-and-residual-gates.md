@@ -3,7 +3,7 @@
 Date: 2026-12-29  
 Branch: `integration/final-diagnostic-polling-postgres-2026-12-21`  
 Reviewed source commit: `a6714cb1df6d270c34e2103fd55556e2c8e4175e`  
-Current test/documentation base: `82b750f15fa7e0a40abc198de1e2dc6374c1629f`  
+Current branch HEAD at this documentation update: `bf7589d97169fa43433c9848d1ddaf993e170d19`  
 Scope: approved source-only G433/G434 recovery implementation and focused regression coverage.  
 Status: source review and tests authored; runtime verification remains pending.
 
@@ -35,6 +35,7 @@ Added to `tests/test_commercial_storage.py`:
 3. Renewal recovery is blocked after `ACCOUNT_CLOSE`, even when the confirmation was already claimed; expiry and last paid charge remain unchanged.
 4. A deterministic SQLite race where the privacy-revoke transaction writes its blocked fence and holds the transaction while first-payment recovery starts. Recovery waits on SQLite's write boundary, then refuses after the revoke commits.
 5. A mismatched existing recovery-confirmation owner is not overwritten by first-payment preparation.
+6. A recovery-confirmation row without a corresponding review row cannot supply the owner identity.
 
 These tests are source additions only. They have not been executed.
 
