@@ -341,7 +341,9 @@ class SQLitePaymentRecoveryCapability:
             "LIMIT 1",
             (charge_id, charge_id),
         ).fetchone()
-        return int(row[0]) if row is not None else None
+        if row is None or type(row[0]) is not int or row[0] <= 0:
+            return None
+        return row[0]
 
     def _candidate(self, charge_id: str):
         return self._connection.execute(
