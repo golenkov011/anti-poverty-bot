@@ -384,3 +384,53 @@ def test_refunded_payment_is_not_promoted_or_modified(payment_review_db):
     assert review_count == 0
     assert _count(payment_review_db, "subscriptions") == 0
     assert _count(payment_review_db, "telegram_subscription_chains") == 0
+
+
+def test_duplicate_admin_review_keeps_original_audit_reference(payment_review_db):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    assert cs.record_telegram_payment_event(
+        charge_id="charge-review-idempotent",
+        payload="review-idempotent-payload",
+        user_id=778,
+        currency="XTR",
+        amount=300,
+        is_recurring=True,
+        is_first_recurring=True,
+        expires_at=expiry,
+    )
+
+    first = review_service.promote_payment_event_to_review(
+        charge_id="charge-review-idempotent",
+        actor_id=9001,
+        request_chat_id=9001,
+        request_message_id=41,
+    )
+    assert first is review_service.PaymentEventReviewStatus.REVIEW_RECORDED
+    with storage.get_db() as conn:
+        original_reason = conn.execute(
+            "SELECT reason FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-review-idempotent",),
+        ).fetchone()["reason"]
+
+    second = review_service.promote_payment_event_to_review(
+        charge_id="charge-review-idempotent",
+        actor_id=9001,
+        request_chat_id=9001,
+        request_message_id=42,
+    )
+    assert second is review_service.PaymentEventReviewStatus.ALREADY_IN_REVIEW
+    with storage.get_db() as conn:
+        current_reason = conn.execute(
+            "SELECT reason FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-review-idempotent",),
+        ).fetchone()["reason"]
+        review_count = conn.execute(
+            "SELECT COUNT(*) FROM confirmed_payment_reviews WHERE charge_id=?",
+            ("charge-review-idempotent",),
+        ).fetchone()[0]
+
+    assert current_reason == original_reason
+    assert "request_ref=hmac-sha256-v1:TEST-V1:" in current_reason
+    assert review_count == 1
+    assert _count(payment_review_db, "payments") == 0
+    assert _count(payment_review_db, "subscriptions") == 0
