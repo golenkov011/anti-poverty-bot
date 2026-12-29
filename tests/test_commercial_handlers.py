@@ -556,6 +556,19 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     assert calls == [{"limit": 100}]
 
 
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("Authorization fence blocks automatic entitlement activation", "Защита учётной записи блокирует автоматическую выдачу доступа"),
+        ("Telegram payment event or invoice intent did not match", "Не удалось однозначно связать платёж с заказом"),
+        ("unrecognized legacy reason with private data", "Требуется ручная проверка"),
+        ("x" * 501, "Требуется ручная проверка"),
+        (None, "Требуется ручная проверка"),
+    ],
+)
+def test_payment_review_reason_uses_safe_operator_label(reason, expected):
+    assert commercial._payment_review_reason_label(reason) == expected
+
 def test_successful_payment_persists_event_before_fenced_settlement(monkeypatch):
     calls = []
     monkeypatch.setattr(

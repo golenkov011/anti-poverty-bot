@@ -2109,6 +2109,21 @@ async def admin_payment_reconcile(message: Message):
     await message.answer("\n\n".join(lines)[:3900])
 
 
+def _payment_review_reason_label(reason: object) -> str:
+    """Return a bounded operator-facing category, never persisted audit text."""
+    if not isinstance(reason, str) or not reason or len(reason) > 500:
+        return "Требуется ручная проверка"
+    if reason.startswith("Admin payment event review;"):
+        return "Платёж направлен на ручную проверку"
+    labels = {
+        "Authorization fence blocks automatic entitlement activation": "Защита учётной записи блокирует автоматическую выдачу доступа",
+        "Telegram payment event or invoice intent did not match": "Не удалось однозначно связать платёж с заказом",
+        "Late Telegram event conflicts with an already refunded charge": "Требуется сверка события после возврата",
+        "Payment event already requires manual review": "Платёж уже требует ручной проверки",
+        "Telegram reused a charge ID with conflicting immutable event fields": "Обнаружено противоречие в данных платежа",
+    }
+    return labels.get(reason, "Требуется ручная проверка")
+
 @router.message(Command("payment_review"))
 async def admin_payment_review(message: Message):
     """Read-only queue of Telegram-confirmed payments requiring manual review."""
@@ -2145,7 +2160,7 @@ async def admin_payment_review(message: Message):
             f"Charge ID: {item['charge_id']}\n"
             f"Telegram user ID: {item['user_id']} · {first}\n"
             f"Сумма: {item['amount']} {item['currency']} · срок: {expiry}\n"
-            f"Причина: {item['reason']}"
+            f"Причина: {_payment_review_reason_label(item.get('reason'))}"
         )
     if len(reviews) > 20:
         lines.append("Показаны первые 20 записей из 100.")
