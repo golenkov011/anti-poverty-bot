@@ -34,7 +34,7 @@ def _event(status="received", user_id=777):
 
 def _install_common(
     monkeypatch, *, events, payment=None,
-    review_result=review_service.PaymentEventReviewOutcome.REVIEW_RECORDED,
+    review_result=review_service.PaymentEventReviewStatus.REVIEW_RECORDED,
 ):
     monkeypatch.setattr(review_service, "load_payment_hmac_keyring", _keyring)
     monkeypatch.setattr(
@@ -169,7 +169,7 @@ def test_refunded_event_race_is_reported_as_refunded_not_reviewed(monkeypatch):
     calls = _install_common(
         monkeypatch,
         events=[_event(status="received")],
-        review_result=review_service.PaymentEventReviewOutcome.ALREADY_REFUNDED,
+        review_result=review_service.PaymentEventReviewStatus.ALREADY_REFUNDED,
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -187,7 +187,7 @@ def test_fenced_race_that_already_moved_event_to_review_is_reported_idempotently
     calls = _install_common(
         monkeypatch,
         events=[_event(status="received")],
-        review_result=review_service.PaymentEventReviewOutcome.ALREADY_IN_REVIEW,
+        review_result=review_service.PaymentEventReviewStatus.ALREADY_IN_REVIEW,
     )
 
     result = review_service.promote_payment_event_to_review(
@@ -205,7 +205,7 @@ def test_fenced_refusal_without_terminal_state_does_not_claim_success(monkeypatc
     calls = _install_common(
         monkeypatch,
         events=[_event(status="received")],
-        review_result=review_service.PaymentEventReviewOutcome.NOT_REVIEWABLE,
+        review_result=review_service.PaymentEventReviewStatus.NOT_REVIEWABLE,
     )
 
     result = review_service.promote_payment_event_to_review(
