@@ -862,9 +862,27 @@ def test_payment_recovery_is_blocked_after_account_close_fence(commercial_db):
         user_id, payload, charge, utc_now() + timedelta(days=30)
     )
 
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
     commercial_storage.begin_account_close(user_id)
 
     assert prepare_payment_recovery_confirmation(charge, 9001) is None
+    assert not claim_payment_recovery_confirmation(charge, 9001, False)
+    with pytest.raises(ValueError, match="blocked by the authorization fence"):
+        recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id) is None
+
+
+def test_payment_recovery_confirmation_cannot_be_claimed_after_privacy_revoke(commercial_db):
+    user_id = 8842
+    payload = "recovery-privacy-revoke-payload"
+    charge = "recovery-privacy-revoke-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    commercial_storage.revoke_privacy_consent(user_id)
+
     assert not claim_payment_recovery_confirmation(charge, 9001, False)
     with pytest.raises(ValueError, match="blocked by the authorization fence"):
         recover_confirmed_first_payment(charge, 9001)
