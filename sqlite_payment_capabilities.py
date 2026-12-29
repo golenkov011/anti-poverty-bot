@@ -60,6 +60,7 @@ from transaction_uow import (
     RefundChainCandidate,
     PaymentSettlementResult,
     PaymentSettlementStatus,
+    PaymentEventReviewStatus,
     TransactionPurpose,
     SubscriptionUpdateReceipt,
     SubscriptionChainCandidate,
@@ -1478,6 +1479,91 @@ class SQLitePaymentSettlementCapability:
         if event["status"] == "processed":
             return False
         return self._review(event, reason=reason, now=now)
+
+    def record_admin_payment_event_review(
+        self, *, charge_id: str, user_id: int, reason: str, now: datetime,
+    ) -> PaymentEventReviewStatus:
+        """Record only the inbox/review transition; never create payment or entitlement rows."""
+        self._require_payment_lock(user_id, allow_blocked=True)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 256:
+            raise ValueError("charge_id must be a bounded non-empty string")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        now_text = self._timestamp(now)
+        event = self._connection.execute(
+            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status FROM telegram_payment_events WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if event is None:
+            return PaymentEventReviewStatus.NOT_FOUND
+        if event["user_id"] != user_id:
+            return PaymentEventReviewStatus.NOT_REVIEWABLE
+
+        payment = self._connection.execute(
+            "SELECT user_id,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if payment is not None:
+            if payment["user_id"] != user_id:
+                return PaymentEventReviewStatus.NOT_REVIEWABLE
+            if payment["status"] == "refunded":
+                return PaymentEventReviewStatus.ALREADY_REFUNDED
+
+        if event["status"] == "processed":
+            return PaymentEventReviewStatus.ALREADY_PROCESSED
+        if event["status"] == "needs_review":
+            return PaymentEventReviewStatus.ALREADY_IN_REVIEW
+        if event["status"] != "received":
+            return PaymentEventReviewStatus.NOT_REVIEWABLE
+
+        existing = self._connection.execute(
+            "SELECT user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status,reason FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if existing is not None:
+            exact_identity = (
+                existing["user_id"] == event["user_id"]
+                and existing["payload"] == event["payload"]
+                and existing["currency"] == event["currency"]
+                and existing["amount"] == event["amount"]
+                and existing["is_recurring"] == event["is_recurring"]
+                and existing["is_first_recurring"] == event["is_first_recurring"]
+                and existing["expires_at"] == event["expires_at"]
+            )
+            if not exact_identity or existing["status"] != "needs_review":
+                return PaymentEventReviewStatus.NOT_REVIEWABLE
+            updated = self._connection.execute(
+                "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+                "WHERE charge_id=? AND user_id=? AND status='received'",
+                (existing["reason"][:500], charge_id, user_id),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("payment event review compare-and-swap failed")
+            return PaymentEventReviewStatus.ALREADY_IN_REVIEW
+
+        self._connection.execute(
+            "INSERT INTO confirmed_payment_reviews "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,reason,status,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,'needs_review',?)",
+            (
+                charge_id, user_id, event["payload"], event["currency"], event["amount"],
+                event["is_recurring"], event["is_first_recurring"], event["expires_at"],
+                reason[:500], now_text,
+            ),
+        )
+        updated = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='needs_review',failure_reason=? "
+            "WHERE charge_id=? AND user_id=? AND status='received'",
+            (reason[:500], charge_id, user_id),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("payment event review compare-and-swap failed")
+        return PaymentEventReviewStatus.REVIEW_RECORDED
 
     def settle_confirmed_payment(
         self, *, charge_id: str, user_id: int, now: datetime,
