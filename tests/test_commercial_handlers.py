@@ -532,7 +532,7 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
         "amount": 500,
         "currency": "XTR",
         "expires_at": "2027-01-21T00:00:00+00:00",
-        "reason": "Activation conflict",
+        "reason": "Admin payment event review; actor_ref=hmac-sha256:v1:actor-secret-digest; request_ref=hmac-sha256:v1:request-secret-digest",
     }]
     calls = []
     monkeypatch.setattr(
@@ -545,6 +545,10 @@ def test_payment_review_queue_is_admin_only_and_read_only(monkeypatch):
     assert calls == [{"limit": 100}]
     assert any("review-charge-1" in answer for answer in admin.answers)
     assert any("Команда только читает очередь" in answer for answer in admin.answers)
+    response = "\n".join(admin.answers)
+    assert "actor-secret-digest" not in response
+    assert "request-secret-digest" not in response
+    assert "Платёж направлен на ручную проверку" in response
 
     denied = FakeMessage("/payment_review", bot, user_id=9002)
     asyncio.run(commercial.admin_payment_review(denied))
