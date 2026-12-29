@@ -22,6 +22,7 @@ from transaction_uow import (
     SubscriptionUpdateApplicationCapability,
     AuthorizationFenceCapability,
     PaymentTransactionCapability,
+    PaymentRecoveryCapability,
     UserDataCapabilitySet,
 )
 
@@ -37,7 +38,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability,
+    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability],
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -157,6 +158,26 @@ class SQLiteTransactionSession:
         capabilities = self._capability_builder(self._connection, purpose)
         if not isinstance(capabilities, PaymentCapabilitySet):
             raise TypeError("SQLite capability builder returned an invalid payment capability set")
+        self._capabilities_built = True
+        return capabilities
+
+    def payment_recovery_capabilities(
+        self,
+    ) -> tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability]:
+        """Build only the fenced recovery capabilities for a fresh write transaction."""
+        self._require_active()
+        if self._read_only is not False or self._capabilities_built:
+            raise RuntimeError("payment recovery requires a fresh write transaction")
+        capabilities = self._capability_builder(
+            self._connection, TransactionPurpose.PAYMENT_RECOVERY
+        )
+        if (
+            not isinstance(capabilities, tuple) or len(capabilities) != 3
+            or not isinstance(capabilities[0], AuthorizationFenceCapability)
+            or not isinstance(capabilities[1], PaymentTransactionCapability)
+            or not isinstance(capabilities[2], PaymentRecoveryCapability)
+        ):
+            raise TypeError("SQLite builder returned invalid payment-recovery capabilities")
         self._capabilities_built = True
         return capabilities
 
