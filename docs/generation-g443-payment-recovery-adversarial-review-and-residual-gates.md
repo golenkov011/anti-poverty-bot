@@ -36,6 +36,7 @@ Added to `tests/test_commercial_storage.py`:
 4. A deterministic SQLite race where the privacy-revoke transaction writes its blocked fence and holds the transaction while first-payment recovery starts. Recovery waits on SQLite's write boundary, then refuses after the revoke commits.
 5. A mismatched existing recovery-confirmation owner is not overwritten by first-payment preparation.
 6. A recovery-confirmation row without a corresponding review row cannot supply the owner identity.
+7. All six recovery write entry points fail closed on PostgreSQL before opening a database connection. The old PostgreSQL integration tests that asserted successful recovery were removed because no PostgreSQL recovery adapter exists.
 
 These tests are source additions only. They have not been executed.
 
@@ -48,6 +49,7 @@ These tests are source additions only. They have not been executed.
 - `auto_renew=true` is checked both at claim and final recovery; the latter check prevents a stale claim from serving as consent.
 - Review and inbox resolution occur in the same transaction as the entitlement mutation.
 - The read-only operator queue remains outside this write UoW and is not covered by this implementation.
+- The obsolete PostgreSQL positive-path recovery integration tests were removed; a focused fail-closed test now covers prepare, claim, release, first-payment finalize, renewal prepare and renewal finalize. No PostgreSQL recovery success test should return until a real adapter exists.
 
 Static inspection is not a runtime proof. No passing test result is claimed.
 
