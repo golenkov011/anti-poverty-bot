@@ -24,6 +24,8 @@ from transaction_uow import (
     PaymentIntentCapability,
     PaymentSettlementCapability,
     PaymentRefundCapability,
+    PaymentRecoveryCapability,
+    PaymentRecoveryComposedUnitOfWork,
     PaymentRefundCapabilitySet,
     PaymentRefundComposedUnitOfWork,
     PaymentTransactionCapability,
@@ -66,6 +68,14 @@ class _PaymentUnitOfWork:
     external_operations: PaymentExternalOperationCapability
     settlement: PaymentSettlementCapability | None
 
+
+
+@dataclass(frozen=True, slots=True)
+class _PaymentRecoveryUnitOfWork:
+    purpose: TransactionPurpose
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    recovery: PaymentRecoveryCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +275,29 @@ class DefaultTransactionManager:
                 payment_intents=capabilities.payment_intents,
                 external_operations=capabilities.external_operations,
                 settlement=capabilities.settlement,
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+
+    def payment_recovery_unit_of_work(
+        self,
+    ) -> AbstractContextManager[PaymentRecoveryComposedUnitOfWork]:
+        """Open a narrow fenced UoW for first-payment and renewal recovery."""
+        purpose = TransactionPurpose.PAYMENT_RECOVERY
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> PaymentRecoveryComposedUnitOfWork:
+            fence, payment, recovery = session.payment_recovery_capabilities()
+            if not isinstance(fence, AuthorizationFenceCapability):
+                raise TypeError("backend did not provide an authorization-fence capability")
+            if not isinstance(payment, PaymentTransactionCapability):
+                raise TypeError("backend did not provide a payment lock capability")
+            if not isinstance(recovery, PaymentRecoveryCapability):
+                raise TypeError("backend did not provide a payment-recovery capability")
+            return _PaymentRecoveryUnitOfWork(
+                purpose=purpose, authorization_fence=fence,
+                payment=payment, recovery=recovery,
             )
 
         return self._unit_of_work(read_only=False, build=build)
