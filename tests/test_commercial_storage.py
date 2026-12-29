@@ -4821,3 +4821,111 @@ def test_all_payment_recovery_write_entrypoints_fail_closed_without_postgres_ada
             match="PostgreSQL payment recovery adapter is not implemented",
         ):
             operation(*args)
+
+
+
+def test_recovery_wins_serialization_before_privacy_revoke(commercial_db, monkeypatch):
+    from sqlite_payment_capabilities import (
+        SQLitePaymentRecoveryCapability,
+        create_sqlite_transaction_manager,
+    )
+
+    user_id = 8896
+    payload = "recovery-wins-revoke-payload"
+    charge = "recovery-wins-revoke-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(charge, 9001, True)
+
+    recovery_mutated = Event()
+    allow_recovery_commit = Event()
+    revoke_begin_attempted = Event()
+    original_recover = SQLitePaymentRecoveryCapability.recover_first_payment
+
+    def recover_then_pause(self, **kwargs):
+        result = original_recover(self, **kwargs)
+        recovery_mutated.set()
+        if not allow_recovery_commit.wait(timeout=10):
+            raise TimeoutError("test did not release recovery transaction")
+        return result
+
+    class LifecycleConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if sql == "BEGIN IMMEDIATE":
+                revoke_begin_attempted.set()
+            return super().execute(sql, parameters)
+
+    def lifecycle_connection():
+        connection = sqlite3.connect(storage.DB_PATH, factory=LifecycleConnection)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    monkeypatch.setattr(
+        SQLitePaymentRecoveryCapability, "recover_first_payment", recover_then_pause
+    )
+    monkeypatch.setattr(
+        commercial_storage,
+        "_user_data_transaction_manager",
+        lambda: create_sqlite_transaction_manager(lifecycle_connection),
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        recovery_future = pool.submit(recover_confirmed_first_payment, charge, 9001)
+        assert recovery_mutated.wait(timeout=10)
+        revoke_future = pool.submit(commercial_storage.revoke_privacy_consent, user_id)
+        assert revoke_begin_attempted.wait(timeout=10)
+        assert not revoke_future.done()
+        allow_recovery_commit.set()
+        assert recovery_future.result(timeout=10) is True
+        revoke_future.result(timeout=10)
+
+    with storage.get_db() as conn:
+        fence = conn.execute(
+            "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        assert tuple(fence) == (1, "privacy_revoke")
+        assert conn.execute(
+            "SELECT status FROM subscriptions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()[0] == "active"
+        assert conn.execute(
+            "SELECT status FROM payments WHERE charge_id=?",
+            (charge,),
+        ).fetchone()[0] == "paid"
+        assert conn.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+            (charge,),
+        ).fetchone()[0] == "processed"
+        assert conn.execute(
+            "SELECT status FROM confirmed_payment_reviews WHERE charge_id=?",
+            (charge,),
+        ).fetchone()[0] == "resolved"
+
+
+def test_two_concurrent_recovery_claims_consume_one_confirmation(commercial_db):
+    user_id = 8897
+    payload = "recovery-double-claim-payload"
+    charge = "recovery-double-claim-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = [
+            pool.submit(claim_payment_recovery_confirmation, charge, 9001, True)
+            for _ in range(2)
+        ]
+        outcomes = [future.result(timeout=10) for future in claims]
+
+    assert sorted(outcomes) == [False, True]
+    pending = list_payment_recovery_confirmations()
+    assert len(pending) == 1
+    assert pending[0]["charge_id"] == charge
+    assert pending[0]["status"] == "processing"
+    assert recover_confirmed_first_payment(charge, 9001)
+    assert get_telegram_payment_event_status(charge) == "processed"
+    assert list_payment_recovery_confirmations() == []
