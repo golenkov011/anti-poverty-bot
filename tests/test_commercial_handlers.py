@@ -1006,6 +1006,8 @@ def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
     asyncio.run(commercial.admin_payment_events(admin))
     assert calls == [{"limit": 100}]
     assert "inbox-admin-charge" in admin.answers[0]
+    assert "inbox-admin-payload" not in admin.answers[0]
+    assert "Payload:" not in admin.answers[0]
     assert "Только чтение" in admin.answers[0]
     assert bot.cancellations == []
     assert bot.refunds == []
@@ -1376,8 +1378,9 @@ def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monk
 
     report = "\n".join(message.answers)
     assert "ПОДОЗРЕНИЕ НА НЕСКОЛЬКО ПЛАТЁЖНЫХ ЦЕПОЧЕК" in report
-    assert "audit-payload-one" in report
-    assert "audit-payload-two" in report
+    assert "audit-payload-one" not in report
+    assert "audit-payload-two" not in report
+    assert "примеры charge ID" in report
     assert "Автоотмена и изменение доступа не выполнялись" in report
     assert "не подтверждает" in report.lower()
     assert bot.cancellations == []
