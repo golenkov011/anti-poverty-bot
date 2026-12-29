@@ -3,7 +3,7 @@
 Date: 2026-12-29  
 Branch: `integration/final-diagnostic-polling-postgres-2026-12-21`  
 Reviewed source commit: `a6714cb1df6d270c34e2103fd55556e2c8e4175e`  
-Current branch HEAD at this documentation update: `bf7589d97169fa43433c9848d1ddaf993e170d19`  
+Current branch HEAD at this documentation update: `bc0346bf8fcf3dcc9bc3f268b48c090d47c7a101`  
 Scope: approved source-only G433/G434 recovery implementation and focused regression coverage.  
 Status: source review and tests authored; runtime verification remains pending.
 
@@ -37,6 +37,8 @@ Added to `tests/test_commercial_storage.py`:
 5. A mismatched existing recovery-confirmation owner is not overwritten by first-payment preparation.
 6. A recovery-confirmation row without a corresponding review row cannot supply the owner identity.
 7. All six recovery write entry points fail closed on PostgreSQL before opening a database connection. The old PostgreSQL integration tests that asserted successful recovery were removed because no PostgreSQL recovery adapter exists.
+8. Recovery-first serialization against privacy revoke is covered with independent SQLite connections: recovery commits first, then revoke commits its blocked fence.
+9. Two concurrent recovery claims against one charge consume at most one confirmation.
 
 These tests are source additions only. They have not been executed.
 
@@ -50,6 +52,7 @@ These tests are source additions only. They have not been executed.
 - Review and inbox resolution occur in the same transaction as the entitlement mutation.
 - The read-only operator queue remains outside this write UoW and is not covered by this implementation.
 - The obsolete PostgreSQL positive-path recovery integration tests were removed; a focused fail-closed test now covers prepare, claim, release, first-payment finalize, renewal prepare and renewal finalize. No PostgreSQL recovery success test should return until a real adapter exists.
+- Both lifecycle-wins and recovery-wins SQLite serialization orders now have focused coverage, and a duplicate-claim race asserts one-shot confirmation consumption. These are authored tests, not executed tests.
 
 Static inspection is not a runtime proof. No passing test result is claimed.
 
