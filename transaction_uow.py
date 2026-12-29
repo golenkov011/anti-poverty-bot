@@ -209,6 +209,15 @@ class PaymentSettlementStatus(StrEnum):
     REVIEW_REQUIRED = "REVIEW_REQUIRED"
 
 
+class PaymentEventReviewStatus(StrEnum):
+    REVIEW_RECORDED = "REVIEW_RECORDED"
+    ALREADY_IN_REVIEW = "ALREADY_IN_REVIEW"
+    ALREADY_PROCESSED = "ALREADY_PROCESSED"
+    ALREADY_REFUNDED = "ALREADY_REFUNDED"
+    NOT_FOUND = "NOT_FOUND"
+    NOT_REVIEWABLE = "NOT_REVIEWABLE"
+
+
 @dataclass(frozen=True, slots=True)
 class PaymentSettlementResult:
     status: PaymentSettlementStatus
@@ -310,6 +319,13 @@ class PaymentSettlementCapability(Protocol):
         self, *, charge_id: str, user_id: int, reason: str, now: datetime,
     ) -> bool:
         """Atomically persist review ledger and mark its inbox event needs_review."""
+        ...
+
+
+    def record_admin_payment_event_review(
+        self, *, charge_id: str, user_id: int, reason: str, now: datetime,
+    ) -> PaymentEventReviewStatus:
+        """Record a review-only inbox transition without creating payment or entitlement rows."""
         ...
 
 
