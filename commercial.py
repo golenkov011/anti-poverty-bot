@@ -1,5 +1,6 @@
 """Paid plans, Telegram Stars billing, progress, reminders and AI chat."""
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -120,6 +121,7 @@ router = Router()
 # Financial profiles, subscription state and AI conversations are private-chat only.
 router.message.filter(F.chat.type == "private")
 TERMS_VERSION = "2026-12-21"
+RECURRING_CONSENT_VERSION = "2026-12-29-v1"
 SUBSCRIPTION_PERIOD_SECONDS = 30 * 24 * 60 * 60
 
 
@@ -580,7 +582,25 @@ async def _has_unrecorded_paid_invoice(bot, user_id: int) -> bool:
     return bool(candidates)
 
 
-async def _buy(message: Message, plan: str, user_id: int | None = None):
+def _recurring_consent_disclosure(plan: str, amount: int) -> str:
+    """Return the exact recurring-billing disclosure shown before invoice creation."""
+    period_days = SUBSCRIPTION_PERIOD_SECONDS // (24 * 60 * 60)
+    return (
+        "Подтверждение автопродления\n"
+        f"Тариф: {PLANS[plan]['title']}\n"
+        f"Стоимость: {amount} XTR (Telegram Stars) за каждые {period_days} дней.\n\n"
+        "Подписка автоматически продлевается каждые 30 дней. Telegram будет "
+        "повторно списывать указанную сумму за каждый следующий период, пока "
+        "автопродление не отключено.\n\n"
+        "Отключить автопродление можно командой /cancel_subscription. После "
+        "отключения доступ сохранится до окончания уже оплаченного периода."
+    )
+
+
+async def _buy(
+    message: Message, plan: str, user_id: int | None = None,
+    recurring_consent_action_id: str | None = None,
+):
     if os.getenv("PAYMENTS_ENABLED", "").strip() != "1":
         await message.answer("Оплата пока выключена. Коммерческий запуск ещё не разрешён.")
         return
@@ -636,6 +656,32 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
     if amount is None:
         await message.answer("Цена тарифа не настроена. Покупка временно недоступна.")
         return
+    disclosure = _recurring_consent_disclosure(plan, amount)
+    if recurring_consent_action_id is None:
+        await message.answer(
+            disclosure,
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="Согласен на автопродление и продолжить",
+                        callback_data=(
+                            f"recurring_accept:{plan}:{amount}:{RECURRING_CONSENT_VERSION}"
+                        ),
+                    )
+                ]]
+            ),
+        )
+        return
+    if message.text != disclosure:
+        await message.answer(
+            "Условия автопродления изменились. Запроси покупку тарифа заново, "
+            "прочитай актуальное уведомление и подтверди его."
+        )
+        return
+    recurring_consent_text_hash = hashlib.sha256(
+        disclosure.encode("utf-8")
+    ).hexdigest()
+    recurring_consent_accepted_at = utc_now()
     try:
         unresolved_payment = has_unresolved_payment_activity(user_id)
     except Exception as exc:
@@ -681,6 +727,10 @@ async def _buy(message: Message, plan: str, user_id: int | None = None):
             amount=amount,
             payload=payload,
             subscription_period_days=SUBSCRIPTION_PERIOD_SECONDS // (24 * 60 * 60),
+            recurring_consent_version=RECURRING_CONSENT_VERSION,
+            recurring_consent_text_hash=recurring_consent_text_hash,
+            recurring_consent_accepted_at=recurring_consent_accepted_at,
+            recurring_consent_action_id=recurring_consent_action_id,
         )
     except Exception as exc:
         logging.error(
@@ -812,10 +862,67 @@ async def buy_premium(message: Message):
     await _buy(message, "premium")
 
 
+@router.callback_query(F.data.startswith("recurring_accept:"))
+async def accept_recurring_consent(callback: CallbackQuery):
+    message = callback.message
+    if (
+        message is None
+        or message.chat.type != "private"
+        or message.chat.id != callback.from_user.id
+    ):
+        await callback.answer("Подтверждение доступно только в личном чате с ботом.", show_alert=True)
+        return
+    try:
+        parts = (callback.data or "").split(":")
+        if len(parts) != 4 or parts[0] != "recurring_accept":
+            raise ValueError("invalid recurring consent callback")
+        plan = parts[1]
+        accepted_amount = int(parts[2])
+        version = parts[3]
+        current_amount = _plan_price(plan) if plan in PLANS else None
+        current_disclosure = (
+            _recurring_consent_disclosure(plan, current_amount)
+            if current_amount is not None else None
+        )
+        if (
+            version != RECURRING_CONSENT_VERSION
+            or current_amount is None
+            or accepted_amount != current_amount
+            or message.text != current_disclosure
+        ):
+            await callback.answer(
+                "Условия или цена изменились. Запроси тариф заново и подтверди актуальные условия.",
+                show_alert=True,
+            )
+            return
+    except (TypeError, ValueError):
+        await callback.answer("Не удалось проверить подтверждение. Запроси тариф заново.", show_alert=True)
+        return
+
+    await callback.answer()
+    await _buy(
+        message,
+        plan,
+        user_id=callback.from_user.id,
+        recurring_consent_action_id=callback.id,
+    )
+
+
 @router.pre_checkout_query()
 async def validate_pre_checkout(query: PreCheckoutQuery):
     valid = False
     try:
+        intent = get_payment_intent(query.invoice_payload)
+        plan = intent["plan"] if intent is not None else None
+        current_amount = _plan_price(plan) if plan in PLANS else None
+        disclosure = (
+            _recurring_consent_disclosure(plan, current_amount)
+            if current_amount is not None else None
+        )
+        disclosure_hash = (
+            hashlib.sha256(disclosure.encode("utf-8")).hexdigest()
+            if disclosure is not None else None
+        )
         valid = (
             os.getenv("PAYMENTS_ENABLED", "").strip() == "1"
             and os.getenv("PAYMENTS_TERMS_APPROVED", "").strip() == "1"
@@ -823,6 +930,10 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
             and os.getenv("ADMIN_TELEGRAM_ID", "").strip().isdigit()
             and has_accepted_terms(query.from_user.id, TERMS_VERSION)
             and query.currency == "XTR"
+            and intent is not None
+            and intent["user_id"] == query.from_user.id
+            and intent["amount"] == current_amount == query.total_amount
+            and disclosure_hash is not None
         )
         if valid:
             valid = claim_payment_intent_checkout(
@@ -833,6 +944,9 @@ async def validate_pre_checkout(query: PreCheckoutQuery):
                 query_id=query.id,
                 allowed_plans=tuple(PLANS),
                 subscription_period_days=SUBSCRIPTION_PERIOD_SECONDS // (24 * 60 * 60),
+                expected_recurring_consent_version=RECURRING_CONSENT_VERSION,
+                expected_recurring_consent_text_hash=disclosure_hash,
+                expected_recurring_consent_period_days=SUBSCRIPTION_PERIOD_SECONDS // (24 * 60 * 60),
             )
     except Exception:
         log_exception_safely("Could not validate Telegram pre-checkout query")
