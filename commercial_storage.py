@@ -56,7 +56,13 @@ def _payment_recovery_transaction_manager():
     from sqlite_payment_capabilities import create_sqlite_transaction_manager
 
     db_path = os.getenv("SQLITE_DB_PATH", DB_PATH).strip() or DB_PATH
-    return create_sqlite_transaction_manager(lambda: sqlite3.connect(db_path))
+
+    def connect():
+        connection = sqlite3.connect(db_path)
+        connection.row_factory = sqlite3.Row
+        return connection
+
+    return create_sqlite_transaction_manager(connect)
 
 
 def begin_account_close(user_id: int):
