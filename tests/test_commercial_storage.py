@@ -761,6 +761,18 @@ def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement
 
 def _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry):
     assert create_payment_intent(user_id, "helper", 300, payload)
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET recurring_consent_version=?,"
+            "recurring_consent_text_hash=?,recurring_consent_accepted_at=?,"
+            "recurring_consent_action_id=?,recurring_consent_period_days=? "
+            "WHERE payload=?",
+            (
+                "2026-12-29-v1", "a" * 64, utc_now().isoformat(),
+                "test-consent-action", 30, payload,
+            ),
+        )
+        conn.commit()
     event = {
         "charge_id": charge,
         "payload": payload,
@@ -888,6 +900,7 @@ def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(comme
     candidate = prepare_payment_recovery_confirmation(charge, 9001)
     assert candidate is not None
     assert candidate["recovery_mode"] == "missing_payment_record"
+    assert not claim_payment_recovery_confirmation(charge, 9001, True)
     assert claim_payment_recovery_confirmation(charge, 9001, False)
     assert recover_confirmed_first_payment(charge, 9001) is True
 
@@ -2501,6 +2514,7 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
     candidate = prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001)
     assert candidate is not None
     assert candidate["is_first_recurring"] == 0
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
     assert claim_payment_recovery_confirmation(renewal_charge, 9001, False)
     assert recover_confirmed_renewal_payment(renewal_charge, 9001)
 
@@ -4336,3 +4350,11 @@ def test_ai_request_manual_reconciliation_postgres_locks_request_before_confirma
     )
     assert "FROM ai_usage WHERE user_id=%s AND period=%s FOR UPDATE" in selects[2]
     assert connection.committed
+
+
+
+def test_payment_recovery_fails_closed_when_backend_is_postgres(monkeypatch):
+    monkeypatch.setattr(commercial_storage, "_backend", lambda: "postgres")
+
+    with pytest.raises(storage.StorageError, match="PostgreSQL payment recovery adapter is not implemented"):
+        prepare_payment_recovery_confirmation("untrusted-charge", 9001)
