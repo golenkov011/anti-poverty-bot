@@ -26,6 +26,10 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 from ai_assistant import ai_is_configured, answer_financial_question, estimate_max_cost_kopecks
+from admin_payment_event_review_service import (
+    PaymentEventReviewOutcome,
+    promote_payment_event_to_review,
+)
 from external_operation import ExternalOperationStatus
 from payment_confirmation_service import (
     record_telegram_payment_event as record_durable_telegram_payment_event,
@@ -2184,7 +2188,7 @@ async def admin_payment_events(message: Message):
 
 @router.message(Command("payment_event_review"))
 async def admin_payment_event_review(message: Message):
-    """Promote one durable inbox event through the fenced review service; never grants access."""
+    """Promote one durable inbox event through the typed, fenced review service."""
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
     if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
         await message.answer("Команда доступна только администратору.")
@@ -2195,42 +2199,12 @@ async def admin_payment_event_review(message: Message):
         return
     charge_id = parts[1].strip()
     try:
-        event = get_telegram_payment_event(charge_id)
-        if event is None:
-            await message.answer("Событие с таким charge_id не найдено. Данные не изменены.")
-            return
-        if event["status"] == "processed":
-            await message.answer("Событие уже обработано. Повторная сверка не требуется.")
-            return
-        review_recorded = review_telegram_payment_event(
+        outcome = promote_payment_event_to_review(
             charge_id=charge_id,
-            user_id=event["user_id"],
-            reason="Promoted from durable Telegram payment inbox by administrator",
+            actor_id=message.from_user.id,
+            request_chat_id=message.chat.id,
+            request_message_id=message.message_id,
         )
-        if not review_recorded:
-            current_status = get_telegram_payment_event_status(charge_id)
-            if current_status == "processed":
-                payment = get_payment_by_charge_id(charge_id)
-                if payment is not None and payment["status"] == "refunded":
-                    await message.answer(
-                        "Этот платёж уже возвращён. Позднее событие закрыто без повторной активации "
-                        "и без создания записи ручного подтверждения."
-                    )
-                else:
-                    await message.answer(
-                        "Событие уже обработано. Повторная ручная сверка не требуется."
-                    )
-                return
-            if current_status == "needs_review":
-                await message.answer(
-                    "Событие уже находится в очереди ручной проверки. Доступ не активирован."
-                )
-                return
-            await message.answer(
-                "Не удалось атомарно перевести событие в ручную проверку. "
-                "Данные не изменены; проверь /payment_events."
-            )
-            return
     except Exception as exc:
         logging.error(
             "Could not promote Telegram payment event to fenced review (exception_type=%s)",
@@ -2241,11 +2215,36 @@ async def admin_payment_event_review(message: Message):
             "Доступ не активирован; проверь /payment_events."
         )
         return
+
+    if outcome is PaymentEventReviewOutcome.NOT_FOUND:
+        await message.answer("Событие с таким charge_id не найдено. Данные не изменены.")
+        return
+    if outcome is PaymentEventReviewOutcome.ALREADY_REFUNDED:
+        await message.answer(
+            "Этот платёж уже возвращён. Событие закрыто без повторной активации "
+            "и без создания записи ручного подтверждения."
+        )
+        return
+    if outcome is PaymentEventReviewOutcome.ALREADY_PROCESSED:
+        await message.answer("Событие уже обработано. Повторная сверка не требуется.")
+        return
+    if outcome is PaymentEventReviewOutcome.ALREADY_IN_REVIEW:
+        await message.answer(
+            "Событие уже находится в очереди ручной проверки. Доступ не активирован."
+        )
+        return
+    if outcome is not PaymentEventReviewOutcome.REVIEW_RECORDED:
+        await message.answer(
+            "Не удалось атомарно перевести событие в ручную проверку. "
+            "Данные не изменены; проверь /payment_events."
+        )
+        return
     await message.answer(
         "Событие перенесено в журнал ручной сверки. Подписка не активирована, "
         "срок доступа не изменён и запросов к Telegram API не выполнялось. "
         "Для проверки используй /payment_review."
     )
+
 
 @router.message(Command("subscription_chains"))
 async def admin_subscription_chains(message: Message):
