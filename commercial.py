@@ -1316,12 +1316,15 @@ async def admin_confirm_chain_cancellation(message: Message):
                 is_canceled=True,
             ),
         )
-        finish_chain_cancel_confirmation(charge_id, admin_id)
-    except Exception as exc:
-        try:
+        if result.status in {
+            CancellationResultStatus.SUCCEEDED,
+            CancellationResultStatus.ALREADY_DISABLED,
+            CancellationResultStatus.NOT_FOUND,
+        }:
             finish_chain_cancel_confirmation(charge_id, admin_id)
-        except Exception:
-            pass
+    except Exception as exc:
+        # Keep the processing confirmation visible for manual reconciliation.
+        # The durable ExternalOperation is the no-redispatch fence.
         logging.error(
             "Admin subscription cancellation did not reach a confirmed terminal result "
             "(exception_type=%s)",
