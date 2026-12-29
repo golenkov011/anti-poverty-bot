@@ -828,6 +828,23 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
+def test_payment_recovery_is_blocked_after_account_close_fence(commercial_db):
+    user_id = 8840
+    payload = "recovery-account-close-payload"
+    charge = "recovery-account-close-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+
+    commercial_storage.begin_account_close(user_id)
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+    assert not claim_payment_recovery_confirmation(charge, 9001, False)
+    with pytest.raises(ValueError, match="blocked by the authorization fence"):
+        recover_confirmed_first_payment(charge, 9001)
+    assert get_subscription(user_id) is None
+
+
 def test_first_payment_recovery_rejects_mismatched_existing_chain_identity(commercial_db):
     user_id = 8830
     payload = "recovery-chain-identity-payload"
