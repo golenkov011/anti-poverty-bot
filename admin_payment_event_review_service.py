@@ -10,7 +10,8 @@ from enum import Enum
 
 from commercial_storage import get_payment_by_charge_id, get_telegram_payment_event
 from external_operation import build_external_reference_digest
-from payment_confirmation_service import review_telegram_payment_event
+from payment_confirmation_service import promote_telegram_payment_event_to_review
+from transaction_uow import PaymentEventReviewStatus
 from payment_hmac_keyring import load_payment_hmac_keyring
 
 
@@ -79,11 +80,11 @@ def _classify_event_snapshot(
         return PaymentEventReviewOutcome.NOT_FOUND
     if event["user_id"] != expected_user_id:
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
+    payment = get_payment_by_charge_id(charge_id)
+    if payment is not None and payment["status"] == "refunded":
+        return PaymentEventReviewOutcome.ALREADY_REFUNDED
     status = event["status"]
     if status == "processed":
-        payment = get_payment_by_charge_id(charge_id)
-        if payment is not None and payment["status"] == "refunded":
-            return PaymentEventReviewOutcome.ALREADY_REFUNDED
         return PaymentEventReviewOutcome.ALREADY_PROCESSED
     if status == "needs_review":
         return PaymentEventReviewOutcome.ALREADY_IN_REVIEW
@@ -112,10 +113,10 @@ def promote_payment_event_to_review(
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
 
     status = event["status"]
-    if status == "processed":
-        return _classify_event_snapshot(event=event, charge_id=charge_id, expected_user_id=user_id)
-    if status == "needs_review":
-        return PaymentEventReviewOutcome.ALREADY_IN_REVIEW
+    if status in {"processed", "needs_review"}:
+        return _classify_event_snapshot(
+            event=event, charge_id=charge_id, expected_user_id=user_id,
+        )
     if status != "received":
         return PaymentEventReviewOutcome.NOT_REVIEWABLE
 
@@ -124,25 +125,11 @@ def promote_payment_event_to_review(
         chat_id=request_chat_id,
         message_id=request_message_id,
     )
-    recorded = review_telegram_payment_event(
+    result = promote_telegram_payment_event_to_review(
         charge_id=charge_id,
         user_id=user_id,
         reason=reason,
     )
-    current_event = get_telegram_payment_event(charge_id)
-    current = _classify_event_snapshot(
-        event=current_event,
-        charge_id=charge_id,
-        expected_user_id=user_id,
-    )
-    if current is PaymentEventReviewOutcome.ALREADY_REFUNDED:
-        return current
-    if current is PaymentEventReviewOutcome.ALREADY_PROCESSED:
-        return current
-    if current is PaymentEventReviewOutcome.ALREADY_IN_REVIEW:
-        return (
-            PaymentEventReviewOutcome.REVIEW_RECORDED
-            if recorded
-            else PaymentEventReviewOutcome.ALREADY_IN_REVIEW
-        )
-    return current
+    if not isinstance(result, PaymentEventReviewStatus):
+        raise TypeError("payment review capability returned an invalid status")
+    return PaymentEventReviewOutcome[result.name]
