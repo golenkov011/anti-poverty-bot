@@ -903,6 +903,7 @@ def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
 
     fence_written = Event()
+    claim_started = Event()
     allow_close_commit = Event()
 
     def close_account():
@@ -917,12 +918,14 @@ def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial
     def claim_recovery():
         if not fence_written.wait(timeout=10):
             raise TimeoutError("account-close fence was not written")
+        claim_started.set()
         return claim_payment_recovery_confirmation(charge, 9001, False)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         close_future = pool.submit(close_account)
         assert fence_written.wait(timeout=10)
         claim_future = pool.submit(claim_recovery)
+        assert claim_started.wait(timeout=10)
         allow_close_commit.set()
         close_future.result(timeout=10)
         assert claim_future.result(timeout=10) is False
