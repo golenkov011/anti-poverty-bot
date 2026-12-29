@@ -759,7 +759,33 @@ def test_confirmed_payment_conflict_is_persisted_without_overwriting_entitlement
     )
 
 
+def _seed_test_open_fence(user_id):
+    """Create an explicitly authorized test fence; production bootstrap is separate."""
+    with storage.get_db() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS user_authorization_fences ("
+            "user_id INTEGER NOT NULL PRIMARY KEY CHECK(user_id > 0),"
+            "authorization_version INTEGER NOT NULL,"
+            "dispatch_blocked INTEGER NOT NULL CHECK(dispatch_blocked IN (0,1)),"
+            "reason TEXT,updated_at TEXT NOT NULL,"
+            "CHECK((authorization_version=0 AND dispatch_blocked=1 AND reason IS NULL) "
+            "OR (authorization_version>0 AND reason IS NOT NULL)),"
+            "CHECK(reason IS NULL OR "
+            "(reason='authorized_restore' AND dispatch_blocked=0) OR "
+            "(reason IN ('privacy_revoke','ai_revoke','account_close') AND dispatch_blocked=1))"
+            ")"
+        )
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,1,0,'authorized_restore',?) ON CONFLICT(user_id) DO NOTHING",
+            (user_id, utc_now().isoformat()),
+        )
+        conn.commit()
+
+
 def _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry):
+    _seed_test_open_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     with storage.get_db() as conn:
         conn.execute(
@@ -927,6 +953,7 @@ def test_first_payment_recovery_revalidates_chain_after_claim(commercial_db):
 
 def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(commercial_db):
     user_id = 8820
+    _seed_test_open_fence(user_id)
     payload = "orphan-recovery-payload"
     charge = "orphan-recovery-charge"
     expiry = utc_now() + timedelta(days=30)
@@ -2512,6 +2539,7 @@ def test_telegram_payment_event_rejects_charge_id_collision(commercial_db):
 
 def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db):
     user_id = 8821
+    _seed_test_open_fence(user_id)
     payload = "recovery-renewal-payload"
     first_charge = "recovery-renewal-first"
     renewal_charge = "recovery-renewal-next"
@@ -2594,6 +2622,7 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
 
 def test_renewal_recovery_rejects_non_extending_expiry(commercial_db):
     user_id = 8822
+    _seed_test_open_fence(user_id)
     payload = "recovery-renewal-reject-payload"
     first_charge = "recovery-renewal-reject-first"
     renewal_charge = "recovery-renewal-reject-next"
@@ -2638,6 +2667,7 @@ def test_renewal_recovery_rejects_non_extending_expiry(commercial_db):
 
 def test_renewal_recovery_rejects_multiple_chains_for_same_payload(commercial_db):
     user_id = 8823
+    _seed_test_open_fence(user_id)
     payload = "recovery-ambiguous-payload"
     first_charge = "recovery-ambiguous-first"
     renewal_charge = "recovery-ambiguous-renewal"
