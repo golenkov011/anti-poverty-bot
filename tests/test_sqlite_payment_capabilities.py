@@ -814,3 +814,17 @@ def test_payment_recovery_does_not_create_a_missing_authorization_fence():
     ).fetchone()[0] == 0
     connection.rollback()
     connection.close()
+
+
+
+def test_payment_recovery_does_not_infer_owner_from_confirmation_without_review():
+    connection = sqlite3.connect(":memory:")
+    fence, payment, recovery = _payment_recovery_capabilities(connection)
+    connection.execute(
+        "INSERT INTO payment_recovery_confirmations (charge_id,user_id) "
+        "VALUES ('orphan-confirmation',1)"
+    )
+
+    assert recovery.get_user_id(charge_id="orphan-confirmation") is None
+    connection.rollback()
+    connection.close()
