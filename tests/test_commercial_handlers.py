@@ -1213,8 +1213,49 @@ def test_admin_chain_cancellation_uncertain_api_result_is_not_retried(monkeypatc
     asyncio.run(commercial.admin_confirm_chain_cancellation(message))
 
     assert len(provider_calls) == 1
-    assert finished == [(charge, 9001)]
+    assert finished == []
     assert "Повторный вызов заблокирован" in message.answers[-1]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "unknown",
+        "in_progress",
+        "needs_review",
+    ],
+)
+def test_admin_chain_cancellation_keeps_confirmation_for_nonterminal_result(monkeypatch, status):
+    import subscription_cancellation_service as cancellation_service
+
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    charge = f"nonterminal-chain-{status}"
+    monkeypatch.setattr(commercial, "claim_chain_cancel_confirmation", lambda *args: True)
+    monkeypatch.setattr(
+        commercial, "get_telegram_subscription_chain",
+        lambda value: {"user_id": 777, "auto_renew": "enabled", "expires_at": None},
+    )
+    finished = []
+    monkeypatch.setattr(
+        commercial, "finish_chain_cancel_confirmation",
+        lambda *args: finished.append(args) or True,
+    )
+    result_status = {
+        "unknown": cancellation_service.CancellationResultStatus.UNKNOWN,
+        "in_progress": cancellation_service.CancellationResultStatus.IN_PROGRESS,
+        "needs_review": cancellation_service.CancellationResultStatus.NEEDS_REVIEW,
+    }[status]
+
+    async def execute(request, *, telegram_call):
+        return cancellation_service.CancellationResult(result_status)
+
+    monkeypatch.setattr(cancellation_service, "execute_subscription_cancellation", execute)
+    message = FakeMessage(f"/confirm_cancel_chain {charge}", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.admin_confirm_chain_cancellation(message))
+
+    assert finished == []
+    assert message.answers
 
 
 def test_subscription_chain_view_is_admin_only_and_read_only(monkeypatch):
