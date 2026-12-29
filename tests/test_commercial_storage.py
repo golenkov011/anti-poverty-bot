@@ -872,6 +872,26 @@ def test_payment_recovery_is_blocked_after_account_close_fence(commercial_db):
     assert get_subscription(user_id) is None
 
 
+def test_first_payment_recovery_rejects_malformed_recurring_consent(commercial_db):
+    user_id = 8843
+    payload = "recovery-malformed-consent-payload"
+    charge = "recovery-malformed-consent-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET recurring_consent_text_hash='not-a-hash' "
+            "WHERE payload=?",
+            (payload,),
+        )
+        conn.commit()
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is None
+    assert list_payment_recovery_confirmations() == []
+    assert get_subscription(user_id) is None
+
+
 def test_payment_recovery_confirmation_cannot_be_claimed_after_privacy_revoke(commercial_db):
     user_id = 8842
     payload = "recovery-privacy-revoke-payload"
