@@ -865,7 +865,7 @@ def test_first_payment_recovery_uses_retained_payment_consent_when_intent_eviden
             "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
             "recurring_consent_version,recurring_consent_text_hash,"
             "recurring_consent_accepted_at,recurring_consent_action_id,"
-            "recurring_consent_period_days) VALUES (?,?,?,?,? ,?,'paid',?,?,?,?,?)",
+            "recurring_consent_period_days) VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
             (
                 charge, payload, user_id, "helper", "XTR", 300,
                 utc_now().isoformat(), "2026-12-29-v1", "b" * 64,
