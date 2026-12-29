@@ -19,7 +19,7 @@ def _keyring():
     )
 
 
-def _count(db, table):
+def _count(table):
     with storage.get_db() as conn:
         return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
@@ -319,10 +319,10 @@ def test_real_fenced_review_persists_hmac_actor_and_request_refs_without_grantin
 
     assert event["status"] == "needs_review"
     assert review["status"] == "needs_review"
-    assert _count(payment_review_db, "payments") == 0
-    assert _count(payment_review_db, "subscriptions") == 0
-    assert _count(payment_review_db, "telegram_subscription_chains") == 0
-    assert _count(payment_review_db, "payment_intents") == 0
+    assert _count("payments") == 0
+    assert _count("subscriptions") == 0
+    assert _count("telegram_subscription_chains") == 0
+    assert _count("payment_intents") == 0
     assert "actor_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
     assert "request_ref=hmac-sha256-v1:TEST-V1:" in review["reason"]
     assert event["failure_reason"] == review["reason"]
@@ -382,8 +382,8 @@ def test_refunded_payment_is_not_promoted_or_modified(payment_review_db):
     assert event["failure_reason"] is None
     assert payment["status"] == "refunded"
     assert review_count == 0
-    assert _count(payment_review_db, "subscriptions") == 0
-    assert _count(payment_review_db, "telegram_subscription_chains") == 0
+    assert _count("subscriptions") == 0
+    assert _count("telegram_subscription_chains") == 0
 
 
 def test_duplicate_admin_review_keeps_original_audit_reference(payment_review_db):
@@ -432,5 +432,5 @@ def test_duplicate_admin_review_keeps_original_audit_reference(payment_review_db
     assert current_reason == original_reason
     assert "request_ref=hmac-sha256-v1:TEST-V1:" in current_reason
     assert review_count == 1
-    assert _count(payment_review_db, "payments") == 0
-    assert _count(payment_review_db, "subscriptions") == 0
+    assert _count("payments") == 0
+    assert _count("subscriptions") == 0
