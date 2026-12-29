@@ -4796,3 +4796,28 @@ def test_renewal_recovery_is_blocked_after_account_close_fence(commercial_db):
     assert subscription["last_payment_charge_id"] == first_charge
     assert get_telegram_payment_event_status(renewal_charge) == "needs_review"
     assert len(list_confirmed_payment_reviews(user_id)) == 1
+
+
+
+def test_all_payment_recovery_write_entrypoints_fail_closed_without_postgres_adapter(monkeypatch):
+    monkeypatch.setattr(commercial_storage, "_backend", lambda: "postgres")
+    monkeypatch.setattr(
+        commercial_storage,
+        "get_db",
+        lambda: pytest.fail("PostgreSQL recovery must fail before opening a database connection"),
+    )
+    operations = (
+        (prepare_payment_recovery_confirmation, ("recovery-charge", 9001)),
+        (claim_payment_recovery_confirmation, ("recovery-charge", 9001, False)),
+        (release_payment_recovery_confirmation, ("recovery-charge", 9001)),
+        (recover_confirmed_first_payment, ("recovery-charge", 9001)),
+        (prepare_payment_renewal_recovery_confirmation, ("renewal-charge", 9001)),
+        (recover_confirmed_renewal_payment, ("renewal-charge", 9001)),
+    )
+
+    for operation, args in operations:
+        with pytest.raises(
+            storage.StorageError,
+            match="PostgreSQL payment recovery adapter is not implemented",
+        ):
+            operation(*args)
