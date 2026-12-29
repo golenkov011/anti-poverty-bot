@@ -1150,6 +1150,7 @@ def list_payment_recovery_confirmations(limit: int = 100):
             conn,
             "SELECT charge_id,user_id,admin_id,auto_renew,created_at,status "
             "FROM payment_recovery_confirmations "
+            "WHERE status IN ('pending','processing') "
             "ORDER BY created_at LIMIT ?",
             (limit,),
         ).fetchall()
