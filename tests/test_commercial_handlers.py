@@ -1063,6 +1063,7 @@ def test_payment_event_review_reports_refunded_terminal_event_truthfully(monkeyp
     message = FakeMessage("/payment_event_review refunded-charge", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_payment_event_review(message))
     assert "уже возвращён" in message.answers[-1].lower()
+    assert "не изменено" in message.answers[-1].lower()
     assert "перенесено в журнал" not in message.answers[-1].lower()
     assert len(calls) == 1
 
