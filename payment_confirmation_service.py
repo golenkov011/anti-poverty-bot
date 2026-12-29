@@ -21,9 +21,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _connection_factory() -> sqlite3.Connection:
+def _require_sqlite_payment_backend() -> None:
     if _backend() != "sqlite":
         raise RuntimeError("WP-B3 currently requires the approved SQLite payment adapter")
+
+
+def _connection_factory() -> sqlite3.Connection:
+    _require_sqlite_payment_backend()
     path = os.getenv("SQLITE_DB_PATH", "users_data.db").strip() or "users_data.db"
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
@@ -112,6 +116,8 @@ def reconcile_telegram_payment_event_as_processed(
         or len(charge_id) > 256
     ):
         raise ValueError("charge_id must be a bounded exact string")
+    # Fail closed before even a read: this workflow has no PostgreSQL adapter.
+    _require_sqlite_payment_backend()
     event = get_telegram_payment_event(charge_id)
     if event is None:
         return PaymentEventReconciliationStatus.NOT_FOUND
