@@ -53,6 +53,7 @@ class TransactionPurpose(StrEnum):
     SUBSCRIPTION_CANCELLATION = "subscription_cancellation"
     REFUND = "refund"
     USER_DATA = "user_data"
+    PAYMENT_RECOVERY = "payment_recovery"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -71,7 +72,7 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
-    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND, TransactionPurpose.USER_DATA} and not write:
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND, TransactionPurpose.USER_DATA, TransactionPurpose.PAYMENT_RECOVERY} and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
@@ -316,6 +317,45 @@ class SubscriptionUpdateApplicationCapability(Protocol):
         self, *, bot_identity: str, update_id: int, user_id: int, reason: str,
         chain_initial_charge_id: str | None = None, now: datetime,
     ) -> None:
+        ...
+
+
+@runtime_checkable
+class PaymentRecoveryCapability(Protocol):
+    """Exact first-payment and renewal recovery mutations inside one fenced UoW."""
+
+    def get_user_id(self, *, charge_id: str) -> int | None:
+        ...
+
+    def prepare_first_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> dict | None:
+        ...
+
+    def prepare_renewal_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> dict | None:
+        ...
+
+    def claim_confirmation(
+        self, *, charge_id: str, admin_id: int, user_id: int,
+        auto_renew: bool, now: datetime
+    ) -> bool:
+        ...
+
+    def release_confirmation(
+        self, *, charge_id: str, admin_id: int, user_id: int
+    ) -> bool:
+        ...
+
+    def recover_first_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> bool:
+        ...
+
+    def recover_renewal_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> bool:
         ...
 
 
@@ -993,6 +1033,15 @@ class SubscriptionCancellationComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
 
 @runtime_checkable
+class PaymentRecoveryComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Recovery-only UoW; fence and payment locks precede exact recovery reads."""
+
+    authorization_fence: AuthorizationFenceCapability
+    payment: PaymentTransactionCapability
+    recovery: PaymentRecoveryCapability
+
+
+@runtime_checkable
 class PaymentRefundComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """Refund-only composition; no checkout, settlement or general payment writes."""
 
@@ -1134,6 +1183,13 @@ class TransactionBackendSession(Protocol):
     ) -> PaymentCapabilitySet:
         """Return only the capabilities allowed for this payment purpose."""
         ...
+
+    def payment_recovery_capabilities(
+        self,
+    ) -> tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability]:
+        """Return only the fenced recovery capability set for PAYMENT_RECOVERY."""
+        ...
+
 
     def payment_refund_capabilities(self) -> PaymentRefundCapabilitySet:
         """Return only the dedicated refund capability set for REFUND."""
