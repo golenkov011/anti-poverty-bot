@@ -65,6 +65,7 @@ from transaction_uow import (
     RefundChainCandidate,
     PaymentSettlementResult,
     PaymentSettlementStatus,
+    PaymentRecoveryCapability,
     PaymentEventReviewStatus,
     PaymentEventReconciliationStatus,
     TransactionPurpose,
@@ -311,6 +312,591 @@ class SQLiteAuthorizationFenceCapability:
             raise AuthorizationFenceConflict("authorization fence compare-and-swap failed")
         self._order.fence_dispatch_blocked = updated.dispatch_blocked
         return updated
+
+
+
+class SQLitePaymentRecoveryCapability:
+    """Exact recovery writes; the caller must lock fence, then payment scope."""
+
+    def __init__(self, connection: sqlite3.Connection, order: _SQLiteLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_locked_user(self, user_id: int) -> None:
+        _require_active_transaction(self._connection)
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("payment recovery requires the same user's authorization fence first")
+        if self._order.fence_dispatch_blocked is not False:
+            raise AuthorizationFenceConflict("payment recovery is blocked by the authorization fence")
+        if self._order.payment_user_id != user_id:
+            raise RuntimeError("payment recovery requires the same user's payment scope after the fence")
+
+    def get_user_id(self, *, charge_id: str) -> int | None:
+        _require_active_transaction(self._connection)
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 512:
+            return None
+        row = self._connection.execute(
+            "SELECT user_id FROM confirmed_payment_reviews WHERE charge_id=? "
+            "UNION ALL SELECT user_id FROM payment_recovery_confirmations WHERE charge_id=? "
+            "LIMIT 1",
+            (charge_id, charge_id),
+        ).fetchone()
+        return int(row[0]) if row is not None else None
+
+    def _candidate(self, charge_id: str):
+        return self._connection.execute(
+            "SELECT r.charge_id,r.user_id,r.payload,r.currency,r.amount,r.is_recurring,"
+            "r.is_first_recurring,r.expires_at,r.reason,r.status AS review_status,"
+            "e.status AS event_status,e.user_id AS event_user_id,e.payload AS event_payload,"
+            "e.currency AS event_currency,e.amount AS event_amount,"
+            "e.is_recurring AS event_is_recurring,e.is_first_recurring AS event_is_first_recurring,"
+            "e.expires_at AS event_expires_at,"
+            "p.user_id AS payment_user_id,p.payload AS payment_payload,"
+            "p.currency AS payment_currency,p.amount AS payment_amount,"
+            "p.plan AS payment_plan,p.status AS payment_status,"
+            "p.recurring_consent_version AS payment_consent_version,"
+            "p.recurring_consent_text_hash AS payment_consent_hash,"
+            "p.recurring_consent_accepted_at AS payment_consent_at,"
+            "p.recurring_consent_action_id AS payment_consent_action_id,"
+            "p.recurring_consent_period_days AS payment_consent_period_days,"
+            "i.plan AS intent_plan,i.user_id AS intent_user_id,i.currency AS intent_currency,"
+            "i.amount AS intent_amount,i.status AS intent_status,"
+            "i.recurring_consent_version AS intent_consent_version,"
+            "i.recurring_consent_text_hash AS intent_consent_hash,"
+            "i.recurring_consent_accepted_at AS intent_consent_at,"
+            "i.recurring_consent_action_id AS intent_consent_action_id,"
+            "i.recurring_consent_period_days AS intent_consent_period_days "
+            "FROM confirmed_payment_reviews r "
+            "LEFT JOIN telegram_payment_events e ON e.charge_id=r.charge_id "
+            "LEFT JOIN payments p ON p.charge_id=r.charge_id "
+            "LEFT JOIN payment_intents i ON i.payload=r.payload "
+            "WHERE r.charge_id=?",
+            (charge_id,),
+        ).fetchone()
+
+    @staticmethod
+    def _intent_has_consent(candidate, now: datetime) -> bool:
+        return _has_recurring_consent({
+            "recurring_consent_version": candidate["intent_consent_version"],
+            "recurring_consent_text_hash": candidate["intent_consent_hash"],
+            "recurring_consent_accepted_at": candidate["intent_consent_at"],
+            "recurring_consent_action_id": candidate["intent_consent_action_id"],
+            "recurring_consent_period_days": candidate["intent_consent_period_days"],
+        }, now=now)
+
+    @staticmethod
+    def _payment_has_consent(payment, now: datetime) -> bool:
+        return _has_recurring_consent(payment, now=now)
+
+    def _first_mode(self, candidate, now: datetime) -> str | None:
+        if (
+            candidate is None
+            or candidate["review_status"] != "needs_review"
+            or candidate["currency"] != "XTR"
+            or candidate["is_recurring"] != 1
+            or candidate["is_first_recurring"] != 1
+            or candidate["expires_at"] is None
+            or candidate["event_status"] not in {"received", "needs_review"}
+            or candidate["event_user_id"] != candidate["user_id"]
+            or candidate["event_payload"] != candidate["payload"]
+            or candidate["event_currency"] != candidate["currency"]
+            or candidate["event_amount"] != candidate["amount"]
+            or candidate["event_is_recurring"] != 1
+            or candidate["event_is_first_recurring"] != 1
+            or candidate["event_expires_at"] != candidate["expires_at"]
+            or candidate["intent_plan"] not in {"helper", "premium"}
+            or candidate["intent_user_id"] != candidate["user_id"]
+            or candidate["intent_currency"] != candidate["currency"]
+            or candidate["intent_amount"] != candidate["amount"]
+            or not self._intent_has_consent(candidate, now)
+        ):
+            return None
+        payment_fields = (
+            candidate["payment_user_id"], candidate["payment_payload"],
+            candidate["payment_currency"], candidate["payment_amount"],
+            candidate["payment_plan"], candidate["payment_status"],
+        )
+        if all(value is None for value in payment_fields):
+            return (
+                "missing_payment_record"
+                if candidate["intent_status"] in {"pending", "checkout", "expired"}
+                else None
+            )
+        exact_paid = (
+            candidate["payment_status"] == "paid"
+            and candidate["payment_user_id"] == candidate["user_id"]
+            and candidate["payment_payload"] == candidate["payload"]
+            and candidate["payment_currency"] == candidate["currency"]
+            and candidate["payment_amount"] == candidate["amount"]
+            and candidate["payment_plan"] == candidate["intent_plan"]
+        )
+        if exact_paid and candidate["intent_status"] == "paid":
+            return "existing_payment_record"
+        if exact_paid and candidate["intent_status"] == "failed":
+            return "existing_payment_record_failed_intent"
+        return None
+
+    def _first_chain_matches(self, candidate) -> bool:
+        rows = self._connection.execute(
+            "SELECT initial_charge_id,user_id,invoice_payload,plan,currency,amount,"
+            "last_charge_id,expires_at,state FROM telegram_subscription_chains "
+            "WHERE user_id=? AND invoice_payload=?",
+            (candidate["user_id"], candidate["payload"]),
+        ).fetchall()
+        if not rows:
+            return True
+        if len(rows) != 1:
+            return False
+        chain = rows[0]
+        return (
+            chain["initial_charge_id"] == candidate["charge_id"]
+            and chain["user_id"] == candidate["user_id"]
+            and chain["invoice_payload"] == candidate["payload"]
+            and chain["plan"] == candidate["intent_plan"]
+            and chain["currency"] == candidate["currency"]
+            and chain["amount"] == candidate["amount"]
+            and chain["last_charge_id"] == candidate["charge_id"]
+            and chain["expires_at"] == candidate["expires_at"]
+            and chain["state"] in {"review_required", "active"}
+        )
+
+    def _renewal_state(self, candidate, now: datetime):
+        if (
+            candidate is None
+            or candidate["review_status"] != "needs_review"
+            or candidate["currency"] != "XTR"
+            or candidate["is_recurring"] != 1
+            or candidate["is_first_recurring"] != 0
+            or candidate["expires_at"] is None
+            or candidate["event_status"] not in {"received", "needs_review"}
+            or candidate["event_user_id"] != candidate["user_id"]
+            or candidate["event_payload"] != candidate["payload"]
+            or candidate["event_currency"] != candidate["currency"]
+            or candidate["event_amount"] != candidate["amount"]
+            or candidate["event_is_recurring"] != 1
+            or candidate["event_is_first_recurring"] != 0
+            or candidate["event_expires_at"] != candidate["expires_at"]
+            or candidate["payment_status"] != "paid"
+            or candidate["payment_user_id"] != candidate["user_id"]
+            or candidate["payment_payload"] != candidate["payload"]
+            or candidate["payment_currency"] != candidate["currency"]
+            or candidate["payment_amount"] != candidate["amount"]
+            or candidate["payment_plan"] != candidate["intent_plan"]
+            or candidate["intent_plan"] not in {"helper", "premium"}
+            or candidate["intent_status"] != "paid"
+            or candidate["intent_user_id"] != candidate["user_id"]
+            or candidate["intent_currency"] != candidate["currency"]
+            or candidate["intent_amount"] != candidate["amount"]
+        ):
+            return None
+        expiry = datetime.fromisoformat(candidate["expires_at"])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= now:
+            return None
+        current = self._connection.execute(
+            "SELECT user_id,plan,status,telegram_charge_id,last_payment_charge_id,"
+            "expires_at,auto_renew FROM subscriptions WHERE user_id=?",
+            (candidate["user_id"],),
+        ).fetchone()
+        if (
+            current is None or current["status"] != "active"
+            or current["plan"] != candidate["intent_plan"]
+            or not current["telegram_charge_id"] or not current["last_payment_charge_id"]
+        ):
+            return None
+        latest = self._connection.execute(
+            "SELECT charge_id,plan,currency,amount FROM payments "
+            "WHERE charge_id=? AND payload=? AND user_id=? AND status='paid'",
+            (current["last_payment_charge_id"], candidate["payload"], candidate["user_id"]),
+        ).fetchone()
+        if (
+            latest is None or latest["plan"] != candidate["intent_plan"]
+            or latest["currency"] != candidate["currency"]
+            or latest["amount"] != candidate["amount"]
+        ):
+            return None
+        original = self._connection.execute(
+            "SELECT charge_id,payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days "
+            "FROM payments WHERE charge_id=? AND payload=? AND user_id=? AND status='paid'",
+            (current["telegram_charge_id"], candidate["payload"], candidate["user_id"]),
+        ).fetchone()
+        if (
+            original is None or original["plan"] != candidate["intent_plan"]
+            or original["currency"] != candidate["currency"]
+            or original["amount"] != candidate["amount"]
+            or not self._payment_has_consent(original, now)
+        ):
+            return None
+        chains = self._connection.execute(
+            "SELECT initial_charge_id,last_charge_id,state,plan,currency,amount,expires_at,auto_renew "
+            "FROM telegram_subscription_chains WHERE user_id=? AND invoice_payload=?",
+            (candidate["user_id"], candidate["payload"]),
+        ).fetchall()
+        if (
+            len(chains) > 1
+            or (
+                chains and (
+                    chains[0]["initial_charge_id"] != current["telegram_charge_id"]
+                    or chains[0]["last_charge_id"] != current["last_payment_charge_id"]
+                    or chains[0]["state"] != "active"
+                    or chains[0]["plan"] != candidate["intent_plan"]
+                    or chains[0]["currency"] != candidate["currency"]
+                    or chains[0]["amount"] != candidate["amount"]
+                    or chains[0]["expires_at"] != current["expires_at"]
+                    or chains[0]["auto_renew"] != ("enabled" if current["auto_renew"] else "disabled")
+                )
+            )
+            or candidate["charge_id"] in {
+                current["telegram_charge_id"], current["last_payment_charge_id"]
+            }
+        ):
+            return None
+        current_expiry = datetime.fromisoformat(current["expires_at"])
+        if current_expiry.tzinfo is None:
+            current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+        if expiry <= current_expiry:
+            return None
+        return current, original, chains
+
+    def prepare_first_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> dict | None:
+        self._require_locked_user(user_id)
+        candidate = self._candidate(charge_id)
+        mode = self._first_mode(candidate, now)
+        if mode is None or candidate["user_id"] != user_id:
+            return None
+        expiry = datetime.fromisoformat(candidate["expires_at"])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= now:
+            return None
+        current = self._connection.execute(
+            "SELECT telegram_charge_id,expires_at,auto_renew,status "
+            "FROM subscriptions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if current is not None and current["status"] == "active":
+            current_expiry = datetime.fromisoformat(current["expires_at"])
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+            if current["auto_renew"] == 1 or current_expiry > now:
+                if not (
+                    current["telegram_charge_id"] == charge_id
+                    and current["expires_at"] == candidate["expires_at"]
+                ):
+                    return None
+        if not self._first_chain_matches(candidate):
+            return None
+        stale = _dump_dt(now - timedelta(minutes=10))
+        self._connection.execute(
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL "
+            "WHERE charge_id=? AND status='processing' AND created_at<=? "
+            "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
+            "WHERE confirmed_payment_reviews.charge_id=? "
+            "AND confirmed_payment_reviews.status='needs_review')",
+            (charge_id, stale, charge_id),
+        )
+        created = self._connection.execute(
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,created_at,status) VALUES (?,?,?,?,'pending') "
+            "ON CONFLICT(charge_id) DO UPDATE SET user_id=excluded.user_id,"
+            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
+            "WHERE payment_recovery_confirmations.status!='processing'",
+            (charge_id, user_id, admin_id, _dump_dt(now)),
+        )
+        return dict(candidate) | {"recovery_mode": mode} if created.rowcount == 1 else None
+
+    def prepare_renewal_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> dict | None:
+        self._require_locked_user(user_id)
+        candidate = self._candidate(charge_id)
+        if candidate is None or candidate["user_id"] != user_id:
+            return None
+        if self._renewal_state(candidate, now) is None:
+            return None
+        stale = _dump_dt(now - timedelta(minutes=10))
+        self._connection.execute(
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL "
+            "WHERE charge_id=? AND status='processing' AND created_at<=? "
+            "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
+            "WHERE confirmed_payment_reviews.charge_id=? "
+            "AND confirmed_payment_reviews.status='needs_review')",
+            (charge_id, stale, charge_id),
+        )
+        created = self._connection.execute(
+            "INSERT INTO payment_recovery_confirmations "
+            "(charge_id,user_id,admin_id,created_at,status) VALUES (?,?,?,?,'pending') "
+            "ON CONFLICT(charge_id) DO UPDATE SET user_id=excluded.user_id,"
+            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
+            "WHERE payment_recovery_confirmations.status!='processing'",
+            (charge_id, user_id, admin_id, _dump_dt(now)),
+        )
+        return dict(candidate) if created.rowcount == 1 else None
+
+    def claim_confirmation(
+        self, *, charge_id: str, admin_id: int, user_id: int,
+        auto_renew: bool, now: datetime
+    ) -> bool:
+        self._require_locked_user(user_id)
+        if type(auto_renew) is not bool:
+            return False
+        row = self._connection.execute(
+            "SELECT admin_id,user_id,created_at,status FROM payment_recovery_confirmations "
+            "WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        if (
+            row is None or row["admin_id"] != admin_id or row["user_id"] != user_id
+            or row["status"] != "pending"
+        ):
+            return False
+        created_at = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if not (timedelta(0) <= now - created_at.astimezone(timezone.utc) <= timedelta(minutes=10)):
+            return False
+        candidate = self._candidate(charge_id)
+        if self._first_mode(candidate, now) is None and self._renewal_state(candidate, now) is None:
+            return False
+        updated = self._connection.execute(
+            "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=?,created_at=? "
+            "WHERE charge_id=? AND admin_id=? AND user_id=? AND status='pending' AND created_at=?",
+            (1 if auto_renew else 0, _dump_dt(now), charge_id, admin_id, user_id, row["created_at"]),
+        )
+        return updated.rowcount == 1
+
+    def release_confirmation(self, *, charge_id: str, admin_id: int, user_id: int) -> bool:
+        self._require_locked_user(user_id)
+        updated = self._connection.execute(
+            "UPDATE payment_recovery_confirmations SET status='pending' "
+            "WHERE charge_id=? AND admin_id=? AND user_id=? AND status='processing' "
+            "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
+            "WHERE confirmed_payment_reviews.charge_id=? "
+            "AND confirmed_payment_reviews.status='needs_review')",
+            (charge_id, admin_id, user_id, charge_id),
+        )
+        return updated.rowcount == 1
+
+    def _confirmation(self, charge_id: str, admin_id: int, user_id: int):
+        return self._connection.execute(
+            "SELECT admin_id,user_id,auto_renew,status FROM payment_recovery_confirmations "
+            "WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+
+    def _retain_first_payment_consent(self, candidate, charge_id: str, user_id: int, now: str) -> bool:
+        existing = self._connection.execute(
+            "SELECT recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days FROM payments WHERE charge_id=? AND user_id=?",
+            (charge_id, user_id),
+        ).fetchone()
+        expected = (
+            candidate["intent_consent_version"], candidate["intent_consent_hash"],
+            candidate["intent_consent_at"], candidate["intent_consent_action_id"],
+            candidate["intent_consent_period_days"],
+        )
+        if existing is None:
+            return False
+        actual = tuple(existing)
+        if all(value is None for value in actual):
+            updated = self._connection.execute(
+                "UPDATE payments SET recurring_consent_version=?,recurring_consent_text_hash=?,"
+                "recurring_consent_accepted_at=?,recurring_consent_action_id=?,"
+                "recurring_consent_period_days=? WHERE charge_id=? AND user_id=? "
+                "AND recurring_consent_version IS NULL AND recurring_consent_text_hash IS NULL "
+                "AND recurring_consent_accepted_at IS NULL AND recurring_consent_action_id IS NULL "
+                "AND recurring_consent_period_days IS NULL",
+                (*expected, charge_id, user_id),
+            )
+            return updated.rowcount == 1
+        return actual == expected and self._intent_has_consent(candidate, datetime.now(timezone.utc))
+
+    def recover_first_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> bool:
+        self._require_locked_user(user_id)
+        confirmation = self._confirmation(charge_id, admin_id, user_id)
+        if (
+            confirmation is None or confirmation["admin_id"] != admin_id
+            or confirmation["user_id"] != user_id or confirmation["status"] != "processing"
+            or confirmation["auto_renew"] not in (0, 1)
+        ):
+            return False
+        candidate = self._candidate(charge_id)
+        mode = self._first_mode(candidate, now)
+        if mode is None or candidate["user_id"] != user_id or not self._first_chain_matches(candidate):
+            return False
+        expiry = datetime.fromisoformat(candidate["expires_at"])
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry <= now:
+            return False
+        current = self._connection.execute(
+            "SELECT telegram_charge_id,expires_at,auto_renew,status FROM subscriptions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if current is not None and current["status"] == "active":
+            current_expiry = datetime.fromisoformat(current["expires_at"])
+            if current_expiry.tzinfo is None:
+                current_expiry = current_expiry.replace(tzinfo=timezone.utc)
+            if (current["auto_renew"] == 1 or current_expiry > now) and not (
+                current["telegram_charge_id"] == charge_id
+                and current["expires_at"] == candidate["expires_at"]
+            ):
+                return False
+        now_text = _dump_dt(now)
+        if mode == "missing_payment_record":
+            conflict = self._connection.execute(
+                "SELECT charge_id FROM payments WHERE user_id=? AND payload=? LIMIT 1",
+                (user_id, candidate["payload"]),
+            ).fetchone()
+            if conflict is not None:
+                return False
+            inserted = self._connection.execute(
+                "INSERT INTO payments "
+                "(charge_id,payload,user_id,plan,currency,amount,created_at,"
+                "recurring_consent_version,recurring_consent_text_hash,"
+                "recurring_consent_accepted_at,recurring_consent_action_id,"
+                "recurring_consent_period_days) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    charge_id,candidate["payload"],user_id,candidate["intent_plan"],
+                    candidate["currency"],candidate["amount"],now_text,
+                    candidate["intent_consent_version"],candidate["intent_consent_hash"],
+                    candidate["intent_consent_at"],candidate["intent_consent_action_id"],
+                    candidate["intent_consent_period_days"],
+                ),
+            )
+            if inserted.rowcount != 1:
+                return False
+            intent_update = self._connection.execute(
+                "UPDATE payment_intents SET status='paid' WHERE payload=? AND user_id=? "
+                "AND status IN ('pending','checkout','expired')",
+                (candidate["payload"], user_id),
+            )
+            if intent_update.rowcount != 1:
+                raise ValueError("payment intent changed before recovery commit")
+        elif mode == "existing_payment_record_failed_intent":
+            intent_update = self._connection.execute(
+                "UPDATE payment_intents SET status='paid' WHERE payload=? AND user_id=? "
+                "AND plan=? AND currency=? AND amount=? AND status='failed'",
+                (candidate["payload"],user_id,candidate["intent_plan"],candidate["currency"],candidate["amount"]),
+            )
+            if intent_update.rowcount != 1:
+                raise ValueError("failed payment intent changed before recovery commit")
+        elif mode == "existing_payment_record":
+            if not self._retain_first_payment_consent(candidate, charge_id, user_id, now_text):
+                return False
+
+        auto_renew = confirmation["auto_renew"]
+        subscription = self._connection.execute(
+            "INSERT INTO subscriptions "
+            "(user_id,plan,status,starts_at,expires_at,telegram_charge_id,auto_renew,"
+            "last_payment_charge_id,updated_at) VALUES (?,?, 'active',?,?,?,?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,status='active',"
+            "starts_at=excluded.starts_at,expires_at=excluded.expires_at,"
+            "telegram_charge_id=excluded.telegram_charge_id,auto_renew=excluded.auto_renew,"
+            "last_payment_charge_id=excluded.last_payment_charge_id,updated_at=excluded.updated_at",
+            (user_id,candidate["intent_plan"],now_text,candidate["expires_at"],charge_id,auto_renew,charge_id,now_text),
+        )
+        if subscription.rowcount != 1:
+            raise ValueError("recovered entitlement was not written")
+        chain = self._connection.execute(
+            "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,auto_renew=?,"
+            "state='active',review_reason=NULL,updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+            (charge_id,candidate["expires_at"],"enabled" if auto_renew else "disabled",
+             now_text,charge_id,user_id,candidate["payload"]),
+        )
+        if chain.rowcount == 0:
+            inserted = self._connection.execute(
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,'active',?,?)",
+                (charge_id,user_id,candidate["payload"],candidate["intent_plan"],
+                 candidate["currency"],candidate["amount"],charge_id,now_text,
+                 candidate["expires_at"],"enabled" if auto_renew else "disabled",now_text,now_text),
+            )
+            if inserted.rowcount != 1:
+                raise ValueError("recovered subscription chain was not created")
+        self._finish_recovery_records(charge_id, admin_id, now_text)
+        return True
+
+    def recover_renewal_payment(
+        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+    ) -> bool:
+        self._require_locked_user(user_id)
+        confirmation = self._confirmation(charge_id, admin_id, user_id)
+        if (
+            confirmation is None or confirmation["admin_id"] != admin_id
+            or confirmation["user_id"] != user_id or confirmation["status"] != "processing"
+            or confirmation["auto_renew"] not in (0, 1)
+        ):
+            return False
+        candidate = self._candidate(charge_id)
+        state = self._renewal_state(candidate, now)
+        if state is None or candidate["user_id"] != user_id:
+            return False
+        current, original, chain_rows = state
+        now_text = _dump_dt(now)
+        auto_renew = confirmation["auto_renew"]
+        updated = self._connection.execute(
+            "UPDATE subscriptions SET expires_at=?,last_payment_charge_id=?,auto_renew=?,updated_at=? "
+            "WHERE user_id=? AND status='active' AND telegram_charge_id=? AND expires_at=?",
+            (candidate["expires_at"],charge_id,auto_renew,now_text,user_id,
+             current["telegram_charge_id"],current["expires_at"]),
+        )
+        if updated.rowcount != 1:
+            raise ValueError("subscription changed before renewal recovery")
+        chain_update = self._connection.execute(
+            "UPDATE telegram_subscription_chains SET last_charge_id=?,expires_at=?,auto_renew=?,"
+            "state='active',review_reason=NULL,updated_at=? "
+            "WHERE initial_charge_id=? AND user_id=? AND invoice_payload=?",
+            (charge_id,candidate["expires_at"],"enabled" if auto_renew else "disabled",
+             now_text,current["telegram_charge_id"],user_id,candidate["payload"]),
+        )
+        if chain_update.rowcount == 0:
+            if chain_rows:
+                raise ValueError("subscription chain changed before renewal recovery")
+            inserted = self._connection.execute(
+                "INSERT INTO telegram_subscription_chains "
+                "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,'active',?,?)",
+                (current["telegram_charge_id"],user_id,candidate["payload"],candidate["intent_plan"],
+                 candidate["currency"],candidate["amount"],charge_id,original["created_at"],
+                 candidate["expires_at"],"enabled" if auto_renew else "disabled",now_text,now_text),
+            )
+            if inserted.rowcount != 1:
+                raise ValueError("renewed subscription chain was not created")
+        self._finish_recovery_records(charge_id, admin_id, now_text)
+        return True
+
+    def _finish_recovery_records(self, charge_id: str, admin_id: int, now_text: str) -> None:
+        review = self._connection.execute(
+            "UPDATE confirmed_payment_reviews SET status='resolved',resolved_at=? "
+            "WHERE charge_id=? AND status='needs_review'",
+            (now_text, charge_id),
+        )
+        event = self._connection.execute(
+            "UPDATE telegram_payment_events SET status='processed',failure_reason=NULL,processed_at=? "
+            "WHERE charge_id=? AND status IN ('received','needs_review')",
+            (now_text, charge_id),
+        )
+        confirmation = self._connection.execute(
+            "DELETE FROM payment_recovery_confirmations WHERE charge_id=? AND admin_id=? "
+            "AND status='processing'",
+            (charge_id, admin_id),
+        )
+        if review.rowcount != 1 or event.rowcount != 1 or confirmation.rowcount != 1:
+            raise ValueError("payment recovery records changed before commit")
 
 
 class SQLitePaymentTransactionCapability:
