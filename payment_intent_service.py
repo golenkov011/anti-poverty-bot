@@ -242,8 +242,19 @@ def claim_payment_intent_checkout(
     query_id: str, allowed_plans: tuple[str, ...],
     subscription_period_days: int, expected_recurring_consent_version: str,
     expected_recurring_consent_text_hash: str,
+    expected_recurring_consent_period_days: int,
 ) -> bool:
     """Verify the created invoice operation and claim checkout in one local UoW."""
+    if (
+        type(subscription_period_days) is not int
+        or subscription_period_days <= 0
+        or expected_recurring_consent_period_days != subscription_period_days
+        or not isinstance(expected_recurring_consent_version, str)
+        or not expected_recurring_consent_version.strip()
+        or not isinstance(expected_recurring_consent_text_hash, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_recurring_consent_text_hash) is None
+    ):
+        return False
     keyring = load_payment_hmac_keyring()
     aliases = keyring.payment_identity_aliases(
         user_id=user_id,
