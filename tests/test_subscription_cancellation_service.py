@@ -493,15 +493,16 @@ def test_operator_acknowledgement_rejects_unknown_external_operation(
     assert _operation(cancellation_db)["status"] == "unknown"
 
 
+@pytest.mark.parametrize("reason", ["privacy_revoke", "account_close"])
 def test_operator_acknowledgement_is_blocked_by_lifecycle_fence(
-    cancellation_db: Path,
+    cancellation_db: Path, reason: str,
 ):
     _seed_review_acknowledgement_case(cancellation_db)
     with closing(_connect(cancellation_db)) as connection:
         connection.execute(
             "UPDATE user_authorization_fences SET authorization_version=2,"
-            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
-            (USER_ID,),
+            "dispatch_blocked=1,reason=? WHERE user_id=?",
+            (reason, USER_ID),
         )
         connection.commit()
 

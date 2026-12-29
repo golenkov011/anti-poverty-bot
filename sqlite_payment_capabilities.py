@@ -2076,12 +2076,16 @@ class SQLiteSubscriptionCancellationCapability:
     ) -> str | None:
         self._require_lock(user_id)
         row = self._connection.execute(
-            "SELECT user_id,status FROM subscription_cancel_confirmations "
-            "WHERE initial_charge_id=?",
+            "SELECT user_id,status,reviewed_by_admin_id,reviewed_at "
+            "FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
             (initial_charge_id,),
         ).fetchone()
         if row is None or row["user_id"] != user_id:
             return None
+        if row["status"] == "acknowledged_unresolved" and (
+            row["reviewed_by_admin_id"] is None or row["reviewed_at"] is None
+        ):
+            return "invalid_acknowledgement"
         return row["status"]
 
     def acknowledge_chain_cancel_confirmation(
