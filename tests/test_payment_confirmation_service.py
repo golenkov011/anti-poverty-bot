@@ -938,6 +938,36 @@ def test_reconciliation_refuses_when_authorization_fence_is_blocked(payment_db: 
     )[0] == "needs_review"
 
 
+def test_reconciliation_rejects_stale_initial_read_with_wrong_owner(payment_db: Path, monkeypatch):
+    _seed_existing_entitlement(payment_db)
+    with closing(_connect(payment_db)) as connection:
+        connection.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (999,1,0,'authorized_restore',?)",
+            (NOW.isoformat(),),
+        )
+        connection.commit()
+
+    original_read = payment_service.get_telegram_payment_event
+
+    def stale_owner_read(charge_id: str):
+        event = dict(original_read(charge_id))
+        event["user_id"] = 999
+        return event
+
+    monkeypatch.setattr(payment_service, "get_telegram_payment_event", stale_owner_read)
+
+    result = _reconcile()
+
+    assert result is PaymentEventReconciliationStatus.CONFLICT
+    assert _one(
+        payment_db,
+        "SELECT status FROM telegram_payment_events WHERE charge_id=?",
+        (CHARGE_FIRST,),
+    )[0] == "received"
+
+
 def test_reconciliation_fails_closed_when_authorization_fence_is_missing(payment_db: Path):
     _seed_existing_entitlement(payment_db)
     with closing(_connect(payment_db)) as connection:
