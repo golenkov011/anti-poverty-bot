@@ -129,6 +129,14 @@ The payment service currently fails closed for non-SQLite backends. There is no 
 
 The HMAC attribution is persisted in the existing mutable reason fields. It is not tamper-proof append-only audit evidence. A future recovery-request service still needs its own durable request identity and audit lifecycle under G405/G406.
 
+## 6. Final review corrections
+
+A final handler review made two wording corrections so responses match durable outcomes:
+- An already-refunded payment is reported as unchanged and not promoted to manual review; the handler no longer implies the event was closed.
+- An exception/unknown result is reported as unconfirmed, with an instruction to inspect the event queue before repeating the action.
+
+The corresponding source correction is in commit `19b492d4b4f52ef0354768af08381d8c9566de35`; the handler regression assertion is in `295ebfee46825275fc6aff0653fbb19d6d6b916a`.
+
 ## 6. Explicit non-actions
 
 No SQL/DDL, migration, schema manifest or database change was created or executed. No Neon/PostgreSQL/SQLite live database was inspected or modified. No role, grant, credential, API, worker, queue or service deployment was created. No Telegram provider action, refund, cancellation, entitlement activation, payment flag, runtime setting, PR, merge or deployment was performed.
