@@ -70,6 +70,12 @@ def _create_database(path: Path) -> None:
                 state TEXT NOT NULL DEFAULT 'unknown', review_reason TEXT,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL
             );
+            CREATE TABLE subscription_cancel_confirmations (
+                initial_charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+                admin_id BIGINT NOT NULL, created_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reviewed_by_admin_id BIGINT, reviewed_at TEXT
+            );
             INSERT INTO user_authorization_fences
                 (user_id, authorization_version, dispatch_blocked, reason, updated_at)
             VALUES
@@ -355,6 +361,142 @@ def test_needs_review_operation_returns_needs_review_without_provider_retry(
     assert calls == [(USER_ID, INITIAL_CHARGE_ID)]
     assert _operation(cancellation_db)["status"] == "needs_review"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def _seed_review_acknowledgement_case(
+    path: Path, *, needs_review: bool = True, status: str = "processing"
+) -> None:
+    async def provider_timeout(_user_id: int, _charge_id: str) -> bool:
+        raise TimeoutError("simulated provider timeout")
+
+    asyncio.run(
+        cancellation.execute_subscription_cancellation(
+            _request(actor_id=ADMIN_ID, actor_kind=CancellationActorKind.ADMIN),
+            telegram_call=provider_timeout,
+        )
+    )
+    with closing(_connect(path)) as connection:
+        if needs_review:
+            connection.execute(
+                "UPDATE external_operations SET status='needs_review' "
+                "WHERE operation_type=?",
+                ("telegram_subscription_auto_renew_cancel",),
+            )
+        connection.execute(
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (?,?,?,?,?)",
+            (INITIAL_CHARGE_ID, USER_ID, ADMIN_ID, NOW.isoformat(), status),
+        )
+        connection.commit()
+
+
+def test_operator_acknowledgement_closes_only_exact_needs_review_queue_row(
+    cancellation_db: Path,
+):
+    _seed_review_acknowledgement_case(cancellation_db)
+
+    result = cancellation.acknowledge_chain_cancel_review(
+        INITIAL_CHARGE_ID, ADMIN_ID
+    )
+
+    assert result is cancellation.CancellationReviewAcknowledgementStatus.ACKNOWLEDGED
+    confirmation = _one(
+        cancellation_db,
+        "SELECT user_id,admin_id,status,reviewed_by_admin_id,reviewed_at "
+        "FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )
+    assert confirmation["user_id"] == USER_ID
+    assert confirmation["admin_id"] == ADMIN_ID
+    assert confirmation["status"] == "acknowledged_unresolved"
+    assert confirmation["reviewed_by_admin_id"] == ADMIN_ID
+    assert confirmation["reviewed_at"] == NOW.isoformat()
+    assert _operation(cancellation_db)["status"] == "needs_review"
+    _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
+
+
+def test_operator_acknowledgement_is_idempotent_and_preserves_original_review_time(
+    cancellation_db: Path,
+):
+    _seed_review_acknowledgement_case(cancellation_db)
+    first = cancellation.acknowledge_chain_cancel_review(INITIAL_CHARGE_ID, ADMIN_ID)
+    second = cancellation.acknowledge_chain_cancel_review(INITIAL_CHARGE_ID, ADMIN_ID)
+
+    assert first is cancellation.CancellationReviewAcknowledgementStatus.ACKNOWLEDGED
+    assert second is cancellation.CancellationReviewAcknowledgementStatus.ALREADY_ACKNOWLEDGED
+    confirmation = _one(
+        cancellation_db,
+        "SELECT admin_id,reviewed_by_admin_id,reviewed_at,status "
+        "FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )
+    assert confirmation["admin_id"] == ADMIN_ID
+    assert confirmation["reviewed_by_admin_id"] == ADMIN_ID
+    assert confirmation["reviewed_at"] == NOW.isoformat()
+    assert confirmation["status"] == "acknowledged_unresolved"
+
+
+def test_operator_acknowledgement_rejects_unknown_external_operation(
+    cancellation_db: Path,
+):
+    _seed_review_acknowledgement_case(cancellation_db, needs_review=False)
+
+    result = cancellation.acknowledge_chain_cancel_review(
+        INITIAL_CHARGE_ID, ADMIN_ID
+    )
+
+    assert result is cancellation.CancellationReviewAcknowledgementStatus.CONFLICT
+    assert _one(
+        cancellation_db,
+        "SELECT status FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )["status"] == "processing"
+    assert _operation(cancellation_db)["status"] == "unknown"
+
+
+def test_operator_acknowledgement_is_blocked_by_lifecycle_fence(
+    cancellation_db: Path,
+):
+    _seed_review_acknowledgement_case(cancellation_db)
+    with closing(_connect(cancellation_db)) as connection:
+        connection.execute(
+            "UPDATE user_authorization_fences SET authorization_version=2,"
+            "dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
+            (USER_ID,),
+        )
+        connection.commit()
+
+    result = cancellation.acknowledge_chain_cancel_review(
+        INITIAL_CHARGE_ID, ADMIN_ID
+    )
+
+    assert result is cancellation.CancellationReviewAcknowledgementStatus.FENCE_BLOCKED
+    assert _one(
+        cancellation_db,
+        "SELECT status,reviewed_by_admin_id,reviewed_at "
+        "FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )["status"] == "processing"
+    assert _operation(cancellation_db)["status"] == "needs_review"
+
+
+def test_operator_acknowledgement_rejects_non_processing_confirmation(
+    cancellation_db: Path,
+):
+    _seed_review_acknowledgement_case(cancellation_db, status="pending")
+
+    result = cancellation.acknowledge_chain_cancel_review(
+        INITIAL_CHARGE_ID, ADMIN_ID
+    )
+
+    assert result is cancellation.CancellationReviewAcknowledgementStatus.CONFLICT
+    assert _one(
+        cancellation_db,
+        "SELECT status,reviewed_by_admin_id,reviewed_at "
+        "FROM subscription_cancel_confirmations WHERE initial_charge_id=?",
+        (INITIAL_CHARGE_ID,),
+    )["status"] == "pending"
 
 
 def test_cancellation_of_coroutine_records_unknown_and_reraises(
