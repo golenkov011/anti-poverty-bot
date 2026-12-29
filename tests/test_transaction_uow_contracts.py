@@ -99,3 +99,38 @@ def test_write_purposes_cannot_be_requested_as_read_only():
     ):
         with pytest.raises(ValueError, match="write-capable"):
             validate_transaction_request(purpose=purpose, write=False)
+
+
+
+def test_payment_recovery_has_a_separate_write_only_purpose():
+    from transaction_uow import TransactionPurpose, validate_transaction_request
+
+    purpose = TransactionPurpose.PAYMENT_RECOVERY
+    validate_transaction_request(purpose=purpose, write=True)
+    with pytest.raises(ValueError, match="write-capable"):
+        validate_transaction_request(purpose=purpose, write=False)
+    with pytest.raises(ValueError, match="does not accept"):
+        validate_payment_transaction_purpose(purpose)
+
+
+def test_payment_recovery_uow_is_narrow_and_fenced():
+    from transaction_uow import (
+        PaymentRecoveryCapability,
+        PaymentRecoveryComposedUnitOfWork,
+    )
+
+    assert {
+        name for name in dir(PaymentRecoveryCapability) if not name.startswith("_")
+    } == {
+        "get_user_id",
+        "prepare_first_payment",
+        "prepare_renewal_payment",
+        "claim_confirmation",
+        "release_confirmation",
+        "recover_first_payment",
+        "recover_renewal_payment",
+    }
+    assert {
+        name for name in dir(PaymentRecoveryComposedUnitOfWork)
+        if not name.startswith("_")
+    } == {"purpose", "authorization_fence", "payment", "recovery"}
