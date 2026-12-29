@@ -10,6 +10,7 @@ import os
 import json
 import re
 import sqlite3
+import storage as _storage
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from datetime import datetime, timedelta, timezone, time
@@ -40,7 +41,8 @@ def _user_data_transaction_manager():
         )
     from sqlite_payment_capabilities import create_sqlite_transaction_manager
 
-    db_path = os.getenv("SQLITE_DB_PATH", DB_PATH).strip() or DB_PATH
+    configured_path = os.getenv("SQLITE_DB_PATH")
+    db_path = configured_path.strip() if configured_path and configured_path.strip() else _storage.DB_PATH
     return create_sqlite_transaction_manager(
         lambda: sqlite3.connect(db_path)
     )
@@ -55,7 +57,8 @@ def _payment_recovery_transaction_manager():
         )
     from sqlite_payment_capabilities import create_sqlite_transaction_manager
 
-    db_path = os.getenv("SQLITE_DB_PATH", DB_PATH).strip() or DB_PATH
+    configured_path = os.getenv("SQLITE_DB_PATH")
+    db_path = configured_path.strip() if configured_path and configured_path.strip() else _storage.DB_PATH
 
     def connect():
         connection = sqlite3.connect(db_path)
