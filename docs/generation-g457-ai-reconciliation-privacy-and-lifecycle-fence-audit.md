@@ -56,3 +56,16 @@ G187 прямо требовал отдельного owner approval до изм
 - Не вызывались AI provider или Telegram API; не открывались production DB/Neon.
 - Не менялись `main`, тарифы, лимиты, резервы, пользовательские ответы или deployment.
 - Документ фиксирует source facts и design gaps, не является legal opinion и не подтверждает фактическую утечку данных.
+
+## 7. G458 correction — message privacy finding withdrawn
+
+A follow-up revalidation found that the original G457 group-chat finding omitted the router-level message filter in the current commercial.py source:
+
+    router = Router()
+    router.message.filter(F.chat.type == "private")
+
+All three AI reconciliation commands are registered as message handlers on this router. The filter is therefore applied before these handlers. G188 already documented this behavior and explicitly withdrew the same false-positive G187 group-chat finding. The current G457 statement that these commands can disclose data in group chats is withdrawn and must not be treated as an active vulnerability.
+
+This correction is limited to message-handler group-chat exposure. It does not close the separate AI reconciliation lifecycle-fence gap described in sections 3–4. That gap remains: the reconciliation storage functions use ordinary get_db() calls and do not participate in the fence-first USER_DATA lifecycle UoW.
+
+Current source also contains callback-specific private-chat and chat/user binding checks for the two callback handlers reviewed in G189; tests for non-private or foreign-chat rejection exist in tests/test_commercial_handlers.py. These tests were not executed in this audit.
