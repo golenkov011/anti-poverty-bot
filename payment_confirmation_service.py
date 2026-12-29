@@ -10,6 +10,7 @@ from storage import _backend
 from transaction_uow import (
     PaymentSettlementResult,
     PaymentSettlementStatus,
+    PaymentEventReviewStatus,
     TransactionPurpose,
 )
 
@@ -69,6 +70,28 @@ def review_telegram_payment_event(
             raise RuntimeError("payment-settlement capability is unavailable")
         return uow.settlement.record_confirmed_payment_review(
             charge_id=charge_id, user_id=user_id, reason=reason, now=now,
+        )
+
+
+def promote_telegram_payment_event_to_review(
+    *, charge_id: str, user_id: int, reason: str,
+) -> PaymentEventReviewStatus:
+    """Record a review-only inbox transition under the payment fence.
+
+    Unlike the legacy settlement review helper, this capability never creates
+    payment, intent, subscription or subscription-chain rows.
+    """
+    now = _now()
+    with _manager().payment_unit_of_work(purpose=TransactionPurpose.FINALIZE) as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        uow.payment.lock_payment_scope(user_id)
+        if uow.settlement is None:
+            raise RuntimeError("payment-settlement capability is unavailable")
+        return uow.settlement.record_admin_payment_event_review(
+            charge_id=charge_id,
+            user_id=user_id,
+            reason=reason,
+            now=now,
         )
 
 
