@@ -699,7 +699,7 @@ def _payment_recovery_capabilities(connection, *, dispatch_blocked=False):
     connection.execute(
         "INSERT INTO user_authorization_fences "
         "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
-        "VALUES (1,0,?,'test','2026-12-29T00:00:00+00:00')",
+        "VALUES (1,0,?,NULL,'2026-12-29T00:00:00+00:00')",
         (1 if dispatch_blocked else 0,),
     )
     connection.execute(
