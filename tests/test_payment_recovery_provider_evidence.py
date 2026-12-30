@@ -279,3 +279,17 @@ def test_processed_chain_epoch_cannot_advance_without_seven_day_gap():
 
     assert result.ambiguous is True
     assert result.source == "ambiguous"
+
+
+
+def test_manual_attestation_is_blocked_by_unresolved_receipt_in_same_chain():
+    pending_other = _receipt(state="canceled", status="received", update_id=71,
+                             chain="initial-charge", payload="another-renewal-invoice")
+    pending_other["received_at"] = "2026-12-30T10:01:00+00:00"
+
+    result = _resolve([pending_other],
+                      chain_initial_charge_id="initial-charge",
+                      require_chain_identity=True)
+
+    assert result.ambiguous is True
+    assert result.source == "ambiguous"

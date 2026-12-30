@@ -168,7 +168,18 @@ def resolve_payment_recovery_provider_evidence(
                 )
         matches.append(row)
 
+    if any(_field(row, "status") == "needs_review" for row in chain_rows):
+        return PaymentRecoveryProviderEvidence(
+            source="ambiguous", ambiguous=True,
+            reason="subscription_chain_has_receipt_requiring_review",
+        )
+
     if not matches:
+        if any(_field(row, "status") == "received" for row in chain_rows):
+            return PaymentRecoveryProviderEvidence(
+                source="ambiguous", ambiguous=True,
+                reason="subscription_chain_has_unresolved_pending_receipt",
+            )
         return PaymentRecoveryProviderEvidence(source="operator_attestation")
 
     # T2 orders every receipt in a subscription chain, not only receipts whose
@@ -218,12 +229,6 @@ def resolve_payment_recovery_provider_evidence(
             previous_epoch = current_epoch
             previous_id = current_id
         latest_chain_processed = ordered_chain_processed[-1]
-
-    if any(_field(row, "status") == "needs_review" for row in chain_rows):
-        return PaymentRecoveryProviderEvidence(
-            source="ambiguous", ambiguous=True,
-            reason="subscription_chain_has_receipt_requiring_review",
-        )
 
     if any(_field(row, "status") == "needs_review" for row in matches):
         return PaymentRecoveryProviderEvidence(
