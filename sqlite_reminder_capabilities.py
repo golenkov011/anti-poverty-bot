@@ -146,8 +146,6 @@ class SQLiteReminderOccurrenceCapability:
         self.assert_reminder_fence_locked(occurrence.user_id)
         if self._order.fence_dispatch_blocked is not False:
             raise RuntimeError("reminder occurrence creation is blocked by the authorization fence")
-        if self._order.occurrence_id not in (None, str(occurrence.occurrence_id)):
-            raise RuntimeError("one reminder transaction cannot mutate multiple occurrences")
         try:
             self._connection.execute(
                 "INSERT INTO reminder_deliveries "
@@ -183,8 +181,6 @@ class SQLiteReminderOccurrenceCapability:
             or persisted.task_revision != occurrence.task_revision
         ):
             raise ReminderOccurrenceConflict("delivery key already belongs to a different occurrence")
-        self._order.occurrence_id = str(persisted.occurrence_id)
-        self._order.occurrence_user_id = persisted.user_id
         return persisted
 
     def link_external_operation(

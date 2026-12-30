@@ -93,10 +93,16 @@ def test_occurrence_mutation_requires_authorization_fence_first():
 
 def test_occurrence_lock_rejects_another_users_occurrence():
     connection, fence, occurrences = _database()
+    other = _occurrence(user_id=2, key="user:2:daily:1")
     try:
-        fence.lock_authorization_fence(1)
-        other = _occurrence(user_id=2, key="user:2:daily:1")
+        fence.lock_authorization_fence(2)
         occurrences.insert_occurrence_if_absent(other)
+        connection.commit()
+        connection.execute("BEGIN IMMEDIATE")
+        order = SQLiteTransactionLockOrder()
+        fence = SQLiteAuthorizationFenceCapability(connection, order)
+        occurrences = SQLiteReminderOccurrenceCapability(connection, order)
+        fence.lock_authorization_fence(1)
         with pytest.raises(RuntimeError, match="owner does not match"):
             occurrences.lock_occurrence(other.occurrence_id)
     finally:
