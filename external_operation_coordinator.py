@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationDomain,
+    REMINDER_SEND_OPERATION_TYPE,
     ExternalOperationEvidenceOutcome,
     ExternalOperationEvidenceError,
     ExternalOperationEnvelope,
@@ -37,10 +38,17 @@ from external_operation_repository import (
     ExternalOperationUnitOfWork,
 )
 from generation_models import UserDataContext
-from transaction_uow import PaymentExternalOperationCapability
+from transaction_uow import (
+    PaymentExternalOperationCapability,
+    ReminderExternalOperationCapability,
+)
 
 
-OperationUnitOfWork = ExternalOperationUnitOfWork | PaymentExternalOperationCapability
+OperationUnitOfWork = (
+    ExternalOperationUnitOfWork
+    | PaymentExternalOperationCapability
+    | ReminderExternalOperationCapability
+)
 
 
 Clock = Callable[[], datetime]
@@ -119,6 +127,16 @@ class ExternalOperationCoordinator:
             # The caller must acquire PaymentTransactionCapability.lock_payment_scope
             # before invoking this coordinator inside the same composed UoW.
             # ExternalOperation deliberately has no payment-lock authority.
+        elif envelope.operation_type == REMINDER_SEND_OPERATION_TYPE:
+            if context is not None:
+                raise ValueError("reminder operation must not receive product generation context")
+            if envelope.user_id is None or envelope.generation_id is not None:
+                raise ValueError("reminder operation must be user-scoped without generation_id")
+            if not isinstance(uow, ReminderExternalOperationCapability):
+                raise TypeError(
+                    "reminder operations require ReminderExternalOperationCapability"
+                )
+            uow.assert_reminder_fence_locked(envelope.user_id)
         elif envelope.user_id is not None:
             if not isinstance(uow, ExternalOperationUnitOfWork):
                 raise TypeError("scoped OPERATIONAL operations require the full operation UoW")
@@ -230,6 +248,8 @@ class ExternalOperationCoordinator:
             return uow.insert_operation_if_absent(
                 record, aliases=checked_aliases, audit_event=audit
             ).record
+        if isinstance(uow, ReminderExternalOperationCapability):
+            return uow.insert_operation(record, audit_event=audit)
         if not isinstance(uow, ExternalOperationUnitOfWork):
             raise TypeError("operations without a canonical identity require the full operation UoW")
         return uow.insert_operation(record, audit_event=audit)
