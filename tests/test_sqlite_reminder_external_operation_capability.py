@@ -11,7 +11,7 @@ from external_operation import (
     new_external_operation,
 )
 from external_operation_repository import ExternalOperationAuditEvent
-from generation_models import GenerationOperationFingerprint, GenerationConflict
+from generation_models import GenerationOperationFingerprint
 from reminder_repository import ReminderOccurrenceConflict
 from sqlite_payment_capabilities import SQLiteAuthorizationFenceCapability
 from sqlite_reminder_capabilities import (
@@ -126,9 +126,12 @@ def test_reminder_external_operation_insert_claim_and_running_transition():
         prepared = operations.insert_operation(
             record, audit_event=_audit(record, None, record.status, "operation_prepared")
         )
+        with pytest.raises(RuntimeError, match="must be linked"):
+            operations.assert_ready_to_commit()
         with pytest.raises(ReminderOccurrenceConflict, match="does not match"):
             occurrences.link_external_operation(occurrence_id, uuid4())
         occurrences.link_external_operation(occurrence_id, prepared.envelope.operation_id)
+        operations.assert_ready_to_commit()
         assert operations.get_operation(prepared.envelope.operation_id) == prepared
         token = uuid4()
         claimed, lease = operations.claim_operation(

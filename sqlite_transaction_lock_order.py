@@ -2,7 +2,7 @@
 
 
 class SQLiteTransactionLockOrder:
-    """Track the one user fence and optional payment scope acquired in this UoW."""
+    """Track fence-first payment or reminder occurrence/operation lock order."""
 
     __slots__ = ("fence_user_id", "fence_dispatch_blocked", "payment_user_id", "occurrence_id", "occurrence_user_id", "occurrence_operation_id", "pending_operation_id")
 
