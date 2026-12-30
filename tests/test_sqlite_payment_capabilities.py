@@ -828,3 +828,16 @@ def test_payment_recovery_does_not_infer_owner_from_confirmation_without_review(
     assert recovery.get_user_id(charge_id="orphan-confirmation") is None
     connection.rollback()
     connection.close()
+
+
+def test_sqlite_reminder_dispatch_builder_fails_closed_until_adapter_exists():
+    connection = sqlite3.connect(":memory:")
+    connection.execute("BEGIN IMMEDIATE")
+
+    with pytest.raises(RuntimeError, match="SQLite reminder dispatch adapter is not implemented"):
+        sqlite_caps.sqlite_capability_builder(
+            connection, TransactionPurpose.REMINDER_DISPATCH
+        )
+
+    connection.rollback()
+    connection.close()
