@@ -1,0 +1,115 @@
+"""Provider-evidence precedence and fail-closed matching for payment recovery."""
+from external_operation import build_external_reference_digest
+from payment_recovery_provider_evidence import resolve_payment_recovery_provider_evidence
+
+
+USER_ID = 731
+BOT_IDENTITY = "test-bot"
+PAYLOAD = "ab:premium:731:wp-b43-test"
+KEY_VERSION = "V1"
+KEY = bytes.fromhex("11" * 32)
+
+
+def _receipt(*, state="active", status="received", bot=BOT_IDENTITY, user=USER_ID,
+             update_id=41, algorithm="hmac-sha256-v1", key_version=KEY_VERSION,
+             chain=None, payload=PAYLOAD):
+    digest = build_external_reference_digest(
+        key=KEY, key_version=KEY_VERSION, provider="telegram",
+        reference_kind="telegram_subscription_invoice_payload",
+        provider_reference=payload,
+    ).value
+    return {
+        "bot_identity": bot, "update_id": update_id, "user_id": user,
+        "payload_digest": digest, "digest_algorithm_version": algorithm,
+        "digest_key_version": key_version, "state": state,
+        "status": status, "chain_initial_charge_id": chain,
+    }
+
+
+def _resolve(rows, **kwargs):
+    return resolve_payment_recovery_provider_evidence(
+        rows, user_id=USER_ID, bot_identity=BOT_IDENTITY,
+        invoice_payload=PAYLOAD, keys=((KEY_VERSION, KEY),), **kwargs,
+    )
+
+
+def test_exact_active_receipt_takes_precedence_over_manual_disabled_value():
+    result = _resolve([_receipt(state="active")])
+    assert result.source == "provider_receipt"
+    assert result.auto_renew is True
+    assert result.update_id == 41
+
+
+def test_exact_canceled_receipt_is_provider_disabled_not_operator_enabled():
+    result = _resolve([_receipt(state="canceled")])
+    assert result.source == "provider_receipt"
+    assert result.auto_renew is False
+
+
+def test_no_exact_receipt_allows_operator_attestation_fallback():
+    result = _resolve([_receipt(payload="another-invoice")])
+    assert result.source == "operator_attestation"
+    assert result.ambiguous is False
+
+
+def test_wrong_bot_receipt_is_not_used():
+    result = _resolve([_receipt(bot="other-bot")])
+    assert result.source == "operator_attestation"
+
+
+def test_wrong_user_receipt_is_not_used():
+    result = _resolve([_receipt(user=USER_ID + 1)])
+    assert result.source == "operator_attestation"
+
+
+def test_needs_review_receipt_blocks_manual_fallback():
+    result = _resolve([_receipt(status="needs_review")])
+    assert result.ambiguous is True
+
+
+def test_conflicting_update_identity_blocks_manual_fallback():
+    result = _resolve(
+        [_receipt()], conflict_identities=frozenset({(BOT_IDENTITY, 41)})
+    )
+    assert result.ambiguous is True
+
+
+def test_unsupported_digest_algorithm_blocks_manual_fallback():
+    result = _resolve([_receipt(algorithm="hmac-sha512-v9")])
+    assert result.ambiguous is True
+
+
+def test_missing_hmac_key_version_blocks_manual_fallback():
+    result = _resolve([_receipt(key_version="RETIRED")])
+    assert result.ambiguous is True
+
+
+def test_first_payment_receipt_can_match_without_existing_chain():
+    result = _resolve([_receipt(chain=None)])
+    assert result.source == "provider_receipt"
+
+
+def test_renewal_receipt_with_exact_chain_identity_is_accepted():
+    result = _resolve(
+        [_receipt(chain="initial-charge")],
+        chain_initial_charge_id="initial-charge",
+    )
+    assert result.source == "provider_receipt"
+
+
+def test_renewal_receipt_with_conflicting_chain_identity_is_ambiguous():
+    result = _resolve(
+        [_receipt(chain="other-initial-charge")],
+        chain_initial_charge_id="initial-charge",
+    )
+    assert result.ambiguous is True
+
+
+def test_failed_provider_state_cannot_be_coerced_to_boolean():
+    result = _resolve([_receipt(state="failed")])
+    assert result.ambiguous is True
+
+
+def test_multiple_exact_receipts_require_manual_review():
+    result = _resolve([_receipt(update_id=41), _receipt(update_id=42)])
+    assert result.ambiguous is True
