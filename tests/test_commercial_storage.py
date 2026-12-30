@@ -121,7 +121,7 @@ def commercial_db(tmp_path, monkeypatch):
     with storage.get_db() as conn:
         conn.executescript(
             """
-            CREATE TABLE telegram_subscription_update_inbox (
+            CREATE TABLE IF NOT EXISTS telegram_subscription_update_inbox (
                 bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL,
                 user_id INTEGER NOT NULL, payload_digest TEXT NOT NULL,
                 digest_algorithm_version TEXT NOT NULL,
@@ -131,17 +131,17 @@ def commercial_db(tmp_path, monkeypatch):
                 failure_reason TEXT, processed_at TEXT,
                 PRIMARY KEY (bot_identity, update_id)
             );
-            CREATE TABLE telegram_subscription_update_conflicts (
+            CREATE TABLE IF NOT EXISTS telegram_subscription_update_conflicts (
                 bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL,
                 user_id INTEGER NOT NULL, incoming_fingerprint TEXT NOT NULL,
                 received_at TEXT NOT NULL,
                 PRIMARY KEY (bot_identity, update_id, incoming_fingerprint)
             );
-            CREATE INDEX idx_test_subscription_update_inbox_user_status
+            CREATE INDEX IF NOT EXISTS idx_test_subscription_update_inbox_user_status
                 ON telegram_subscription_update_inbox(user_id,status,received_at,update_id);
-            CREATE INDEX idx_test_subscription_update_inbox_bot_user
+            CREATE INDEX IF NOT EXISTS idx_test_subscription_update_inbox_bot_user
                 ON telegram_subscription_update_inbox(bot_identity,user_id,received_at,update_id);
-            CREATE INDEX idx_test_subscription_update_conflicts_bot_user
+            CREATE INDEX IF NOT EXISTS idx_test_subscription_update_conflicts_bot_user
                 ON telegram_subscription_update_conflicts(bot_identity,user_id,update_id);
             """
         )
