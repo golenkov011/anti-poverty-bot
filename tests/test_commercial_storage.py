@@ -118,6 +118,33 @@ def commercial_db(tmp_path, monkeypatch):
     storage.init_db()
     init_commercial_db()
     apply_sqlite_migrations(storage.DB_PATH, allow_unversioned_baseline=True)
+    with storage.get_db() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE telegram_subscription_update_inbox (
+                bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, payload_digest TEXT NOT NULL,
+                digest_algorithm_version TEXT NOT NULL,
+                digest_key_version TEXT NOT NULL, state TEXT NOT NULL,
+                received_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'received',
+                chain_initial_charge_id TEXT, sequence_epoch INTEGER,
+                failure_reason TEXT, processed_at TEXT,
+                PRIMARY KEY (bot_identity, update_id)
+            );
+            CREATE TABLE telegram_subscription_update_conflicts (
+                bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, incoming_fingerprint TEXT NOT NULL,
+                received_at TEXT NOT NULL,
+                PRIMARY KEY (bot_identity, update_id, incoming_fingerprint)
+            );
+            CREATE INDEX idx_test_subscription_update_inbox_user_status
+                ON telegram_subscription_update_inbox(user_id,status,received_at,update_id);
+            CREATE INDEX idx_test_subscription_update_inbox_bot_user
+                ON telegram_subscription_update_inbox(bot_identity,user_id,received_at,update_id);
+            CREATE INDEX idx_test_subscription_update_conflicts_bot_user
+                ON telegram_subscription_update_conflicts(bot_identity,user_id,update_id);
+            """
+        )
 
 
 def test_commercial_schema_initialization_creates_all_required_tables(commercial_db):
