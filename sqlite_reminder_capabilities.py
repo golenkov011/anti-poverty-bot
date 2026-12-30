@@ -5,10 +5,11 @@ It is bound to the caller-owned REMINDER_DISPATCH transaction.
 """
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from external_operation import (
     ClaimNotStartedProof,
@@ -24,6 +25,7 @@ from external_operation import (
     mark_external_operation_needs_review,
     mark_external_operation_running,
     release_expired_claimed_external_operation,
+    _issue_claim_not_started_proof,
 )
 from external_operation_repository import (
     ExternalOperationAuditEvent,
@@ -532,6 +534,61 @@ class SQLiteReminderExternalOperationCapability:
             current, updated, expected_status=ExternalOperationStatus.CLAIMED,
             expected_fencing_version=expected_fencing_version,
             expected_lease_token=expected_lease_token, audit_event=audit_event,
+        )
+
+    def release_expired_claimed_operation_if_not_started(
+        self, *, operation_id: UUID, now: datetime, actor_ref_hash: str | None = None
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        if current.status is not ExternalOperationStatus.CLAIMED:
+            raise GenerationConflict("only CLAIMED reminder operations can be recovered")
+        if current.lease_token is None or current.lease_expires_at is None:
+            raise GenerationConflict("CLAIMED reminder operation has no complete lease")
+        if current.lease_expires_at > now:
+            raise GenerationConflict("CLAIMED reminder lease has not expired")
+        running = self._connection.execute(
+            "SELECT 1 FROM external_operation_audit_events "
+            "WHERE operation_id=? AND resulting_status='running' LIMIT 1",
+            (str(operation_id),),
+        ).fetchone()
+        if running is not None:
+            raise ExternalOperationEvidenceError(
+                "durable RUNNING evidence forbids claim-not-started recovery"
+            )
+        claimed = self._connection.execute(
+            "SELECT event_id FROM external_operation_audit_events "
+            "WHERE operation_id=? AND resulting_status='claimed' "
+            "ORDER BY created_at DESC,event_id DESC LIMIT 1",
+            (str(operation_id),),
+        ).fetchone()
+        if claimed is None:
+            raise ExternalOperationEvidenceError("durable CLAIMED audit evidence is missing")
+        proof_ref_hash = hashlib.sha256(
+            f"{operation_id}|{current.lease_token}|{current.fencing_version}|{claimed[0]}".encode("utf-8")
+        ).hexdigest()
+        proof = _issue_claim_not_started_proof(
+            operation_id=operation_id,
+            lease_token=current.lease_token,
+            fencing_version=current.fencing_version,
+            proof_ref_hash=proof_ref_hash,
+            issued_at=now,
+        )
+        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        audit = ExternalOperationAuditEvent(
+            event_id=uuid4(), operation_id=operation_id,
+            domain=ExternalOperationDomain.OPERATIONAL,
+            action_code="operation_claim_expired_before_running",
+            prior_status=ExternalOperationStatus.CLAIMED,
+            resulting_status=ExternalOperationStatus.RETRYABLE_FAILURE,
+            actor_ref_hash=actor_ref_hash, evidence_ref_hash=proof_ref_hash,
+            created_at=now,
+        )
+        return self._persist_transition(
+            current, updated, expected_status=ExternalOperationStatus.CLAIMED,
+            expected_fencing_version=current.fencing_version,
+            expected_lease_token=current.lease_token, audit_event=audit,
         )
 
     def expire_running_operation(
