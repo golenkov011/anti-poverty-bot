@@ -147,6 +147,8 @@ class ReminderDispatchSourceSnapshot:
         else:
             if type(self.task_revision) is not int or self.task_revision < 1:
                 raise ValueError("TASK source requires a positive task_revision")
+            if self.timezone_name is not None or self.daily_time is not None:
+                raise ValueError("TASK source cannot contain user reminder clock settings")
             if not isinstance(self.title, str) or not self.title:
                 raise ValueError("TASK source requires title")
             _require_aware(self.due_at, "due_at")

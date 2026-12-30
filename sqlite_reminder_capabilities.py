@@ -735,7 +735,15 @@ class SQLiteReminderDispatchSourceCapability:
                 (source_id, user_id, now_text),
             )
         row = _row_dict(cursor, cursor.fetchone())
-        return self._snapshot_from_row(row, source_kind) if row is not None else None
+        if row is None:
+            return None
+        snapshot = self._snapshot_from_row(row, source_kind)
+        if source_kind is ReminderSourceKind.USER:
+            from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
+            SQLiteUserDataReminderSettingsCapability._next_daily_reminder_at(
+                now, snapshot.interval_hours, snapshot.timezone_name, snapshot.daily_time
+            )
+        return snapshot
 
     def get_dispatch_snapshot(
         self, occurrence_id: UUID, *, privacy_version: str, now: datetime
