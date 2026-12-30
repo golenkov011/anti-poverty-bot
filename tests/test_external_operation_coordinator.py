@@ -346,3 +346,24 @@ def test_reminder_prepare_rejects_generic_operational_uow_without_fence_capabili
             coordinator.prepare_in(uow, envelope, actor_ref_hash=None)
 
     assert not repo.uow.operations
+
+
+def test_reminder_standalone_prepare_is_rejected_before_opening_repository_uow():
+    from external_operation import REMINDER_SEND_OPERATION_TYPE
+
+    repo = InMemoryExternalOperationRepository()
+    envelope = ExternalOperationEnvelope(
+        operation_id=uuid4(),
+        domain=ExternalOperationDomain.OPERATIONAL,
+        operation_type=REMINDER_SEND_OPERATION_TYPE,
+        provider="telegram",
+        fingerprint=GenerationOperationFingerprint("d" * 64),
+        created_at=NOW,
+        user_id=42,
+        generation_id=None,
+    )
+
+    with pytest.raises(RuntimeError, match="caller-owned ReminderDispatch UoW"):
+        _coordinator(repo).prepare(envelope, actor_ref_hash=None)
+
+    assert repo.uow_open_count == 0

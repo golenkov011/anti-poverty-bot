@@ -295,3 +295,25 @@ def test_other_operational_operations_still_require_user_and_generation_together
             user_id=123,
             generation_id=None,
         )
+
+
+def test_reminder_operation_rejects_external_reference_alias_fields():
+    from external_operation import REMINDER_SEND_OPERATION_TYPE
+
+    digest = build_external_reference_digest(
+        key=TEST_KEY,
+        key_version="k1",
+        provider="test_provider",
+        reference_kind="reminder",
+        provider_reference="synthetic-reminder-01",
+    )
+    with pytest.raises(ValueError, match="must not include external reference identity"):
+        make_envelope(
+            ExternalOperationDomain.OPERATIONAL,
+            operation_type=REMINDER_SEND_OPERATION_TYPE,
+            user_id=123,
+            generation_id=None,
+            external_reference_hash=digest.value,
+            reference_algorithm_version=digest.algorithm_version,
+            reference_key_version=digest.key_version,
+        )
