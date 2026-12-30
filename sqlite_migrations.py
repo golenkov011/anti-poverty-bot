@@ -329,6 +329,13 @@ def apply_sqlite_migrations(
                     )
                 applied_count = 0
             else:
+                missing_external_tables = _REQUIRED_EXTERNAL_OPERATION_TABLES - present_tables
+                if missing_external_tables:
+                    missing = ", ".join(sorted(missing_external_tables))
+                    raise SQLiteSchemaReadinessError(
+                        f"Required ExternalOperation schema tables are missing: {missing}"
+                    )
+
                 ledger_columns = {
                     row["name"] for row in connection.execute("PRAGMA table_info(schema_migrations)")
                 }
