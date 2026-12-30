@@ -46,6 +46,7 @@ from payment_entitlement_evidence import (
     verify_existing_paid_entitlement,
 )
 from sqlite_transaction_lock_order import SQLiteTransactionLockOrder as _SQLiteLockOrder
+from payment_recovery_provider_evidence import resolve_payment_recovery_provider_evidence
 from sqlite_user_data_capabilities import (
     SQLiteUserDataLifecycleCapability,
     SQLiteUserDataPrivacyConsentCapability,
@@ -346,6 +347,44 @@ class SQLitePaymentRecoveryCapability:
             return None
         return row[0]
 
+    def _provider_evidence(
+        self, *, candidate, user_id: int, bot_identity: str,
+        keys: tuple[tuple[str, bytes], ...],
+        chain_initial_charge_id: str | None = None,
+    ):
+        rows = self._connection.execute(
+            "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,status,chain_initial_charge_id "
+            "FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND user_id=? ORDER BY received_at,update_id",
+            (bot_identity, user_id),
+        ).fetchall()
+        conflicts = self._connection.execute(
+            "SELECT bot_identity,update_id FROM telegram_subscription_update_conflicts "
+            "WHERE bot_identity=? AND user_id=?",
+            (bot_identity, user_id),
+        ).fetchall()
+        return resolve_payment_recovery_provider_evidence(
+            rows, user_id=user_id, bot_identity=bot_identity,
+            invoice_payload=candidate["payload"], keys=keys,
+            conflict_identities=frozenset((row["bot_identity"], row["update_id"]) for row in conflicts),
+            chain_initial_charge_id=chain_initial_charge_id,
+        )
+
+    @staticmethod
+    def _require_same_recovery_evidence(confirmation, evidence) -> None:
+        if evidence.ambiguous or evidence.source != confirmation["evidence_source"]:
+            raise ValueError("Payment recovery provider evidence changed or is ambiguous")
+        if evidence.source == "provider_receipt":
+            if (
+                confirmation["provider_bot_identity"] != evidence.bot_identity
+                or confirmation["provider_update_id"] != evidence.update_id
+                or confirmation["auto_renew"] != (1 if evidence.auto_renew else 0)
+            ):
+                raise ValueError("Payment recovery provider receipt identity changed")
+        elif evidence.source != "operator_attestation":
+            raise ValueError("Payment recovery evidence source is unsupported")
+
     def _candidate(self, charge_id: str):
         return self._connection.execute(
             "SELECT r.charge_id,r.user_id,r.payload,r.currency,r.amount,r.is_recurring,"
@@ -638,7 +677,7 @@ class SQLitePaymentRecoveryCapability:
             return None
         stale = _dump_dt(now - timedelta(minutes=10))
         self._connection.execute(
-            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL "
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL,evidence_source=NULL,provider_bot_identity=NULL,provider_update_id=NULL "
             "WHERE charge_id=? AND status='processing' AND created_at<=? "
             "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
             "WHERE confirmed_payment_reviews.charge_id=? "
@@ -649,7 +688,8 @@ class SQLitePaymentRecoveryCapability:
             "INSERT INTO payment_recovery_confirmations "
             "(charge_id,user_id,admin_id,created_at,status) VALUES (?,?,?,?,'pending') "
             "ON CONFLICT(charge_id) DO UPDATE SET user_id=excluded.user_id,"
-            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
+            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending',"
+            "auto_renew=NULL,evidence_source=NULL,provider_bot_identity=NULL,provider_update_id=NULL "
             "WHERE payment_recovery_confirmations.status!='processing'",
             (charge_id, user_id, admin_id, _dump_dt(now)),
         )
@@ -672,7 +712,7 @@ class SQLitePaymentRecoveryCapability:
             return None
         stale = _dump_dt(now - timedelta(minutes=10))
         self._connection.execute(
-            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL "
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL,evidence_source=NULL,provider_bot_identity=NULL,provider_update_id=NULL "
             "WHERE charge_id=? AND status='processing' AND created_at<=? "
             "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
             "WHERE confirmed_payment_reviews.charge_id=? "
@@ -683,7 +723,8 @@ class SQLitePaymentRecoveryCapability:
             "INSERT INTO payment_recovery_confirmations "
             "(charge_id,user_id,admin_id,created_at,status) VALUES (?,?,?,?,'pending') "
             "ON CONFLICT(charge_id) DO UPDATE SET user_id=excluded.user_id,"
-            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending' "
+            "admin_id=excluded.admin_id,created_at=excluded.created_at,status='pending',"
+            "auto_renew=NULL,evidence_source=NULL,provider_bot_identity=NULL,provider_update_id=NULL "
             "WHERE payment_recovery_confirmations.status!='processing'",
             (charge_id, user_id, admin_id, _dump_dt(now)),
         )
@@ -691,7 +732,8 @@ class SQLitePaymentRecoveryCapability:
 
     def claim_confirmation(
         self, *, charge_id: str, admin_id: int, user_id: int,
-        auto_renew: bool, now: datetime
+        auto_renew: bool, bot_identity: str,
+        keys: tuple[tuple[str, bytes], ...], now: datetime
     ) -> bool:
         self._require_locked_user(user_id)
         if type(auto_renew) is not bool:
