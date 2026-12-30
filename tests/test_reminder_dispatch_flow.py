@@ -246,8 +246,8 @@ def test_confirmed_success_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
             "SELECT status FROM external_operations WHERE operation_id=?",
             (str(claim.operation_id),),
         ).fetchone()[0]
-        occurrence_state = db.execute(
-            "SELECT occurrence_state FROM reminder_deliveries WHERE occurrence_id=?",
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
             (str(claim.occurrence_id),),
         ).fetchone()[0]
         revision = db.execute(
@@ -255,7 +255,7 @@ def test_confirmed_success_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
             (USER_ID,),
         ).fetchone()[0]
     assert status == ExternalOperationStatus.SUCCEEDED.value
-    assert occurrence_state == "superseded"
+    assert occurrence_count == 0
     assert revision == 1
 
 
@@ -278,7 +278,12 @@ def test_ambiguous_result_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
             "SELECT status FROM external_operations WHERE operation_id=?",
             (str(claim.operation_id),),
         ).fetchone()[0]
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
     assert status == ExternalOperationStatus.UNKNOWN.value
+    assert occurrence_count == 0
 
 
 def test_expired_running_operation_can_be_quarantined_after_fence_block(tmp_path):
