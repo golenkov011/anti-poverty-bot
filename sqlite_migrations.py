@@ -32,6 +32,9 @@ def _load_verified_manifest(manifest_path):
     if not isinstance(manifest, dict):
         raise SQLiteSchemaReadinessError("SQLite migration manifest root must be an object")
 
+    if not isinstance(manifest, dict):
+        raise SQLiteSchemaReadinessError("SQLite migration manifest root must be an object")
+
     if (
         manifest.get("format_version") != 1
         or manifest.get("backend") != "sqlite"

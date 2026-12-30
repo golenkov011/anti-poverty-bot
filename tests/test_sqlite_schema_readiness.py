@@ -124,3 +124,11 @@ def test_readiness_fails_when_revision_data_is_not_a_positive_integer(tmp_path):
 
     with pytest.raises(SQLiteSchemaReadinessError, match="Revision data is invalid"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
+def test_readiness_rejects_non_object_manifest(tmp_path):
+    manifest = tmp_path / "invalid-manifest.json"
+    manifest.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="root must be an object"):
+        check_sqlite_schema_readiness(tmp_path / "unused.sqlite3", manifest)
