@@ -121,6 +121,21 @@ def test_readiness_fails_on_receipt_checksum_conflict(tmp_path):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
 
 
+def test_recovery_provenance_trigger_rejects_partial_provider_identity(tmp_path):
+    database = tmp_path / "partial-provider-identity.sqlite3"
+    _seed_ready_database(database)
+
+    with sqlite3.connect(database) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="invalid payment recovery evidence"):
+            conn.execute(
+                "INSERT INTO payment_recovery_confirmations "
+                "(charge_id,user_id,admin_id,auto_renew,created_at,status,evidence_source,"
+                "provider_bot_identity,provider_update_id) "
+                "VALUES ('partial-provider',1,7,0,'2026-12-30T00:00:00Z','processing',"
+                "'provider_receipt','test-bot',NULL)"
+            )
+
+
 def test_readiness_fails_when_revision_column_is_missing(tmp_path):
     database = tmp_path / "missing-column.sqlite3"
     _seed_ready_database(database)
