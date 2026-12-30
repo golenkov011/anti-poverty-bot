@@ -3364,6 +3364,10 @@ def sqlite_capability_builder(
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
+    if purpose is TransactionPurpose.REMINDER_DISPATCH:
+        raise RuntimeError(
+            "SQLite reminder dispatch adapter is not implemented"
+        )
     if purpose is TransactionPurpose.READINESS:
         return SQLiteExternalOperationReadinessCapability(connection)
     if purpose is TransactionPurpose.USER_DATA:
