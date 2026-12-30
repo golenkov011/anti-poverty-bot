@@ -129,11 +129,6 @@ def test_readiness_fails_when_revision_column_is_missing(tmp_path):
         conn.execute(
             "CREATE TABLE action_tasks (task_id TEXT PRIMARY KEY, status TEXT NOT NULL)"
         )
-        conn.execute(
-            "CREATE TABLE payment_recovery_confirmations ("
-            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, admin_id BIGINT NOT NULL, "
-            "auto_renew INTEGER, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')"
-        )
 
     with pytest.raises(SQLiteSchemaReadinessError, match="task_revision"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
@@ -144,7 +139,7 @@ def test_readiness_is_read_only(tmp_path):
     _seed_ready_database(database)
     before = database.read_bytes()
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 4
     assert database.read_bytes() == before
 
 
@@ -155,7 +150,7 @@ def test_readiness_fails_on_unknown_extra_migration_receipt(tmp_path):
         conn.execute(
             "INSERT INTO schema_migrations "
             "(migration_key,checksum,applied_at,schema_version) VALUES (?,?,?,?)",
-            ("20261230_004_future", "f" * 64, "2026-12-30T00:00:00+00:00", 3),
+            ("20270101_001_future", "f" * 64, "2027-01-01T00:00:00+00:00", 5),
         )
 
     with pytest.raises(SQLiteSchemaReadinessError, match="history"):
@@ -194,6 +189,11 @@ def _seed_legacy_application_tables(path, *, include_action_tasks=True):
             conn.execute(
                 "CREATE TABLE action_tasks (task_id TEXT PRIMARY KEY, status TEXT NOT NULL)"
             )
+        conn.execute(
+            "CREATE TABLE payment_recovery_confirmations ("
+            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, admin_id BIGINT NOT NULL, "
+            "auto_renew INTEGER, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')"
+        )
 
 
 def test_manual_migration_requires_explicit_unversioned_baseline_confirmation(tmp_path):
@@ -215,11 +215,11 @@ def test_manual_migration_applies_exact_chain_and_is_idempotent(tmp_path):
 
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 3
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
+    ) == 4
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 4
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 2
+    ) == 4
 
 
 def test_manual_migration_refuses_partial_unversioned_external_schema(tmp_path):
