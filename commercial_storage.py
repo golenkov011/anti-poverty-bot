@@ -22,6 +22,7 @@ from payment_entitlement_evidence import (
     verify_existing_paid_entitlement,
 )
 from task_schedule import rebalance_overdue_tasks_in_transaction as _rebalance_overdue_tasks_in_transaction
+from payment_hmac_keyring import load_payment_hmac_keyring
 
 from storage import (
     get_db, _execute, _backend, _save_user_record, _validate_progress_payload,
@@ -1136,8 +1137,9 @@ def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100)
 
 def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact first-payment recovery only under an open authorization fence."""
-    if not charge_id or type(admin_id) is not int:
+    if not charge_id or type(admin_id) is not int or not isinstance(bot_identity, str) or not bot_identity:
         raise ValueError("Invalid payment recovery identity")
+    keyring = load_payment_hmac_keyring()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -1152,11 +1154,15 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
 
 
 def claim_payment_recovery_confirmation(
-    charge_id: str, admin_id: int, auto_renew: bool
+    charge_id: str, admin_id: int, auto_renew: bool, *, bot_identity: str
 ) -> bool:
     """Claim a recovery only after a fresh fence and exact evidence check."""
-    if not charge_id or type(admin_id) is not int or type(auto_renew) is not bool:
+    if (
+        not charge_id or type(admin_id) is not int or type(auto_renew) is not bool
+        or not isinstance(bot_identity, str) or not bot_identity
+    ):
         return False
+    keyring = load_payment_hmac_keyring()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -1167,7 +1173,8 @@ def claim_payment_recovery_confirmation(
         uow.payment.lock_payment_scope(user_id)
         return uow.recovery.claim_confirmation(
             charge_id=charge_id, admin_id=admin_id, user_id=user_id,
-            auto_renew=auto_renew, now=utc_now(),
+            auto_renew=auto_renew, bot_identity=bot_identity,
+            keys=keyring.keys, now=utc_now(),
         )
 
 
@@ -1203,7 +1210,9 @@ def release_payment_recovery_confirmation(charge_id: str, admin_id: int) -> bool
         )
 
 
-def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
+def recover_confirmed_first_payment(
+    charge_id: str, admin_id: int, *, bot_identity: str
+) -> bool:
     """Restore one exact first payment under the same locked lifecycle fence."""
     if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid payment recovery identity")
@@ -1216,7 +1225,8 @@ def recover_confirmed_first_payment(charge_id: str, admin_id: int) -> bool:
             raise ValueError("Payment recovery is blocked by the authorization fence")
         uow.payment.lock_payment_scope(user_id)
         recovered = uow.recovery.recover_first_payment(
-            charge_id=charge_id, admin_id=admin_id, user_id=user_id, now=utc_now()
+            charge_id=charge_id, admin_id=admin_id, user_id=user_id,
+            bot_identity=bot_identity, keys=keyring.keys, now=utc_now()
         )
         if not recovered:
             raise ValueError("Payment recovery evidence changed or is not eligible")
@@ -3730,8 +3740,9 @@ def mark_payment_refunded(charge_id: str) -> bool:
 
 def prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact renewal recovery only under an open authorization fence."""
-    if not charge_id or type(admin_id) is not int:
+    if not charge_id or type(admin_id) is not int or not isinstance(bot_identity, str) or not bot_identity:
         raise ValueError("Invalid renewal recovery identity")
+    keyring = load_payment_hmac_keyring()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -3745,7 +3756,9 @@ def prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int)
         )
 
 
-def recover_confirmed_renewal_payment(charge_id: str, admin_id: int) -> bool:
+def recover_confirmed_renewal_payment(
+    charge_id: str, admin_id: int, *, bot_identity: str
+) -> bool:
     """Extend one exact renewal under the same locked lifecycle fence."""
     if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid renewal recovery identity")
@@ -3758,7 +3771,8 @@ def recover_confirmed_renewal_payment(charge_id: str, admin_id: int) -> bool:
             raise ValueError("Renewal recovery is blocked by the authorization fence")
         uow.payment.lock_payment_scope(user_id)
         recovered = uow.recovery.recover_renewal_payment(
-            charge_id=charge_id, admin_id=admin_id, user_id=user_id, now=utc_now()
+            charge_id=charge_id, admin_id=admin_id, user_id=user_id,
+            bot_identity=bot_identity, keys=keyring.keys, now=utc_now()
         )
         if not recovered:
             raise ValueError("Renewal recovery evidence changed or is not eligible")
