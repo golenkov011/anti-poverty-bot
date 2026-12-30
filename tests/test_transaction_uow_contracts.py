@@ -151,17 +151,18 @@ def test_reminder_dispatch_is_a_dedicated_write_only_non_payment_purpose():
         validate_payment_transaction_purpose(purpose)
 
 
-def test_reminder_dispatch_uow_exposes_only_fence_occurrence_and_operation_capabilities():
+def test_reminder_dispatch_uow_exposes_only_fence_occurrence_operation_and_source_capabilities():
     from transaction_uow import (
         ReminderDispatchComposedUnitOfWork,
         ReminderOccurrenceCapability,
         ReminderExternalOperationCapability,
+        ReminderDispatchSourceCapability,
     )
 
     assert {
         name for name in dir(ReminderDispatchComposedUnitOfWork)
         if not name.startswith("_")
-    } == {"purpose", "authorization_fence", "occurrences", "external_operations"}
+    } == {"purpose", "authorization_fence", "occurrences", "external_operations", "source"}
 
     assert {
         name for name in dir(ReminderOccurrenceCapability)
@@ -174,6 +175,15 @@ def test_reminder_dispatch_uow_exposes_only_fence_occurrence_and_operation_capab
         "insert_occurrence_if_absent",
         "link_external_operation",
         "transition_occurrence_state",
+    }
+
+    assert {
+        name for name in dir(ReminderDispatchSourceCapability)
+        if not name.startswith("_")
+    } == {
+        "get_due_snapshot",
+        "get_dispatch_snapshot",
+        "advance_after_success",
     }
 
     assert {
