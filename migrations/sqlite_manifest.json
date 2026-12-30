@@ -15,7 +15,7 @@
       "file": "sqlite_reminder_source_revisions_v2.sql",
       "predecessor_schema_version": 1,
       "schema_version": 2,
-      "sha256": "6c03bfa499d60ec3671e8965d0293312f61de2055dc358e57335464b49e47670"
+      "sha256": "c0bd42734836ece09e6f8300344768710092373ace9677cdcf1844e839b5dd1e"
     }
   ]
 }
