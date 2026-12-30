@@ -670,14 +670,12 @@ class SQLiteReminderDispatchSourceCapability:
         self._connection = connection
         self._order = order
 
-    def _require_fence(self, user_id: int, *, allow_blocked: bool = False) -> None:
+    def _require_fence(self, user_id: int) -> None:
         _require_transaction(self._connection)
         if type(user_id) is not int or user_id <= 0:
             raise ValueError("user_id must be a positive integer")
         if self._order.fence_user_id != user_id:
             raise RuntimeError("same-user Authorization Fence must be locked first")
-        if not allow_blocked and self._order.fence_dispatch_blocked is not False:
-            raise RuntimeError("reminder dispatch is blocked by the Authorization Fence")
 
     def _has_paid_access(self, user_id: int, privacy_version: str, now: datetime) -> bool:
         if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
@@ -824,7 +822,7 @@ class SQLiteReminderDispatchSourceCapability:
         if row["occurrence_state"] != ReminderOccurrenceState.ACTIVE.value:
             return False
         user_id = int(row["user_id"])
-        self._require_fence(user_id, allow_blocked=True)
+        self._require_fence(user_id)
         if self._order.fence_dispatch_blocked is not False:
             self._connection.execute(
                 "UPDATE reminder_deliveries SET occurrence_state='superseded',updated_at=? "
