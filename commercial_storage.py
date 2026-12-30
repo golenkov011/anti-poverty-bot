@@ -1127,7 +1127,7 @@ def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100)
         if user_id is None:
             return _execute(
                 conn,
-                "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+                "SELECT charge_id,user_id,currency,amount,is_recurring,"
                 "is_first_recurring,expires_at,reason,status,created_at "
                 "FROM confirmed_payment_reviews WHERE status='needs_review' "
                 "ORDER BY created_at LIMIT ?",

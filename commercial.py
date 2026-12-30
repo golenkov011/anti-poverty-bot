@@ -563,12 +563,9 @@ async def _scan_multiple_paid_invoice_payloads(
                 "plan": intent["plan"],
                 "amount": amount,
                 "payment_count": 0,
-                "charge_ids": [],
                 "latest_date": None,
             })
             chain["payment_count"] += 1
-            if len(chain["charge_ids"]) < 3:
-                chain["charge_ids"].append(charge_id)
             transaction_date = getattr(transaction, "date", None)
             if isinstance(transaction_date, (int, float)):
                 date_value = datetime.fromtimestamp(transaction_date, tz=timezone.utc)
@@ -2551,8 +2548,7 @@ async def admin_subscription_audit(message: Message):
             lines.append(
                 f"• {chain['plan']}: {chain['amount']} XTR; "
                 f"платежей в цепочке: {chain['payment_count']}\n"
-                f"  примеры charge ID: {', '.join(chain['charge_ids'])}; "
-                f"последняя дата в просмотренной истории: {latest}"
+                f"  последняя дата в просмотренной истории: {latest}"
             )
         if len(finding["chains"]) > 5:
             lines.append("  Показаны первые 5 разных payload.")
