@@ -7,7 +7,10 @@ from sqlite_transaction_session import (
     SQLiteTransactionSessionFactory,
 )
 from transaction_manager import DefaultTransactionManager
-from transaction_uow import PaymentCapabilitySet, PaymentRefundCapabilitySet, TransactionPurpose
+from transaction_uow import (
+    PaymentCapabilitySet, PaymentRefundCapabilitySet, ReminderDispatchCapabilitySet,
+    TransactionPurpose,
+)
 
 
 class _Fence:
@@ -172,9 +175,73 @@ def _connection():
     return sqlite3.connect(":memory:", factory=_TrackedConnection)
 
 
+
+
+class _ReminderOccurrences:
+    def assert_reminder_fence_locked(self, user_id):
+        return None
+
+    def list_due_occurrences(self, **kwargs):
+        return ()
+
+    def get_occurrence(self, occurrence_id):
+        return None
+
+    def lock_occurrence(self, occurrence_id):
+        return None
+
+    def insert_occurrence_if_absent(self, occurrence):
+        return occurrence
+
+    def link_external_operation(self, occurrence_id, operation_id):
+        return None
+
+    def transition_occurrence_state(self, *args, **kwargs):
+        return False
+
+
+class _ReminderExternalOperations:
+    def assert_reminder_fence_locked(self, user_id):
+        return None
+
+    def get_operation(self, operation_id):
+        return None
+
+    def insert_operation(self, record, **kwargs):
+        return record
+
+    def claim_operation(self, **kwargs):
+        return None
+
+    def transition_operation(self, **kwargs):
+        return None
+
+    def release_expired_claimed_operation(self, **kwargs):
+        return None
+
+    def expire_running_operation(self, **kwargs):
+        return None
+
+    def mark_operation_needs_review(self, **kwargs):
+        return None
+
+    def reconcile_unknown(self, **kwargs):
+        return None
+
+
+def _reminder_capabilities():
+    return ReminderDispatchCapabilitySet(
+        authorization_fence=_Fence(),
+        occurrences=_ReminderOccurrences(),
+        external_operations=_ReminderExternalOperations(),
+    )
+
+
 def _builder(connection, purpose):
     if purpose is TransactionPurpose.READINESS:
         return _Readiness()
+    if purpose is TransactionPurpose.REMINDER_DISPATCH:
+        return _reminder_capabilities()
     if purpose is TransactionPurpose.REFUND:
         return PaymentRefundCapabilitySet(
             authorization_fence=_Fence(),
@@ -626,3 +693,45 @@ def test_manager_recovery_uow_exposes_only_fenced_recovery_capabilities():
     assert connection.commit_calls == 1
     assert connection.rollback_calls == 0
     assert connection.close_calls == 1
+
+
+def test_reminder_dispatch_session_builds_only_its_capability_set():
+    connection = _connection()
+    session = SQLiteTransactionSession(connection, _builder)
+    session.begin(read_only=False)
+
+    capabilities = session.reminder_dispatch_capabilities()
+
+    assert isinstance(capabilities, ReminderDispatchCapabilitySet)
+    assert isinstance(capabilities.authorization_fence, _Fence)
+    assert isinstance(capabilities.occurrences, _ReminderOccurrences)
+    assert isinstance(capabilities.external_operations, _ReminderExternalOperations)
+    with pytest.raises(RuntimeError, match="already built"):
+        session.reminder_dispatch_capabilities()
+
+    session.commit()
+    session.close()
+
+
+def test_reminder_dispatch_capabilities_reject_read_only_session():
+    connection = _connection()
+    session = SQLiteTransactionSession(connection, _builder)
+    session.begin(read_only=True)
+
+    with pytest.raises(RuntimeError, match="write transaction"):
+        session.reminder_dispatch_capabilities()
+
+    session.rollback()
+    session.close()
+
+
+def test_reminder_dispatch_manager_composes_narrow_fenced_uow():
+    manager = DefaultTransactionManager(_factory())
+
+    with manager.reminder_dispatch_unit_of_work() as uow:
+        assert uow.purpose is TransactionPurpose.REMINDER_DISPATCH
+        assert isinstance(uow.authorization_fence, _Fence)
+        assert isinstance(uow.occurrences, _ReminderOccurrences)
+        assert isinstance(uow.external_operations, _ReminderExternalOperations)
+        assert not hasattr(uow, "payment")
+        assert not hasattr(uow, "payment_intents")
