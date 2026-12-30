@@ -4976,7 +4976,8 @@ def test_cross_user_update_id_conflict_blocks_provider_receipt_recovery(commerci
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
     _record_recovery_subscription_receipt(
-        user_id, payload, state="active", update_id=8203
+        user_id, payload, state="active", update_id=8203,
+        status="processed", chain_initial_charge_id=charge,
     )
 
     # Telegram update_id is unique per bot, so a collision attributed to
