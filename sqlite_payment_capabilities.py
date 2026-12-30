@@ -758,7 +758,22 @@ class SQLitePaymentRecoveryCapability:
         renewal_state = None if first_mode is not None else self._renewal_state(candidate, now)
         if first_mode is None and renewal_state is None:
             return False
-        if auto_renew:
+        chain_initial_charge_id = (
+            renewal_state[0]["telegram_charge_id"] if renewal_state is not None else None
+        )
+        evidence = self._provider_evidence(
+            candidate=candidate, user_id=user_id, bot_identity=bot_identity,
+            keys=keys, chain_initial_charge_id=chain_initial_charge_id,
+        )
+        if evidence.ambiguous:
+            return False
+        if evidence.source == "provider_receipt":
+            if auto_renew != evidence.auto_renew:
+                return False
+            effective_auto_renew = evidence.auto_renew
+        else:
+            effective_auto_renew = auto_renew
+        if effective_auto_renew:
             consented = (
                 self._first_consent_state(candidate, now) is True
                 if first_mode is not None
@@ -767,16 +782,19 @@ class SQLitePaymentRecoveryCapability:
             if not consented:
                 return False
         updated = self._connection.execute(
-            "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=?,created_at=? "
+            "UPDATE payment_recovery_confirmations SET status='processing',auto_renew=?,created_at=?,"
+            "evidence_source=?,provider_bot_identity=?,provider_update_id=? "
             "WHERE charge_id=? AND admin_id=? AND user_id=? AND status='pending' AND created_at=?",
-            (1 if auto_renew else 0, _dump_dt(now), charge_id, admin_id, user_id, row["created_at"]),
+            (1 if effective_auto_renew else 0, _dump_dt(now), evidence.source,
+             evidence.bot_identity, evidence.update_id, charge_id, admin_id, user_id, row["created_at"]),
         )
         return updated.rowcount == 1
 
     def release_confirmation(self, *, charge_id: str, admin_id: int, user_id: int) -> bool:
         self._require_locked_user(user_id)
         updated = self._connection.execute(
-            "UPDATE payment_recovery_confirmations SET status='pending' "
+            "UPDATE payment_recovery_confirmations SET status='pending',auto_renew=NULL,"
+            "evidence_source=NULL,provider_bot_identity=NULL,provider_update_id=NULL "
             "WHERE charge_id=? AND admin_id=? AND user_id=? AND status='processing' "
             "AND EXISTS (SELECT 1 FROM confirmed_payment_reviews "
             "WHERE confirmed_payment_reviews.charge_id=? "
@@ -787,7 +805,8 @@ class SQLitePaymentRecoveryCapability:
 
     def _confirmation(self, charge_id: str, admin_id: int, user_id: int):
         return self._connection.execute(
-            "SELECT admin_id,user_id,auto_renew,status FROM payment_recovery_confirmations "
+            "SELECT admin_id,user_id,auto_renew,status,evidence_source,"
+            "provider_bot_identity,provider_update_id FROM payment_recovery_confirmations "
             "WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
@@ -827,7 +846,8 @@ class SQLitePaymentRecoveryCapability:
         return actual == expected
 
     def recover_first_payment(
-        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+        self, *, charge_id: str, admin_id: int, user_id: int,
+        bot_identity: str, keys: tuple[tuple[str, bytes], ...], now: datetime
     ) -> bool:
         self._require_locked_user(user_id)
         confirmation = self._confirmation(charge_id, admin_id, user_id)
@@ -841,6 +861,10 @@ class SQLitePaymentRecoveryCapability:
         mode = self._first_mode(candidate, now)
         if mode is None or candidate["user_id"] != user_id:
             raise ValueError("Payment review evidence is missing or inconsistent")
+        evidence = self._provider_evidence(
+            candidate=candidate, user_id=user_id, bot_identity=bot_identity, keys=keys
+        )
+        self._require_same_recovery_evidence(confirmation, evidence)
         if not self._first_chain_matches(candidate):
             raise ValueError("Payment recovery chain identity is inconsistent")
         if confirmation["auto_renew"] == 1 and self._first_consent_state(candidate, now) is not True:
@@ -944,7 +968,8 @@ class SQLitePaymentRecoveryCapability:
         return True
 
     def recover_renewal_payment(
-        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+        self, *, charge_id: str, admin_id: int, user_id: int,
+        bot_identity: str, keys: tuple[tuple[str, bytes], ...], now: datetime
     ) -> bool:
         self._require_locked_user(user_id)
         confirmation = self._confirmation(charge_id, admin_id, user_id)
@@ -959,6 +984,11 @@ class SQLitePaymentRecoveryCapability:
         if state is None or candidate["user_id"] != user_id:
             raise ValueError("Renewal payment evidence is missing or inconsistent")
         current, original, chain_rows = state
+        evidence = self._provider_evidence(
+            candidate=candidate, user_id=user_id, bot_identity=bot_identity,
+            keys=keys, chain_initial_charge_id=current["telegram_charge_id"],
+        )
+        self._require_same_recovery_evidence(confirmation, evidence)
         auto_renew = confirmation["auto_renew"]
         if auto_renew == 1 and self._payment_consent_state(original, now) is not True:
             return False
