@@ -65,7 +65,7 @@ def rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime, ex
             new_due_at = iso(candidate)
             updated = execute(
                 conn,
-                "UPDATE action_tasks SET due_at=? "
+                "UPDATE action_tasks SET due_at=?,task_revision=task_revision+1 "
                 "WHERE task_id=? AND user_id=? AND status='open' "
                 "AND due_at=? AND schedule_locked=0",
                 (new_due_at, row["task_id"], user_id, row["due_at"]),
@@ -73,9 +73,10 @@ def rebalance_overdue_tasks_in_transaction(conn, user_id: int, now: datetime, ex
             if updated.rowcount == 1:
                 execute(
                     conn,
-                    "UPDATE task_reminders SET next_at=?,last_sent_at=NULL "
+                    "UPDATE task_reminders SET next_at=?,last_sent_at=NULL,"
+                    "schedule_revision=schedule_revision+CASE WHEN next_at<>? THEN 1 ELSE 0 END "
                     "WHERE task_id=? AND user_id=?",
-                    (new_due_at, row["task_id"], user_id),
+                    (new_due_at, new_due_at, row["task_id"], user_id),
                 )
                 execute(
                     conn,

@@ -703,7 +703,7 @@ class SQLiteUserDataPaidFollowupCapability:
             )
         completed_at = now.astimezone(timezone.utc).isoformat()
         updated = self._connection.execute(
-            "UPDATE action_tasks SET status='done',completed_at=? "
+            "UPDATE action_tasks SET status='done',completed_at=?,task_revision=task_revision+1 "
             "WHERE user_id=? AND task_id=? AND status='open'",
             (completed_at, user_id, task_id),
         )
@@ -712,7 +712,9 @@ class SQLiteUserDataPaidFollowupCapability:
                 task_title=None, done=0, total=0, adjusted_count=0,
             )
         self._connection.execute(
-            "UPDATE task_reminders SET enabled=0 WHERE task_id=? AND user_id=?",
+            "UPDATE task_reminders SET enabled=0,"
+            "schedule_revision=schedule_revision+CASE WHEN enabled<>0 THEN 1 ELSE 0 END "
+            "WHERE task_id=? AND user_id=?",
             (task_id, user_id),
         )
         # Reuse the canonical scheduling policy on this same connection and transaction.
@@ -744,16 +746,18 @@ class SQLiteUserDataPaidFollowupCapability:
             raise ValueError("Task reschedule must be between 1 and 30 days")
         new_due_at = (now.astimezone(timezone.utc) + timedelta(days=days_from_today)).isoformat()
         current = self._connection.execute(
-            "SELECT due_at FROM action_tasks "
+            "SELECT due_at,schedule_locked FROM action_tasks "
             "WHERE user_id=? AND task_id=? AND status='open'",
             (user_id, task_id),
         ).fetchone()
         if current is None:
             return False
         updated = self._connection.execute(
-            "UPDATE action_tasks SET due_at=?,schedule_locked=1 "
-            "WHERE user_id=? AND task_id=? AND status='open' AND due_at=?",
-            (new_due_at, user_id, task_id, current[0]),
+            "UPDATE action_tasks SET due_at=?,schedule_locked=1,"
+            "task_revision=task_revision+1 "
+            "WHERE user_id=? AND task_id=? AND status='open' AND due_at=? "
+            "AND (due_at<>? OR schedule_locked<>1)",
+            (new_due_at, user_id, task_id, current["due_at"], new_due_at),
         )
         if updated.rowcount != 1:
             return False
@@ -765,8 +769,12 @@ class SQLiteUserDataPaidFollowupCapability:
              now.astimezone(timezone.utc).isoformat()),
         )
         self._connection.execute(
-            "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
-            "VALUES (?,?,1,?,NULL) ON CONFLICT(task_id) DO UPDATE SET "
+            "INSERT INTO task_reminders "
+            "(task_id,user_id,enabled,next_at,last_sent_at,schedule_revision) "
+            "VALUES (?,?,1,?,NULL,1) ON CONFLICT(task_id) DO UPDATE SET "
+            "schedule_revision=task_reminders.schedule_revision+CASE "
+            "WHEN task_reminders.enabled<>1 OR task_reminders.next_at<>excluded.next_at "
+            "THEN 1 ELSE 0 END,"
             "user_id=excluded.user_id,enabled=1,next_at=excluded.next_at,last_sent_at=NULL",
             (task_id, user_id, new_due_at),
         )
