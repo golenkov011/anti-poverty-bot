@@ -18,6 +18,7 @@ from user_data_preference_contracts import (
 )
 from uuid import UUID
 
+from reminder_repository import ReminderOccurrence, ReminderOccurrenceRepository, ReminderOccurrenceState
 from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationIdentity,
@@ -54,6 +55,7 @@ class TransactionPurpose(StrEnum):
     REFUND = "refund"
     USER_DATA = "user_data"
     PAYMENT_RECOVERY = "payment_recovery"
+    REMINDER_DISPATCH = "reminder_dispatch"
 
 
 _PAYMENT_WRITE_PURPOSES = frozenset({
@@ -72,7 +74,7 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("write must be bool")
     if purpose is TransactionPurpose.READINESS and write:
         raise ValueError("READINESS transactions are strictly read-only")
-    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND, TransactionPurpose.USER_DATA, TransactionPurpose.PAYMENT_RECOVERY} and not write:
+    if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND, TransactionPurpose.USER_DATA, TransactionPurpose.PAYMENT_RECOVERY, TransactionPurpose.REMINDER_DISPATCH} and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
@@ -617,6 +619,85 @@ class ReminderExternalOperationCapability(Protocol):
         ...
 
 
+
+
+@runtime_checkable
+class ReminderExternalOperationCapability(Protocol):
+    """ExternalOperation subset bound to a previously acquired reminder fence.
+
+    This capability owns no fence lock itself. Every method verifies that the
+    same user's Authorization Fence was acquired first in this transaction.
+    """
+
+    def assert_reminder_fence_locked(self, user_id: int) -> None:
+        ...
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        ...
+
+    def insert_operation(
+        self, record: ExternalOperationRecord, *,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def claim_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime, owner_id: str,
+        lease_token: UUID, lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        ...
+
+    def transition_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        target: ExternalOperationStatus, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def mark_operation_needs_review(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+    def reconcile_unknown(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, target: ExternalOperationStatus,
+        evidence: VerifiedExternalOperationEvidence, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        ...
+
+
+@runtime_checkable
+class ReminderOccurrenceCapability(ReminderOccurrenceRepository, Protocol):
+    """Occurrence projection capability; its first lock is the user fence."""
+
+    def assert_reminder_fence_locked(self, user_id: int) -> None:
+        ...
+
+    def lock_occurrence(self, occurrence_id: UUID) -> ReminderOccurrence:
+        ...
+
+
 @runtime_checkable
 class AuthorizationFenceCapability(Protocol):
     """Per-user fence access scoped to the caller-owned transaction.
@@ -1094,6 +1175,15 @@ class UserDataComposedUnitOfWork(ComposedUnitOfWork, Protocol):
 
 
 @runtime_checkable
+class ReminderDispatchComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    """Fence-first reminder dispatch transaction; no payment or product context."""
+
+    authorization_fence: AuthorizationFenceCapability
+    occurrences: ReminderOccurrenceCapability
+    external_operations: ReminderExternalOperationCapability
+
+
+@runtime_checkable
 class PaymentComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     """Payment-only composition: Payment and ExternalOperation share one UoW."""
 
@@ -1232,6 +1322,15 @@ class UserDataCapabilitySet:
 
 
 @dataclass(frozen=True, slots=True)
+class ReminderDispatchCapabilitySet:
+    """Exact capabilities exposed only to REMINDER_DISPATCH."""
+
+    authorization_fence: AuthorizationFenceCapability
+    occurrences: ReminderOccurrenceCapability
+    external_operations: ReminderExternalOperationCapability
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentCapabilitySet:
     """Exact capabilities exposed by a backend for one payment UoW."""
 
@@ -1259,6 +1358,10 @@ class TransactionBackendSession(Protocol):
 
     def user_data_capabilities(self) -> UserDataCapabilitySet:
         """Return only user-data and authorization-fence capabilities."""
+        ...
+
+    def reminder_dispatch_capabilities(self) -> ReminderDispatchCapabilitySet:
+        """Return only the fence-first occurrence and ExternalOperation capabilities."""
         ...
 
     def payment_capabilities(
@@ -1321,6 +1424,12 @@ class TransactionManager(Protocol):
         self,
     ) -> AbstractContextManager[UserDataComposedUnitOfWork]:
         """Open a write transaction with user-data and fence capabilities only."""
+        ...
+
+    def reminder_dispatch_unit_of_work(
+        self,
+    ) -> AbstractContextManager[ReminderDispatchComposedUnitOfWork]:
+        """Open a write transaction with only reminder-dispatch capabilities."""
         ...
 
     def payment_unit_of_work(
