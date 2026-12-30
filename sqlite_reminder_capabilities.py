@@ -21,6 +21,7 @@ from external_operation import (
     expire_running_external_operation,
     finish_external_operation,
     mark_external_operation_needs_review,
+    mark_external_operation_running,
     reconcile_external_operation,
     release_expired_claimed_external_operation,
 )
@@ -472,10 +473,16 @@ class SQLiteReminderExternalOperationCapability:
             raise LookupError("reminder ExternalOperation not found")
         if current.status is not expected_status or current.fencing_version != expected_fencing_version:
             raise GenerationConflict("reminder ExternalOperation transition compare-and-swap failed")
-        updated = finish_external_operation(
-            current, target=target, now=now, lease_token=expected_lease_token,
-            fencing_version=expected_fencing_version,
-        )
+        if target is ExternalOperationStatus.RUNNING:
+            updated = mark_external_operation_running(
+                current, now=now, lease_token=expected_lease_token,
+                fencing_version=expected_fencing_version,
+            )
+        else:
+            updated = finish_external_operation(
+                current, target=target, now=now, lease_token=expected_lease_token,
+                fencing_version=expected_fencing_version,
+            )
         return self._persist_transition(
             current, updated, expected_status=expected_status,
             expected_fencing_version=expected_fencing_version,
