@@ -175,6 +175,7 @@ def test_reminder_dispatch_uow_exposes_only_fence_occurrence_operation_and_sourc
         "insert_occurrence_if_absent",
         "link_external_operation",
         "transition_occurrence_state",
+        "purge_after_blocked_dispatch",
     }
 
     assert {
