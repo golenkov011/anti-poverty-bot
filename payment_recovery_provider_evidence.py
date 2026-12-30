@@ -17,6 +17,13 @@ _REFERENCE_KIND = "telegram_subscription_invoice_payload"
 _SUPPORTED_DIGEST = "hmac-sha256-v1"
 
 
+def _field(row, name: str):
+    try:
+        return row[name]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class PaymentRecoveryProviderEvidence:
     source: str
@@ -52,13 +59,13 @@ def resolve_payment_recovery_provider_evidence(
     retained_keys = dict(keys)
     matches: list[PaymentRecoveryProviderEvidence] = []
     for row in rows:
-        row_bot = row.get("bot_identity")
-        row_user = row.get("user_id")
+        row_bot = _field(row, "bot_identity")
+        row_user = _field(row, "user_id")
         if row_bot != bot_identity or row_user != user_id:
             continue
 
-        algorithm = row.get("digest_algorithm_version")
-        key_version = row.get("digest_key_version")
+        algorithm = _field(row, "digest_algorithm_version")
+        key_version = _field(row, "digest_key_version")
         key = retained_keys.get(key_version) if isinstance(key_version, str) else None
         if algorithm != _SUPPORTED_DIGEST or key is None:
             return PaymentRecoveryProviderEvidence(
@@ -73,11 +80,11 @@ def resolve_payment_recovery_provider_evidence(
             reference_kind=_REFERENCE_KIND,
             provider_reference=invoice_payload,
         ).value
-        stored = row.get("payload_digest")
+        stored = _field(row, "payload_digest")
         if not isinstance(stored, str) or not hmac.compare_digest(stored, expected):
             continue
 
-        update_id = row.get("update_id")
+        update_id = _field(row, "update_id")
         if type(update_id) is not int or update_id < 0:
             return PaymentRecoveryProviderEvidence(
                 source="ambiguous", ambiguous=True,
@@ -88,7 +95,7 @@ def resolve_payment_recovery_provider_evidence(
                 source="ambiguous", ambiguous=True,
                 reason="conflicting_provider_update_identity",
             )
-        status = row.get("status")
+        status = _field(row, "status")
         if status == "needs_review":
             return PaymentRecoveryProviderEvidence(
                 source="ambiguous", ambiguous=True,
@@ -99,13 +106,13 @@ def resolve_payment_recovery_provider_evidence(
                 source="ambiguous", ambiguous=True,
                 reason="unsupported_provider_receipt_status",
             )
-        state = row.get("state")
+        state = _field(row, "state")
         if state not in {"active", "canceled"}:
             return PaymentRecoveryProviderEvidence(
                 source="ambiguous", ambiguous=True,
                 reason="provider_state_does_not_map_to_auto_renew",
             )
-        receipt_chain = row.get("chain_initial_charge_id")
+        receipt_chain = _field(row, "chain_initial_charge_id")
         if (
             chain_initial_charge_id is not None
             and receipt_chain is not None
