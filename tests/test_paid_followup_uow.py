@@ -226,11 +226,13 @@ def _calendar_connection(*, consent=True, blocked=False, active=True):
         CREATE TABLE action_tasks (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
             due_at TEXT NOT NULL, status TEXT NOT NULL, completed_at TEXT,
-            created_at TEXT NOT NULL, schedule_locked INTEGER NOT NULL DEFAULT 0
+            created_at TEXT NOT NULL, schedule_locked INTEGER NOT NULL DEFAULT 0,
+            task_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE task_reminders (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
-            next_at TEXT NOT NULL, last_sent_at TEXT
+            next_at TEXT NOT NULL, last_sent_at TEXT,
+            schedule_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE task_schedule_events (
             event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id INTEGER NOT NULL,
@@ -255,12 +257,12 @@ def _calendar_connection(*, consent=True, blocked=False, active=True):
             ((NOW + timedelta(days=30)).isoformat(),),
         )
     connection.execute(
-        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,0)",
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,0,1)",
         ("task-overdue",7,"Сократить расходы",(NOW-timedelta(days=1)).isoformat(),
          "open",None,now_text),
     )
     connection.execute(
-        "INSERT INTO task_reminders VALUES (?,?,1,?,?)",
+        "INSERT INTO task_reminders VALUES (?,?,1,?,?,1)",
         ("task-overdue",7,(NOW-timedelta(hours=1)).isoformat(),now_text),
     )
     connection.commit()
@@ -285,6 +287,12 @@ def test_calendar_rebalance_runs_under_current_consent_and_paid_entitlement():
     ).fetchone()
     assert reminder[0] == (NOW + timedelta(days=1)).isoformat()
     assert reminder[1] is None
+    assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id='task-overdue'"
+    ).fetchone()[0] == 2
+    assert connection.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id='task-overdue'"
+    ).fetchone()[0] == 2
     event = connection.execute(
         "SELECT source,old_due_at,new_due_at FROM task_schedule_events"
     ).fetchone()
@@ -315,6 +323,12 @@ def test_calendar_rebalance_fails_closed_without_consent_or_paid_access(connecti
         "SELECT due_at FROM action_tasks WHERE task_id='task-overdue'"
     ).fetchone()
     assert task[0] == (NOW-timedelta(days=1)).isoformat()
+    assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id='task-overdue'"
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id='task-overdue'"
+    ).fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM task_schedule_events").fetchone()[0] == 0
     connection.close()
 
