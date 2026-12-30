@@ -7,6 +7,7 @@ from reminder_dispatch import (
     finalize_reminder_success,
     finalize_reminder_unknown,
     prepare_occurrence_claim,
+    recover_active_occurrence,
 )
 from reminder_repository import ReminderSourceKind
 from sqlite_payment_capabilities import create_sqlite_transaction_manager
@@ -177,4 +178,50 @@ def test_source_change_after_claim_releases_unstarted_operation_without_sending(
             (str(claim.occurrence_id),),
         ).fetchone()[0]
     assert operation_status == ExternalOperationStatus.RETRYABLE_FAILURE.value
+    assert occurrence_state == "superseded"
+
+
+def test_recovery_expires_running_operation_to_unknown_without_retry(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is not None
+
+    recover_active_occurrence(
+        manager, claim.occurrence_id, privacy_version=PRIVACY_VERSION,
+        now=NOW + timedelta(minutes=6),
+    )
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.UNKNOWN.value
+
+
+def test_recovery_releases_claim_if_source_is_revoked_before_running(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_reminders SET enabled=0,schedule_revision=schedule_revision+1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    recover_active_occurrence(
+        manager, claim.occurrence_id, privacy_version=PRIVACY_VERSION, now=NOW,
+    )
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+        occurrence_state = db.execute(
+            "SELECT occurrence_state FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.RETRYABLE_FAILURE.value
     assert occurrence_state == "superseded"
