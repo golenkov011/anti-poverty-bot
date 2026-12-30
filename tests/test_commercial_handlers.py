@@ -1398,7 +1398,10 @@ def test_subscription_audit_groups_distinct_paid_invoice_payloads_read_only(monk
     assert "ПОДОЗРЕНИЕ НА НЕСКОЛЬКО ПЛАТЁЖНЫХ ЦЕПОЧЕК" in report
     assert "audit-payload-one" not in report
     assert "audit-payload-two" not in report
-    assert "примеры charge ID" in report
+    assert "примеры charge ID" not in report
+    assert "chain-one-first" not in report
+    assert "chain-one-renewal" not in report
+    assert "chain-two-first" not in report
     assert "Автоотмена и изменение доступа не выполнялись" in report
     assert "не подтверждает" in report.lower()
     assert bot.cancellations == []

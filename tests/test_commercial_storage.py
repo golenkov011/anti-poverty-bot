@@ -2963,6 +2963,7 @@ def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial
     rows = list_pending_telegram_payment_events()
     assert len(rows) == 1
     assert rows[0]["charge_id"] == "inbox-charge-1"
+    assert "payload" not in rows[0].keys()
     assert rows[0]["status"] == "needs_review"
     assert rows[0]["failure_reason"] == "activation interrupted"
 
