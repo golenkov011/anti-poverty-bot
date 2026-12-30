@@ -8,6 +8,7 @@ import pytest
 
 from sqlite_migrations import (
     SQLiteSchemaReadinessError,
+    apply_sqlite_migrations,
     check_sqlite_schema_readiness,
 )
 
@@ -132,3 +133,85 @@ def test_readiness_rejects_non_object_manifest(tmp_path):
 
     with pytest.raises(SQLiteSchemaReadinessError, match="root must be an object"):
         check_sqlite_schema_readiness(tmp_path / "unused.sqlite3", manifest)
+
+
+def _seed_legacy_application_tables(path, *, include_action_tasks=True):
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE user_reminders (user_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE task_reminders (task_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)"
+        )
+        if include_action_tasks:
+            conn.execute(
+                "CREATE TABLE action_tasks (task_id TEXT PRIMARY KEY, status TEXT NOT NULL)"
+            )
+
+
+def test_manual_migration_requires_explicit_unversioned_baseline_confirmation(tmp_path):
+    database = tmp_path / "unversioned.sqlite3"
+    _seed_legacy_application_tables(database)
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="explicit baseline confirmation"):
+        apply_sqlite_migrations(database, manifest_path=MANIFEST_PATH)
+
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone() is None
+
+
+def test_manual_migration_applies_exact_chain_and_is_idempotent(tmp_path):
+    database = tmp_path / "migration-chain.sqlite3"
+    _seed_legacy_application_tables(database)
+
+    assert apply_sqlite_migrations(
+        database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+    ) == 2
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 2
+    assert apply_sqlite_migrations(
+        database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+    ) == 2
+
+
+def test_manual_migration_refuses_partial_unversioned_external_schema(tmp_path):
+    database = tmp_path / "partial-external.sqlite3"
+    _seed_legacy_application_tables(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY)")
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="unversioned external-operation"):
+        apply_sqlite_migrations(
+            database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+        )
+
+
+def test_manual_migration_preflights_required_application_tables(tmp_path):
+    database = tmp_path / "missing-application-table.sqlite3"
+    _seed_legacy_application_tables(database, include_action_tasks=False)
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="action_tasks"):
+        apply_sqlite_migrations(
+            database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+        )
+
+    with sqlite3.connect(database) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone() is None
+
+
+def test_manual_migration_refuses_empty_or_unknown_ledger(tmp_path):
+    database = tmp_path / "unknown-ledger.sqlite3"
+    _seed_legacy_application_tables(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "CREATE TABLE schema_migrations (migration_key TEXT PRIMARY KEY, "
+            "checksum TEXT NOT NULL, applied_at TEXT NOT NULL, schema_version INTEGER NOT NULL)"
+        )
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="history"):
+        apply_sqlite_migrations(
+            database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+        )
