@@ -686,15 +686,15 @@ class SQLiteReminderDispatchSourceCapability:
         _require_transaction(self._connection)
         if self._order.occurrence_id != str(occurrence_id):
             raise RuntimeError("reminder occurrence must be locked before source validation")
-        occurrence = self._connection.execute(
+        cursor = self._connection.execute(
             "SELECT * FROM reminder_deliveries WHERE occurrence_id=?",
             (str(occurrence_id),),
-        ).fetchone()
-        row = _row_dict(self._connection.execute(
-            "SELECT * FROM reminder_deliveries WHERE occurrence_id=?", (str(occurrence_id),)
-        ), occurrence)
+        )
+        row = _row_dict(cursor, cursor.fetchone())
         if row is None:
             raise LookupError("reminder occurrence not found")
+        if row["occurrence_state"] != ReminderOccurrenceState.ACTIVE.value:
+            return None
         user_id = int(row["user_id"])
         self._require_fence(user_id)
         if not self._has_paid_access(user_id, privacy_version, now):
