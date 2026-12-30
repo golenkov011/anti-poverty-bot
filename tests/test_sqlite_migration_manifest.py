@@ -12,6 +12,7 @@ MANIFEST_PATH = MIGRATIONS / "sqlite_manifest.json"
 BASELINE_KEY = "20261230_001_sqlite_external_operation"
 BASELINE_SHA256 = "611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5835"
 REVISION_KEY = "20261230_002_reminder_source_revisions"
+OCCURRENCE_KEY = "20261230_003_reminder_occurrence_external_operation_scope"
 
 
 def _manifest():
@@ -36,8 +37,8 @@ def test_sqlite_manifest_has_unique_contiguous_version_chain():
         assert entry["schema_version"] == current_version + 1
         current_version = entry["schema_version"]
 
-    assert current_version == 2
-    assert keys == [BASELINE_KEY, REVISION_KEY]
+    assert current_version == 3
+    assert keys == [BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY]
 
 
 def test_sqlite_manifest_checksums_match_exact_artifact_bytes():
@@ -84,3 +85,41 @@ def test_migration_artifact_leaves_receipt_and_transaction_to_runner():
 
     assert "insert into schema_migrations" not in sql
     assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+
+
+def test_reminder_occurrence_migration_rebuilds_operation_scope_and_preserves_children():
+    entry = _manifest()["migrations"][2]
+    sql = (MIGRATIONS / entry["file"]).read_text(encoding="utf-8").casefold()
+    assert entry["migration_key"] == OCCURRENCE_KEY
+    assert entry["predecessor_schema_version"] == 2
+    assert entry["schema_version"] == 3
+    assert "create table external_operations_v3" in sql
+    assert "insert into external_operations_v3" in sql
+    assert "drop table external_operations" in sql
+    assert "alter table external_operations_v3 rename to external_operations" in sql
+    assert "telegram_reminder_send" in sql
+    assert "generation_id is null" in sql
+    assert "create table reminder_deliveries" in sql
+    assert "references external_operations(operation_id)" in sql
+    assert "on delete restrict" in sql
+    for name in (
+        "idx_external_operations_status_lease_expires_at_updated_at_operation_id",
+        "idx_external_operations_status_updated_at_operation_id",
+        "idx_external_operations_domain_status_updated_at_operation_id",
+        "idx_external_operations_user_id_domain_created_at",
+        "idx_external_operations_workflow_id_where_workflow_id_not_null",
+        "idx_external_operations_generation_id_domain_status_where_generation_id_not_null",
+    ):
+        assert name in sql
+    assert "insert into schema_migrations" not in sql
+    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)
+
+
+def test_reminder_migration_runner_checks_foreign_keys_before_commit_and_restores_enforcement():
+    source = (ROOT / "sqlite_migrations.py").read_text(encoding="utf-8")
+    off = source.index('connection.execute("PRAGMA foreign_keys=OFF")')
+    begin = source.index('connection.execute("BEGIN IMMEDIATE")', off)
+    check = source.index('connection.execute("PRAGMA foreign_key_check")', begin)
+    commit = source.index("connection.commit()", check)
+    on = source.index('connection.execute("PRAGMA foreign_keys=ON")', commit)
+    assert off < begin < check < commit < on

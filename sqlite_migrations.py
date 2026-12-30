@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SUPPORTED_SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSION = 3
 _KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
 _REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
 _REQUIRED_EXTERNAL_OPERATION_TABLES = {
@@ -18,6 +18,7 @@ _REQUIRED_EXTERNAL_OPERATION_TABLES = {
     "external_operation_audit_events",
     "external_operation_notifications",
     "user_authorization_fences",
+    "reminder_deliveries",
 }
 _REQUIRED_REVISION_COLUMNS = {
     "user_reminders": ("schedule_revision",),
@@ -159,6 +160,51 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
                    for _, _, _, applied_at in actual_receipts)
         ):
             raise SQLiteSchemaReadinessError("SQLite migration history is unknown or conflicting")
+
+        reminder_columns = {
+            row["name"]: row
+            for row in connection.execute("PRAGMA table_info(reminder_deliveries)")
+        }
+        required_reminder_columns = {
+            "occurrence_id", "delivery_key", "source_kind", "source_id", "user_id",
+            "scheduled_at", "schedule_revision", "task_revision",
+            "external_operation_id", "occurrence_state", "created_at", "updated_at",
+        }
+        if not required_reminder_columns.issubset(reminder_columns):
+            raise SQLiteSchemaReadinessError("Reminder occurrence table structure is unsupported")
+        reminder_indexes = {
+            row["name"] for row in connection.execute("PRAGMA index_list(reminder_deliveries)")
+        }
+        required_reminder_indexes = {
+            "idx_reminder_deliveries_due_state_scheduled_occurrence",
+            "idx_reminder_deliveries_user_source_revision",
+        }
+        if not required_reminder_indexes.issubset(reminder_indexes):
+            raise SQLiteSchemaReadinessError("Reminder occurrence indexes are incomplete")
+        reminder_foreign_keys = list(connection.execute("PRAGMA foreign_key_list(reminder_deliveries)"))
+        if not any(
+            row["table"] == "external_operations"
+            and row["from"] == "external_operation_id"
+            and row["to"] == "operation_id"
+            and row["on_delete"].upper() == "RESTRICT"
+            for row in reminder_foreign_keys
+        ):
+            raise SQLiteSchemaReadinessError("Reminder occurrence ExternalOperation foreign key is missing")
+        reminder_trigger = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+            "AND name='trg_reminder_deliveries_identity_immutable_before_update'"
+        ).fetchone()
+        if reminder_trigger is None:
+            raise SQLiteSchemaReadinessError("Reminder occurrence identity trigger is missing")
+        operation_schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='external_operations'"
+        ).fetchone()
+        operation_sql = (operation_schema["sql"] or "").casefold() if operation_schema else ""
+        if (
+            "telegram_reminder_send" not in operation_sql
+            or "generation_id is null" not in operation_sql
+        ):
+            raise SQLiteSchemaReadinessError("Reminder ExternalOperation scope constraint is missing")
 
         for table_name, required_columns in _REQUIRED_REVISION_COLUMNS.items():
             table_columns = {
@@ -302,9 +348,11 @@ def apply_sqlite_migrations(
     try:
         connection = sqlite3.connect(database, timeout=5.0)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
-            raise SQLiteSchemaReadinessError("SQLite foreign-key enforcement is unavailable")
+        # The v3 parent-table rebuild must run with FK enforcement disabled.
+        # This PRAGMA is effective only before BEGIN; integrity is checked before COMMIT.
+        connection.execute("PRAGMA foreign_keys=OFF")
+        if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 0:
+            raise SQLiteSchemaReadinessError("SQLite foreign-key enforcement cannot be suspended for migration")
 
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -369,11 +417,17 @@ def apply_sqlite_migrations(
                     entry,
                     manifest_path.parent / entry["file"],
                 )
+            violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise SQLiteSchemaReadinessError("SQLite migration would leave foreign-key violations")
             connection.commit()
         except Exception:
             connection.rollback()
             raise
 
+        connection.execute("PRAGMA foreign_keys=ON")
+        if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+            raise SQLiteSchemaReadinessError("SQLite foreign-key enforcement could not be restored")
         connection.close()
         connection = None
         return check_sqlite_schema_readiness(database, manifest_path)

@@ -16,6 +16,13 @@
       "predecessor_schema_version": 1,
       "schema_version": 2,
       "sha256": "c0bd42734836ece09e6f8300344768710092373ace9677cdcf1844e839b5dd1e"
+    },
+    {
+      "migration_key": "20261230_003_reminder_occurrence_external_operation_scope",
+      "file": "sqlite_reminder_occurrence_external_operation_v3.sql",
+      "predecessor_schema_version": 2,
+      "schema_version": 3,
+      "sha256": "ae7d2d24f2766bccd830e309e67f2a63b5bfaa656c55454913ef2546973d15e2"
     }
   ]
 }

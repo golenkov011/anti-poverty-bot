@@ -36,11 +36,38 @@ def _seed_ready_database(path, manifest=None):
                     entry["schema_version"],
                 ),
             )
-        conn.execute("CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY, "
+            "domain TEXT, operation_type TEXT, user_id INTEGER, generation_id TEXT, "
+            "CHECK (operation_type != 'telegram_reminder_send' OR "
+            "(domain = 'operational' AND user_id IS NOT NULL AND generation_id IS NULL)))"
+        )
         conn.execute("CREATE TABLE external_operation_identity_aliases (operation_id TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE external_operation_audit_events (event_id TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE external_operation_notifications (notification_id TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE user_authorization_fences (user_id INTEGER PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE reminder_deliveries ("
+            "occurrence_id TEXT PRIMARY KEY, delivery_key TEXT NOT NULL UNIQUE, "
+            "source_kind TEXT NOT NULL, source_id TEXT NOT NULL, user_id INTEGER NOT NULL, "
+            "scheduled_at TEXT NOT NULL, schedule_revision INTEGER NOT NULL, task_revision INTEGER, "
+            "external_operation_id TEXT UNIQUE, occurrence_state TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+            "FOREIGN KEY (external_operation_id) REFERENCES external_operations(operation_id) "
+            "ON DELETE RESTRICT ON UPDATE RESTRICT)"
+        )
+        conn.execute(
+            "CREATE INDEX idx_reminder_deliveries_due_state_scheduled_occurrence "
+            "ON reminder_deliveries (occurrence_state, scheduled_at, occurrence_id)"
+        )
+        conn.execute(
+            "CREATE INDEX idx_reminder_deliveries_user_source_revision "
+            "ON reminder_deliveries (user_id, source_kind, source_id, schedule_revision, task_revision)"
+        )
+        conn.execute(
+            "CREATE TRIGGER trg_reminder_deliveries_identity_immutable_before_update "
+            "BEFORE UPDATE ON reminder_deliveries BEGIN SELECT RAISE(ABORT, 'immutable'); END"
+        )
         conn.execute(
             "CREATE TABLE user_reminders ("
             "user_id INTEGER PRIMARY KEY, schedule_revision INTEGER NOT NULL DEFAULT 1)"
@@ -59,7 +86,7 @@ def test_readiness_accepts_exact_supported_sqlite_schema(tmp_path):
     database = tmp_path / "ready.sqlite3"
     _seed_ready_database(database)
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 2
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
 
 
 def test_readiness_fails_when_migration_ledger_is_missing(tmp_path):
@@ -76,7 +103,7 @@ def test_readiness_fails_on_receipt_checksum_conflict(tmp_path):
     _seed_ready_database(database)
     with sqlite3.connect(database) as conn:
         conn.execute(
-            "UPDATE schema_migrations SET checksum=? WHERE schema_version=2",
+            "UPDATE schema_migrations SET checksum=? WHERE schema_version=3",
             ("0" * 64,),
         )
 
@@ -113,7 +140,7 @@ def test_readiness_fails_on_unknown_extra_migration_receipt(tmp_path):
         conn.execute(
             "INSERT INTO schema_migrations "
             "(migration_key,checksum,applied_at,schema_version) VALUES (?,?,?,?)",
-            ("20261230_003_future", "f" * 64, "2026-12-30T00:00:00+00:00", 3),
+            ("20261230_004_future", "f" * 64, "2026-12-30T00:00:00+00:00", 3),
         )
 
     with pytest.raises(SQLiteSchemaReadinessError, match="history"):
@@ -253,3 +280,30 @@ def test_manual_migration_rolls_back_baseline_when_revision_ddl_conflicts(tmp_pa
         }
     assert "schema_migrations" not in names
     assert "external_operations" not in names
+
+
+def test_readiness_fails_when_reminder_occurrence_index_is_missing(tmp_path):
+    database = tmp_path / "missing-reminder-index.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("DROP INDEX idx_reminder_deliveries_due_state_scheduled_occurrence")
+    with pytest.raises(SQLiteSchemaReadinessError, match="indexes are incomplete"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
+def test_readiness_fails_when_reminder_occurrence_foreign_key_is_missing(tmp_path):
+    database = tmp_path / "missing-reminder-fk.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("ALTER TABLE reminder_deliveries RENAME TO old_reminder_deliveries")
+        conn.execute(
+            "CREATE TABLE reminder_deliveries ("
+            "occurrence_id TEXT PRIMARY KEY, delivery_key TEXT NOT NULL UNIQUE, "
+            "source_kind TEXT NOT NULL, source_id TEXT NOT NULL, user_id INTEGER NOT NULL, "
+            "scheduled_at TEXT NOT NULL, schedule_revision INTEGER NOT NULL, task_revision INTEGER, "
+            "external_operation_id TEXT UNIQUE, occurrence_state TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        conn.execute("DROP TABLE old_reminder_deliveries")
+    with pytest.raises(SQLiteSchemaReadinessError, match="foreign key is missing"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
