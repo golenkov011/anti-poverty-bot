@@ -238,6 +238,11 @@ class ExternalOperationCoordinator:
             actor_ref_hash=actor_ref_hash,
             created_at=now,
         )
+        if (
+            envelope.operation_type == REMINDER_SEND_OPERATION_TYPE
+            and identity_aliases is not None
+        ):
+            raise ValueError("reminder operations do not use external-reference identity aliases")
         aliases = identity_aliases
         if envelope.domain is ExternalOperationDomain.PAYMENT and aliases is None:
             raise ValueError("PAYMENT prepare requires the complete HMAC dual-read alias set")
@@ -255,17 +260,21 @@ class ExternalOperationCoordinator:
         return uow.insert_operation(record, audit_event=audit)
 
     @staticmethod
-    def _require_caller_owned_payment_uow(envelope: ExternalOperationEnvelope) -> None:
-        """Standalone repository wrappers cannot safely own a payment transaction."""
+    def _require_caller_owned_uow(envelope: ExternalOperationEnvelope) -> None:
+        """Reject domains whose lock authority must be acquired by a composed caller."""
         if envelope.domain is ExternalOperationDomain.PAYMENT:
             raise RuntimeError(
                 "PAYMENT operations require a caller-owned composed UoW; "
                 "acquire PaymentTransactionCapability.lock_payment_scope first"
             )
+        if envelope.operation_type == REMINDER_SEND_OPERATION_TYPE:
+            raise RuntimeError(
+                "REMINDER operations require a caller-owned ReminderDispatch UoW"
+            )
 
     @staticmethod
     def _require_non_payment_standalone(envelope: ExternalOperationEnvelope) -> None:
-        ExternalOperationCoordinator._require_caller_owned_payment_uow(envelope)
+        ExternalOperationCoordinator._require_caller_owned_uow(envelope)
 
     def prepare(
         self,

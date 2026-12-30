@@ -477,6 +477,14 @@ class ExternalOperationEnvelope:
                 raise ValueError("reminder operation must be user-scoped")
             if self.generation_id is not None:
                 raise ValueError("reminder operation must not include generation_id")
+            if any(value is not None for value in (
+                self.external_reference_hash,
+                self.reference_algorithm_version,
+                self.reference_key_version,
+            )):
+                raise ValueError(
+                    "reminder operation must not include external reference identity"
+                )
         elif (self.user_id is None) != (self.generation_id is None):
             raise ValueError("OPERATIONAL user_id and generation_id must be supplied together")
         if self.external_reference_hash is not None:
