@@ -69,6 +69,7 @@ class _ReminderDispatchUnitOfWork:
     authorization_fence: AuthorizationFenceCapability
     occurrences: ReminderOccurrenceCapability
     external_operations: ReminderExternalOperationCapability
+    source: ReminderDispatchSourceCapability
 
     def validate_before_commit(self) -> None:
         self.external_operations.assert_ready_to_commit()
@@ -281,11 +282,14 @@ class DefaultTransactionManager:
                 raise TypeError("backend did not provide a reminder occurrence capability")
             if not isinstance(capabilities.external_operations, ReminderExternalOperationCapability):
                 raise TypeError("backend did not provide a reminder ExternalOperation capability")
+            if not isinstance(capabilities.source, ReminderDispatchSourceCapability):
+                raise TypeError("backend did not provide a reminder source capability")
             return _ReminderDispatchUnitOfWork(
                 purpose=purpose,
                 authorization_fence=capabilities.authorization_fence,
                 occurrences=capabilities.occurrences,
                 external_operations=capabilities.external_operations,
+                source=capabilities.source,
             )
 
         return self._unit_of_work(read_only=False, build=build)

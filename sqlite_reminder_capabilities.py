@@ -32,6 +32,7 @@ from external_operation_repository import (
 from generation_models import GenerationConflict, GenerationOperationFingerprint
 
 from reminder_repository import (
+    ReminderDispatchSourceSnapshot,
     ReminderOccurrence,
     ReminderOccurrenceConflict,
     ReminderOccurrenceState,
@@ -584,3 +585,205 @@ class SQLiteReminderExternalOperationCapability:
         raise ExternalOperationEvidenceError(
             "reminder sends require a reminder-specific verifier; generic reconciliation is forbidden"
         )
+
+
+class SQLiteReminderDispatchSourceCapability:
+    """Read fenced reminder sources and advance them only after a confirmed send."""
+
+    def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_fence(self, user_id: int) -> None:
+        _require_transaction(self._connection)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if self._order.fence_user_id != user_id or self._order.fence_dispatch_blocked is not False:
+            raise RuntimeError("an unblocked same-user Authorization Fence is required")
+
+    def _has_paid_access(self, user_id: int, privacy_version: str, now: datetime) -> bool:
+        if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
+            raise ValueError("privacy_version must be bounded and non-empty")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if fence is None or bool(fence[0]):
+            return False
+        consent = self._connection.execute(
+            "SELECT 1 FROM privacy_acceptances WHERE user_id=? AND version=?",
+            (user_id, privacy_version),
+        ).fetchone()
+        if consent is None:
+            return False
+        subscription = self._connection.execute(
+            "SELECT expires_at FROM subscriptions WHERE user_id=? AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return False
+        expires = _load_dt(str(subscription[0]))
+        return expires > now.astimezone(timezone.utc)
+
+    def _snapshot_from_row(self, row: dict[str, Any], source_kind: ReminderSourceKind) -> ReminderDispatchSourceSnapshot:
+        if source_kind is ReminderSourceKind.USER:
+            return ReminderDispatchSourceSnapshot(
+                source_kind=source_kind, source_id=str(row["user_id"]), user_id=int(row["user_id"]),
+                scheduled_at=_load_dt(str(row["next_at"])),
+                schedule_revision=int(row["schedule_revision"]),
+                task_revision=None, interval_hours=int(row["interval_hours"]),
+                timezone_name=str(row["timezone_name"]), daily_time=str(row["daily_time"]),
+            )
+        return ReminderDispatchSourceSnapshot(
+            source_kind=source_kind, source_id=str(row["task_id"]), user_id=int(row["user_id"]),
+            scheduled_at=_load_dt(str(row["next_at"])),
+            schedule_revision=int(row["schedule_revision"]),
+            task_revision=int(row["task_revision"]), interval_hours=int(row["interval_hours"]),
+            title=str(row["title"]), due_at=_load_dt(str(row["due_at"])),
+        )
+
+    def get_due_snapshot(
+        self, *, user_id: int, source_kind: ReminderSourceKind,
+        source_id: str, privacy_version: str, now: datetime
+    ) -> ReminderDispatchSourceSnapshot | None:
+        self._require_fence(user_id)
+        if not isinstance(source_kind, ReminderSourceKind):
+            raise TypeError("source_kind must be a ReminderSourceKind")
+        if not isinstance(source_id, str) or not source_id or source_id != source_id.strip():
+            raise ValueError("source_id must be canonical and non-empty")
+        if not self._has_paid_access(user_id, privacy_version, now):
+            return None
+        now_text = _dump_dt(now)
+        if source_kind is ReminderSourceKind.USER:
+            if source_id != str(user_id):
+                raise ValueError("USER source_id must equal user_id")
+            cursor = self._connection.execute(
+                "SELECT user_id,next_at,schedule_revision,interval_hours,timezone_name,daily_time "
+                "FROM user_reminders WHERE user_id=? AND enabled=1 AND next_at<=?",
+                (user_id, now_text),
+            )
+        else:
+            cursor = self._connection.execute(
+                "SELECT tr.task_id,tr.user_id,tr.next_at,tr.schedule_revision,at.task_revision,"
+                "at.title,at.due_at,ur.interval_hours "
+                "FROM task_reminders tr JOIN action_tasks at "
+                "ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+                "JOIN user_reminders ur ON ur.user_id=tr.user_id "
+                "WHERE tr.task_id=? AND tr.user_id=? AND tr.enabled=1 AND ur.enabled=1 "
+                "AND at.status='open' AND tr.next_at<=?",
+                (source_id, user_id, now_text),
+            )
+        row = _row_dict(cursor, cursor.fetchone())
+        return self._snapshot_from_row(row, source_kind) if row is not None else None
+
+    def get_dispatch_snapshot(
+        self, occurrence_id: UUID, *, privacy_version: str, now: datetime
+    ) -> ReminderDispatchSourceSnapshot | None:
+        _require_transaction(self._connection)
+        if self._order.occurrence_id != str(occurrence_id):
+            raise RuntimeError("reminder occurrence must be locked before source validation")
+        occurrence = self._connection.execute(
+            "SELECT * FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(occurrence_id),),
+        ).fetchone()
+        row = _row_dict(self._connection.execute(
+            "SELECT * FROM reminder_deliveries WHERE occurrence_id=?", (str(occurrence_id),)
+        ), occurrence)
+        if row is None:
+            raise LookupError("reminder occurrence not found")
+        user_id = int(row["user_id"])
+        self._require_fence(user_id)
+        if not self._has_paid_access(user_id, privacy_version, now):
+            return None
+        kind = ReminderSourceKind(row["source_kind"])
+        source_id = str(row["source_id"])
+        snapshot = self.get_due_snapshot(
+            user_id=user_id, source_kind=kind, source_id=source_id,
+            privacy_version=privacy_version, now=now,
+        )
+        if snapshot is None:
+            return None
+        if (
+            snapshot.scheduled_at != _load_dt(str(row["scheduled_at"]))
+            or snapshot.schedule_revision != int(row["schedule_revision"])
+            or snapshot.task_revision != (
+                int(row["task_revision"]) if row["task_revision"] is not None else None
+            )
+        ):
+            return None
+        return snapshot
+
+    def advance_after_success(self, occurrence_id: UUID, *, now: datetime) -> bool:
+        _require_transaction(self._connection)
+        if self._order.occurrence_id != str(occurrence_id):
+            raise RuntimeError("reminder occurrence must be locked before source advancement")
+        operation_id = self._order.occurrence_operation_id
+        if operation_id is None:
+            raise RuntimeError("reminder occurrence has no linked ExternalOperation")
+        operation = self._connection.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?", (operation_id,)
+        ).fetchone()
+        if operation is None or operation[0] != "succeeded":
+            raise RuntimeError("source schedule can advance only after confirmed ExternalOperation success")
+        cursor = self._connection.execute(
+            "SELECT * FROM reminder_deliveries WHERE occurrence_id=?", (str(occurrence_id),)
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            raise LookupError("reminder occurrence not found")
+        user_id = int(row["user_id"])
+        self._require_fence(user_id)
+        kind = ReminderSourceKind(row["source_kind"])
+        scheduled_at = str(row["scheduled_at"])
+        revision = int(row["schedule_revision"])
+        if kind is ReminderSourceKind.USER:
+            settings = self._connection.execute(
+                "SELECT interval_hours,timezone_name,daily_time,next_at,schedule_revision,enabled "
+                "FROM user_reminders WHERE user_id=?", (user_id,)
+            ).fetchone()
+            advanced = False
+            if settings is not None and bool(settings[5]) and int(settings[4]) == revision and str(settings[3]) == scheduled_at:
+                from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
+                next_at = SQLiteUserDataReminderSettingsCapability._next_daily_reminder_at(
+                    now, int(settings[0]), str(settings[1]), str(settings[2])
+                )
+                cursor = self._connection.execute(
+                    "UPDATE user_reminders SET next_at=?,updated_at=?,schedule_revision=schedule_revision+1 "
+                    "WHERE user_id=? AND enabled=1 AND schedule_revision=? AND next_at=?",
+                    (_dump_dt(next_at), _dump_dt(now), user_id, revision, scheduled_at),
+                )
+                advanced = cursor.rowcount == 1
+        else:
+            task_revision = int(row["task_revision"])
+            settings = self._connection.execute(
+                "SELECT ur.interval_hours,tr.next_at,tr.schedule_revision,tr.enabled,at.task_revision,at.status "
+                "FROM task_reminders tr JOIN user_reminders ur ON ur.user_id=tr.user_id "
+                "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+                "WHERE tr.task_id=? AND tr.user_id=?",
+                (str(row["source_id"]), user_id),
+            ).fetchone()
+            advanced = False
+            if (
+                settings is not None and bool(settings[3]) and settings[4] == task_revision
+                and settings[5] == "open" and int(settings[2]) == revision
+                and str(settings[1]) == scheduled_at
+            ):
+                next_at = now.astimezone(timezone.utc) + __import__("datetime").timedelta(hours=int(settings[0]))
+                cursor = self._connection.execute(
+                    "UPDATE task_reminders SET next_at=?,last_sent_at=?,schedule_revision=schedule_revision+1 "
+                    "WHERE task_id=? AND user_id=? AND enabled=1 AND schedule_revision=? AND next_at=? "
+                    "AND EXISTS (SELECT 1 FROM user_reminders ur WHERE ur.user_id=? AND ur.enabled=1) "
+                    "AND EXISTS (SELECT 1 FROM action_tasks at WHERE at.task_id=task_reminders.task_id "
+                    "AND at.user_id=task_reminders.user_id AND at.status='open' AND at.task_revision=?)",
+                    (_dump_dt(next_at), _dump_dt(now), str(row["source_id"]), user_id,
+                     revision, scheduled_at, user_id, task_revision),
+                )
+                advanced = cursor.rowcount == 1
+        self._connection.execute(
+            "UPDATE reminder_deliveries SET occurrence_state='superseded',updated_at=? "
+            "WHERE occurrence_id=? AND occurrence_state='active'",
+            (_dump_dt(now), str(occurrence_id)),
+        )
+        return advanced

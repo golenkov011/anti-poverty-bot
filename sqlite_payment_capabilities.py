@@ -3367,6 +3367,7 @@ def sqlite_capability_builder(
         raise RuntimeError("capabilities require an active SQLite transaction")
     if purpose is TransactionPurpose.REMINDER_DISPATCH:
         from sqlite_reminder_capabilities import (
+            SQLiteReminderDispatchSourceCapability,
             SQLiteReminderExternalOperationCapability,
             SQLiteReminderOccurrenceCapability,
         )
@@ -3375,6 +3376,7 @@ def sqlite_capability_builder(
             authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
             occurrences=SQLiteReminderOccurrenceCapability(connection, order),
             external_operations=SQLiteReminderExternalOperationCapability(connection, order),
+            source=SQLiteReminderDispatchSourceCapability(connection, order),
         )
     if purpose is TransactionPurpose.READINESS:
         return SQLiteExternalOperationReadinessCapability(connection)

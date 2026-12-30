@@ -620,6 +620,25 @@ class ReminderExternalOperationCapability(Protocol):
 
 
 @runtime_checkable
+@runtime_checkable
+class ReminderDispatchSourceCapability(Protocol):
+    """Fenced source eligibility and success-only schedule projection."""
+
+    def get_due_snapshot(
+        self, *, user_id: int, source_kind: ReminderSourceKind,
+        source_id: str, privacy_version: str, now: datetime
+    ) -> ReminderDispatchSourceSnapshot | None:
+        ...
+
+    def get_dispatch_snapshot(
+        self, occurrence_id: UUID, *, privacy_version: str, now: datetime
+    ) -> ReminderDispatchSourceSnapshot | None:
+        ...
+
+    def advance_after_success(self, occurrence_id: UUID, *, now: datetime) -> bool:
+        ...
+
+
 class ReminderOccurrenceCapability(ReminderOccurrenceRepository, Protocol):
     """Occurrence projection capability; its first lock is the user fence."""
 
@@ -1260,6 +1279,7 @@ class ReminderDispatchCapabilitySet:
     authorization_fence: AuthorizationFenceCapability
     occurrences: ReminderOccurrenceCapability
     external_operations: ReminderExternalOperationCapability
+    source: ReminderDispatchSourceCapability
 
 
 @dataclass(frozen=True, slots=True)

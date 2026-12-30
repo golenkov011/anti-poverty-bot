@@ -107,6 +107,51 @@ class ReminderOccurrence:
         return replace(self, external_operation_id=operation_id)
 
 
+@dataclass(frozen=True, slots=True)
+class ReminderDispatchSourceSnapshot:
+    """Current authorized source state used to build or revalidate one reminder."""
+
+    source_kind: ReminderSourceKind
+    source_id: str
+    user_id: int
+    scheduled_at: datetime
+    schedule_revision: int
+    task_revision: int | None
+    interval_hours: int
+    timezone_name: str | None = None
+    daily_time: str | None = None
+    title: str | None = None
+    due_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source_kind, ReminderSourceKind):
+            raise TypeError("source_kind must be a ReminderSourceKind")
+        if type(self.user_id) is not int or self.user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(self.source_id, str) or not self.source_id or self.source_id != self.source_id.strip():
+            raise ValueError("source_id must be canonical and non-empty")
+        _require_aware(self.scheduled_at, "scheduled_at")
+        if type(self.schedule_revision) is not int or self.schedule_revision < 1:
+            raise ValueError("schedule_revision must be positive")
+        if type(self.interval_hours) is not int or self.interval_hours not in {24, 48, 72, 168}:
+            raise ValueError("interval_hours is unsupported")
+        if self.source_kind is ReminderSourceKind.USER:
+            if self.source_id != str(self.user_id) or self.task_revision is not None:
+                raise ValueError("USER source identity/revision is invalid")
+            if not isinstance(self.timezone_name, str) or not self.timezone_name:
+                raise ValueError("USER source requires timezone_name")
+            if not isinstance(self.daily_time, str) or not self.daily_time:
+                raise ValueError("USER source requires daily_time")
+            if self.title is not None or self.due_at is not None:
+                raise ValueError("USER source cannot contain task content")
+        else:
+            if type(self.task_revision) is not int or self.task_revision < 1:
+                raise ValueError("TASK source requires a positive task_revision")
+            if not isinstance(self.title, str) or not self.title:
+                raise ValueError("TASK source requires title")
+            _require_aware(self.due_at, "due_at")
+
+
 @runtime_checkable
 class ReminderOccurrenceRepository(Protocol):
     """Occurrence-only persistence surface; no provider lifecycle authority."""
