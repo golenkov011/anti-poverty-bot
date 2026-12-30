@@ -12,7 +12,7 @@ KEY = bytes.fromhex("11" * 32)
 
 def _receipt(*, state="active", status="received", bot=BOT_IDENTITY, user=USER_ID,
              update_id=41, algorithm="hmac-sha256-v1", key_version=KEY_VERSION,
-             chain=None, payload=PAYLOAD, sequence_epoch=None):
+             chain=None, payload=PAYLOAD, sequence_epoch="auto"):
     digest = build_external_reference_digest(
         key=KEY, key_version=KEY_VERSION, provider="telegram",
         reference_kind="telegram_subscription_invoice_payload",
@@ -23,7 +23,10 @@ def _receipt(*, state="active", status="received", bot=BOT_IDENTITY, user=USER_I
         "payload_digest": digest, "digest_algorithm_version": algorithm,
         "digest_key_version": key_version, "state": state,
         "status": status, "chain_initial_charge_id": chain,
-        "sequence_epoch": (1 if status == "processed" else sequence_epoch),
+        "sequence_epoch": (
+            (1 if status == "processed" else None)
+            if sequence_epoch == "auto" else sequence_epoch
+        ),
     }
 
 
