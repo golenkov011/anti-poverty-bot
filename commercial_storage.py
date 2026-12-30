@@ -1214,8 +1214,12 @@ def recover_confirmed_first_payment(
     charge_id: str, admin_id: int, *, bot_identity: str
 ) -> bool:
     """Restore one exact first payment under the same locked lifecycle fence."""
-    if not charge_id or type(admin_id) is not int:
+    if (
+        not charge_id or type(admin_id) is not int
+        or not isinstance(bot_identity, str) or not bot_identity
+    ):
         raise ValueError("Invalid payment recovery identity")
+    keyring = load_payment_hmac_keyring()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -3760,8 +3764,12 @@ def recover_confirmed_renewal_payment(
     charge_id: str, admin_id: int, *, bot_identity: str
 ) -> bool:
     """Extend one exact renewal under the same locked lifecycle fence."""
-    if not charge_id or type(admin_id) is not int:
+    if (
+        not charge_id or type(admin_id) is not int
+        or not isinstance(bot_identity, str) or not bot_identity
+    ):
         raise ValueError("Invalid renewal recovery identity")
+    keyring = load_payment_hmac_keyring()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
