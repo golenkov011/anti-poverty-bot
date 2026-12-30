@@ -967,7 +967,10 @@ def _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry):
     )
 
 
-def _record_recovery_subscription_receipt(user_id, payload, *, state, update_id, bot_identity="test-bot", status="received"):
+def _record_recovery_subscription_receipt(
+    user_id, payload, *, state, update_id, bot_identity="test-bot",
+    status="received", chain_initial_charge_id=None,
+):
     digest = build_external_reference_digest(
         key=bytes.fromhex("11" * 32),
         key_version="V1",
@@ -979,11 +982,11 @@ def _record_recovery_subscription_receipt(user_id, payload, *, state, update_id,
         conn.execute(
             "INSERT INTO telegram_subscription_update_inbox "
             "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
-            "digest_key_version,state,received_at,status) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
+            "digest_key_version,state,received_at,status,chain_initial_charge_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 bot_identity, update_id, user_id, digest, "hmac-sha256-v1",
-                "V1", state, utc_now().isoformat(), status,
+                "V1", state, utc_now().isoformat(), status, chain_initial_charge_id,
             ),
         )
         conn.commit()
@@ -4962,6 +4965,55 @@ def _seed_recoverable_confirmed_renewal_payment(
         is_first_recurring=False, expires_at=renewal_expiry,
         reason="Simulated interrupted renewal activation",
     )
+
+
+def test_renewal_recovery_rejects_pending_provider_receipt_without_chain_identity(commercial_db):
+    user_id = 8901
+    payload = "renewal-provider-missing-chain-payload"
+    first_charge = "renewal-provider-missing-chain-first"
+    renewal_charge = "renewal-provider-missing-chain-next"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+    _seed_recoverable_confirmed_renewal_payment(
+        user_id, payload, first_charge, renewal_charge,
+        first_expiry, renewal_expiry, with_consent=True,
+    )
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="active", update_id=8201
+    )
+
+    assert not claim_payment_recovery_confirmation(
+        renewal_charge, 9001, True, bot_identity="test-bot"
+    )
+    assert get_subscription(user_id)["expires_at"] == first_expiry.isoformat()
+
+
+def test_renewal_recovery_accepts_provider_receipt_with_exact_chain_identity(commercial_db):
+    user_id = 8902
+    payload = "renewal-provider-exact-chain-payload"
+    first_charge = "renewal-provider-exact-chain-first"
+    renewal_charge = "renewal-provider-exact-chain-next"
+    first_expiry = utc_now() + timedelta(days=20)
+    renewal_expiry = first_expiry + timedelta(days=30)
+    _seed_recoverable_confirmed_renewal_payment(
+        user_id, payload, first_charge, renewal_charge,
+        first_expiry, renewal_expiry, with_consent=True,
+    )
+    assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="active", update_id=8202,
+        chain_initial_charge_id=first_charge,
+    )
+
+    assert claim_payment_recovery_confirmation(
+        renewal_charge, 9001, True, bot_identity="test-bot"
+    )
+    assert recover_confirmed_renewal_payment(
+        renewal_charge, 9001, bot_identity="test-bot"
+    )
+    assert get_subscription(user_id)["auto_renew"] == 1
+    assert get_subscription(user_id)["last_payment_charge_id"] == renewal_charge
 
 
 def test_renewal_recovery_cannot_enable_auto_renew_without_original_consent(commercial_db):
