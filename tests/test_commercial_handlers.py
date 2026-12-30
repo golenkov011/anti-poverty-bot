@@ -17,6 +17,7 @@ from aiogram.fsm.storage.base import StorageKey
 
 class FakeBot:
     def __init__(self, *, cancellation_result=True, refund_result=True, transactions=None):
+        self.id = 9000
         self.cancellation_result = cancellation_result
         self.refund_result = refund_result
         self.transactions = transactions or []
@@ -923,11 +924,11 @@ def test_payment_recovery_requires_admin_and_two_separate_commands(monkeypatch):
     )
     monkeypatch.setattr(
         commercial, "claim_payment_recovery_confirmation",
-        lambda *args: claimed.append(args) or True,
+        lambda *args, **kwargs: claimed.append(args) or True,
     )
     monkeypatch.setattr(
         commercial, "recover_confirmed_first_payment",
-        lambda *args: recovered.append(args) or True,
+        lambda *args, **kwargs: recovered.append(args) or True,
     )
     monkeypatch.setattr(
         commercial, "release_payment_recovery_confirmation",
@@ -959,7 +960,7 @@ def test_payment_recovery_requires_explicit_auto_renew_state(monkeypatch):
     claimed = []
     monkeypatch.setattr(
         commercial, "claim_payment_recovery_confirmation",
-        lambda *args: claimed.append(args) or True,
+        lambda *args, **kwargs: claimed.append(args) or True,
     )
     message = FakeMessage(
         "/confirm_payment_recover missing-state",
@@ -981,7 +982,7 @@ def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypa
     monkeypatch.setattr(commercial, "claim_payment_recovery_confirmation", lambda *args: True)
     monkeypatch.setattr(
         commercial, "recover_confirmed_first_payment",
-        lambda *args: (_ for _ in ()).throw(RuntimeError("temporary storage failure")),
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("temporary storage failure")),
     )
     released = []
     monkeypatch.setattr(
@@ -1187,7 +1188,7 @@ def test_admin_chain_cancellation_requires_two_commands_and_targets_exact_charge
     )
     monkeypatch.setattr(
         commercial, "claim_chain_cancel_confirmation",
-        lambda *args: claimed.append(args) or True,
+        lambda *args, **kwargs: claimed.append(args) or True,
     )
     monkeypatch.setattr(
         commercial, "finish_chain_cancel_confirmation",
@@ -1654,12 +1655,12 @@ def test_payment_renewal_recovery_commands_are_two_step_admin_only(monkeypatch):
     monkeypatch.setattr(
         commercial,
         "claim_payment_recovery_confirmation",
-        lambda *args: claims.append(args) or True,
+        lambda *args, **kwargs: claims.append(args) or True,
     )
     monkeypatch.setattr(
         commercial,
         "recover_confirmed_renewal_payment",
-        lambda *args: recovered.append(args) or True,
+        lambda *args, **kwargs: recovered.append(args) or True,
     )
     monkeypatch.setattr(
         commercial,
@@ -1702,7 +1703,7 @@ def test_payment_renewal_recovery_requires_explicit_auto_renew(monkeypatch):
     claims = []
     monkeypatch.setattr(
         commercial, "claim_payment_recovery_confirmation",
-        lambda *args: claims.append(args) or True,
+        lambda *args, **kwargs: claims.append(args) or True,
     )
     message = FakeMessage(
         "/confirm_payment_renewal_recover renewal-recovery-charge",
