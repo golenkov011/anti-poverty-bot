@@ -1010,6 +1010,24 @@ def test_exact_canceled_provider_receipt_overrides_contradictory_operator_state(
     assert get_subscription(user_id)["auto_renew"] == 0
 
 
+def test_needs_review_provider_receipt_blocks_operator_fallback(commercial_db):
+    user_id = 8854
+    payload = "recovery-provider-review-payload"
+    charge = "recovery-provider-review-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="canceled", update_id=8105, status="needs_review"
+    )
+
+    assert not claim_payment_recovery_confirmation(
+        charge, 9001, False, bot_identity="test-bot"
+    )
+    assert get_subscription(user_id) is None
+
+
 def test_active_provider_receipt_does_not_replace_missing_recurring_consent(commercial_db):
     user_id = 8852
     payload = "recovery-provider-no-consent-payload"

@@ -113,3 +113,12 @@ def test_failed_provider_state_cannot_be_coerced_to_boolean():
 def test_multiple_exact_receipts_require_manual_review():
     result = _resolve([_receipt(update_id=41), _receipt(update_id=42)])
     assert result.ambiguous is True
+
+
+def test_empty_receipt_set_allows_attestation_without_configured_keys():
+    result = resolve_payment_recovery_provider_evidence(
+        [], user_id=USER_ID, bot_identity=BOT_IDENTITY,
+        invoice_payload=PAYLOAD, keys=(),
+    )
+    assert result.source == "operator_attestation"
+    assert result.ambiguous is False
