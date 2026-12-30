@@ -4967,6 +4967,34 @@ def _seed_recoverable_confirmed_renewal_payment(
     )
 
 
+def test_cross_user_update_id_conflict_blocks_provider_receipt_recovery(commercial_db):
+    user_id = 8903
+    payload = "recovery-cross-user-conflict-payload"
+    charge = "recovery-cross-user-conflict-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="active", update_id=8203
+    )
+
+    # Telegram update_id is unique per bot, so a collision attributed to
+    # another user must still quarantine the original user's receipt.
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO telegram_subscription_update_conflicts "
+            "(bot_identity,update_id,user_id,incoming_fingerprint,received_at) "
+            "VALUES (?,?,?,?,?)",
+            ("test-bot", 8203, user_id + 1, "c" * 64, utc_now().isoformat()),
+        )
+        conn.commit()
+
+    assert not claim_payment_recovery_confirmation(
+        charge, 9001, True, bot_identity="test-bot"
+    )
+
+
 def test_renewal_recovery_rejects_pending_provider_receipt_without_chain_identity(commercial_db):
     user_id = 8901
     payload = "renewal-provider-missing-chain-payload"
