@@ -354,7 +354,7 @@ class SQLitePaymentRecoveryCapability:
     ):
         rows = self._connection.execute(
             "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
-            "digest_key_version,state,status,chain_initial_charge_id,received_at "
+            "digest_key_version,state,status,chain_initial_charge_id,sequence_epoch,received_at "
             "FROM telegram_subscription_update_inbox "
             "WHERE bot_identity=? AND user_id=? ORDER BY received_at,update_id LIMIT 1001",
             (bot_identity, user_id),

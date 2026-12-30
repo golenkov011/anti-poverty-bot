@@ -182,13 +182,42 @@ def resolve_payment_recovery_provider_evidence(
     ]
     latest_chain_processed = None
     if chain_processed:
-        latest_chain_processed = max(
+        ordered_chain_processed = sorted(
             chain_processed,
             key=lambda row: (
                 _field(row, "received_at") or "",
                 _field(row, "update_id") if type(_field(row, "update_id")) is int else -1,
             ),
         )
+        previous_at = None
+        previous_epoch = None
+        previous_id = None
+        for processed_row in ordered_chain_processed:
+            current_at = _received_at(_field(processed_row, "received_at"))
+            current_epoch = _field(processed_row, "sequence_epoch")
+            current_id = _field(processed_row, "update_id")
+            if (
+                current_at is None or type(current_epoch) is not int or current_epoch <= 0
+                or type(current_id) is not int or current_id < 0
+            ):
+                return PaymentRecoveryProviderEvidence(
+                    source="ambiguous", ambiguous=True,
+                    reason="processed_chain_sequence_metadata_missing_or_invalid",
+                )
+            if previous_at is not None:
+                elapsed = current_at - previous_at
+                expected_epoch = previous_epoch if elapsed < timedelta(days=7) else previous_epoch + 1
+                if current_epoch != expected_epoch or (
+                    elapsed < timedelta(days=7) and current_id <= previous_id
+                ):
+                    return PaymentRecoveryProviderEvidence(
+                        source="ambiguous", ambiguous=True,
+                        reason="processed_chain_sequence_epoch_conflict",
+                    )
+            previous_at = current_at
+            previous_epoch = current_epoch
+            previous_id = current_id
+        latest_chain_processed = ordered_chain_processed[-1]
 
     if any(_field(row, "status") == "needs_review" for row in chain_rows):
         return PaymentRecoveryProviderEvidence(
@@ -225,6 +254,11 @@ def resolve_payment_recovery_provider_evidence(
                 return PaymentRecoveryProviderEvidence(
                     source="ambiguous", ambiguous=True,
                     reason="provider_receipt_sequence_metadata_missing",
+                )
+            if _field(selected, "sequence_epoch") is not None:
+                return PaymentRecoveryProviderEvidence(
+                    source="ambiguous", ambiguous=True,
+                    reason="pending_receipt_has_premature_sequence_epoch",
                 )
             if selected_at - previous_at < timedelta(days=7):
                 if selected_id <= previous_id:
