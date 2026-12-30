@@ -237,7 +237,7 @@ def test_task_schedule_advances_and_records_last_sent_only_after_success():
         task_id = "b" * 32
         db.execute(
             "INSERT INTO task_reminders VALUES (?,?,?,?,?,?)",
-            (task_id, USER_ID, 1, _dt(scheduled), None, 5),
+            (task_id, USER_ID, 1, scheduled.isoformat(), None, 5),
         )
         db.execute(
             "INSERT INTO action_tasks VALUES (?,?,?,?,?,?)",
