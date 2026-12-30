@@ -71,11 +71,13 @@ def _connection(*, consent=True, blocked=False):
         CREATE TABLE action_tasks (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
             due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
-            completed_at TEXT, plan_id TEXT NOT NULL
+            completed_at TEXT, plan_id TEXT NOT NULL,
+            task_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE task_reminders (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
-            next_at TEXT NOT NULL, last_sent_at TEXT
+            next_at TEXT NOT NULL, last_sent_at TEXT,
+            schedule_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE action_plan_revisions (
             plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, previous_plan_id TEXT,
@@ -319,7 +321,7 @@ def test_diagnostic_finalization_commits_profile_snapshot_and_plan_atomically():
         ],
     )
     connection.executemany(
-        "INSERT INTO task_reminders VALUES (?,?,1,?,NULL)",
+        "INSERT INTO task_reminders VALUES (?,?,1,?,NULL,1)",
         [
             ("old-open",7,"2026-12-29T12:00:00+00:00"),
             ("old-done",7,"2026-12-27T12:00:00+00:00"),
@@ -339,6 +341,20 @@ def test_diagnostic_finalization_commits_profile_snapshot_and_plan_atomically():
     assert connection.execute("SELECT COUNT(*) FROM financial_snapshots").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM action_tasks WHERE status='open'").fetchone()[0] == 2
     assert connection.execute("SELECT COUNT(*) FROM task_reminders WHERE enabled=1").fetchone()[0] == 2
+    assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id IN ('old-open','old-done') "
+        "ORDER BY task_id"
+    ).fetchall() == [(2,), (2,)]
+    assert connection.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id IN ('old-open','old-done') "
+        "ORDER BY task_id"
+    ).fetchall() == [(2,), (2,)]
+    assert connection.execute(
+        "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE status='open'"
+    ).fetchone() == (1, 1)
+    assert connection.execute(
+        "SELECT MIN(schedule_revision),MAX(schedule_revision) FROM task_reminders WHERE enabled=1"
+    ).fetchone() == (1, 1)
     assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM plan_diagnostic_links").fetchone()[0] == 1
     archived = connection.execute(
@@ -531,17 +547,17 @@ def test_active_plan_tasks_are_read_as_immutable_snapshot_under_current_consent(
     connection = _connection()
     now = NOW.isoformat()
     connection.execute(
-        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?,1)",
         ("task-open",7,"Сократить расходы",(NOW+timedelta(days=2)).isoformat(),
          "open",now,None,"plan-7"),
     )
     connection.execute(
-        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?,1)",
         ("task-done",7,"Составить бюджет",(NOW-timedelta(days=1)).isoformat(),
          "done",now,(NOW-timedelta(hours=1)).isoformat(),"plan-7"),
     )
     connection.execute(
-        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?,1)",
         ("other-user",8,"Чужая задача",now,"open",now,None,"plan-8"),
     )
     connection.commit()
@@ -604,7 +620,7 @@ def test_last_result_profile_and_active_tasks_are_read_under_one_consent_fenced_
         (7,5000000,2000000,500000,300000,1000000,0,1,1,0,"stable","complete"),
     )
     connection.execute(
-        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO action_tasks VALUES (?,?,?,?,?,?,?,?,1)",
         ("a"*32,7,"Сформировать резерв",(NOW).isoformat(),"open",now,None,"plan-1"),
     )
     connection.commit()
