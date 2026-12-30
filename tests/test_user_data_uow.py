@@ -80,7 +80,12 @@ def _connection_with_lifecycle_rows(*, with_acceptance=True, db_path=None):
         CREATE TABLE payments (user_id INTEGER NOT NULL, charge_id TEXT PRIMARY KEY);
         CREATE TABLE subscriptions (user_id INTEGER PRIMARY KEY, status TEXT NOT NULL, telegram_charge_id TEXT NOT NULL, auto_renew INTEGER NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE telegram_subscription_chains (user_id INTEGER NOT NULL, initial_charge_id TEXT NOT NULL, auto_renew TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'active');
-        CREATE TABLE external_operations (user_id INTEGER NOT NULL, operation_id TEXT PRIMARY KEY);
+        CREATE TABLE external_operations (user_id INTEGER NOT NULL, operation_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'succeeded');
+        CREATE TABLE reminder_deliveries (
+            occurrence_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            external_operation_id TEXT UNIQUE,
+            FOREIGN KEY(external_operation_id) REFERENCES external_operations(operation_id)
+        );
         INSERT INTO user_authorization_fences
             (user_id, authorization_version, dispatch_blocked, reason, updated_at)
         VALUES (7, 1, 0, 'authorized_restore', '2026-12-28T00:00:00Z');
@@ -260,6 +265,10 @@ def _seed_user_product_data(connection):
         "INSERT INTO ai_request_reconciliation_confirmations (request_id,payload) "
         "VALUES ('request-7','private')"
     )
+    connection.execute(
+        "INSERT INTO reminder_deliveries (occurrence_id,user_id,external_operation_id) "
+        "VALUES ('occurrence-7',7,'operation-7')"
+    )
     connection.commit()
 
 
@@ -295,6 +304,7 @@ def test_privacy_revoke_atomically_blocks_fence_and_deletes_product_data_but_ret
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
     assert observer.execute("SELECT COUNT(*) FROM ai_requests WHERE user_id=7").fetchone()[0] == 0
     assert observer.execute("SELECT COUNT(*) FROM ai_request_reconciliation_confirmations").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM reminder_deliveries WHERE user_id=7").fetchone()[0] == 0
     assert observer.execute("SELECT COUNT(*) FROM payments WHERE user_id=7").fetchone()[0] == 1
     assert observer.execute("SELECT COUNT(*) FROM external_operations WHERE user_id=7").fetchone()[0] == 1
     subscription = observer.execute(
@@ -337,6 +347,7 @@ def test_account_close_atomically_blocks_fence_deletes_product_data_and_retains_
     assert fence == (2, 1, "account_close")
     assert observer.execute("SELECT COUNT(*) FROM terms_acceptances WHERE user_id=7").fetchone()[0] == 0
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 0
+    assert observer.execute("SELECT COUNT(*) FROM reminder_deliveries WHERE user_id=7").fetchone()[0] == 0
     subscription = observer.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=7"
     ).fetchone()
@@ -863,4 +874,28 @@ def test_account_close_rejects_disabled_provider_chain_that_is_in_review_state(t
         "SELECT authorization_version,dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=7"
     ).fetchone() == (1, 0, "authorized_restore")
     assert observer.execute("SELECT COUNT(*) FROM user_answers WHERE user_id=7").fetchone()[0] == 1
+    observer.close()
+
+
+def test_privacy_revoke_retains_only_reminder_occurrences_with_inflight_operations(tmp_path):
+    db_path = str(tmp_path / "privacy-revoke-inflight-reminder.sqlite")
+    setup = _connection_with_lifecycle_rows(db_path=db_path)
+    _seed_user_product_data(setup)
+    setup.execute(
+        "UPDATE external_operations SET status='running' WHERE operation_id='operation-7'"
+    )
+    setup.commit()
+    setup.close()
+    manager = _manager_for_path(db_path)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        uow.lifecycle.revoke_privacy_consent(
+            transition=_blocked_transition(AuthorizationFenceReason.PRIVACY_REVOKE)
+        )
+
+    observer = sqlite3.connect(db_path)
+    assert observer.execute(
+        "SELECT COUNT(*) FROM reminder_deliveries WHERE user_id=7"
+    ).fetchone()[0] == 1
     observer.close()

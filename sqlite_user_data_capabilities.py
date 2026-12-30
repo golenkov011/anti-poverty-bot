@@ -965,6 +965,7 @@ class SQLiteUserDataLifecycleCapability:
         "task_schedule_events", "action_tasks", "action_plan_revisions",
         "user_reminders", "ai_consents", "ai_usage", "ai_requests",
         "expense_breakdowns", "payment_intents", "payment_recovery_confirmations",
+        "reminder_deliveries",
     )
     _CLOSE_TABLES = (
         "task_reminders", "task_schedule_events", "action_tasks",
@@ -972,7 +973,7 @@ class SQLiteUserDataLifecycleCapability:
         "ai_consents", "ai_usage", "ai_requests", "terms_acceptances",
         "privacy_acceptances", "expense_breakdowns", "payment_intents",
         "payment_recovery_confirmations", "financial_snapshots",
-        "diagnostic_progress", "user_answers",
+        "diagnostic_progress", "user_answers", "reminder_deliveries",
     )
 
     def __init__(
@@ -1118,6 +1119,17 @@ class SQLiteUserDataLifecycleCapability:
             "WHERE request_id IN (SELECT request_id FROM ai_requests WHERE user_id=?)",
             (user_id,),
         )
+        if "reminder_deliveries" in tables:
+            # Keep only occurrences whose provider call may still be in flight.
+            # The reminder worker purges these after recording a terminal outcome.
+            self._connection.execute(
+                "DELETE FROM reminder_deliveries WHERE user_id=? AND ("
+                "external_operation_id IS NULL OR NOT EXISTS ("
+                "SELECT 1 FROM external_operations eo "
+                "WHERE eo.operation_id=reminder_deliveries.external_operation_id "
+                "AND eo.status IN ('claimed','running')))",
+                (user_id,),
+            )
         for table in tables:
             self._connection.execute(
                 f"DELETE FROM {table} WHERE user_id=?",
