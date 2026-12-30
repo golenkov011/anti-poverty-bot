@@ -1873,6 +1873,7 @@ def add_plan_tasks(
     *,
     idempotency_key: str | None = None,
 ) -> int:
+    _require_sqlite_revision_backend("action plan creation")
     if type(horizon_days) is not int or not 1 <= horizon_days <= 90:
         raise ValueError("Plan horizon must be between 1 and 90 days")
     if type(user_id) is not int or user_id <= 0:
@@ -2678,8 +2679,13 @@ def advance_task_reminder(user_id: int, task_id: str) -> None:
             "WHERE user_id=? AND task_id=? AND enabled=1 "
             "AND EXISTS (SELECT 1 FROM action_tasks at WHERE at.task_id=task_reminders.task_id "
             "AND at.user_id=task_reminders.user_id AND at.status='open')",
-            (_iso(now + timedelta(hours=interval_hours)), _iso(now), "
-            "_iso(now + timedelta(hours=interval_hours)), user_id, task_id),
+            (
+                _iso(now + timedelta(hours=interval_hours)),
+                _iso(now),
+                _iso(now + timedelta(hours=interval_hours)),
+                user_id,
+                task_id,
+            ),
         )
         conn.commit()
 
