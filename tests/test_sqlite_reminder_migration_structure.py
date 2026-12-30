@@ -13,7 +13,7 @@ RUNNER = (ROOT / "sqlite_migrations.py").read_text(encoding="utf-8")
 
 def _table_definition(sql: str, table_name: str) -> str:
     match = re.search(
-        rf"CREATE TABLE\\s+{re.escape(table_name)}\\s*\\(",
+        rf"CREATE TABLE\s+{re.escape(table_name)}\s*\(",
         sql,
         flags=re.IGNORECASE,
     )
@@ -77,9 +77,15 @@ def _normalized(value: str) -> str:
 def test_v3_rebuild_preserves_every_original_external_operation_column_and_check():
     original = _top_level_items(_table_definition(BASELINE, "external_operations"))
     rebuilt = _top_level_items(_table_definition(V3, "external_operations_v3"))
-    original_columns = [item.split()[0] for item in original if not item.upper().startswith("CHECK")]
-    rebuilt_columns = [item.split()[0] for item in rebuilt if not item.upper().startswith("CHECK")]
-    assert rebuilt_columns == original_columns
+    original_column_defs = {
+        item.split()[0]: _normalized(item)
+        for item in original if not item.upper().startswith("CHECK")
+    }
+    rebuilt_column_defs = {
+        item.split()[0]: _normalized(item)
+        for item in rebuilt if not item.upper().startswith("CHECK")
+    }
+    assert rebuilt_column_defs == original_column_defs
 
     original_checks = {
         _normalized(item) for item in original if item.upper().startswith("CHECK")
@@ -101,7 +107,7 @@ def test_v3_rebuild_copies_all_columns_and_recreates_parent_indexes():
     ]
     normalized = _normalized(V3)
     copy_statement = re.search(
-        r"insert into external_operations_v3\\s*\\((.*?)\\)\\s*select\\s+(.*?)\\s+from external_operations",
+        r"insert into external_operations_v3\s*\((.*?)\)\s*select\s+(.*?)\s+from external_operations",
         normalized,
     )
     assert copy_statement is not None
@@ -116,7 +122,7 @@ def test_v3_rebuild_copies_all_columns_and_recreates_parent_indexes():
         "idx_external_operations_workflow_id_where_workflow_id_not_null",
         "idx_external_operations_generation_id_domain_status_where_generation_id_not_null",
     }
-    actual_indexes = set(re.findall(r"create index\\s+(\\w+)", normalized))
+    actual_indexes = set(re.findall(r"create index\s+(\w+)", normalized))
     assert expected_indexes <= actual_indexes
     assert "drop table external_operations;" in normalized
     assert "alter table external_operations_v3 rename to external_operations;" in normalized
@@ -172,4 +178,4 @@ def test_ordinary_readiness_is_read_only_and_never_applies_migrations():
     assert "mode=ro" in readiness
     assert "PRAGMA query_only=ON" in readiness
     assert "apply_sqlite_migrations(" not in readiness
-    assert not re.search(r"\\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|CREATE)\\s+", readiness, re.I)
+    assert not re.search(r"\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|CREATE)\s+", readiness, re.I)
