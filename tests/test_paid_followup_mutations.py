@@ -58,7 +58,8 @@ def _connection(*, consent=True, blocked=False, active=True):
         CREATE TABLE action_tasks (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
             due_at TEXT NOT NULL, status TEXT NOT NULL, completed_at TEXT,
-            created_at TEXT NOT NULL, schedule_locked INTEGER NOT NULL DEFAULT 0
+            created_at TEXT NOT NULL, schedule_locked INTEGER NOT NULL DEFAULT 0,
+            task_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE task_schedule_events (
             event_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, user_id INTEGER NOT NULL,
@@ -67,7 +68,8 @@ def _connection(*, consent=True, blocked=False, active=True):
         );
         CREATE TABLE task_reminders (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
-            next_at TEXT NOT NULL, last_sent_at TEXT
+            next_at TEXT NOT NULL, last_sent_at TEXT,
+            schedule_revision INTEGER NOT NULL DEFAULT 1
         );
         """
     )
@@ -84,16 +86,20 @@ def _connection(*, consent=True, blocked=False, active=True):
             ((NOW + timedelta(days=30)).isoformat(),),
         )
     connection.execute(
-        "INSERT INTO action_tasks VALUES ('task-1',7,'Сократить расходы',?,'open',NULL,?,0)",
+        "INSERT INTO action_tasks VALUES ('task-1',7,'Сократить расходы',?,'open',NULL,?,0,1)",
         ((NOW - timedelta(days=3)).isoformat(), now),
     )
     connection.execute(
-        "INSERT INTO action_tasks VALUES ('task-2',7,'Следующая задача',?,'open',NULL,?,0)",
+        "INSERT INTO action_tasks VALUES ('task-2',7,'Следующая задача',?,'open',NULL,?,0,1)",
         ((NOW - timedelta(days=2)).isoformat(), now),
     )
     connection.execute(
-        "INSERT INTO task_reminders VALUES ('task-1',7,1,?,NULL)",
+        "INSERT INTO task_reminders VALUES ('task-1',7,1,?,NULL,1)",
         ((NOW - timedelta(days=3)).isoformat(),),
+    )
+    connection.execute(
+        "INSERT INTO task_reminders VALUES ('task-2',7,1,?,NULL,1)",
+        ((NOW - timedelta(days=2)).isoformat(),),
     )
     connection.commit()
     return connection
@@ -115,6 +121,10 @@ def test_done_mutation_completes_task_disables_reminder_and_rebalances_in_one_uo
     assert result.adjusted_count == 1
     assert connection.execute("SELECT status FROM action_tasks WHERE task_id='task-1'").fetchone()[0] == "done"
     assert connection.execute("SELECT enabled FROM task_reminders WHERE task_id='task-1'").fetchone()[0] == 0
+    assert connection.execute("SELECT task_revision FROM action_tasks WHERE task_id='task-1'").fetchone()[0] == 2
+    assert connection.execute("SELECT schedule_revision FROM task_reminders WHERE task_id='task-1'").fetchone()[0] == 2
+    assert connection.execute("SELECT task_revision FROM action_tasks WHERE task_id='task-2'").fetchone()[0] == 2
+    assert connection.execute("SELECT schedule_revision FROM task_reminders WHERE task_id='task-2'").fetchone()[0] == 2
     assert connection.execute("SELECT source FROM task_schedule_events WHERE task_id='task-2'").fetchone()[0] == "adaptive"
     connection.close()
 
@@ -155,9 +165,12 @@ def test_reschedule_mutation_updates_due_date_history_and_reminder_atomically():
     assert event["source"] == "manual"
     assert event["new_due_at"] == task["due_at"]
     reminder = connection.execute(
-        "SELECT enabled,next_at,last_sent_at FROM task_reminders WHERE task_id='task-1'"
+        "SELECT enabled,next_at,last_sent_at,schedule_revision FROM task_reminders WHERE task_id='task-1'"
     ).fetchone()
-    assert tuple(reminder) == (1, task["due_at"], None)
+    assert tuple(reminder) == (1, task["due_at"], None, 2)
+    assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id='task-1'"
+    ).fetchone()[0] == 2
     connection.close()
 
 
