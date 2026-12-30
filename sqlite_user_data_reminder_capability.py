@@ -133,7 +133,9 @@ class SQLiteUserDataReminderSettingsCapability:
             if not enabled:
                 # Opt-out must remain available after entitlement expiry or privacy revoke.
                 self._connection.execute(
-                    "UPDATE user_reminders SET enabled=0,updated_at=? WHERE user_id=?",
+                    "UPDATE user_reminders SET enabled=0,updated_at=?,"
+                    "schedule_revision=schedule_revision+1 "
+                    "WHERE user_id=? AND enabled<>0",
                     (now_text, user_id),
                 )
                 if self._has_current_consent(user_id, privacy_version):
@@ -152,8 +154,11 @@ class SQLiteUserDataReminderSettingsCapability:
             )
             self._connection.execute(
                 "INSERT INTO user_reminders "
-                "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time) "
-                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+                "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time,schedule_revision) "
+                "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(user_id) DO UPDATE SET "
+                "schedule_revision=user_reminders.schedule_revision+CASE "
+                "WHEN user_reminders.enabled<>1 OR user_reminders.next_at<>excluded.next_at "
+                "THEN 1 ELSE 0 END,"
                 "enabled=1,next_at=excluded.next_at,updated_at=excluded.updated_at",
                 (
                     user_id, 1, next_at.isoformat(), now_text, current.interval_hours,
@@ -198,8 +203,14 @@ class SQLiteUserDataReminderSettingsCapability:
         )
         self._connection.execute(
             "INSERT INTO user_reminders "
-            "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time) "
-            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time,schedule_revision) "
+            "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(user_id) DO UPDATE SET "
+            "schedule_revision=user_reminders.schedule_revision+CASE "
+            "WHEN user_reminders.interval_hours<>excluded.interval_hours "
+            "OR user_reminders.timezone_name<>excluded.timezone_name "
+            "OR user_reminders.daily_time<>excluded.daily_time "
+            "OR (user_reminders.enabled=1 AND user_reminders.next_at<>excluded.next_at) "
+            "THEN 1 ELSE 0 END,"
             "interval_hours=excluded.interval_hours,timezone_name=excluded.timezone_name,"
             "daily_time=excluded.daily_time,next_at=excluded.next_at,updated_at=excluded.updated_at",
             (
@@ -221,8 +232,11 @@ class SQLiteUserDataReminderSettingsCapability:
                 if last_sent.tzinfo is None:
                     last_sent = last_sent.replace(tzinfo=timezone.utc)
                 self._connection.execute(
-                    "UPDATE task_reminders SET next_at=? WHERE task_id=? AND user_id=? AND enabled=1",
+                    "UPDATE task_reminders SET next_at=?,"
+                    "schedule_revision=schedule_revision+CASE WHEN next_at<>? THEN 1 ELSE 0 END "
+                    "WHERE task_id=? AND user_id=? AND enabled=1",
                     (
+                        (last_sent.astimezone(timezone.utc) + timedelta(hours=next_interval)).isoformat(),
                         (last_sent.astimezone(timezone.utc) + timedelta(hours=next_interval)).isoformat(),
                         reminder[0], user_id,
                     ),
