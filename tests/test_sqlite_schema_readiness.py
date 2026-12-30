@@ -129,7 +129,7 @@ def test_readiness_is_read_only(tmp_path):
     _seed_ready_database(database)
     before = database.read_bytes()
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 2
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
     assert database.read_bytes() == before
 
 
@@ -201,7 +201,7 @@ def test_manual_migration_applies_exact_chain_and_is_idempotent(tmp_path):
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
     ) == 2
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 2
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
     ) == 2
