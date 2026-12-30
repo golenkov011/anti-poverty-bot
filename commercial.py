@@ -121,6 +121,7 @@ from reminder_dispatch import (
     authorize_and_mark_running,
     finalize_reminder_success,
     finalize_reminder_unknown,
+    recover_active_occurrence,
 )
 from reminder_repository import ReminderSourceKind
 
@@ -4359,6 +4360,23 @@ async def reminder_dispatch_worker(bot):
                     type(exc).__name__,
                 )
             transaction_manager = _user_data_transaction_manager()
+            with transaction_manager.reminder_dispatch_unit_of_work() as uow:
+                active_occurrences = uow.occurrences.list_due_occurrences(
+                    now=utc_now(), limit=100,
+                )
+            for occurrence in active_occurrences:
+                try:
+                    recover_active_occurrence(
+                        transaction_manager,
+                        occurrence.occurrence_id,
+                        privacy_version=PRIVACY_NOTICE_VERSION,
+                        now=utc_now(),
+                    )
+                except Exception as exc:
+                    logging.error(
+                        "Reminder occurrence recovery failed (exception_type=%s)",
+                        type(exc).__name__,
+                    )
             for user_id in get_due_reminders():
                 await _dispatch_one_reminder_v2(
                     bot, transaction_manager, user_id=user_id,
