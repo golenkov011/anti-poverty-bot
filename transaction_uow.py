@@ -363,7 +363,8 @@ class PaymentRecoveryCapability(Protocol):
         ...
 
     def recover_renewal_payment(
-        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+        self, *, charge_id: str, admin_id: int, user_id: int,
+        bot_identity: str, keys: tuple[tuple[str, bytes], ...], now: datetime
     ) -> bool:
         ...
 
