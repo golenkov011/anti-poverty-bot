@@ -198,7 +198,12 @@ def test_recovery_expires_running_operation_to_unknown_without_retry(tmp_path):
             "SELECT status FROM external_operations WHERE operation_id=?",
             (str(claim.operation_id),),
         ).fetchone()[0]
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
     assert status == ExternalOperationStatus.UNKNOWN.value
+    assert occurrence_count == 0
 
 
 def test_recovery_releases_claim_if_source_is_revoked_before_running(tmp_path):
@@ -309,3 +314,46 @@ def test_expired_running_operation_can_be_quarantined_after_fence_block(tmp_path
             (str(claim.operation_id),),
         ).fetchone()[0]
     assert status == ExternalOperationStatus.UNKNOWN.value
+
+
+def test_blocked_fence_prevents_new_reminder_claim(tmp_path):
+    manager, path = _manager(tmp_path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    assert _claim(manager) is None
+    with sqlite3.connect(path) as db:
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE user_id=?",
+            (USER_ID,),
+        ).fetchone()[0]
+    assert occurrence_count == 0
+
+
+def test_blocked_fence_releases_claimed_operation_and_purges_occurrence(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    recover_active_occurrence(
+        manager, claim.occurrence_id, privacy_version=PRIVACY_VERSION, now=NOW,
+    )
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.RETRYABLE_FAILURE.value
+    assert occurrence_count == 0
