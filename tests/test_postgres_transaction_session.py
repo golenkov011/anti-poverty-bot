@@ -427,3 +427,15 @@ def test_begin_failure_after_server_start_rolls_back_before_returning(fake_drive
     with pytest.raises(RuntimeError, match="more than once"):
         session.begin(read_only=False)
     session.close()
+
+
+def test_reminder_dispatch_capability_fails_closed_until_postgres_adapter_exists(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+    session.begin(read_only=False)
+
+    with pytest.raises(RuntimeError, match="PostgreSQL reminder dispatch adapter is not implemented"):
+        session.reminder_dispatch_capabilities()
+
+    session.rollback()
+    session.close()
