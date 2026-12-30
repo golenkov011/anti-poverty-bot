@@ -1,11 +1,11 @@
 """Read-only, fail-closed readiness checks for the supported SQLite schema."""
 
 import hashlib
-from datetime import datetime, timezone
 import json
 import os
 import re
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -36,9 +36,6 @@ def _load_verified_manifest(manifest_path):
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise SQLiteSchemaReadinessError("SQLite migration manifest is unavailable or invalid") from exc
-
-    if not isinstance(manifest, dict):
-        raise SQLiteSchemaReadinessError("SQLite migration manifest root must be an object")
 
     if not isinstance(manifest, dict):
         raise SQLiteSchemaReadinessError("SQLite migration manifest root must be an object")
