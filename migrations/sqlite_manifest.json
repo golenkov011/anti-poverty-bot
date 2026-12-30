@@ -22,7 +22,7 @@
       "file": "sqlite_reminder_occurrence_external_operation_v3.sql",
       "predecessor_schema_version": 2,
       "schema_version": 3,
-      "sha256": "ae7d2d24f2766bccd830e309e67f2a63b5bfaa656c55454913ef2546973d15e2"
+      "sha256": "3248c4c12eb4fd9323a41712f4bcf72e09fbeb92c5eeaadf6be691d24c5ddac9"
     }
   ]
 }

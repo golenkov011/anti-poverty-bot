@@ -100,6 +100,7 @@ def test_reminder_occurrence_migration_rebuilds_operation_scope_and_preserves_ch
     assert "telegram_reminder_send" in sql
     assert "generation_id is null" in sql
     assert "create table reminder_deliveries" in sql
+    assert "length(delivery_key) between 1 and 256" in sql
     assert "references external_operations(operation_id)" in sql
     assert "on delete restrict" in sql
     for name in (

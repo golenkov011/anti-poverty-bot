@@ -165,7 +165,7 @@ CREATE TABLE reminder_deliveries (
             AND replace(occurrence_id, '-', '') NOT GLOB '*[^0-9a-f]*'
         ),
     delivery_key TEXT NOT NULL UNIQUE
-        CHECK (length(delivery_key) BETWEEN 1 AND 200 AND delivery_key = trim(delivery_key)),
+        CHECK (length(delivery_key) BETWEEN 1 AND 256 AND delivery_key = trim(delivery_key)),
     source_kind TEXT NOT NULL CHECK (source_kind IN ('user', 'task')),
     source_id TEXT NOT NULL
         CHECK (length(source_id) BETWEEN 1 AND 128 AND source_id = trim(source_id)),
