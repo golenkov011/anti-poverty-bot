@@ -156,6 +156,10 @@ class SQLiteReminderOccurrenceCapability:
             raise RuntimeError("reminder occurrence owner does not match the locked authorization fence")
         self._order.occurrence_id = str(occurrence_id)
         self._order.occurrence_user_id = current.user_id
+        self._order.occurrence_operation_id = (
+            str(current.external_operation_id) if current.external_operation_id else None
+        )
+        self._order.pending_operation_id = None
         return current
 
     def insert_occurrence_if_absent(
@@ -210,8 +214,15 @@ class SQLiteReminderOccurrenceCapability:
         if not isinstance(operation_id, UUID):
             raise TypeError("operation_id must be a UUID")
         current = self._require_occurrence_lock(occurrence_id)
+        pending = self._order.pending_operation_id
+        if pending is not None and pending != str(operation_id):
+            raise ReminderOccurrenceConflict("operation ID does not match the prepared reminder occurrence operation")
+        if self._order.occurrence_operation_id not in (None, str(operation_id)):
+            raise ReminderOccurrenceConflict("reminder occurrence is already bound to another ExternalOperation")
         linked = current.link_external_operation(operation_id)
         if linked is current:
+            self._order.occurrence_operation_id = str(operation_id)
+            self._order.pending_operation_id = None
             return current
         cursor = self._connection.execute(
             "UPDATE reminder_deliveries SET external_operation_id=?,updated_at=? "
@@ -222,7 +233,11 @@ class SQLiteReminderOccurrenceCapability:
             refreshed = self.get_occurrence(occurrence_id)
             if refreshed is None or refreshed.external_operation_id != operation_id:
                 raise ReminderOccurrenceConflict("reminder occurrence operation link compare-and-swap failed")
+            self._order.occurrence_operation_id = str(operation_id)
+            self._order.pending_operation_id = None
             return refreshed
+        self._order.occurrence_operation_id = str(operation_id)
+        self._order.pending_operation_id = None
         return linked
 
     def transition_occurrence_state(
@@ -266,6 +281,13 @@ class SQLiteReminderExternalOperationCapability:
             raise RuntimeError("an unblocked Authorization Fence must be locked first")
         if self._order.occurrence_id is None or self._order.occurrence_user_id != self._order.fence_user_id:
             raise RuntimeError("a reminder occurrence must be locked after its Authorization Fence")
+        if (
+            self._order.occurrence_operation_id is None
+            and self._order.pending_operation_id is None
+        ):
+            # A fresh operation may be inserted for this locked occurrence; reads
+            # and transitions still require an exact operation-to-occurrence link.
+            pass
         if user_id is not None and user_id != self._order.fence_user_id:
             raise RuntimeError("reminder ExternalOperation belongs to another user")
 
@@ -284,6 +306,9 @@ class SQLiteReminderExternalOperationCapability:
             return None
         record = self._record_from_row(row)
         self._validate_reminder_record(record)
+        allowed = {self._order.occurrence_operation_id, self._order.pending_operation_id}
+        if str(operation_id) not in allowed:
+            raise RuntimeError("ExternalOperation is not linked to the locked reminder occurrence")
         return record
 
     def _validate_reminder_record(self, record: ExternalOperationRecord) -> None:
@@ -422,6 +447,8 @@ class SQLiteReminderExternalOperationCapability:
         if record.status is not ExternalOperationStatus.PREPARED or record.attempt_count != 0 or record.fencing_version != 0:
             raise ValueError("new reminder ExternalOperation must start PREPARED with zero attempts/fence")
         self._check_audit(audit_event, record, prior=None, resulting=record.status)
+        if self._order.occurrence_operation_id is not None or self._order.pending_operation_id is not None:
+            raise RuntimeError("locked reminder occurrence already has an ExternalOperation")
         if self._read(record.envelope.operation_id) is not None:
             raise ValueError("reminder ExternalOperation ID already exists")
         self._connection.execute(
@@ -434,6 +461,7 @@ class SQLiteReminderExternalOperationCapability:
             self._operation_values(record),
         )
         self._append_audit(audit_event)
+        self._order.pending_operation_id = str(record.envelope.operation_id)
         return record
 
     def claim_operation(
