@@ -142,4 +142,4 @@ def test_payment_recovery_provenance_migration_is_additive_and_short_lived():
     assert "raw_payload" not in sql
     assert "create table" not in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
