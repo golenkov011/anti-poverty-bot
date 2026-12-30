@@ -7,6 +7,7 @@ import pytest
 from external_operation import (
     ExternalOperationDomain,
     ExternalOperationEnvelope,
+    ExternalOperationEvidenceError,
     ExternalOperationStatus,
     new_external_operation,
 )
@@ -182,6 +183,86 @@ def test_reminder_external_operation_rejects_payment_record():
         with pytest.raises(ValueError, match="non-reminder"):
             operations.insert_operation(
                 record, audit_event=_audit(record, None, record.status, "operation_prepared")
+            )
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_expired_claimed_operation_is_released_only_with_durable_no_running_evidence():
+    db, occurrences, operations = _db()
+    try:
+        _lock_occurrence(db, occurrences)
+        prepared = operations.insert_operation(
+            _operation(), audit_event=_audit(_operation(), None,
+                ExternalOperationStatus.PREPARED, "operation_prepared")
+        )
+        # Link before any operation read/claim.
+        occurrence_id = db.execute(
+            "SELECT occurrence_id FROM reminder_deliveries WHERE delivery_key='delivery:7:1'"
+        ).fetchone()[0]
+        occurrences.link_external_operation(
+            __import__("uuid").UUID(occurrence_id), prepared.envelope.operation_id
+        )
+        claimed_at = NOW - timedelta(minutes=3)
+        token = uuid4()
+        claimed, _ = operations.claim_operation(
+            operation_id=prepared.envelope.operation_id,
+            expected_status=ExternalOperationStatus.PREPARED,
+            expected_fencing_version=0, now=claimed_at, owner_id="worker-1",
+            lease_token=token, lease_expires_at=NOW - timedelta(minutes=1),
+            audit_event=ExternalOperationAuditEvent(
+                event_id=uuid4(), operation_id=prepared.envelope.operation_id,
+                domain=ExternalOperationDomain.OPERATIONAL, action_code="operation_claimed",
+                prior_status=ExternalOperationStatus.PREPARED,
+                resulting_status=ExternalOperationStatus.CLAIMED,
+                actor_ref_hash=None, evidence_ref_hash=None, created_at=claimed_at,
+            ),
+        )
+        recovered = operations.release_expired_claimed_operation_if_not_started(
+            operation_id=claimed.envelope.operation_id, now=NOW
+        )
+        assert recovered.status is ExternalOperationStatus.RETRYABLE_FAILURE
+        assert recovered.fencing_version == claimed.fencing_version + 1
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_expired_claimed_operation_is_not_released_if_running_audit_exists():
+    db, occurrences, operations = _db()
+    try:
+        occurrence_id = _lock_occurrence(db, occurrences)
+        prepared = operations.insert_operation(
+            _operation(), audit_event=_audit(_operation(), None,
+                ExternalOperationStatus.PREPARED, "operation_prepared")
+        )
+        occurrences.link_external_operation(occurrence_id, prepared.envelope.operation_id)
+        claimed_at = NOW - timedelta(minutes=3)
+        token = uuid4()
+        claimed, _ = operations.claim_operation(
+            operation_id=prepared.envelope.operation_id,
+            expected_status=ExternalOperationStatus.PREPARED,
+            expected_fencing_version=0, now=claimed_at, owner_id="worker-1",
+            lease_token=token, lease_expires_at=NOW - timedelta(minutes=1),
+            audit_event=ExternalOperationAuditEvent(
+                event_id=uuid4(), operation_id=prepared.envelope.operation_id,
+                domain=ExternalOperationDomain.OPERATIONAL, action_code="operation_claimed",
+                prior_status=ExternalOperationStatus.PREPARED,
+                resulting_status=ExternalOperationStatus.CLAIMED,
+                actor_ref_hash=None, evidence_ref_hash=None, created_at=claimed_at,
+            ),
+        )
+        db.execute(
+            "INSERT INTO external_operation_audit_events "
+            "(event_id,operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (str(uuid4()), str(prepared.envelope.operation_id), "operational",
+             "operation_running", "claimed", "running", None, None, NOW.isoformat()),
+        )
+        with pytest.raises(ExternalOperationEvidenceError, match="RUNNING evidence"):
+            operations.release_expired_claimed_operation_if_not_started(
+                operation_id=claimed.envelope.operation_id, now=NOW
             )
     finally:
         db.rollback()
