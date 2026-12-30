@@ -359,10 +359,13 @@ class SQLitePaymentRecoveryCapability:
             "WHERE bot_identity=? AND user_id=? ORDER BY received_at,update_id LIMIT 1001",
             (bot_identity, user_id),
         ).fetchall()
+        # Telegram update_id is unique within one bot. A conflicting
+        # duplicate may carry a different user_id, so filtering this lookup
+        # by the original user's id would hide a cross-user identity collision.
         conflicts = self._connection.execute(
             "SELECT bot_identity,update_id FROM telegram_subscription_update_conflicts "
-            "WHERE bot_identity=? AND user_id=? LIMIT 1001",
-            (bot_identity, user_id),
+            "WHERE bot_identity=? LIMIT 1001",
+            (bot_identity,),
         ).fetchall()
         return resolve_payment_recovery_provider_evidence(
             rows, user_id=user_id, bot_identity=bot_identity,
