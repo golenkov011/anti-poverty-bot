@@ -344,17 +344,31 @@ def test_diagnostic_finalization_commits_profile_snapshot_and_plan_atomically():
     assert connection.execute(
         "SELECT task_revision FROM action_tasks WHERE task_id IN ('old-open','old-done') "
         "ORDER BY task_id"
-    ).fetchall() == [(2,), (2,)]
+    ).fetchall()
+    assert [tuple(row) for row in connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id IN ('old-open','old-done') "
+        "ORDER BY task_id"
+    ).fetchall()] == [(2,), (2,)]
     assert connection.execute(
         "SELECT schedule_revision FROM task_reminders WHERE task_id IN ('old-open','old-done') "
         "ORDER BY task_id"
-    ).fetchall() == [(2,), (2,)]
+    ).fetchall()
+    assert [tuple(row) for row in connection.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id IN ('old-open','old-done') "
+        "ORDER BY task_id"
+    ).fetchall()] == [(2,), (2,)]
     assert connection.execute(
         "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE status='open'"
-    ).fetchone() == (1, 1)
+    ).fetchone()
+    assert tuple(connection.execute(
+        "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE status='open'"
+    ).fetchone()) == (1, 1)
     assert connection.execute(
         "SELECT MIN(schedule_revision),MAX(schedule_revision) FROM task_reminders WHERE enabled=1"
-    ).fetchone() == (1, 1)
+    ).fetchone()
+    assert tuple(connection.execute(
+        "SELECT MIN(schedule_revision),MAX(schedule_revision) FROM task_reminders WHERE enabled=1"
+    ).fetchone()) == (1, 1)
     assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 1
     assert connection.execute("SELECT COUNT(*) FROM plan_diagnostic_links").fetchone()[0] == 1
     archived = connection.execute(
