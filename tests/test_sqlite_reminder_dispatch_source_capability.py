@@ -179,3 +179,83 @@ def test_schedule_does_not_advance_without_confirmed_external_success():
     finally:
         db.rollback()
         db.close()
+
+
+def test_dispatch_snapshot_returns_matching_task_content_and_revisions():
+    db, occurrences, source = _db()
+    try:
+        scheduled = NOW - timedelta(minutes=5)
+        due_at = NOW + timedelta(days=1)
+        db.execute(
+            "INSERT INTO user_reminders VALUES (?,?,?,?,?,?,?,?)",
+            (USER_ID, 1, _dt(scheduled), _dt(NOW), 48, "Europe/Riga", "09:00", 2),
+        )
+        task_id = "a" * 32
+        db.execute(
+            "INSERT INTO task_reminders VALUES (?,?,?,?,?,?)",
+            (task_id, USER_ID, 1, _dt(scheduled), None, 5),
+        )
+        db.execute(
+            "INSERT INTO action_tasks VALUES (?,?,?,?,?,?)",
+            (task_id, USER_ID, "Сформировать резерв", _dt(due_at), "open", 8),
+        )
+        occurrence_id = uuid4()
+        db.execute(
+            "INSERT INTO reminder_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (str(occurrence_id), "task:8:5", "task", task_id, USER_ID,
+             _dt(scheduled), 5, 8, None, "active", _dt(NOW), _dt(NOW)),
+        )
+        occurrences.lock_occurrence(occurrence_id)
+        snapshot = source.get_dispatch_snapshot(
+            occurrence_id, privacy_version=PRIVACY_VERSION, now=NOW
+        )
+        assert snapshot is not None
+        assert snapshot.source_kind is ReminderSourceKind.TASK
+        assert snapshot.title == "Сформировать резерв"
+        assert snapshot.task_revision == 8
+        assert snapshot.schedule_revision == 5
+        assert snapshot.interval_hours == 48
+        assert snapshot.due_at == due_at
+    finally:
+        db.rollback()
+        db.close()
+
+
+def test_task_schedule_advances_and_records_last_sent_only_after_success():
+    db, occurrences, source = _db()
+    try:
+        scheduled = NOW - timedelta(minutes=5)
+        due_at = NOW + timedelta(days=1)
+        db.execute(
+            "INSERT INTO user_reminders VALUES (?,?,?,?,?,?,?,?)",
+            (USER_ID, 1, _dt(scheduled), _dt(NOW), 48, "Europe/Riga", "09:00", 2),
+        )
+        task_id = "b" * 32
+        db.execute(
+            "INSERT INTO task_reminders VALUES (?,?,?,?,?,?)",
+            (task_id, USER_ID, 1, _dt(scheduled), None, 5),
+        )
+        db.execute(
+            "INSERT INTO action_tasks VALUES (?,?,?,?,?,?)",
+            (task_id, USER_ID, "Проверить бюджет", _dt(due_at), "open", 8),
+        )
+        operation_id = uuid4()
+        db.execute("INSERT INTO external_operations VALUES (?, 'succeeded')", (str(operation_id),))
+        occurrence_id = uuid4()
+        db.execute(
+            "INSERT INTO reminder_deliveries VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (str(occurrence_id), "task:8:5:sent", "task", task_id, USER_ID,
+             _dt(scheduled), 5, 8, str(operation_id), "active", _dt(NOW), _dt(NOW)),
+        )
+        occurrences.lock_occurrence(occurrence_id)
+        assert source.advance_after_success(occurrence_id, now=NOW) is True
+        row = db.execute(
+            "SELECT next_at,last_sent_at,schedule_revision FROM task_reminders WHERE task_id=?",
+            (task_id,),
+        ).fetchone()
+        assert datetime.fromisoformat(row[0].replace("Z","+00:00")) == NOW + timedelta(hours=48)
+        assert datetime.fromisoformat(row[1].replace("Z","+00:00")) == NOW
+        assert row[2] == 6
+    finally:
+        db.rollback()
+        db.close()
