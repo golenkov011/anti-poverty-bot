@@ -41,6 +41,7 @@ from transaction_uow import (
     ReminderDispatchComposedUnitOfWork,
     ReminderOccurrenceCapability,
     ReminderExternalOperationCapability,
+    ReminderDispatchSourceCapability,
     TransactionBackendSession,
     TransactionBackendSessionFactory,
     TransactionPurpose,

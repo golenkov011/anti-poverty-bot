@@ -200,6 +200,17 @@ class _ReminderOccurrences:
         return False
 
 
+class _ReminderSource:
+    def get_due_snapshot(self, **kwargs):
+        return None
+
+    def get_dispatch_snapshot(self, *args, **kwargs):
+        return None
+
+    def advance_after_success(self, *args, **kwargs):
+        return False
+
+
 class _ReminderExternalOperations:
     def assert_reminder_fence_locked(self, user_id):
         return None
@@ -237,6 +248,7 @@ def _reminder_capabilities():
         authorization_fence=_Fence(),
         occurrences=_ReminderOccurrences(),
         external_operations=_ReminderExternalOperations(),
+        source=_ReminderSource(),
     )
 
 

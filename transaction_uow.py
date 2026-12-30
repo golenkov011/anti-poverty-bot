@@ -1132,6 +1132,7 @@ class ReminderDispatchComposedUnitOfWork(ComposedUnitOfWork, Protocol):
     authorization_fence: AuthorizationFenceCapability
     occurrences: ReminderOccurrenceCapability
     external_operations: ReminderExternalOperationCapability
+    source: ReminderDispatchSourceCapability
 
 
 @runtime_checkable
@@ -1313,7 +1314,7 @@ class TransactionBackendSession(Protocol):
         ...
 
     def reminder_dispatch_capabilities(self) -> ReminderDispatchCapabilitySet:
-        """Return only the fence-first occurrence and ExternalOperation capabilities."""
+        """Return only the fence-first occurrence, ExternalOperation and source capabilities."""
         ...
 
     def payment_capabilities(

@@ -6,7 +6,7 @@ It is bound to the caller-owned REMINDER_DISPATCH transaction.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -624,7 +624,9 @@ class SQLiteReminderDispatchSourceCapability:
         ).fetchone()
         if subscription is None:
             return False
-        expires = _load_dt(str(subscription[0]))
+        expires = datetime.fromisoformat(str(subscription[0]).replace("Z", "+00:00"))
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
         return expires > now.astimezone(timezone.utc)
 
     def _snapshot_from_row(self, row: dict[str, Any], source_kind: ReminderSourceKind) -> ReminderDispatchSourceSnapshot:
@@ -733,6 +735,8 @@ class SQLiteReminderDispatchSourceCapability:
         row = _row_dict(cursor, cursor.fetchone())
         if row is None:
             raise LookupError("reminder occurrence not found")
+        if row["occurrence_state"] != ReminderOccurrenceState.ACTIVE.value:
+            return False
         user_id = int(row["user_id"])
         self._require_fence(user_id)
         kind = ReminderSourceKind(row["source_kind"])
@@ -770,7 +774,7 @@ class SQLiteReminderDispatchSourceCapability:
                 and settings[5] == "open" and int(settings[2]) == revision
                 and str(settings[1]) == scheduled_at
             ):
-                next_at = now.astimezone(timezone.utc) + __import__("datetime").timedelta(hours=int(settings[0]))
+                next_at = now.astimezone(timezone.utc) + timedelta(hours=int(settings[0]))
                 cursor = self._connection.execute(
                     "UPDATE task_reminders SET next_at=?,last_sent_at=?,schedule_revision=schedule_revision+1 "
                     "WHERE task_id=? AND user_id=? AND enabled=1 AND schedule_revision=? AND next_at=? "
