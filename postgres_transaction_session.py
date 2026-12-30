@@ -25,6 +25,7 @@ from transaction_uow import (
     TransactionBackendSession,
     TransactionPurpose,
     UserDataCapabilitySet,
+    ReminderDispatchCapabilitySet,
 )
 
 
@@ -149,6 +150,17 @@ class PostgresTransactionSession:
                 "PostgreSQL capability builder returned an invalid user-data capability set"
             )
         return result
+
+    def reminder_dispatch_capabilities(self) -> ReminderDispatchCapabilitySet:
+        """Fail closed until the independent PostgreSQL reminder adapter exists."""
+        self._require_active()
+        if self._read_only is not False:
+            raise RuntimeError("Reminder-dispatch capabilities require a write transaction")
+        if self._capabilities_built:
+            raise RuntimeError("PostgreSQL transaction capabilities were already built")
+        raise RuntimeError(
+            "PostgreSQL reminder dispatch adapter is not implemented"
+        )
 
     def payment_capabilities(
         self, *, purpose: TransactionPurpose
