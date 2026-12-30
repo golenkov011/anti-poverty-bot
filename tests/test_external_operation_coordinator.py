@@ -282,3 +282,67 @@ def test_mark_needs_review_is_idempotent_for_already_reviewed_operation():
         )
     assert first == second
     assert len(repo.uow.audit_events) == audit_count
+
+
+def test_reminder_prepare_requires_a_fence_first_reminder_capability():
+    from external_operation import REMINDER_SEND_OPERATION_TYPE
+    from transaction_uow import ReminderExternalOperationCapability
+
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    envelope = ExternalOperationEnvelope(
+        operation_id=uuid4(),
+        domain=ExternalOperationDomain.OPERATIONAL,
+        operation_type=REMINDER_SEND_OPERATION_TYPE,
+        provider="telegram",
+        fingerprint=GenerationOperationFingerprint("b" * 64),
+        created_at=NOW,
+        user_id=42,
+        generation_id=None,
+    )
+
+    class ReminderScopedUow:
+        def __init__(self, delegate):
+            self.delegate = delegate
+            self.locked_users = []
+
+        def assert_reminder_fence_locked(self, user_id):
+            self.locked_users.append(user_id)
+            assert user_id == 42
+
+        def __getattr__(self, name):
+            return getattr(self.delegate, name)
+
+    with repo.unit_of_work(write=True) as base_uow:
+        reminder_uow = ReminderScopedUow(base_uow)
+        assert isinstance(reminder_uow, ReminderExternalOperationCapability)
+        prepared = coordinator.prepare_in(
+            reminder_uow, envelope, actor_ref_hash=None
+        )
+
+    assert prepared.status is ExternalOperationStatus.PREPARED
+    assert reminder_uow.locked_users == [42]
+    assert repo.uow.operations[envelope.operation_id].envelope.generation_id is None
+
+
+def test_reminder_prepare_rejects_generic_operational_uow_without_fence_capability():
+    from external_operation import REMINDER_SEND_OPERATION_TYPE
+
+    repo = InMemoryExternalOperationRepository()
+    coordinator = _coordinator(repo)
+    envelope = ExternalOperationEnvelope(
+        operation_id=uuid4(),
+        domain=ExternalOperationDomain.OPERATIONAL,
+        operation_type=REMINDER_SEND_OPERATION_TYPE,
+        provider="telegram",
+        fingerprint=GenerationOperationFingerprint("c" * 64),
+        created_at=NOW,
+        user_id=42,
+        generation_id=None,
+    )
+
+    with repo.unit_of_work(write=True) as uow:
+        with pytest.raises(TypeError, match="ReminderExternalOperationCapability"):
+            coordinator.prepare_in(uow, envelope, actor_ref_hash=None)
+
+    assert not repo.uow.operations
