@@ -208,12 +208,15 @@ class SQLiteUserDataDiagnosticFinalizationCapability:
         previous_done = int(previous[3] or 0) if previous else 0
         self._connection.execute(
             "UPDATE action_tasks SET status=CASE WHEN status='done' "
-            "THEN 'archived_done' ELSE 'archived' END "
+            "THEN 'archived_done' ELSE 'archived' END,"
+            "task_revision=task_revision+1 "
             "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
         self._connection.execute(
-            "UPDATE task_reminders SET enabled=0 WHERE user_id=?", (user_id,)
+            "UPDATE task_reminders SET enabled=0,"
+            "schedule_revision=schedule_revision+1 WHERE user_id=? AND enabled<>0",
+            (user_id,),
         )
         for title, due_days in zip(command.task_titles, command.due_days):
             task_id = uuid.uuid4().hex
