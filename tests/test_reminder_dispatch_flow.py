@@ -225,3 +225,82 @@ def test_recovery_releases_claim_if_source_is_revoked_before_running(tmp_path):
         ).fetchone()[0]
     assert status == ExternalOperationStatus.RETRYABLE_FAILURE.value
     assert occurrence_state == "superseded"
+
+
+def test_confirmed_success_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    assert finalize_reminder_success(manager, claim, now=NOW + timedelta(seconds=2)) is False
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+        occurrence_state = db.execute(
+            "SELECT occurrence_state FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
+        revision = db.execute(
+            "SELECT schedule_revision FROM user_reminders WHERE user_id=?",
+            (USER_ID,),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.SUCCEEDED.value
+    assert occurrence_state == "superseded"
+    assert revision == 1
+
+
+def test_ambiguous_result_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    finalize_reminder_unknown(manager, claim, now=NOW + timedelta(seconds=2))
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.UNKNOWN.value
+
+
+def test_expired_running_operation_can_be_quarantined_after_fence_block(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    recover_active_occurrence(
+        manager, claim.occurrence_id, privacy_version=PRIVACY_VERSION,
+        now=NOW + timedelta(minutes=6),
+    )
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.UNKNOWN.value

@@ -284,14 +284,18 @@ class SQLiteReminderExternalOperationCapability:
         self._connection = connection
         self._order = order
 
-    def _require_occurrence_scope(self, user_id: int | None = None) -> None:
+    def _require_occurrence_scope(
+        self, user_id: int | None = None, *, require_unblocked: bool = False
+    ) -> None:
         _require_transaction(self._connection)
-        if self._order.fence_user_id is None or self._order.fence_dispatch_blocked is not False:
-            raise RuntimeError("an unblocked Authorization Fence must be locked first")
+        if self._order.fence_user_id is None:
+            raise RuntimeError("Authorization Fence must be locked first")
         if self._order.occurrence_id is None or self._order.occurrence_user_id != self._order.fence_user_id:
             raise RuntimeError("a reminder occurrence must be locked after its Authorization Fence")
         if user_id is not None and user_id != self._order.fence_user_id:
             raise RuntimeError("reminder ExternalOperation belongs to another user")
+        if require_unblocked and self._order.fence_dispatch_blocked is not False:
+            raise RuntimeError("new reminder dispatch is blocked by the Authorization Fence")
 
     def assert_reminder_fence_locked(self, user_id: int) -> None:
         self._require_occurrence_scope(user_id)
@@ -450,7 +454,7 @@ class SQLiteReminderExternalOperationCapability:
     def insert_operation(
         self, record: ExternalOperationRecord, *, audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
-        self._require_occurrence_scope(record.envelope.user_id)
+        self._require_occurrence_scope(record.envelope.user_id, require_unblocked=True)
         self._validate_reminder_record(record)
         if record.status is not ExternalOperationStatus.PREPARED or record.attempt_count != 0 or record.fencing_version != 0:
             raise ValueError("new reminder ExternalOperation must start PREPARED with zero attempts/fence")
@@ -482,6 +486,7 @@ class SQLiteReminderExternalOperationCapability:
         lease_token: UUID, lease_expires_at: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        self._require_occurrence_scope(require_unblocked=True)
         current = self._read(operation_id)
         if current is None:
             raise LookupError("reminder ExternalOperation not found")
@@ -508,6 +513,8 @@ class SQLiteReminderExternalOperationCapability:
         target: ExternalOperationStatus, now: datetime,
         audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
+        if target is ExternalOperationStatus.RUNNING:
+            self._require_occurrence_scope(require_unblocked=True)
         current = self._read(operation_id)
         if current is None:
             raise LookupError("reminder ExternalOperation not found")
@@ -663,12 +670,14 @@ class SQLiteReminderDispatchSourceCapability:
         self._connection = connection
         self._order = order
 
-    def _require_fence(self, user_id: int) -> None:
+    def _require_fence(self, user_id: int, *, allow_blocked: bool = False) -> None:
         _require_transaction(self._connection)
         if type(user_id) is not int or user_id <= 0:
             raise ValueError("user_id must be a positive integer")
-        if self._order.fence_user_id != user_id or self._order.fence_dispatch_blocked is not False:
-            raise RuntimeError("an unblocked same-user Authorization Fence is required")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("same-user Authorization Fence must be locked first")
+        if not allow_blocked and self._order.fence_dispatch_blocked is not False:
+            raise RuntimeError("reminder dispatch is blocked by the Authorization Fence")
 
     def _has_paid_access(self, user_id: int, privacy_version: str, now: datetime) -> bool:
         if not isinstance(privacy_version, str) or not privacy_version or len(privacy_version) > 128:
@@ -815,7 +824,14 @@ class SQLiteReminderDispatchSourceCapability:
         if row["occurrence_state"] != ReminderOccurrenceState.ACTIVE.value:
             return False
         user_id = int(row["user_id"])
-        self._require_fence(user_id)
+        self._require_fence(user_id, allow_blocked=True)
+        if self._order.fence_dispatch_blocked is not False:
+            self._connection.execute(
+                "UPDATE reminder_deliveries SET occurrence_state='superseded',updated_at=? "
+                "WHERE occurrence_id=? AND occurrence_state='active'",
+                (_dump_dt(now), str(occurrence_id)),
+            )
+            return False
         kind = ReminderSourceKind(row["source_kind"])
         scheduled_at = str(row["scheduled_at"])
         revision = int(row["schedule_revision"])
