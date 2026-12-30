@@ -138,6 +138,10 @@ def test_schedule_advances_only_after_succeeded_external_operation():
     db, occurrences, source = _db()
     try:
         scheduled = _insert_user_source(db)
+        db.execute(
+            "UPDATE user_reminders SET next_at=? WHERE user_id=?",
+            (scheduled.isoformat(), USER_ID),
+        )
         operation_id = uuid4()
         db.execute("INSERT INTO external_operations VALUES (?, 'succeeded')", (str(operation_id),))
         occurrence_id = _insert_occurrence(
@@ -193,7 +197,7 @@ def test_dispatch_snapshot_returns_matching_task_content_and_revisions():
         task_id = "a" * 32
         db.execute(
             "INSERT INTO task_reminders VALUES (?,?,?,?,?,?)",
-            (task_id, USER_ID, 1, _dt(scheduled), None, 5),
+            (task_id, USER_ID, 1, scheduled.isoformat(), None, 5),
         )
         db.execute(
             "INSERT INTO action_tasks VALUES (?,?,?,?,?,?)",

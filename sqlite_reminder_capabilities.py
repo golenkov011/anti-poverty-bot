@@ -813,7 +813,10 @@ class SQLiteReminderDispatchSourceCapability:
                 "FROM user_reminders WHERE user_id=?", (user_id,)
             ).fetchone()
             advanced = False
-            if settings is not None and bool(settings[5]) and int(settings[4]) == revision and str(settings[3]) == scheduled_at:
+            if (
+                settings is not None and bool(settings[5]) and int(settings[4]) == revision
+                and _load_dt(str(settings[3])) == _load_dt(scheduled_at)
+            ):
                 from sqlite_user_data_reminder_capability import SQLiteUserDataReminderSettingsCapability
                 next_at = SQLiteUserDataReminderSettingsCapability._next_daily_reminder_at(
                     now, int(settings[0]), str(settings[1]), str(settings[2])
@@ -821,7 +824,7 @@ class SQLiteReminderDispatchSourceCapability:
                 cursor = self._connection.execute(
                     "UPDATE user_reminders SET next_at=?,updated_at=?,schedule_revision=schedule_revision+1 "
                     "WHERE user_id=? AND enabled=1 AND schedule_revision=? AND next_at=?",
-                    (_dump_dt(next_at), _dump_dt(now), user_id, revision, scheduled_at),
+                    (_dump_dt(next_at), _dump_dt(now), user_id, revision, str(settings[3])),
                 )
                 advanced = cursor.rowcount == 1
         else:
@@ -837,7 +840,7 @@ class SQLiteReminderDispatchSourceCapability:
             if (
                 settings is not None and bool(settings[3]) and settings[4] == task_revision
                 and settings[5] == "open" and int(settings[2]) == revision
-                and str(settings[1]) == scheduled_at
+                and _load_dt(str(settings[1])) == _load_dt(scheduled_at)
             ):
                 next_at = now.astimezone(timezone.utc) + timedelta(hours=int(settings[0]))
                 cursor = self._connection.execute(
@@ -847,7 +850,7 @@ class SQLiteReminderDispatchSourceCapability:
                     "AND EXISTS (SELECT 1 FROM action_tasks at WHERE at.task_id=task_reminders.task_id "
                     "AND at.user_id=task_reminders.user_id AND at.status='open' AND at.task_revision=?)",
                     (_dump_dt(next_at), _dump_dt(now), str(row["source_id"]), user_id,
-                     revision, scheduled_at, user_id, task_revision),
+                     revision, str(settings[1]), user_id, task_revision),
                 )
                 advanced = cursor.rowcount == 1
         self._connection.execute(
