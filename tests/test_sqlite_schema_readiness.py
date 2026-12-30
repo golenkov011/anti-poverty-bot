@@ -159,7 +159,7 @@ def test_readiness_is_read_only(tmp_path):
     _seed_ready_database(database)
     before = database.read_bytes()
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 4
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 5
     assert database.read_bytes() == before
 
 
@@ -170,7 +170,7 @@ def test_readiness_fails_on_unknown_extra_migration_receipt(tmp_path):
         conn.execute(
             "INSERT INTO schema_migrations "
             "(migration_key,checksum,applied_at,schema_version) VALUES (?,?,?,?)",
-            ("20270101_001_future", "f" * 64, "2027-01-01T00:00:00+00:00", 5),
+            ("20270101_001_future", "f" * 64, "2027-01-01T00:00:00+00:00", 6),
         )
 
     with pytest.raises(SQLiteSchemaReadinessError, match="history"):
@@ -235,11 +235,11 @@ def test_manual_migration_applies_exact_chain_and_is_idempotent(tmp_path):
 
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 4
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 4
+    ) == 5
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 5
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 4
+    ) == 5
 
 
 def test_manual_migration_refuses_partial_unversioned_external_schema(tmp_path):
