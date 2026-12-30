@@ -33,6 +33,13 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _require_sqlite_revision_backend(operation: str) -> None:
+    if _backend() != "sqlite":
+        raise StorageError(
+            f"PostgreSQL {operation} revision adapter is not implemented; operation refused"
+        )
+
+
 def _user_data_transaction_manager():
     """Build the approved SQLite lifecycle UoW; unsupported backends fail closed."""
     if _backend() != "sqlite":
@@ -1973,13 +1980,15 @@ def add_plan_tasks(
         _execute(
             conn,
             "UPDATE action_tasks SET status=CASE WHEN status='done' "
-            "THEN 'archived_done' ELSE 'archived' END "
+            "THEN 'archived_done' ELSE 'archived' END,"
+            "task_revision=task_revision+1 "
             "WHERE user_id=? AND status IN ('open','done')",
             (user_id,),
         )
         _execute(
             conn,
-            "UPDATE task_reminders SET enabled=0 WHERE user_id=?",
+            "UPDATE task_reminders SET enabled=0,"
+            "schedule_revision=schedule_revision+1 WHERE user_id=? AND enabled<>0",
             (user_id,),
         )
         for title, due_days in zip(selected_titles, due_days_by_task):
@@ -2024,17 +2033,19 @@ def list_tasks(user_id: int):
 
 
 def complete_task(user_id: int, task_id: str) -> bool:
+    _require_sqlite_revision_backend("task completion")
     with get_db() as conn:
         cursor = _execute(
             conn,
-            "UPDATE action_tasks SET status='done',completed_at=? "
+            "UPDATE action_tasks SET status='done',completed_at=?,task_revision=task_revision+1 "
             "WHERE user_id=? AND task_id=? AND status='open'",
             (_iso(utc_now()), user_id, task_id),
         )
         if cursor.rowcount == 1:
             _execute(
                 conn,
-                "UPDATE task_reminders SET enabled=0 WHERE task_id=? AND user_id=?",
+                "UPDATE task_reminders SET enabled=0,"
+                "schedule_revision=schedule_revision+1 WHERE task_id=? AND user_id=? AND enabled<>0",
                 (task_id, user_id),
             )
         conn.commit()
@@ -2043,6 +2054,7 @@ def complete_task(user_id: int, task_id: str) -> bool:
 
 def rebalance_overdue_tasks(user_id: int) -> int:
     """Adapt overdue unlocked actions; completed, manually moved and milestone dates stay fixed."""
+    _require_sqlite_revision_backend("task schedule rebalancing")
     now = utc_now()
     with get_db() as conn:
         changed = _rebalance_overdue_tasks_in_transaction(conn, user_id, now, _execute)
@@ -2052,6 +2064,7 @@ def rebalance_overdue_tasks(user_id: int) -> int:
 
 def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
     """Move one open task to a date 1–30 days from now using optimistic concurrency."""
+    _require_sqlite_revision_backend("task rescheduling")
     if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
         raise ValueError("Task reschedule must be between 1 and 30 days")
     now = utc_now()
@@ -2068,9 +2081,11 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
             return False
         updated = _execute(
             conn,
-            "UPDATE action_tasks SET due_at=?,schedule_locked=1 "
-            "WHERE user_id=? AND task_id=? AND status='open' AND due_at=?",
-            (new_due_at, user_id, task_id, current["due_at"]),
+            "UPDATE action_tasks SET due_at=?,schedule_locked=1,"
+            "task_revision=task_revision+1 "
+            "WHERE user_id=? AND task_id=? AND status='open' AND due_at=? "
+            "AND (due_at<>? OR schedule_locked<>1)",
+            (new_due_at, user_id, task_id, current["due_at"], new_due_at),
         )
         if updated.rowcount == 1:
             _execute(
@@ -2082,8 +2097,12 @@ def reschedule_task(user_id: int, task_id: str, days_from_today: int) -> bool:
             )
             _execute(
                 conn,
-                "INSERT INTO task_reminders (task_id,user_id,enabled,next_at,last_sent_at) "
-                "VALUES (?,?,1,?,NULL) ON CONFLICT(task_id) DO UPDATE SET "
+                "INSERT INTO task_reminders "
+                "(task_id,user_id,enabled,next_at,last_sent_at,schedule_revision) "
+                "VALUES (?,?,1,?,NULL,1) ON CONFLICT(task_id) DO UPDATE SET "
+                "schedule_revision=task_reminders.schedule_revision+CASE "
+                "WHEN task_reminders.enabled<>1 OR task_reminders.next_at<>excluded.next_at "
+                "THEN 1 ELSE 0 END,"
                 "user_id=excluded.user_id,enabled=1,next_at=excluded.next_at,last_sent_at=NULL",
                 (task_id, user_id, new_due_at),
             )
@@ -2418,8 +2437,15 @@ def get_reminder_interval_hours(user_id: int) -> int:
 def _upsert_reminder_settings(conn, user_id: int, *, interval_hours: int, timezone_name: str, daily_time: str, now: datetime, enabled: int, next_at: datetime | str) -> None:
     _execute(
         conn,
-        "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time) "
-        "VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+        "INSERT INTO user_reminders "
+        "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time,schedule_revision) "
+        "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(user_id) DO UPDATE SET "
+        "schedule_revision=user_reminders.schedule_revision+CASE "
+        "WHEN user_reminders.interval_hours<>excluded.interval_hours "
+        "OR user_reminders.timezone_name<>excluded.timezone_name "
+        "OR user_reminders.daily_time<>excluded.daily_time "
+        "OR (user_reminders.enabled=1 AND user_reminders.next_at<>excluded.next_at) "
+        "THEN 1 ELSE 0 END,"
         "interval_hours=excluded.interval_hours,timezone_name=excluded.timezone_name,"
         "daily_time=excluded.daily_time,next_at=CASE WHEN user_reminders.enabled=1 "
         "THEN excluded.next_at ELSE user_reminders.next_at END,updated_at=excluded.updated_at",
@@ -2429,6 +2455,7 @@ def _upsert_reminder_settings(conn, user_id: int, *, interval_hours: int, timezo
 
 
 def set_reminder_interval_hours(user_id: int, interval_hours: int) -> bool:
+    _require_sqlite_revision_backend("reminder interval update")
     if type(interval_hours) is not int or interval_hours not in REMINDER_INTERVAL_OPTIONS:
         raise ValueError("Reminder interval must be 24, 48, 72 or 168 hours")
     now = utc_now()
@@ -2454,14 +2481,21 @@ def set_reminder_interval_hours(user_id: int, interval_hours: int) -> bool:
                 last_sent = last_sent.replace(tzinfo=timezone.utc)
             _execute(
                 conn,
-                "UPDATE task_reminders SET next_at=? WHERE task_id=? AND user_id=? AND enabled=1",
-                (_iso(last_sent + timedelta(hours=interval_hours)), reminder["task_id"], user_id),
+                "UPDATE task_reminders SET next_at=?,"
+                "schedule_revision=schedule_revision+CASE WHEN next_at<>? THEN 1 ELSE 0 END "
+                "WHERE task_id=? AND user_id=? AND enabled=1",
+                (
+                    _iso(last_sent + timedelta(hours=interval_hours)),
+                    _iso(last_sent + timedelta(hours=interval_hours)),
+                    reminder["task_id"], user_id,
+                ),
             )
         conn.commit()
     return True
 
 
 def set_reminder_timezone(user_id: int, timezone_name: str) -> bool:
+    _require_sqlite_revision_backend("reminder timezone update")
     if not isinstance(timezone_name, str) or not timezone_name.strip():
         raise ValueError("Reminder timezone is required")
     timezone_name = timezone_name.strip()
@@ -2484,6 +2518,7 @@ def set_reminder_timezone(user_id: int, timezone_name: str) -> bool:
 
 
 def set_reminder_daily_time(user_id: int, daily_time: str) -> bool:
+    _require_sqlite_revision_backend("reminder time update")
     try:
         parsed_time = time.fromisoformat(daily_time)
     except (TypeError, ValueError) as exc:
@@ -2506,6 +2541,7 @@ def set_reminder_daily_time(user_id: int, daily_time: str) -> bool:
 
 
 def set_reminders(user_id: int, enabled: bool) -> None:
+    _require_sqlite_revision_backend("reminder enablement update")
     now = utc_now()
     with get_db() as conn:
         current = _execute(
@@ -2517,8 +2553,12 @@ def set_reminders(user_id: int, enabled: bool) -> None:
         next_at = _next_daily_reminder_at(now,interval_hours,timezone_name,daily_time) if enabled else _iso(now + timedelta(hours=interval_hours))
         _execute(
             conn,
-            "INSERT INTO user_reminders (user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time) "
-            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
+            "INSERT INTO user_reminders "
+            "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time,schedule_revision) "
+            "VALUES (?,?,?,?,?,?,?,1) ON CONFLICT(user_id) DO UPDATE SET "
+            "schedule_revision=user_reminders.schedule_revision+CASE "
+            "WHEN user_reminders.enabled<>excluded.enabled OR user_reminders.next_at<>excluded.next_at "
+            "THEN 1 ELSE 0 END,"
             "enabled=excluded.enabled,next_at=excluded.next_at,updated_at=excluded.updated_at",
             (user_id, 1 if enabled else 0, _iso(next_at) if isinstance(next_at, datetime) else next_at, _iso(now), interval_hours, timezone_name, daily_time),
         )
@@ -2551,6 +2591,7 @@ def is_reminder_due(user_id: int) -> bool:
 
 
 def advance_reminder(user_id: int) -> None:
+    _require_sqlite_revision_backend("legacy reminder schedule advance")
     now = utc_now()
     with get_db() as conn:
         row = _execute(
@@ -2562,9 +2603,10 @@ def advance_reminder(user_id: int) -> None:
         next_at = _next_daily_reminder_at(now,interval_hours,row["timezone_name"],row["daily_time"])
         _execute(
             conn,
-            "UPDATE user_reminders SET next_at=?,updated_at=? "
+            "UPDATE user_reminders SET next_at=?,updated_at=?,"
+            "schedule_revision=schedule_revision+CASE WHEN next_at<>? THEN 1 ELSE 0 END "
             "WHERE user_id=? AND enabled=1",
-            (_iso(next_at), _iso(now), user_id),
+            (_iso(next_at), _iso(now), _iso(next_at), user_id),
         )
         conn.commit()
 
@@ -2620,6 +2662,7 @@ def is_task_reminder_due(user_id: int, task_id: str) -> bool:
 
 def advance_task_reminder(user_id: int, task_id: str) -> None:
     """Schedule the next reminder using the user's configured interval while the task remains open."""
+    _require_sqlite_revision_backend("legacy task reminder schedule advance")
     now = utc_now()
     with get_db() as conn:
         settings = _execute(
@@ -2630,11 +2673,13 @@ def advance_task_reminder(user_id: int, task_id: str) -> None:
         interval_hours = int(settings["interval_hours"])
         _execute(
             conn,
-            "UPDATE task_reminders SET next_at=?,last_sent_at=? "
+            "UPDATE task_reminders SET next_at=?,last_sent_at=?,"
+            "schedule_revision=schedule_revision+CASE WHEN next_at<>? THEN 1 ELSE 0 END "
             "WHERE user_id=? AND task_id=? AND enabled=1 "
             "AND EXISTS (SELECT 1 FROM action_tasks at WHERE at.task_id=task_reminders.task_id "
             "AND at.user_id=task_reminders.user_id AND at.status='open')",
-            (_iso(now + timedelta(hours=interval_hours)), _iso(now), user_id, task_id),
+            (_iso(now + timedelta(hours=interval_hours)), _iso(now), "
+            "_iso(now + timedelta(hours=interval_hours)), user_id, task_id),
         )
         conn.commit()
 
