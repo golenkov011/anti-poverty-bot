@@ -928,6 +928,10 @@ class SQLitePaymentRecoveryCapability:
             if intent_update.rowcount != 1:
                 raise ValueError("payment intent changed before recovery commit")
         elif mode == "existing_payment_record_failed_intent":
+            # Validate/retain consent before changing the intent. A False return
+            # from this method commits the UoW, so no earlier write may precede it.
+            if not self._retain_first_payment_consent(candidate, charge_id, user_id, now):
+                return False
             intent_update = self._connection.execute(
                 "UPDATE payment_intents SET status='paid' WHERE payload=? AND user_id=? "
                 "AND plan=? AND currency=? AND amount=? AND status='failed'",
@@ -935,8 +939,6 @@ class SQLitePaymentRecoveryCapability:
             )
             if intent_update.rowcount != 1:
                 raise ValueError("failed payment intent changed before recovery commit")
-            if not self._retain_first_payment_consent(candidate, charge_id, user_id, now):
-                return False
         elif mode == "existing_payment_record":
             if not self._retain_first_payment_consent(candidate, charge_id, user_id, now):
                 return False
