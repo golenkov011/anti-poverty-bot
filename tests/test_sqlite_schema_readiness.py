@@ -36,6 +36,11 @@ def _seed_ready_database(path, manifest=None):
                     entry["schema_version"],
                 ),
             )
+        conn.execute("CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE external_operation_identity_aliases (operation_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE external_operation_audit_events (event_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE external_operation_notifications (notification_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE user_authorization_fences (user_id INTEGER PRIMARY KEY)")
         conn.execute(
             "CREATE TABLE user_reminders ("
             "user_id INTEGER PRIMARY KEY, schedule_revision INTEGER NOT NULL DEFAULT 1)"
@@ -215,3 +220,13 @@ def test_manual_migration_refuses_empty_or_unknown_ledger(tmp_path):
         apply_sqlite_migrations(
             database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
         )
+
+
+def test_readiness_fails_when_external_operation_schema_table_is_missing(tmp_path):
+    database = tmp_path / "missing-external-table.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("DROP TABLE external_operation_notifications")
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="external_operation_notifications"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)

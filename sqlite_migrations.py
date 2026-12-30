@@ -12,6 +12,13 @@ from pathlib import Path
 SUPPORTED_SCHEMA_VERSION = 2
 _KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
 _REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
+_REQUIRED_EXTERNAL_OPERATION_TABLES = {
+    "external_operations",
+    "external_operation_identity_aliases",
+    "external_operation_audit_events",
+    "external_operation_notifications",
+    "user_authorization_fences",
+}
 _REQUIRED_REVISION_COLUMNS = {
     "user_reminders": ("schedule_revision",),
     "task_reminders": ("schedule_revision",),
@@ -131,6 +138,14 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
         }
         if not _REQUIRED_LEDGER_COLUMNS.issubset(ledger_columns):
             raise SQLiteSchemaReadinessError("SQLite migration ledger structure is unsupported")
+
+        present_tables = _table_names(connection)
+        missing_external_tables = _REQUIRED_EXTERNAL_OPERATION_TABLES - present_tables
+        if missing_external_tables:
+            missing = ", ".join(sorted(missing_external_tables))
+            raise SQLiteSchemaReadinessError(
+                f"Required ExternalOperation schema tables are missing: {missing}"
+            )
 
         actual_receipts = [
             (row["migration_key"], row["checksum"], row["schema_version"], row["applied_at"])
