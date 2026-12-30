@@ -2313,7 +2313,10 @@ async def admin_confirm_payment_recovery(message: Message):
                     "платёж. Подтверждение не принято; доступ и записи не изменены."
                 )
                 return
-        claimed = claim_payment_recovery_confirmation(charge_id, admin_id, auto_renew)
+        bot_identity = str(message.bot.id)
+        claimed = claim_payment_recovery_confirmation(
+            charge_id, admin_id, auto_renew, bot_identity=bot_identity
+        )
     except Exception as exc:
         logging.error(
             "Could not claim payment recovery confirmation (exception_type=%s)",
@@ -2332,7 +2335,9 @@ async def admin_confirm_payment_recovery(message: Message):
         await message.answer(failure_message)
         return
     try:
-        recovered = recover_confirmed_first_payment(charge_id, admin_id)
+        recovered = recover_confirmed_first_payment(
+            charge_id, admin_id, bot_identity=bot_identity
+        )
     except Exception as exc:
         logging.error(
             "Confirmed payment recovery failed (exception_type=%s)",
@@ -4550,7 +4555,10 @@ async def admin_confirm_payment_renewal_recovery(message: Message):
     admin_id = message.from_user.id
     auto_renew = parts[2].lower() == "enabled"
     try:
-        claimed = claim_payment_recovery_confirmation(charge_id, admin_id, auto_renew)
+        bot_identity = str(message.bot.id)
+        claimed = claim_payment_recovery_confirmation(
+            charge_id, admin_id, auto_renew, bot_identity=bot_identity
+        )
     except Exception as exc:
         logging.error(
             "Could not claim Telegram renewal recovery (exception_type=%s)",
@@ -4569,7 +4577,9 @@ async def admin_confirm_payment_renewal_recovery(message: Message):
         await message.answer(failure_message)
         return
     try:
-        recovered = recover_confirmed_renewal_payment(charge_id, admin_id)
+        recovered = recover_confirmed_renewal_payment(
+            charge_id, admin_id, bot_identity=bot_identity
+        )
     except Exception as exc:
         logging.error(
             "Telegram renewal recovery failed (exception_type=%s)",
