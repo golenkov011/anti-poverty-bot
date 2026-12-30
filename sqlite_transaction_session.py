@@ -24,6 +24,7 @@ from transaction_uow import (
     PaymentTransactionCapability,
     PaymentRecoveryCapability,
     UserDataCapabilitySet,
+    ReminderDispatchCapabilitySet,
 )
 
 
@@ -38,7 +39,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability],
+    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | ReminderDispatchCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability],
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -142,6 +143,24 @@ class SQLiteTransactionSession:
         )
         if not isinstance(capabilities, UserDataCapabilitySet):
             raise TypeError("SQLite capability builder returned an invalid user-data capability set")
+        self._capabilities_built = True
+        return capabilities
+
+    def reminder_dispatch_capabilities(self) -> ReminderDispatchCapabilitySet:
+        """Build only fence-first reminder capabilities for a fresh write transaction."""
+        self._require_active()
+        if self._read_only is not False:
+            raise RuntimeError("Reminder-dispatch capabilities require a write transaction")
+        if self._capabilities_built:
+            raise RuntimeError("SQLite transaction capabilities were already built")
+
+        capabilities = self._capability_builder(
+            self._connection, TransactionPurpose.REMINDER_DISPATCH
+        )
+        if not isinstance(capabilities, ReminderDispatchCapabilitySet):
+            raise TypeError(
+                "SQLite capability builder returned an invalid reminder-dispatch capability set"
+            )
         self._capabilities_built = True
         return capabilities
 
