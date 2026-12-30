@@ -116,6 +116,14 @@ from commercial_storage import (
     authorize_paid_followup_delivery,
     PRIVACY_NOTICE_VERSION,
 )
+from reminder_dispatch import (
+    prepare_occurrence_claim,
+    authorize_and_mark_running,
+    finalize_reminder_success,
+    finalize_reminder_unknown,
+)
+from reminder_repository import ReminderSourceKind
+
 from diagnostic import diagnose
 from financial_tools import (
     DebtItem, ExpenseItem, analyze_expenses, calculate_savings_scenario, plan_debt_repayment,
@@ -4256,8 +4264,124 @@ async def ask_ai(message: Message):
     await message.answer(answer)
 
 
-async def reminder_worker(bot):
-    """Single-process daily reminder loop; run as one task in the bot process."""
+async def _dispatch_one_reminder_v2(bot, transaction_manager, *, user_id, source_kind, source_id, owner_id):
+    try:
+        if not authorize_paid_followup_delivery(user_id):
+            update_reminder_settings_uow(user_id, enabled=False)
+            return
+        claim = prepare_occurrence_claim(
+            transaction_manager,
+            user_id=user_id,
+            source_kind=source_kind,
+            source_id=source_id,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+            owner_id=owner_id,
+        )
+        if claim is None:
+            return
+        snapshot = authorize_and_mark_running(
+            transaction_manager,
+            claim,
+            privacy_version=PRIVACY_NOTICE_VERSION,
+            now=utc_now(),
+        )
+        if snapshot is None:
+            return
+
+        if snapshot.source_kind is ReminderSourceKind.USER:
+            message_text = (
+                "Небольшая проверка финансового плана: открой /calendar, "
+                "отметь выполненные шаги через /done и посмотри /progress. "
+                "Отключить напоминания: /reminders off."
+            )
+        else:
+            due_at = snapshot.due_at
+            message_text = (
+                "Напоминание о задаче финансового плана:\n"
+                f"«{snapshot.title}»\n"
+                f"Срок: {due_at:%d.%m.%Y}.\n"
+                f"Отметить выполнение: /done {snapshot.source_id}\n"
+                f"Перенести срок: /reschedule {snapshot.source_id} 7\n"
+                "Отключить все напоминания: /reminders off."
+            )
+
+        try:
+            await bot.send_message(user_id, message_text)
+        except Exception as exc:
+            try:
+                finalize_reminder_unknown(
+                    transaction_manager, claim, now=utc_now()
+                )
+            except Exception as finalize_exc:
+                logging.error(
+                    "Reminder UNKNOWN finalization failed (exception_type=%s)",
+                    type(finalize_exc).__name__,
+                )
+            logging.error(
+                "Reminder provider outcome is uncertain (exception_type=%s)",
+                type(exc).__name__,
+            )
+            return
+
+        try:
+            advanced = finalize_reminder_success(
+                transaction_manager, claim, now=utc_now()
+            )
+            if not advanced:
+                logging.warning(
+                    "Reminder sent, but source schedule changed before finalization"
+                )
+        except Exception as exc:
+            # The Telegram call already returned successfully. A failed DB commit
+            # is not permission to resend; recovery will inspect ExternalOperation.
+            logging.error(
+                "Reminder success finalization failed (exception_type=%s)",
+                type(exc).__name__,
+            )
+    except Exception as exc:
+        logging.error(
+            "Reminder dispatch preparation failed (exception_type=%s)",
+            type(exc).__name__,
+        )
+
+
+async def reminder_dispatch_worker(bot):
+    """Opt-in v2 worker; all provider calls occur between committed UoWs."""
+    owner_id = f"reminder-worker:{os.getpid()}"
+    while True:
+        try:
+            try:
+                cleanup_expired_expense_breakdowns()
+            except Exception as exc:
+                logging.error(
+                    "Expired expense cleanup failed (exception_type=%s)",
+                    type(exc).__name__,
+                )
+            transaction_manager = _user_data_transaction_manager()
+            for user_id in get_due_reminders():
+                await _dispatch_one_reminder_v2(
+                    bot, transaction_manager, user_id=user_id,
+                    source_kind=ReminderSourceKind.USER, source_id=str(user_id),
+                    owner_id=owner_id,
+                )
+            for reminder in get_due_task_reminder_candidates():
+                user_id = int(reminder["user_id"])
+                await _dispatch_one_reminder_v2(
+                    bot, transaction_manager, user_id=user_id,
+                    source_kind=ReminderSourceKind.TASK, source_id=str(reminder["task_id"]),
+                    owner_id=owner_id,
+                )
+        except Exception as exc:
+            logging.error(
+                "Reminder v2 worker iteration failed (exception_type=%s)",
+                type(exc).__name__,
+            )
+        await asyncio.sleep(60)
+
+
+async def _legacy_reminder_worker(bot):
+    """Existing worker retained until the v2 path passes rollout gates."""
     while True:
         try:
             try:
@@ -4338,6 +4462,14 @@ async def reminder_worker(bot):
                 type(exc).__name__,
             )
         await asyncio.sleep(60)
+
+
+async def reminder_worker(bot):
+    """Select the reminder worker explicitly; v2 remains disabled by default."""
+    if os.getenv("REMINDER_DISPATCH_V2_ENABLED", "").strip().casefold() == "true":
+        await reminder_dispatch_worker(bot)
+        return
+    await _legacy_reminder_worker(bot)
 
 
 @router.message(Command("payment_renewal_recover"))
