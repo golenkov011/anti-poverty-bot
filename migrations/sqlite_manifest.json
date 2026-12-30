@@ -1,0 +1,21 @@
+{
+  "format_version": 1,
+  "backend": "sqlite",
+  "canonical_migration_key_format": "YYYYMMDD_NNN_short_slug",
+  "migrations": [
+    {
+      "migration_key": "20261230_001_sqlite_external_operation",
+      "file": "sqlite_external_operation_schema_v1.sql",
+      "predecessor_schema_version": 0,
+      "schema_version": 1,
+      "sha256": "611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5835"
+    },
+    {
+      "migration_key": "20261230_002_reminder_source_revisions",
+      "file": "sqlite_reminder_source_revisions_v2.sql",
+      "predecessor_schema_version": 1,
+      "schema_version": 2,
+      "sha256": "6c03bfa499d60ec3671e8965d0293312f61de2055dc358e57335464b49e47670"
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 # SQLite migration artifact checksum manifest
 
 - Artifact: `migrations/sqlite_external_operation_schema_v1.sql`
-- Proposed schema transition: `0 -> 1`
-- Migration key: not assigned; exact key grammar remains unresolved.
+- Migration key: `20261230_001_sqlite_external_operation`
+- Schema transition: `0 -> 1`
 - Algorithm: SHA-256.
 - Byte contract: exact UTF-8 bytes, no BOM, LF line endings; no runtime normalization.
 - Digest: `611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5835`
