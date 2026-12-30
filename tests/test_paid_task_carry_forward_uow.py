@@ -60,11 +60,13 @@ def _connection(*, consent=True, blocked=False, active=True, duplicate=False):
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
             due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
             completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0,
-            plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT
+            plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT,
+            task_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE task_reminders (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
-            next_at TEXT NOT NULL, last_sent_at TEXT
+            next_at TEXT NOT NULL, last_sent_at TEXT,
+            schedule_revision INTEGER NOT NULL DEFAULT 1
         );
         """
     )
@@ -120,18 +122,18 @@ def test_carry_forward_copies_archived_task_into_active_plan_and_creates_reminde
 
     assert isinstance(new_task_id, str) and len(new_task_id) == 32
     task = connection.execute(
-        "SELECT title,due_at,status,schedule_locked,plan_id,supersedes_task_id "
+        "SELECT title,due_at,status,schedule_locked,plan_id,supersedes_task_id,task_revision "
         "FROM action_tasks WHERE task_id=?",
         (new_task_id,),
     ).fetchone()
     assert tuple(task) == (
         "Согласовать новый бюджет", (NOW + timedelta(days=7)).isoformat(),
-        "open", 1, "plan-current", ARCHIVED_ID,
+        "open", 1, "plan-current", ARCHIVED_ID, 1,
     )
     reminder = connection.execute(
-        "SELECT enabled,next_at FROM task_reminders WHERE task_id=?", (new_task_id,)
+        "SELECT enabled,next_at,schedule_revision FROM task_reminders WHERE task_id=?", (new_task_id,)
     ).fetchone()
-    assert tuple(reminder) == (1, task["due_at"])
+    assert tuple(reminder) == (1, task["due_at"], 1)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
         repeated = _carry(uow)
