@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hmac
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Mapping
 
 from external_operation import build_external_reference_digest
@@ -15,6 +16,7 @@ from external_operation import build_external_reference_digest
 _PROVIDER = "telegram"
 _REFERENCE_KIND = "telegram_subscription_invoice_payload"
 _SUPPORTED_DIGEST = "hmac-sha256-v1"
+_MAX_RECOVERY_RECEIPTS = 1000
 
 
 def _field(row, name: str):
@@ -22,6 +24,18 @@ def _field(row, name: str):
         return row[name]
     except (KeyError, IndexError, TypeError):
         return None
+
+
+def _received_at(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if result.tzinfo is None:
+        result = result.replace(tzinfo=timezone.utc)
+    return result.astimezone(timezone.utc)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,11 +57,14 @@ def resolve_payment_recovery_provider_evidence(
     keys: tuple[tuple[str, bytes], ...],
     conflict_identities: frozenset[tuple[str, int]] = frozenset(),
     chain_initial_charge_id: str | None = None,
+    truncated: bool = False,
 ) -> PaymentRecoveryProviderEvidence:
     """Return one exact receipt, an explicit manual fallback, or ambiguity.
 
-    Unsupported digest metadata for this user's bot receipts blocks fallback:
-    without the pinned key, the service cannot prove that a receipt is unrelated.
+    The receipt ordering mirrors T2: one pending receipt may follow the latest
+    processed receipt only when it is not stale/out of order. Multiple pending
+    exact receipts remain ambiguous. Historical processed receipts are ordered
+    by received_at/update_id, as in SQLiteSubscriptionUpdateApplicationCapability.
     """
     if type(user_id) is not int or user_id <= 0:
         raise ValueError("user_id must be positive")
@@ -55,9 +72,14 @@ def resolve_payment_recovery_provider_evidence(
         raise ValueError("bot_identity must be a bounded non-empty string")
     if not isinstance(invoice_payload, str) or not invoice_payload:
         raise ValueError("invoice_payload must be non-empty")
+    if truncated:
+        return PaymentRecoveryProviderEvidence(
+            source="ambiguous", ambiguous=True,
+            reason="provider_receipt_scan_exceeded_safe_bound",
+        )
 
     retained_keys = dict(keys)
-    matches: list[PaymentRecoveryProviderEvidence] = []
+    matches: list[Mapping[str, object]] = []
     for row in rows:
         row_bot = _field(row, "bot_identity")
         row_user = _field(row, "user_id")
@@ -96,21 +118,10 @@ def resolve_payment_recovery_provider_evidence(
                 reason="conflicting_provider_update_identity",
             )
         status = _field(row, "status")
-        if status == "needs_review":
-            return PaymentRecoveryProviderEvidence(
-                source="ambiguous", ambiguous=True,
-                reason="provider_receipt_requires_review",
-            )
-        if status not in {"received", "processed"}:
+        if status not in {"received", "processed", "needs_review"}:
             return PaymentRecoveryProviderEvidence(
                 source="ambiguous", ambiguous=True,
                 reason="unsupported_provider_receipt_status",
-            )
-        state = _field(row, "state")
-        if state not in {"active", "canceled"}:
-            return PaymentRecoveryProviderEvidence(
-                source="ambiguous", ambiguous=True,
-                reason="provider_state_does_not_map_to_auto_renew",
             )
         receipt_chain = _field(row, "chain_initial_charge_id")
         if (
@@ -122,18 +133,82 @@ def resolve_payment_recovery_provider_evidence(
                 source="ambiguous", ambiguous=True,
                 reason="provider_receipt_chain_identity_conflict",
             )
-        matches.append(PaymentRecoveryProviderEvidence(
-            source="provider_receipt",
-            auto_renew=(state == "active"),
-            bot_identity=bot_identity,
-            update_id=update_id,
-        ))
+        if status == "processed" and chain_initial_charge_id is not None:
+            if receipt_chain != chain_initial_charge_id:
+                return PaymentRecoveryProviderEvidence(
+                    source="ambiguous", ambiguous=True,
+                    reason="processed_receipt_missing_chain_identity",
+                )
+        matches.append(row)
 
-    if len(matches) > 1:
+    if not matches:
+        return PaymentRecoveryProviderEvidence(source="operator_attestation")
+
+    if any(_field(row, "status") == "needs_review" for row in matches):
         return PaymentRecoveryProviderEvidence(
             source="ambiguous", ambiguous=True,
-            reason="multiple_exact_provider_receipts",
+            reason="provider_receipt_requires_review",
         )
-    if matches:
-        return matches[0]
-    return PaymentRecoveryProviderEvidence(source="operator_attestation")
+
+    pending = [row for row in matches if _field(row, "status") == "received"]
+    processed = [row for row in matches if _field(row, "status") == "processed"]
+    if len(pending) > 1:
+        return PaymentRecoveryProviderEvidence(
+            source="ambiguous", ambiguous=True,
+            reason="multiple_pending_exact_provider_receipts",
+        )
+
+    if pending:
+        selected = pending[0]
+        if processed:
+            previous = max(
+                processed,
+                key=lambda row: (
+                    _field(row, "received_at") or "",
+                    _field(row, "update_id") or -1,
+                ),
+            )
+            previous_at = _received_at(_field(previous, "received_at"))
+            selected_at = _received_at(_field(selected, "received_at"))
+            previous_id = _field(previous, "update_id")
+            selected_id = _field(selected, "update_id")
+            if (
+                previous_at is None or selected_at is None
+                or type(previous_id) is not int or type(selected_id) is not int
+            ):
+                return PaymentRecoveryProviderEvidence(
+                    source="ambiguous", ambiguous=True,
+                    reason="provider_receipt_sequence_metadata_missing",
+                )
+            if selected_at - previous_at < timedelta(days=7) and selected_id <= previous_id:
+                return PaymentRecoveryProviderEvidence(
+                    source="ambiguous", ambiguous=True,
+                    reason="stale_or_out_of_order_provider_receipt",
+                )
+    else:
+        selected = max(
+            processed,
+            key=lambda row: (
+                _field(row, "received_at") or "",
+                _field(row, "update_id") or -1,
+            ),
+        )
+
+    state = _field(selected, "state")
+    update_id = _field(selected, "update_id")
+    if state not in {"active", "canceled"}:
+        return PaymentRecoveryProviderEvidence(
+            source="ambiguous", ambiguous=True,
+            reason="provider_state_does_not_map_to_auto_renew",
+        )
+    if type(update_id) is not int or update_id < 0:
+        return PaymentRecoveryProviderEvidence(
+            source="ambiguous", ambiguous=True,
+            reason="invalid_provider_update_identity",
+        )
+    return PaymentRecoveryProviderEvidence(
+        source="provider_receipt",
+        auto_renew=(state == "active"),
+        bot_identity=bot_identity,
+        update_id=update_id,
+    )

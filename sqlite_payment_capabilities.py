@@ -356,12 +356,12 @@ class SQLitePaymentRecoveryCapability:
             "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
             "digest_key_version,state,status,chain_initial_charge_id "
             "FROM telegram_subscription_update_inbox "
-            "WHERE bot_identity=? AND user_id=? ORDER BY received_at,update_id",
+            "WHERE bot_identity=? AND user_id=? ORDER BY received_at,update_id LIMIT 1001",
             (bot_identity, user_id),
         ).fetchall()
         conflicts = self._connection.execute(
             "SELECT bot_identity,update_id FROM telegram_subscription_update_conflicts "
-            "WHERE bot_identity=? AND user_id=?",
+            "WHERE bot_identity=? AND user_id=? LIMIT 1001",
             (bot_identity, user_id),
         ).fetchall()
         return resolve_payment_recovery_provider_evidence(
@@ -369,6 +369,7 @@ class SQLitePaymentRecoveryCapability:
             invoice_payload=candidate["payload"], keys=keys,
             conflict_identities=frozenset((row["bot_identity"], row["update_id"]) for row in conflicts),
             chain_initial_charge_id=chain_initial_charge_id,
+            truncated=(len(rows) > 1000 or len(conflicts) > 1000),
         )
 
     @staticmethod
