@@ -23,6 +23,13 @@
       "predecessor_schema_version": 2,
       "schema_version": 3,
       "sha256": "3248c4c12eb4fd9323a41712f4bcf72e09fbeb92c5eeaadf6be691d24c5ddac9"
+    },
+    {
+      "migration_key": "20261230_004_payment_recovery_evidence_provenance",
+      "file": "sqlite_payment_recovery_evidence_provenance_v4.sql",
+      "predecessor_schema_version": 3,
+      "schema_version": 4,
+      "sha256": "66d6ee5b8a2888f8d8b1614db589da2ca76e49e137f5b7c98373b4754ba65597"
     }
   ]
 }

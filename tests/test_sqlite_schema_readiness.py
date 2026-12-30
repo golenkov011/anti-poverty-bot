@@ -69,6 +69,16 @@ def _seed_ready_database(path, manifest=None):
             "BEFORE UPDATE ON reminder_deliveries BEGIN SELECT RAISE(ABORT, 'immutable'); END"
         )
         conn.execute(
+            "CREATE TABLE payment_recovery_confirmations ("
+            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, admin_id BIGINT NOT NULL, "
+            "auto_renew INTEGER, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')"
+        )
+        conn.executescript(
+            (ROOT / "migrations" / "sqlite_payment_recovery_evidence_provenance_v4.sql").read_text(
+                encoding="utf-8"
+            )
+        )
+        conn.execute(
             "CREATE TABLE user_reminders ("
             "user_id INTEGER PRIMARY KEY, schedule_revision INTEGER NOT NULL DEFAULT 1)"
         )
@@ -86,7 +96,7 @@ def test_readiness_accepts_exact_supported_sqlite_schema(tmp_path):
     database = tmp_path / "ready.sqlite3"
     _seed_ready_database(database)
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 4
 
 
 def test_readiness_fails_when_migration_ledger_is_missing(tmp_path):
@@ -118,6 +128,11 @@ def test_readiness_fails_when_revision_column_is_missing(tmp_path):
         conn.execute("ALTER TABLE action_tasks RENAME TO action_tasks_with_revision")
         conn.execute(
             "CREATE TABLE action_tasks (task_id TEXT PRIMARY KEY, status TEXT NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE payment_recovery_confirmations ("
+            "charge_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL, admin_id BIGINT NOT NULL, "
+            "auto_renew INTEGER, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending')"
         )
 
     with pytest.raises(SQLiteSchemaReadinessError, match="task_revision"):
@@ -200,7 +215,7 @@ def test_manual_migration_applies_exact_chain_and_is_idempotent(tmp_path):
 
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 2
+    ) == 3
     assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 3
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH

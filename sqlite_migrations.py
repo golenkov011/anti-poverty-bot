@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SUPPORTED_SCHEMA_VERSION = 3
+SUPPORTED_SCHEMA_VERSION = 4
 _KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
 _REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
 _REQUIRED_EXTERNAL_OPERATION_TABLES = {
@@ -18,6 +18,10 @@ _REQUIRED_EXTERNAL_OPERATION_TABLES = {
     "external_operation_audit_events",
     "external_operation_notifications",
     "user_authorization_fences",
+}
+_REQUIRED_PAYMENT_RECOVERY_COLUMNS = {
+    "charge_id", "user_id", "admin_id", "auto_renew", "created_at", "status",
+    "evidence_source", "provider_bot_identity", "provider_update_id",
 }
 _REQUIRED_REVISION_COLUMNS = {
     "user_reminders": ("schedule_revision",),
@@ -143,6 +147,42 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             raise SQLiteSchemaReadinessError(
                 f"Required ExternalOperation schema tables are missing: {missing}"
             )
+
+        if "payment_recovery_confirmations" not in present_tables:
+            raise SQLiteSchemaReadinessError("Payment recovery confirmation table is missing")
+        recovery_columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(payment_recovery_confirmations)"
+            )
+        }
+        if not _REQUIRED_PAYMENT_RECOVERY_COLUMNS.issubset(recovery_columns):
+            raise SQLiteSchemaReadinessError("Payment recovery evidence provenance columns are incomplete")
+        invalid_recovery_evidence = connection.execute(
+            "SELECT 1 FROM payment_recovery_confirmations WHERE "
+            "(status='pending' AND (evidence_source IS NOT NULL "
+            "OR provider_bot_identity IS NOT NULL OR provider_update_id IS NOT NULL)) "
+            "OR (evidence_source IS NOT NULL AND evidence_source NOT IN "
+            "('provider_receipt','operator_attestation')) "
+            "OR (evidence_source='operator_attestation' AND "
+            "(provider_bot_identity IS NOT NULL OR provider_update_id IS NOT NULL)) "
+            "OR (evidence_source='provider_receipt' AND "
+            "(provider_bot_identity IS NULL OR length(trim(provider_bot_identity)) NOT BETWEEN 1 AND 80 "
+            "OR provider_update_id IS NULL OR provider_update_id < 0)) LIMIT 1"
+        ).fetchone()
+        if invalid_recovery_evidence is not None:
+            raise SQLiteSchemaReadinessError("Payment recovery evidence provenance data is invalid")
+        recovery_triggers = {
+            row["name"] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='trigger' "
+                "AND tbl_name='payment_recovery_confirmations'"
+            )
+        }
+        required_recovery_triggers = {
+            "trg_payment_recovery_confirmation_evidence_insert",
+            "trg_payment_recovery_confirmation_evidence_update",
+        }
+        if not required_recovery_triggers.issubset(recovery_triggers):
+            raise SQLiteSchemaReadinessError("Payment recovery evidence provenance triggers are incomplete")
 
         actual_receipts = [
             (row["migration_key"], row["checksum"], row["schema_version"], row["applied_at"])
@@ -334,7 +374,10 @@ def apply_sqlite_migrations(
     if allow_unversioned_baseline is not True and allow_unversioned_baseline is not False:
         raise SQLiteSchemaReadinessError("Baseline confirmation must be an explicit boolean")
 
-    required_application_tables = {"user_reminders", "task_reminders", "action_tasks"}
+    required_application_tables = {
+        "user_reminders", "task_reminders", "action_tasks",
+        "payment_recovery_confirmations",
+    }
     external_operation_tables = {
         "external_operations",
         "external_operation_identity_aliases",

@@ -13,6 +13,7 @@ BASELINE_KEY = "20261230_001_sqlite_external_operation"
 BASELINE_SHA256 = "611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5835"
 REVISION_KEY = "20261230_002_reminder_source_revisions"
 OCCURRENCE_KEY = "20261230_003_reminder_occurrence_external_operation_scope"
+RECOVERY_KEY = "20261230_004_payment_recovery_evidence_provenance"
 
 
 def _manifest():
@@ -37,8 +38,8 @@ def test_sqlite_manifest_has_unique_contiguous_version_chain():
         assert entry["schema_version"] == current_version + 1
         current_version = entry["schema_version"]
 
-    assert current_version == 3
-    assert keys == [BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY]
+    assert current_version == 4
+    assert keys == [BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY, RECOVERY_KEY]
 
 
 def test_sqlite_manifest_checksums_match_exact_artifact_bytes():
@@ -124,3 +125,21 @@ def test_reminder_migration_runner_checks_foreign_keys_before_commit_and_restore
     commit = source.index("connection.commit()", check)
     on = source.index('connection.execute("PRAGMA foreign_keys=ON")', commit)
     assert off < begin < check < commit < on
+
+
+def test_payment_recovery_provenance_migration_is_additive_and_short_lived():
+    entry = _manifest()["migrations"][3]
+    sql = (MIGRATIONS / entry["file"]).read_text(encoding="utf-8").casefold()
+    assert entry["migration_key"] == RECOVERY_KEY
+    assert entry["predecessor_schema_version"] == 3
+    assert entry["schema_version"] == 4
+    assert sql.count("alter table payment_recovery_confirmations") == 3
+    assert "evidence_source" in sql
+    assert "provider_bot_identity" in sql
+    assert "provider_update_id" in sql
+    assert "create trigger trg_payment_recovery_confirmation_evidence_insert" in sql
+    assert "create trigger trg_payment_recovery_confirmation_evidence_update" in sql
+    assert "raw_payload" not in sql
+    assert "create table" not in sql
+    assert "insert into schema_migrations" not in sql
+    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)
