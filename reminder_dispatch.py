@@ -233,6 +233,14 @@ def authorize_and_mark_running(
             claim.occurrence_id, privacy_version=privacy_version, now=now,
         )
         if snapshot is None:
+            uow.external_operations.release_claimed_operation_if_not_started(
+                operation_id=claim.operation_id, now=now,
+            )
+            uow.occurrences.transition_occurrence_state(
+                claim.occurrence_id,
+                expected_state=ReminderOccurrenceState.ACTIVE,
+                target_state=ReminderOccurrenceState.SUPERSEDED,
+            )
             return None
         _coordinator(uow, now=now).mark_running_in(
             uow.external_operations, claim.operation_id,

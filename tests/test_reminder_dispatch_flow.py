@@ -152,3 +152,29 @@ def test_ambiguous_telegram_result_becomes_unknown_without_advancing_schedule(tm
         ).fetchone()[0]
     assert operation_status == ExternalOperationStatus.UNKNOWN.value
     assert revision == 1
+
+
+def test_source_change_after_claim_releases_unstarted_operation_without_sending(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_reminders SET enabled=0,schedule_revision=schedule_revision+1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is None
+    with sqlite3.connect(path) as db:
+        operation_status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+        occurrence_state = db.execute(
+            "SELECT occurrence_state FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
+    assert operation_status == ExternalOperationStatus.RETRYABLE_FAILURE.value
+    assert occurrence_state == "superseded"
