@@ -134,3 +134,59 @@ def test_payment_recovery_uow_is_narrow_and_fenced():
         name for name in dir(PaymentRecoveryComposedUnitOfWork)
         if not name.startswith("_")
     } == {"purpose", "authorization_fence", "payment", "recovery"}
+
+
+def test_reminder_dispatch_is_a_dedicated_write_only_non_payment_purpose():
+    from transaction_uow import (
+        TransactionPurpose,
+        validate_payment_transaction_purpose,
+        validate_transaction_request,
+    )
+
+    purpose = TransactionPurpose.REMINDER_DISPATCH
+    validate_transaction_request(purpose=purpose, write=True)
+    with pytest.raises(ValueError, match="write-capable"):
+        validate_transaction_request(purpose=purpose, write=False)
+    with pytest.raises(ValueError, match="does not accept"):
+        validate_payment_transaction_purpose(purpose)
+
+
+def test_reminder_dispatch_uow_exposes_only_fence_occurrence_and_operation_capabilities():
+    from transaction_uow import (
+        ReminderDispatchComposedUnitOfWork,
+        ReminderOccurrenceCapability,
+        ReminderExternalOperationCapability,
+    )
+
+    assert {
+        name for name in dir(ReminderDispatchComposedUnitOfWork)
+        if not name.startswith("_")
+    } == {"purpose", "authorization_fence", "occurrences", "external_operations"}
+
+    assert {
+        name for name in dir(ReminderOccurrenceCapability)
+        if not name.startswith("_")
+    } == {
+        "assert_reminder_fence_locked",
+        "list_due_occurrences",
+        "get_occurrence",
+        "lock_occurrence",
+        "insert_occurrence_if_absent",
+        "link_external_operation",
+        "transition_occurrence_state",
+    }
+
+    assert {
+        name for name in dir(ReminderExternalOperationCapability)
+        if not name.startswith("_")
+    } == {
+        "assert_reminder_fence_locked",
+        "get_operation",
+        "insert_operation",
+        "claim_operation",
+        "transition_operation",
+        "release_expired_claimed_operation",
+        "expire_running_operation",
+        "mark_operation_needs_review",
+        "reconcile_unknown",
+    }
