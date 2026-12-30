@@ -29,6 +29,9 @@ def _load_verified_manifest(manifest_path):
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise SQLiteSchemaReadinessError("SQLite migration manifest is unavailable or invalid") from exc
 
+    if not isinstance(manifest, dict):
+        raise SQLiteSchemaReadinessError("SQLite migration manifest root must be an object")
+
     if (
         manifest.get("format_version") != 1
         or manifest.get("backend") != "sqlite"
@@ -162,6 +165,14 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
                 ):
                     raise SQLiteSchemaReadinessError(
                         f"Revision column contract is unsupported: {table_name}.{column_name}"
+                    )
+                invalid_value = connection.execute(
+                    f"SELECT 1 FROM {table_name} "
+                    f"WHERE typeof({column_name}) != 'integer' OR {column_name} < 1 LIMIT 1"
+                ).fetchone()
+                if invalid_value is not None:
+                    raise SQLiteSchemaReadinessError(
+                        f"Revision data is invalid: {table_name}.{column_name}"
                     )
 
         return SUPPORTED_SCHEMA_VERSION

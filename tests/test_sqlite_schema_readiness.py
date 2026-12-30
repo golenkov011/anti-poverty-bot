@@ -112,3 +112,15 @@ def test_readiness_fails_on_unknown_extra_migration_receipt(tmp_path):
 
     with pytest.raises(SQLiteSchemaReadinessError, match="history"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
+def test_readiness_fails_when_revision_data_is_not_a_positive_integer(tmp_path):
+    database = tmp_path / "invalid-revision.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO action_tasks (task_id,task_revision) VALUES ('invalid',0)"
+        )
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="Revision data is invalid"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
