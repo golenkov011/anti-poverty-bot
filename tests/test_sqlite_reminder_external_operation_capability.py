@@ -12,7 +12,7 @@ from external_operation import (
 )
 from external_operation_repository import ExternalOperationAuditEvent
 from generation_models import GenerationOperationFingerprint, GenerationConflict
-from reminder_repository import ReminderOccurrenceState
+from reminder_repository import ReminderOccurrenceConflict
 from sqlite_payment_capabilities import SQLiteAuthorizationFenceCapability
 from sqlite_reminder_capabilities import (
     SQLiteReminderExternalOperationCapability,
@@ -126,7 +126,7 @@ def test_reminder_external_operation_insert_claim_and_running_transition():
         prepared = operations.insert_operation(
             record, audit_event=_audit(record, None, record.status, "operation_prepared")
         )
-        with pytest.raises(Exception, match="does not match"):
+        with pytest.raises(ReminderOccurrenceConflict, match="does not match"):
             occurrences.link_external_operation(occurrence_id, uuid4())
         occurrences.link_external_operation(occurrence_id, prepared.envelope.operation_id)
         assert operations.get_operation(prepared.envelope.operation_id) == prepared
@@ -150,6 +150,15 @@ def test_reminder_external_operation_insert_claim_and_running_transition():
                                ExternalOperationStatus.RUNNING, "operation_running"),
         )
         assert running.status is ExternalOperationStatus.RUNNING
+        succeeded = operations.transition_operation(
+            operation_id=running.envelope.operation_id,
+            expected_status=ExternalOperationStatus.RUNNING,
+            expected_lease_token=token, expected_fencing_version=running.fencing_version,
+            target=ExternalOperationStatus.SUCCEEDED, now=NOW,
+            audit_event=_audit(running, ExternalOperationStatus.RUNNING,
+                               ExternalOperationStatus.SUCCEEDED, "operation_succeeded"),
+        )
+        assert succeeded.status is ExternalOperationStatus.SUCCEEDED
     finally:
         db.rollback()
         db.close()

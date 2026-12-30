@@ -13,6 +13,7 @@ from uuid import UUID
 from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationDomain,
+    ExternalOperationEvidenceError,
     ExternalOperationEnvelope,
     ExternalOperationRecord,
     ExternalOperationStatus,
@@ -306,8 +307,7 @@ class SQLiteReminderExternalOperationCapability:
             return None
         record = self._record_from_row(row)
         self._validate_reminder_record(record)
-        allowed = {self._order.occurrence_operation_id, self._order.pending_operation_id}
-        if str(operation_id) not in allowed:
+        if self._order.occurrence_operation_id != str(operation_id):
             raise RuntimeError("ExternalOperation is not linked to the locked reminder occurrence")
         return record
 
@@ -580,17 +580,8 @@ class SQLiteReminderExternalOperationCapability:
         current = self._read(operation_id)
         if current is None:
             raise LookupError("reminder ExternalOperation not found")
-        # Reminder sends deliberately have no provider reference identity. The
-        # generic verifier therefore cannot prove their outcome; quarantine is
-        # the only safe resolution until a reminder-specific verifier is approved.
-        updated = reconcile_external_operation(
-            current, evidence=evidence, now=now,
-            expected_fencing_version=expected_fencing_version,
-        )
-        if updated.status is not target or current.status is not expected_status:
-            raise ValueError("reminder reconciliation target/status does not match verified evidence")
-        return self._persist_transition(
-            current, updated, expected_status=expected_status,
-            expected_fencing_version=expected_fencing_version,
-            expected_lease_token=None, audit_event=audit_event,
+        # Reminder sends deliberately have no provider-reference identity.
+        # Generic provider-history evidence cannot resolve their outcome.
+        raise ExternalOperationEvidenceError(
+            "reminder sends require a reminder-specific verifier; generic reconciliation is forbidden"
         )
