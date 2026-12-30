@@ -235,11 +235,19 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
                 ("telegram_subscription_update_conflicts", ("bot_identity", "user_id", "update_id")),
         }
         for index_name, (table_name, expected_columns) in required_subscription_indexes.items():
+            index_owner = connection.execute(
+                "SELECT tbl_name FROM sqlite_master WHERE type='index' AND name=?",
+                (index_name,),
+            ).fetchone()
             index_rows = connection.execute(
                 f"PRAGMA index_info({index_name})"
             ).fetchall()
             actual_columns = tuple(row["name"] for row in index_rows)
-            if actual_columns != expected_columns:
+            if (
+                index_owner is None
+                or index_owner["tbl_name"] != table_name
+                or actual_columns != expected_columns
+            ):
                 raise SQLiteSchemaReadinessError(
                     f"Telegram subscription-update index is missing or incompatible: {index_name}"
                 )

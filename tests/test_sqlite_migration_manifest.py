@@ -165,4 +165,4 @@ def test_subscription_update_inbox_migration_creates_exact_t1_t2_schema():
     assert "create index idx_telegram_subscription_update_inbox_bot_user_received_update" in sql
     assert "create index idx_telegram_subscription_update_conflicts_bot_user_update" in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
