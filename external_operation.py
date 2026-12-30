@@ -28,6 +28,9 @@ class ExternalOperationDomain(StrEnum):
     OPERATIONAL = "operational"
 
 
+REMINDER_SEND_OPERATION_TYPE = "telegram_reminder_send"
+
+
 class ExternalOperationStatus(StrEnum):
     PREPARED = "prepared"
     CLAIMED = "claimed"
@@ -469,6 +472,11 @@ class ExternalOperationEnvelope:
         elif self.domain is ExternalOperationDomain.PAYMENT:
             if self.generation_id is not None:
                 raise ValueError("PAYMENT operation must not be scoped to product generation")
+        elif self.operation_type == REMINDER_SEND_OPERATION_TYPE:
+            if self.user_id is None:
+                raise ValueError("reminder operation must be user-scoped")
+            if self.generation_id is not None:
+                raise ValueError("reminder operation must not include generation_id")
         elif (self.user_id is None) != (self.generation_id is None):
             raise ValueError("OPERATIONAL user_id and generation_id must be supplied together")
         if self.external_reference_hash is not None:
