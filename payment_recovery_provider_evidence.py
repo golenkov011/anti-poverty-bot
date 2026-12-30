@@ -57,6 +57,7 @@ def resolve_payment_recovery_provider_evidence(
     keys: tuple[tuple[str, bytes], ...],
     conflict_identities: frozenset[tuple[str, int]] = frozenset(),
     chain_initial_charge_id: str | None = None,
+    require_chain_identity: bool = False,
     truncated: bool = False,
 ) -> PaymentRecoveryProviderEvidence:
     """Return one exact receipt, an explicit manual fallback, or ambiguity.
@@ -130,6 +131,18 @@ def resolve_payment_recovery_provider_evidence(
             return PaymentRecoveryProviderEvidence(
                 source="ambiguous", ambiguous=True,
                 reason="processed_receipt_missing_chain_identity",
+            )
+        if (
+            require_chain_identity
+            and (
+                not isinstance(chain_initial_charge_id, str)
+                or not chain_initial_charge_id
+                or receipt_chain != chain_initial_charge_id
+            )
+        ):
+            return PaymentRecoveryProviderEvidence(
+                source="ambiguous", ambiguous=True,
+                reason="provider_receipt_chain_identity_missing_or_conflicting",
             )
         if (
             chain_initial_charge_id is not None

@@ -154,3 +154,40 @@ def test_receipt_scan_truncation_blocks_manual_fallback():
         invoice_payload=PAYLOAD, keys=(), truncated=True,
     )
     assert result.ambiguous is True
+
+def test_pending_renewal_receipt_without_exact_chain_identity_is_ambiguous():
+    result = _resolve(
+        [_receipt(state="active", status="received", chain=None)],
+        chain_initial_charge_id="initial-charge",
+        require_chain_identity=True,
+    )
+    assert result.ambiguous is True
+    assert result.source == "ambiguous"
+
+
+def test_pending_renewal_receipt_with_exact_chain_identity_is_accepted():
+    result = _resolve(
+        [_receipt(state="active", status="received", chain="initial-charge")],
+        chain_initial_charge_id="initial-charge",
+        require_chain_identity=True,
+    )
+    assert result.source == "provider_receipt"
+    assert result.auto_renew is True
+
+
+def test_processed_renewal_receipt_with_other_chain_identity_is_ambiguous():
+    result = _resolve(
+        [_receipt(state="active", status="processed", chain="other-chain")],
+        chain_initial_charge_id="initial-charge",
+        require_chain_identity=True,
+    )
+    assert result.ambiguous is True
+
+
+def test_first_payment_pending_receipt_does_not_require_preexisting_chain_identity():
+    result = _resolve(
+        [_receipt(state="active", status="received", chain=None)],
+        chain_initial_charge_id="first-charge",
+        require_chain_identity=False,
+    )
+    assert result.source == "provider_receipt"

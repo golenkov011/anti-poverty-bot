@@ -765,6 +765,8 @@ class SQLitePaymentRecoveryCapability:
         evidence = self._provider_evidence(
             candidate=candidate, user_id=user_id, bot_identity=bot_identity,
             keys=keys, chain_initial_charge_id=chain_initial_charge_id,
+            require_chain_identity=chain_initial_charge_id is not None
+            and chain_initial_charge_id != candidate["charge_id"],
         )
         if evidence.ambiguous:
             return False
