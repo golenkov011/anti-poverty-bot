@@ -102,6 +102,7 @@ def _lock_occurrence(db, occurrences):
          "2026-12-30T10:00:00.000000Z", "2026-12-30T10:00:00.000000Z"),
     )
     occurrences.lock_occurrence(occurrence_id)
+    return occurrence_id
 
 
 def test_reminder_external_operation_requires_locked_occurrence():
@@ -120,11 +121,14 @@ def test_reminder_external_operation_requires_locked_occurrence():
 def test_reminder_external_operation_insert_claim_and_running_transition():
     db, occurrences, operations = _db()
     try:
-        _lock_occurrence(db, occurrences)
+        occurrence_id = _lock_occurrence(db, occurrences)
         record = _operation()
         prepared = operations.insert_operation(
             record, audit_event=_audit(record, None, record.status, "operation_prepared")
         )
+        with pytest.raises(Exception, match="does not match"):
+            occurrences.link_external_operation(occurrence_id, uuid4())
+        occurrences.link_external_operation(occurrence_id, prepared.envelope.operation_id)
         assert operations.get_operation(prepared.envelope.operation_id) == prepared
         token = uuid4()
         claimed, lease = operations.claim_operation(

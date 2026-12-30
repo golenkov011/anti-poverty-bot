@@ -3361,7 +3361,7 @@ class SQLiteExternalOperationReadinessCapability:
 
 def sqlite_capability_builder(
     connection: sqlite3.Connection, purpose: TransactionPurpose
-) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | UserDataCapabilitySet | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLitePaymentRecoveryCapability]:
+) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | ReminderDispatchCapabilitySet | UserDataCapabilitySet | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLitePaymentRecoveryCapability]:
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
