@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from datetime import datetime
-from uuid import UUID, NAMESPACE_URL, uuid4, uuid5
+from datetime import datetime, timezone
+from uuid import UUID, NAMESPACE_URL, uuid5
 
 from external_operation import (
     REMINDER_SEND_OPERATION_TYPE,
@@ -36,7 +36,7 @@ def delivery_key_for(snapshot: ReminderDispatchSourceSnapshot) -> str:
     task_revision = snapshot.task_revision if snapshot.task_revision is not None else 0
     return (
         f"{snapshot.source_kind.value}:{snapshot.source_id}:"
-        f"{snapshot.scheduled_at.astimezone().astimezone(snapshot.scheduled_at.tzinfo).isoformat()}:"
+        f"{snapshot.scheduled_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")}:"
         f"{snapshot.schedule_revision}:{task_revision}"
     )
 
