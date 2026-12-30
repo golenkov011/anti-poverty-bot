@@ -158,20 +158,10 @@ def prepare_occurrence_claim(
         )
         if current is None:
             if operation is not None and operation.status is ExternalOperationStatus.PREPARED:
-                uow.external_operations.mark_operation_needs_review(
-                    operation_id=operation.envelope.operation_id,
-                    expected_status=ExternalOperationStatus.PREPARED,
-                    expected_fencing_version=operation.fencing_version,
-                    now=now,
-                    audit_event=coordinator._audit(
-                        operation_id=operation.envelope.operation_id,
-                        domain=ExternalOperationDomain.OPERATIONAL,
-                        action_code="operation_stale_source_needs_review",
-                        prior=ExternalOperationStatus.PREPARED,
-                        resulting=ExternalOperationStatus.NEEDS_REVIEW,
-                        actor_ref_hash=None,
-                        created_at=now,
-                    ),
+                coordinator.mark_needs_review_in(
+                    uow.external_operations,
+                    operation.envelope.operation_id,
+                    actor_ref_hash=None,
                 )
             uow.occurrences.transition_occurrence_state(
                 occurrence.occurrence_id,
