@@ -245,7 +245,7 @@ def test_confirmed_success_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
             (USER_ID,),
         )
 
-    assert finalize_reminder_success(manager, claim, now=NOW + timedelta(seconds=2)) is False
+    assert finalize_reminder_success(manager, claim, now=NOW + timedelta(seconds=2)) is True
     with sqlite3.connect(path) as db:
         status = db.execute(
             "SELECT status FROM external_operations WHERE operation_id=?",
@@ -261,7 +261,7 @@ def test_confirmed_success_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
         ).fetchone()[0]
     assert status == ExternalOperationStatus.SUCCEEDED.value
     assert occurrence_count == 0
-    assert revision == 1
+    assert revision == 2
 
 
 def test_ambiguous_result_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
@@ -357,3 +357,36 @@ def test_blocked_fence_releases_claimed_operation_and_purges_occurrence(tmp_path
         ).fetchone()[0]
     assert status == ExternalOperationStatus.RETRYABLE_FAILURE.value
     assert occurrence_count == 0
+
+
+def test_confirmed_success_after_privacy_revoke_does_not_restore_deleted_schedule(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+        db.execute("DELETE FROM user_reminders WHERE user_id=?", (USER_ID,))
+
+    assert finalize_reminder_success(manager, claim, now=NOW + timedelta(seconds=2)) is False
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
+        reminder_count = db.execute(
+            "SELECT COUNT(*) FROM user_reminders WHERE user_id=?",
+            (USER_ID,),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.SUCCEEDED.value
+    assert occurrence_count == 0
+    assert reminder_count == 0

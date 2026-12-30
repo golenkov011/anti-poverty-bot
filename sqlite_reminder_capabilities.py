@@ -847,13 +847,6 @@ class SQLiteReminderDispatchSourceCapability:
             return False
         user_id = int(row["user_id"])
         self._require_fence(user_id)
-        if self._order.fence_dispatch_blocked is not False:
-            self._connection.execute(
-                "UPDATE reminder_deliveries SET occurrence_state='superseded',updated_at=? "
-                "WHERE occurrence_id=? AND occurrence_state='active'",
-                (_dump_dt(now), str(occurrence_id)),
-            )
-            return False
         kind = ReminderSourceKind(row["source_kind"])
         scheduled_at = str(row["scheduled_at"])
         revision = int(row["schedule_revision"])
