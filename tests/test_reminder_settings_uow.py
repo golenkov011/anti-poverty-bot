@@ -32,14 +32,16 @@ class _SharedMemoryDatabase:
             CREATE TABLE user_reminders (
                 user_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL, next_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL, interval_hours INTEGER NOT NULL,
-                timezone_name TEXT NOT NULL, daily_time TEXT NOT NULL
+                timezone_name TEXT NOT NULL, daily_time TEXT NOT NULL,
+                schedule_revision INTEGER NOT NULL DEFAULT 1
             );
             CREATE TABLE action_tasks (
                 task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, status TEXT NOT NULL
             );
             CREATE TABLE task_reminders (
                 task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
-                next_at TEXT NOT NULL, last_sent_at TEXT
+                next_at TEXT NOT NULL, last_sent_at TEXT,
+                schedule_revision INTEGER NOT NULL DEFAULT 1
             );
             """
         )
@@ -75,7 +77,7 @@ def _run(db, action):
 def test_reminder_settings_read_returns_existing_values_and_safe_defaults():
     db = _SharedMemoryDatabase()
     db.anchor.execute(
-        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?)",
+        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?,1)",
         ((NOW + timedelta(hours=24)).isoformat(), NOW.isoformat(), 48, "Europe/Riga", "08:30"),
     )
     db.anchor.commit()
@@ -118,7 +120,7 @@ def test_reminder_schedule_update_requires_active_unexpired_subscription():
 def test_reminder_interval_update_preserves_enabled_state_and_retimes_sent_task_reminders():
     db = _SharedMemoryDatabase()
     db.anchor.execute(
-        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?)",
+        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?,1)",
         ((NOW + timedelta(hours=24)).isoformat(), NOW.isoformat(), 24, "Europe/Riga", "09:00"),
     )
     last_sent = NOW - timedelta(hours=3)
@@ -126,7 +128,7 @@ def test_reminder_interval_update_preserves_enabled_state_and_retimes_sent_task_
         "INSERT INTO action_tasks VALUES ('task-1',7,'open')"
     )
     db.anchor.execute(
-        "INSERT INTO task_reminders VALUES ('task-1',7,1,?,?)",
+        "INSERT INTO task_reminders VALUES ('task-1',7,1,?,?,1)",
         ((NOW + timedelta(hours=24)).isoformat(), last_sent.isoformat()),
     )
     db.anchor.commit()
@@ -140,6 +142,12 @@ def test_reminder_interval_update_preserves_enabled_state_and_retimes_sent_task_
         db.anchor.execute("SELECT next_at FROM task_reminders WHERE task_id='task-1'").fetchone()[0]
     )
     assert task_next == last_sent + timedelta(hours=48)
+    assert db.anchor.execute(
+        "SELECT schedule_revision FROM user_reminders WHERE user_id=7"
+    ).fetchone()[0] == 2
+    assert db.anchor.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id='task-1'"
+    ).fetchone()[0] == 2
 
 
 def test_reminder_disable_remains_available_after_consent_and_subscription_expiry():
@@ -148,7 +156,7 @@ def test_reminder_disable_remains_available_after_consent_and_subscription_expir
         subscription_expires_at=(NOW - timedelta(days=1)).isoformat(),
     )
     db.anchor.execute(
-        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?)",
+        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?,1)",
         ((NOW + timedelta(hours=24)).isoformat(), NOW.isoformat(), 24, "UTC", "09:00"),
     )
     db.anchor.commit()
@@ -157,6 +165,9 @@ def test_reminder_disable_remains_available_after_consent_and_subscription_expir
     ))
     assert result.enabled is False
     assert db.anchor.execute("SELECT enabled FROM user_reminders WHERE user_id=7").fetchone()[0] == 0
+    assert db.anchor.execute(
+        "SELECT schedule_revision FROM user_reminders WHERE user_id=7"
+    ).fetchone()[0] == 2
 
 
 def test_reminder_enable_requires_paid_access_and_does_not_create_row_when_denied():
@@ -203,16 +214,17 @@ def test_reminder_enable_persists_default_schedule_only_with_paid_access():
     assert result.enabled is True
     assert (result.interval_hours, result.timezone_name, result.daily_time) == (24, "UTC", "09:00")
     row = db.anchor.execute(
-        "SELECT enabled,next_at FROM user_reminders WHERE user_id=7"
+        "SELECT enabled,next_at,schedule_revision FROM user_reminders WHERE user_id=7"
     ).fetchone()
     assert row[0] == 1
     assert datetime.fromisoformat(row[1]) > NOW
+    assert row[2] == 1
 
 
 def test_reminder_timezone_and_daily_time_update_keep_enabled_state():
     db = _SharedMemoryDatabase()
     db.anchor.execute(
-        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?)",
+        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?,1)",
         ((NOW + timedelta(days=1)).isoformat(), NOW.isoformat(), 48, "UTC", "09:00"),
     )
     db.anchor.commit()
@@ -221,12 +233,18 @@ def test_reminder_timezone_and_daily_time_update_keep_enabled_state():
     ))
     assert timezone_result.timezone_name == "Europe/Riga"
     assert timezone_result.enabled is True
+    assert db.anchor.execute(
+        "SELECT schedule_revision FROM user_reminders WHERE user_id=7"
+    ).fetchone()[0] == 2
 
     time_result = _run(db, lambda capability: capability.update_settings(
         user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, daily_time="08:30"
     ))
     assert time_result.daily_time == "08:30"
     assert time_result.enabled is True
+    assert db.anchor.execute(
+        "SELECT schedule_revision FROM user_reminders WHERE user_id=7"
+    ).fetchone()[0] == 3
     next_at = datetime.fromisoformat(
         db.anchor.execute("SELECT next_at FROM user_reminders WHERE user_id=7").fetchone()[0]
     )
@@ -240,3 +258,22 @@ def test_reminder_settings_reject_multiple_simultaneous_updates():
             user_id=7, privacy_version=PRIVACY_VERSION, now=NOW,
             enabled=True, interval_hours=48,
         ))
+
+
+def test_reminder_noop_schedule_update_does_not_increment_revision():
+    db = _SharedMemoryDatabase()
+    next_at = (NOW + timedelta(days=1)).replace(hour=9, minute=0).isoformat()
+    db.anchor.execute(
+        "INSERT INTO user_reminders VALUES (7,1,?,?,?,?,?,1)",
+        (next_at, NOW.isoformat(), 24, "UTC", "09:00"),
+    )
+    db.anchor.commit()
+
+    result = _run(db, lambda capability: capability.update_settings(
+        user_id=7, privacy_version=PRIVACY_VERSION, now=NOW, daily_time="09:00"
+    ))
+
+    assert result.daily_time == "09:00"
+    assert db.anchor.execute(
+        "SELECT schedule_revision FROM user_reminders WHERE user_id=7"
+    ).fetchone()[0] == 1
