@@ -1131,6 +1131,8 @@ class SQLiteUserDataLifecycleCapability:
                 (user_id,),
             )
         for table in tables:
+            if table == "reminder_deliveries":
+                continue
             self._connection.execute(
                 f"DELETE FROM {table} WHERE user_id=?",
                 (user_id,),
