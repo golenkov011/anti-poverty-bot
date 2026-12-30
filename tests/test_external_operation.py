@@ -250,3 +250,48 @@ def test_only_prepared_or_confirmed_retryable_work_can_be_cancelled():
     claimed, token = claim(new_external_operation(make_envelope()))
     with pytest.raises(GenerationConflict):
         cancel_unstarted_external_operation(claimed, now=NOW + timedelta(seconds=1))
+
+
+def test_reminder_operational_envelope_is_user_scoped_without_generation():
+    from external_operation import REMINDER_SEND_OPERATION_TYPE
+
+    envelope = make_envelope(
+        ExternalOperationDomain.OPERATIONAL,
+        operation_type=REMINDER_SEND_OPERATION_TYPE,
+        user_id=123,
+        generation_id=None,
+    )
+
+    assert envelope.user_id == 123
+    assert envelope.generation_id is None
+    assert envelope.domain is ExternalOperationDomain.OPERATIONAL
+
+
+def test_reminder_operation_type_cannot_be_global_or_generation_scoped():
+    from external_operation import REMINDER_SEND_OPERATION_TYPE
+
+    with pytest.raises(ValueError, match="user-scoped"):
+        make_envelope(
+            ExternalOperationDomain.OPERATIONAL,
+            operation_type=REMINDER_SEND_OPERATION_TYPE,
+            user_id=None,
+            generation_id=None,
+        )
+
+    with pytest.raises(ValueError, match="must not include generation_id"):
+        make_envelope(
+            ExternalOperationDomain.OPERATIONAL,
+            operation_type=REMINDER_SEND_OPERATION_TYPE,
+            user_id=123,
+            generation_id=uuid4(),
+        )
+
+
+def test_other_operational_operations_still_require_user_and_generation_together():
+    with pytest.raises(ValueError, match="supplied together"):
+        make_envelope(
+            ExternalOperationDomain.OPERATIONAL,
+            operation_type="other_user_scoped_operation",
+            user_id=123,
+            generation_id=None,
+        )
