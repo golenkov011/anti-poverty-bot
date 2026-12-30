@@ -242,10 +242,19 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             index_rows = connection.execute(
                 f"PRAGMA index_info({index_name})"
             ).fetchall()
+            index_list = connection.execute(
+                f"PRAGMA index_list({table_name})"
+            ).fetchall()
+            index_definition = next(
+                (row for row in index_list if row["name"] == index_name), None
+            )
             actual_columns = tuple(row["name"] for row in index_rows)
             if (
                 index_owner is None
                 or index_owner["tbl_name"] != table_name
+                or index_definition is None
+                or index_definition["unique"] != 0
+                or index_definition["partial"] != 0
                 or actual_columns != expected_columns
             ):
                 raise SQLiteSchemaReadinessError(
@@ -264,14 +273,24 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
         conflict_sql = " ".join((conflict_schema_row["sql"] or "").casefold().split())
         inbox_contract = (
             "primary key (bot_identity, update_id)",
+            "length(trim(bot_identity)) between 1 and 80",
+            "typeof(update_id) = 'integer' and update_id >= 0",
+            "typeof(user_id) = 'integer' and user_id > 0",
+            "payload_digest not glob '*[^0-9a-f]*'",
             "digest_algorithm_version = 'hmac-sha256-v1'",
+            "length(trim(digest_key_version)) between 1 and 80",
             "state in ('active', 'canceled', 'failed')",
             "status in ('received', 'processed', 'needs_review')",
-            "payload_digest not glob '*[^0-9a-f]*'",
+            "status = 'processed' and processed_at is not null",
+            "length(trim(received_at)) > 0",
         )
         conflict_contract = (
             "primary key (bot_identity, update_id, incoming_fingerprint)",
+            "length(trim(bot_identity)) between 1 and 80",
+            "typeof(update_id) = 'integer' and update_id >= 0",
+            "typeof(user_id) = 'integer' and user_id > 0",
             "incoming_fingerprint not glob '*[^0-9a-f]*'",
+            "length(trim(received_at)) > 0",
         )
         if (
             any(token not in inbox_sql for token in inbox_contract)
