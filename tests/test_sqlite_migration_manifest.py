@@ -112,7 +112,7 @@ def test_reminder_occurrence_migration_rebuilds_operation_scope_and_preserves_ch
     ):
         assert name in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
 
 
 def test_reminder_migration_runner_checks_foreign_keys_before_commit_and_restores_enforcement():

@@ -18,7 +18,6 @@ _REQUIRED_EXTERNAL_OPERATION_TABLES = {
     "external_operation_audit_events",
     "external_operation_notifications",
     "user_authorization_fences",
-    "reminder_deliveries",
 }
 _REQUIRED_REVISION_COLUMNS = {
     "user_reminders": ("schedule_revision",),
