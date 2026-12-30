@@ -22,6 +22,30 @@ def _has_migration_ledger(database_path):
         raise SQLiteSchemaReadinessError("Cannot inspect SQLite migration ledger") from exc
 
 
+def _has_external_operation_tables(database_path):
+    database = Path(database_path)
+    if not database.is_file():
+        return False
+    expected = {
+        "external_operations",
+        "external_operation_identity_aliases",
+        "external_operation_audit_events",
+        "external_operation_notifications",
+        "user_authorization_fences",
+    }
+    try:
+        with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as connection:
+            present = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+        return bool(expected & present)
+    except sqlite3.Error as exc:
+        raise SQLiteSchemaReadinessError("Cannot inspect unversioned ExternalOperation schema") from exc
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Explicitly bootstrap the legacy SQLite application schema and apply versioned migrations."
@@ -50,6 +74,10 @@ def main(argv=None):
     database = Path(args.database)
     has_ledger = _has_migration_ledger(database)
     if not has_ledger:
+        if _has_external_operation_tables(database):
+            parser.error(
+                "Unversioned ExternalOperation tables already exist; migration history is unknown"
+            )
         if not args.initialize_legacy_app_schema or not args.confirm_unversioned_baseline:
             parser.error(
                 "An unversioned database requires both "
