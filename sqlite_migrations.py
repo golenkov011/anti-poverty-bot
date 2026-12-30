@@ -161,6 +161,8 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             "SELECT 1 FROM payment_recovery_confirmations WHERE "
             "(status='pending' AND (evidence_source IS NOT NULL "
             "OR provider_bot_identity IS NOT NULL OR provider_update_id IS NOT NULL)) "
+            "OR (evidence_source IS NULL AND (provider_bot_identity IS NOT NULL "
+            "OR provider_update_id IS NOT NULL)) "
             "OR (evidence_source IS NOT NULL AND evidence_source NOT IN "
             "('provider_receipt','operator_attestation')) "
             "OR (evidence_source='operator_attestation' AND "
