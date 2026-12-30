@@ -18,7 +18,7 @@ from user_data_preference_contracts import (
 )
 from uuid import UUID
 
-from reminder_repository import ReminderOccurrence, ReminderOccurrenceRepository, ReminderOccurrenceState
+from reminder_repository import ReminderOccurrence, ReminderOccurrenceRepository
 from external_operation import (
     ClaimNotStartedProof,
     ExternalOperationIdentity,
