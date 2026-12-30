@@ -128,10 +128,6 @@ def test_premium_plan_archives_previous_plan_and_creates_tasks_and_reminders_ato
     assert connection.execute(
         "SELECT enabled FROM task_reminders WHERE task_id='old-open'"
     ).fetchone()[0] == 0
-    assert connection.execute(
-        "SELECT task_revision FROM action_tasks WHERE task_id IN ('old-open','old-done') "
-        "ORDER BY task_id"
-    ).fetchall()
     assert [tuple(row) for row in connection.execute(
         "SELECT task_revision FROM action_tasks WHERE task_id IN ('old-open','old-done') "
         "ORDER BY task_id"
@@ -139,15 +135,9 @@ def test_premium_plan_archives_previous_plan_and_creates_tasks_and_reminders_ato
     assert connection.execute(
         "SELECT schedule_revision FROM task_reminders WHERE task_id='old-open'"
     ).fetchone()[0] == 2
-    assert connection.execute(
-        "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE plan_id<>'old-plan'"
-    ).fetchone()
     assert tuple(connection.execute(
         "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE plan_id<>'old-plan'"
     ).fetchone()) == (1, 1)
-    assert connection.execute(
-        "SELECT MIN(schedule_revision),MAX(schedule_revision) FROM task_reminders WHERE task_id<>'old-open'"
-    ).fetchone()
     assert tuple(connection.execute(
         "SELECT MIN(schedule_revision),MAX(schedule_revision) FROM task_reminders WHERE task_id<>'old-open'"
     ).fetchone()) == (1, 1)
