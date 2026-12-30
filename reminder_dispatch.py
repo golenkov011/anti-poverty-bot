@@ -245,6 +245,7 @@ def authorize_and_mark_running(
                 expected_state=ReminderOccurrenceState.ACTIVE,
                 target_state=ReminderOccurrenceState.SUPERSEDED,
             )
+            uow.occurrences.purge_after_blocked_dispatch(claim.occurrence_id)
             return None
         _coordinator(uow, now=now).mark_running_in(
             uow.external_operations, claim.operation_id,
@@ -280,7 +281,9 @@ def finalize_reminder_success(
             fencing_version=claim.fencing_version,
             actor_ref_hash=None,
         )
-        return uow.source.advance_after_success(claim.occurrence_id, now=now)
+        advanced = uow.source.advance_after_success(claim.occurrence_id, now=now)
+        uow.occurrences.purge_after_blocked_dispatch(claim.occurrence_id)
+        return advanced
 
 
 def finalize_reminder_unknown(
@@ -307,6 +310,7 @@ def finalize_reminder_unknown(
             fencing_version=claim.fencing_version,
             actor_ref_hash=None,
         )
+        uow.occurrences.purge_after_blocked_dispatch(claim.occurrence_id)
 
 
 def recover_active_occurrence(
@@ -341,10 +345,12 @@ def recover_active_occurrence(
                         uow.external_operations, operation.envelope.operation_id,
                         actor_ref_hash=None,
                     )
+                uow.occurrences.purge_after_blocked_dispatch(occurrence_id)
                 return
 
             if operation.status is ExternalOperationStatus.SUCCEEDED:
                 uow.source.advance_after_success(occurrence_id, now=now)
+                uow.occurrences.purge_after_blocked_dispatch(occurrence_id)
                 return
 
             if operation.status is ExternalOperationStatus.CLAIMED:
@@ -365,6 +371,7 @@ def recover_active_occurrence(
                 ExternalOperationStatus.PREPARED,
                 ExternalOperationStatus.RETRYABLE_FAILURE,
             }:
+                uow.occurrences.purge_after_blocked_dispatch(occurrence_id)
                 return
 
         snapshot = uow.source.get_dispatch_snapshot(
@@ -384,3 +391,4 @@ def recover_active_occurrence(
             expected_state=ReminderOccurrenceState.ACTIVE,
             target_state=ReminderOccurrenceState.SUPERSEDED,
         )
+        uow.occurrences.purge_after_blocked_dispatch(occurrence_id)
