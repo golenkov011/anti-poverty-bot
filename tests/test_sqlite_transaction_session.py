@@ -204,6 +204,9 @@ class _ReminderExternalOperations:
     def assert_reminder_fence_locked(self, user_id):
         return None
 
+    def assert_ready_to_commit(self):
+        return None
+
     def get_operation(self, operation_id):
         return None
 

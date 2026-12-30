@@ -181,6 +181,7 @@ def test_reminder_dispatch_uow_exposes_only_fence_occurrence_and_operation_capab
         if not name.startswith("_")
     } == {
         "assert_reminder_fence_locked",
+        "assert_ready_to_commit",
         "get_operation",
         "insert_operation",
         "claim_operation",
