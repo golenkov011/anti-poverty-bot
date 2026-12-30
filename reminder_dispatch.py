@@ -303,3 +303,80 @@ def finalize_reminder_unknown(
             fencing_version=claim.fencing_version,
             actor_ref_hash=None,
         )
+
+
+def recover_active_occurrence(
+    transaction_manager,
+    occurrence_id: UUID,
+    *,
+    privacy_version: str,
+    now: datetime,
+) -> None:
+    """Recover a due occurrence without ever retrying an ambiguous RUNNING send."""
+    with transaction_manager.reminder_dispatch_unit_of_work() as uow:
+        candidate = uow.occurrences.get_occurrence(occurrence_id)
+        if candidate is None or candidate.occurrence_state is not ReminderOccurrenceState.ACTIVE:
+            return
+        uow.authorization_fence.lock_authorization_fence(candidate.user_id)
+        occurrence = uow.occurrences.lock_occurrence(occurrence_id)
+        if occurrence.occurrence_state is not ReminderOccurrenceState.ACTIVE:
+            return
+
+        coordinator = _coordinator(uow, now=now)
+        operation = None
+        if occurrence.external_operation_id is not None:
+            operation = uow.external_operations.get_operation(occurrence.external_operation_id)
+            if operation is None:
+                raise RuntimeError("linked reminder ExternalOperation is missing")
+
+            if operation.status is ExternalOperationStatus.RUNNING:
+                if operation.lease_expires_at is None:
+                    raise RuntimeError("RUNNING reminder operation has no lease expiry")
+                if operation.lease_expires_at <= now:
+                    coordinator.expire_running_in(
+                        uow.external_operations, operation.envelope.operation_id,
+                        actor_ref_hash=None,
+                    )
+                return
+
+            if operation.status is ExternalOperationStatus.SUCCEEDED:
+                uow.source.advance_after_success(occurrence_id, now=now)
+                return
+
+            if operation.status is ExternalOperationStatus.CLAIMED:
+                if operation.lease_expires_at is None:
+                    raise RuntimeError("CLAIMED reminder operation has no lease expiry")
+                if operation.lease_expires_at > now:
+                    snapshot = uow.source.get_dispatch_snapshot(
+                        occurrence_id, privacy_version=privacy_version, now=now,
+                    )
+                    if snapshot is not None:
+                        return
+                uow.external_operations.release_claimed_operation_if_not_started(
+                    operation_id=operation.envelope.operation_id, now=now,
+                )
+                operation = None
+
+            elif operation.status not in {
+                ExternalOperationStatus.PREPARED,
+                ExternalOperationStatus.RETRYABLE_FAILURE,
+            }:
+                return
+
+        snapshot = uow.source.get_dispatch_snapshot(
+            occurrence_id, privacy_version=privacy_version, now=now,
+        )
+        if snapshot is not None:
+            return
+
+        if operation is not None and operation.status is ExternalOperationStatus.PREPARED:
+            coordinator.mark_needs_review_in(
+                uow.external_operations,
+                operation.envelope.operation_id,
+                actor_ref_hash=None,
+            )
+        uow.occurrences.transition_occurrence_state(
+            occurrence_id,
+            expected_state=ReminderOccurrenceState.ACTIVE,
+            target_state=ReminderOccurrenceState.SUPERSEDED,
+        )
