@@ -9,6 +9,7 @@ from threading import Event
 
 import storage
 import commercial_storage
+from sqlite_migrations import apply_sqlite_migrations
 from models import UserAnswers
 from diagnostic import diagnose
 from commercial_storage import (
@@ -111,24 +112,11 @@ def commercial_db(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "commercial.sqlite3"))
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", "11" * 32)
     storage.init_db()
     init_commercial_db()
-    with storage.get_db() as conn:
-        for table_name, column_name in (
-            ("user_reminders", "schedule_revision"),
-            ("task_reminders", "schedule_revision"),
-            ("action_tasks", "task_revision"),
-        ):
-            columns = {
-                row["name"] for row in conn.execute(
-                    f"PRAGMA table_info({table_name})"
-                ).fetchall()
-            }
-            if column_name not in columns:
-                conn.execute(
-                    f"ALTER TABLE {table_name} ADD COLUMN {column_name} INTEGER NOT NULL DEFAULT 1"
-                )
-        conn.commit()
+    apply_sqlite_migrations(storage.DB_PATH, allow_unversioned_baseline=True)
 
 
 def test_commercial_schema_initialization_creates_all_required_tables(commercial_db):
@@ -963,8 +951,8 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     assert candidate["intent_plan"] == "helper"
     assert get_subscription(user_id) is None
 
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
-    assert recover_confirmed_first_payment(charge, 9001) is True
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot') is True
 
     subscription = get_subscription(user_id)
     assert subscription["telegram_charge_id"] == charge
@@ -975,9 +963,9 @@ def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(comme
     chain = get_telegram_subscription_chain(charge)
     assert chain["state"] == "active"
     assert chain["auto_renew"] == "enabled"
-    assert not claim_payment_recovery_confirmation(charge, 9001, True)
+    assert not claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
     with pytest.raises(ValueError, match="not confirmed"):
-        recover_confirmed_first_payment(charge, 9001)
+        recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id)["expires_at"] == expiry.isoformat()
 
 
@@ -993,9 +981,9 @@ def test_payment_recovery_is_blocked_after_account_close_fence(commercial_db):
     commercial_storage.begin_account_close(user_id)
 
     assert prepare_payment_recovery_confirmation(charge, 9001) is None
-    assert not claim_payment_recovery_confirmation(charge, 9001, False)
+    assert not claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
     with pytest.raises(ValueError, match="blocked by the authorization fence"):
-        recover_confirmed_first_payment(charge, 9001)
+        recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id) is None
 
 
@@ -1065,7 +1053,7 @@ def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial
     def claim_recovery():
         if not fence_written.wait(timeout=10):
             raise TimeoutError("account-close fence was not written")
-        return claim_payment_recovery_confirmation(charge, 9001, False)
+        return claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         close_future = pool.submit(close_account)
@@ -1098,9 +1086,9 @@ def test_payment_recovery_confirmation_cannot_be_claimed_after_privacy_revoke(co
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
     commercial_storage.revoke_privacy_consent(user_id)
 
-    assert not claim_payment_recovery_confirmation(charge, 9001, False)
+    assert not claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
     with pytest.raises(ValueError, match="blocked by the authorization fence"):
-        recover_confirmed_first_payment(charge, 9001)
+        recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id) is None
 
 
@@ -1134,8 +1122,8 @@ def test_first_payment_recovery_uses_retained_payment_consent_when_intent_eviden
         conn.commit()
 
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
-    assert recover_confirmed_first_payment(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id)["auto_renew"] == 1
     payment = get_payment_by_charge_id(charge)
     assert payment["recurring_consent_version"] == "2026-12-29-v1"
@@ -1169,7 +1157,7 @@ def test_first_payment_recovery_revalidates_chain_after_claim(commercial_db):
     _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
 
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
     with storage.get_db() as conn:
         conn.execute(
             "UPDATE telegram_subscription_chains SET amount=301 WHERE initial_charge_id=?",
@@ -1178,7 +1166,7 @@ def test_first_payment_recovery_revalidates_chain_after_claim(commercial_db):
         conn.commit()
 
     with pytest.raises(ValueError, match="chain identity"):
-        recover_confirmed_first_payment(charge, 9001)
+        recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id) is None
     assert get_telegram_payment_event_status(charge) == "needs_review"
     assert release_payment_recovery_confirmation(charge, 9001)
@@ -1215,9 +1203,9 @@ def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(comme
     candidate = prepare_payment_recovery_confirmation(charge, 9001)
     assert candidate is not None
     assert candidate["recovery_mode"] == "missing_payment_record"
-    assert not claim_payment_recovery_confirmation(charge, 9001, True)
-    assert claim_payment_recovery_confirmation(charge, 9001, False)
-    assert recover_confirmed_first_payment(charge, 9001) is True
+    assert not claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
+    assert claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot') is True
 
     payment = get_payment_by_charge_id(charge)
     assert payment["status"] == "paid"
@@ -1263,7 +1251,7 @@ def test_payment_recovery_confirmation_lease_can_be_reclaimed_only_when_stale(co
         user_id,"recovery-lease-payload",charge,utc_now()+timedelta(days=30)
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
     rows = list_payment_recovery_confirmations()
     assert len(rows) == 1 and rows[0]["status"] == "processing"
 
@@ -1281,8 +1269,8 @@ def test_payment_recovery_confirmation_lease_can_be_reclaimed_only_when_stale(co
     rows = list_payment_recovery_confirmations()
     assert rows[0]["status"] == "pending"
     assert rows[0]["auto_renew"] is None
-    assert claim_payment_recovery_confirmation(charge, 9001, False)
-    assert recover_confirmed_first_payment(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert list_payment_recovery_confirmations() == []
 
 
@@ -1294,8 +1282,8 @@ def test_confirmed_first_payment_recovery_preserves_verified_disabled_auto_renew
         user_id,"recovery-disabled-payload",charge,expiry
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, False)
-    assert recover_confirmed_first_payment(charge, 9001)
+    assert claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id)["auto_renew"] == 0
     chain = get_telegram_subscription_chain(charge)
     assert chain["auto_renew"] == "disabled"
@@ -1328,9 +1316,9 @@ def test_confirmed_first_payment_recovery_releases_claim_after_safe_failure(comm
         user_id,"recovery-release-payload",charge,utc_now()+timedelta(days=30)
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
     assert release_payment_recovery_confirmation(charge, 9001)
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
 
 
 def test_unmatched_confirmed_payment_is_refundable_without_inventing_product_plan(commercial_db):
@@ -4144,7 +4132,7 @@ def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commerci
     expiry = utc_now() + timedelta(days=30)
     _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
 
     # Simulate another operator flow updating the selected renewal state while
     # recovery is waiting to acquire its per-user lock.
@@ -4159,7 +4147,7 @@ def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commerci
         )
         conn.commit()
 
-    assert recover_confirmed_first_payment(charge, 9001)
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     subscription = get_subscription(user_id)
     assert subscription["auto_renew"] == 0
     chain = get_telegram_subscription_chain(charge)
@@ -4874,7 +4862,7 @@ def test_privacy_revoke_transaction_serializes_before_first_payment_recovery(com
         user_id, payload, charge, utc_now() + timedelta(days=30)
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
 
     fence_written = Event()
     recovery_begin_attempted = Event()
@@ -4909,7 +4897,7 @@ def test_privacy_revoke_transaction_serializes_before_first_payment_recovery(com
     def recover_payment():
         if not fence_written.wait(timeout=10):
             raise TimeoutError("privacy-revoke fence was not written")
-        return recover_confirmed_first_payment(charge, 9001)
+        return recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         revoke_future = pool.submit(revoke_privacy)
@@ -5039,7 +5027,7 @@ def test_recovery_wins_serialization_before_privacy_revoke(commercial_db, monkey
         user_id, payload, charge, utc_now() + timedelta(days=30)
     )
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(charge, 9001, True)
+    assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
 
     recovery_mutated = Event()
     allow_recovery_commit = Event()
@@ -5128,7 +5116,7 @@ def test_two_concurrent_recovery_claims_consume_one_confirmation(commercial_db):
     assert len(pending) == 1
     assert pending[0]["charge_id"] == charge
     assert pending[0]["status"] == "processing"
-    assert recover_confirmed_first_payment(charge, 9001)
+    assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_telegram_payment_event_status(charge) == "processed"
     assert list_payment_recovery_confirmations() == []
 
