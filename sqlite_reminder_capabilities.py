@@ -10,6 +10,26 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from external_operation import (
+    ClaimNotStartedProof,
+    ExternalOperationDomain,
+    ExternalOperationEnvelope,
+    ExternalOperationRecord,
+    ExternalOperationStatus,
+    VerifiedExternalOperationEvidence,
+    claim_external_operation,
+    expire_running_external_operation,
+    finish_external_operation,
+    mark_external_operation_needs_review,
+    reconcile_external_operation,
+    release_expired_claimed_external_operation,
+)
+from external_operation_repository import (
+    ExternalOperationAuditEvent,
+    ExternalOperationLease,
+)
+from generation_models import GenerationConflict, GenerationOperationFingerprint
+
 from reminder_repository import (
     ReminderOccurrence,
     ReminderOccurrenceConflict,
@@ -226,3 +246,316 @@ class SQLiteReminderOccurrenceCapability:
             (target_state.value, str(occurrence_id), expected_state.value),
         )
         return cursor.rowcount == 1
+
+
+class SQLiteReminderExternalOperationCapability:
+    """Reminder-only ExternalOperation persistence; caller owns the transaction.
+
+    Every operation requires the same user's Authorization Fence and one locked
+    reminder occurrence. This capability never reads or mutates payment rows.
+    """
+
+    def __init__(self, connection: sqlite3.Connection, order: SQLiteTransactionLockOrder) -> None:
+        self._connection = connection
+        self._order = order
+
+    def _require_occurrence_scope(self, user_id: int | None = None) -> None:
+        _require_transaction(self._connection)
+        if self._order.fence_user_id is None or self._order.fence_dispatch_blocked is not False:
+            raise RuntimeError("an unblocked Authorization Fence must be locked first")
+        if self._order.occurrence_id is None or self._order.occurrence_user_id != self._order.fence_user_id:
+            raise RuntimeError("a reminder occurrence must be locked after its Authorization Fence")
+        if user_id is not None and user_id != self._order.fence_user_id:
+            raise RuntimeError("reminder ExternalOperation belongs to another user")
+
+    def assert_reminder_fence_locked(self, user_id: int) -> None:
+        self._require_occurrence_scope(user_id)
+
+    def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        self._require_occurrence_scope()
+        if not isinstance(operation_id, UUID):
+            raise TypeError("operation_id must be a UUID")
+        cursor = self._connection.execute(
+            "SELECT * FROM external_operations WHERE operation_id=?", (str(operation_id),)
+        )
+        row = _row_dict(cursor, cursor.fetchone())
+        if row is None:
+            return None
+        record = self._record_from_row(row)
+        self._validate_reminder_record(record)
+        return record
+
+    def _validate_reminder_record(self, record: ExternalOperationRecord) -> None:
+        envelope = record.envelope
+        if (
+            envelope.domain is not ExternalOperationDomain.OPERATIONAL
+            or envelope.operation_type != "telegram_reminder_send"
+            or envelope.user_id != self._order.occurrence_user_id
+            or envelope.generation_id is not None
+            or envelope.external_reference_hash is not None
+            or envelope.workflow_id is not None
+        ):
+            raise ValueError("reminder capability cannot access a non-reminder ExternalOperation")
+
+    @staticmethod
+    def _record_from_row(row: dict[str, Any]) -> ExternalOperationRecord:
+        envelope = ExternalOperationEnvelope(
+            operation_id=UUID(row["operation_id"]),
+            domain=ExternalOperationDomain(row["domain"]),
+            operation_type=row["operation_type"],
+            provider=row["provider"],
+            fingerprint=GenerationOperationFingerprint(row["fingerprint_hash"]),
+            created_at=_load_dt(row["envelope_created_at"]),
+            user_id=row["user_id"],
+            generation_id=UUID(row["generation_id"]) if row["generation_id"] else None,
+            external_reference_hash=row["external_reference_hash"],
+            reference_algorithm_version=row["reference_algorithm_version"],
+            reference_key_version=row["reference_key_version"],
+            fingerprint_schema_version=row["fingerprint_schema_version"],
+            workflow_id=UUID(row["workflow_id"]) if row["workflow_id"] else None,
+        )
+        return ExternalOperationRecord(
+            envelope=envelope,
+            status=ExternalOperationStatus(row["status"]),
+            attempt_count=row["attempt_count"],
+            fencing_version=row["fencing_version"],
+            created_at=_load_dt(row["created_at"]),
+            updated_at=_load_dt(row["updated_at"]),
+            lease_owner=row["lease_owner"],
+            lease_token=UUID(row["lease_token"]) if row["lease_token"] else None,
+            lease_expires_at=_load_dt(row["lease_expires_at"]),
+            completed_at=_load_dt(row["completed_at"]),
+        )
+
+    @staticmethod
+    def _operation_values(record: ExternalOperationRecord) -> tuple[Any, ...]:
+        envelope = record.envelope
+        return (
+            str(envelope.operation_id), envelope.domain.value, envelope.operation_type,
+            envelope.provider, envelope.user_id,
+            str(envelope.generation_id) if envelope.generation_id else None,
+            envelope.external_reference_hash, envelope.reference_algorithm_version,
+            envelope.reference_key_version, envelope.fingerprint.value,
+            envelope.fingerprint_schema_version,
+            str(envelope.workflow_id) if envelope.workflow_id else None,
+            record.status.value, record.attempt_count, record.fencing_version,
+            record.lease_owner, str(record.lease_token) if record.lease_token else None,
+            _dump_dt(record.lease_expires_at) if record.lease_expires_at else None,
+            _dump_dt(record.created_at), _dump_dt(envelope.created_at),
+            _dump_dt(record.updated_at),
+            _dump_dt(record.completed_at) if record.completed_at else None,
+        )
+
+    def _check_audit(
+        self, event: ExternalOperationAuditEvent, record: ExternalOperationRecord,
+        *, prior: ExternalOperationStatus | None, resulting: ExternalOperationStatus,
+    ) -> None:
+        if (
+            event.operation_id != record.envelope.operation_id
+            or event.domain is not ExternalOperationDomain.OPERATIONAL
+            or event.prior_status is not prior
+            or event.resulting_status is not resulting
+        ):
+            raise ValueError("audit event does not match reminder ExternalOperation transition")
+
+    def _append_audit(self, event: ExternalOperationAuditEvent) -> None:
+        values = (
+            str(event.event_id), str(event.operation_id), event.domain.value,
+            event.action_code, event.prior_status.value if event.prior_status else None,
+            event.resulting_status.value, event.actor_ref_hash, event.evidence_ref_hash,
+            _dump_dt(event.created_at),
+        )
+        cursor = self._connection.execute(
+            "SELECT operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at "
+            "FROM external_operation_audit_events WHERE event_id=?",
+            (str(event.event_id),),
+        )
+        existing = cursor.fetchone()
+        if existing is not None:
+            if tuple(existing) != values[1:]:
+                raise ValueError("ExternalOperation audit event ID already has different content")
+            return
+        self._connection.execute(
+            "INSERT INTO external_operation_audit_events "
+            "(event_id,operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            values,
+        )
+
+    def _persist_transition(
+        self, current: ExternalOperationRecord, updated: ExternalOperationRecord,
+        *, expected_status: ExternalOperationStatus, expected_fencing_version: int,
+        expected_lease_token: UUID | None, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        self._check_audit(audit_event, updated, prior=current.status, resulting=updated.status)
+        values = self._operation_values(updated)
+        sql = (
+            "UPDATE external_operations SET domain=?,operation_type=?,provider=?,user_id=?,"
+            "generation_id=?,external_reference_hash=?,reference_algorithm_version=?,"
+            "reference_key_version=?,fingerprint_hash=?,fingerprint_schema_version=?,"
+            "workflow_id=?,status=?,attempt_count=?,fencing_version=?,lease_owner=?,"
+            "lease_token=?,lease_expires_at=?,created_at=?,envelope_created_at=?,updated_at=?,"
+            "completed_at=? WHERE operation_id=? AND status=? AND fencing_version=?"
+        )
+        params = values[1:] + (
+            str(current.envelope.operation_id), expected_status.value, expected_fencing_version,
+        )
+        if expected_lease_token is not None:
+            sql += " AND lease_token=?"
+            params += (str(expected_lease_token),)
+        cursor = self._connection.execute(sql, params)
+        if cursor.rowcount != 1:
+            raise GenerationConflict("reminder ExternalOperation compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
+        return self._read(operation_id)
+
+    def insert_operation(
+        self, record: ExternalOperationRecord, *, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        self._require_occurrence_scope(record.envelope.user_id)
+        self._validate_reminder_record(record)
+        if record.status is not ExternalOperationStatus.PREPARED or record.attempt_count != 0 or record.fencing_version != 0:
+            raise ValueError("new reminder ExternalOperation must start PREPARED with zero attempts/fence")
+        self._check_audit(audit_event, record, prior=None, resulting=record.status)
+        if self._read(record.envelope.operation_id) is not None:
+            raise ValueError("reminder ExternalOperation ID already exists")
+        self._connection.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            self._operation_values(record),
+        )
+        self._append_audit(audit_event)
+        return record
+
+    def claim_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime, owner_id: str,
+        lease_token: UUID, lease_expires_at: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> tuple[ExternalOperationRecord, ExternalOperationLease]:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise GenerationConflict("reminder ExternalOperation claim compare-and-swap failed")
+        updated = claim_external_operation(
+            current, now=now, owner_id=owner_id,
+            lease_token=lease_token, lease_expires_at=lease_expires_at,
+        )
+        result = self._persist_transition(
+            current, updated, expected_status=expected_status,
+            expected_fencing_version=expected_fencing_version,
+            expected_lease_token=None, audit_event=audit_event,
+        )
+        lease = ExternalOperationLease(
+            operation_id=operation_id, owner_id=owner_id, lease_token=lease_token,
+            fencing_version=result.fencing_version, expires_at=lease_expires_at,
+        )
+        return result, lease
+
+    def transition_operation(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_lease_token: UUID, expected_fencing_version: int,
+        target: ExternalOperationStatus, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        if current.status is not expected_status or current.fencing_version != expected_fencing_version:
+            raise GenerationConflict("reminder ExternalOperation transition compare-and-swap failed")
+        updated = finish_external_operation(
+            current, target=target, now=now, lease_token=expected_lease_token,
+            fencing_version=expected_fencing_version,
+        )
+        return self._persist_transition(
+            current, updated, expected_status=expected_status,
+            expected_fencing_version=expected_fencing_version,
+            expected_lease_token=expected_lease_token, audit_event=audit_event,
+        )
+
+    def release_expired_claimed_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, proof: ClaimNotStartedProof,
+        now: datetime, audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        if current.fencing_version != expected_fencing_version or current.lease_token != expected_lease_token:
+            raise GenerationConflict("reminder ExternalOperation claim proof is stale")
+        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        return self._persist_transition(
+            current, updated, expected_status=ExternalOperationStatus.CLAIMED,
+            expected_fencing_version=expected_fencing_version,
+            expected_lease_token=expected_lease_token, audit_event=audit_event,
+        )
+
+    def expire_running_operation(
+        self, *, operation_id: UUID, expected_lease_token: UUID,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        updated = expire_running_external_operation(
+            current, now=now, expected_lease_token=expected_lease_token,
+            expected_fencing_version=expected_fencing_version,
+        )
+        return self._persist_transition(
+            current, updated, expected_status=ExternalOperationStatus.RUNNING,
+            expected_fencing_version=expected_fencing_version,
+            expected_lease_token=expected_lease_token, audit_event=audit_event,
+        )
+
+    def mark_operation_needs_review(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        if current.status is not expected_status:
+            raise GenerationConflict("reminder ExternalOperation review status changed")
+        updated = mark_external_operation_needs_review(
+            current, now=now, expected_fencing_version=expected_fencing_version,
+        )
+        return self._persist_transition(
+            current, updated, expected_status=expected_status,
+            expected_fencing_version=expected_fencing_version,
+            expected_lease_token=None, audit_event=audit_event,
+        )
+
+    def reconcile_unknown(
+        self, *, operation_id: UUID, expected_status: ExternalOperationStatus,
+        expected_fencing_version: int, target: ExternalOperationStatus,
+        evidence: VerifiedExternalOperationEvidence, now: datetime,
+        audit_event: ExternalOperationAuditEvent,
+    ) -> ExternalOperationRecord:
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("reminder ExternalOperation not found")
+        # Reminder sends deliberately have no provider reference identity. The
+        # generic verifier therefore cannot prove their outcome; quarantine is
+        # the only safe resolution until a reminder-specific verifier is approved.
+        updated = reconcile_external_operation(
+            current, evidence=evidence, now=now,
+            expected_fencing_version=expected_fencing_version,
+        )
+        if updated.status is not target or current.status is not expected_status:
+            raise ValueError("reminder reconciliation target/status does not match verified evidence")
+        return self._persist_transition(
+            current, updated, expected_status=expected_status,
+            expected_fencing_version=expected_fencing_version,
+            expected_lease_token=None, audit_event=audit_event,
+        )

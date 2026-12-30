@@ -73,6 +73,7 @@ from transaction_uow import (
     SubscriptionChainCandidate,
     SubscriptionCancellationSnapshot,
     UserDataCapabilitySet,
+    ReminderDispatchCapabilitySet,
 )
 from user_authorization_fence import (
     AuthorizationFenceConflict,
@@ -3365,8 +3366,15 @@ def sqlite_capability_builder(
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
     if purpose is TransactionPurpose.REMINDER_DISPATCH:
-        raise RuntimeError(
-            "SQLite reminder dispatch adapter is not implemented"
+        from sqlite_reminder_capabilities import (
+            SQLiteReminderExternalOperationCapability,
+            SQLiteReminderOccurrenceCapability,
+        )
+        order = _SQLiteLockOrder()
+        return ReminderDispatchCapabilitySet(
+            authorization_fence=SQLiteAuthorizationFenceCapability(connection, order),
+            occurrences=SQLiteReminderOccurrenceCapability(connection, order),
+            external_operations=SQLiteReminderExternalOperationCapability(connection, order),
         )
     if purpose is TransactionPurpose.READINESS:
         return SQLiteExternalOperationReadinessCapability(connection)
