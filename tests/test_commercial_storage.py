@@ -9,6 +9,7 @@ from threading import Event
 
 import storage
 import commercial_storage
+from external_operation import build_external_reference_digest
 from sqlite_migrations import apply_sqlite_migrations
 from models import UserAnswers
 from diagnostic import diagnose
@@ -937,6 +938,125 @@ def _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry):
         expires_at=expiry,
         reason="Simulated interrupted activation",
     )
+
+
+def _record_recovery_subscription_receipt(user_id, payload, *, state, update_id, bot_identity="test-bot", status="received"):
+    digest = build_external_reference_digest(
+        key=bytes.fromhex("11" * 32),
+        key_version="V1",
+        provider="telegram",
+        reference_kind="telegram_subscription_invoice_payload",
+        provider_reference=payload,
+    ).value
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO telegram_subscription_update_inbox "
+            "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                bot_identity, update_id, user_id, digest, "hmac-sha256-v1",
+                "V1", state, utc_now().isoformat(), status,
+            ),
+        )
+        conn.commit()
+
+
+def test_exact_active_provider_receipt_overrides_contradictory_operator_state(commercial_db):
+    user_id = 8850
+    payload = "recovery-provider-active-payload"
+    charge = "recovery-provider-active-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="active", update_id=8101
+    )
+
+    assert not claim_payment_recovery_confirmation(
+        charge, 9001, False, bot_identity="test-bot"
+    )
+    assert claim_payment_recovery_confirmation(
+        charge, 9001, True, bot_identity="test-bot"
+    )
+    assert recover_confirmed_first_payment(
+        charge, 9001, bot_identity="test-bot"
+    )
+    assert get_subscription(user_id)["auto_renew"] == 1
+
+
+def test_exact_canceled_provider_receipt_overrides_contradictory_operator_state(commercial_db):
+    user_id = 8851
+    payload = "recovery-provider-canceled-payload"
+    charge = "recovery-provider-canceled-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="canceled", update_id=8102
+    )
+
+    assert not claim_payment_recovery_confirmation(
+        charge, 9001, True, bot_identity="test-bot"
+    )
+    assert claim_payment_recovery_confirmation(
+        charge, 9001, False, bot_identity="test-bot"
+    )
+    assert recover_confirmed_first_payment(
+        charge, 9001, bot_identity="test-bot"
+    )
+    assert get_subscription(user_id)["auto_renew"] == 0
+
+
+def test_active_provider_receipt_does_not_replace_missing_recurring_consent(commercial_db):
+    user_id = 8852
+    payload = "recovery-provider-no-consent-payload"
+    charge = "recovery-provider-no-consent-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET recurring_consent_version=NULL,"
+            "recurring_consent_text_hash=NULL,recurring_consent_accepted_at=NULL,"
+            "recurring_consent_action_id=NULL,recurring_consent_period_days=NULL "
+            "WHERE payload=?",
+            (payload,),
+        )
+        conn.commit()
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="active", update_id=8103
+    )
+
+    assert not claim_payment_recovery_confirmation(
+        charge, 9001, True, bot_identity="test-bot"
+    )
+    assert get_subscription(user_id) is None
+
+
+def test_provider_receipt_arriving_after_operator_claim_invalidates_recovery(commercial_db):
+    user_id = 8853
+    payload = "recovery-provider-late-receipt-payload"
+    charge = "recovery-provider-late-receipt-charge"
+    _seed_recoverable_confirmed_first_payment(
+        user_id, payload, charge, utc_now() + timedelta(days=30)
+    )
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(
+        charge, 9001, False, bot_identity="test-bot"
+    )
+
+    _record_recovery_subscription_receipt(
+        user_id, payload, state="canceled", update_id=8104
+    )
+    with pytest.raises(ValueError, match="provider evidence changed"):
+        recover_confirmed_first_payment(
+            charge, 9001, bot_identity="test-bot"
+        )
+    assert get_subscription(user_id) is None
 
 
 def test_confirmed_first_payment_recovery_requires_two_steps_and_is_atomic(commercial_db):
