@@ -70,6 +70,9 @@ class _ReminderDispatchUnitOfWork:
     occurrences: ReminderOccurrenceCapability
     external_operations: ReminderExternalOperationCapability
 
+    def validate_before_commit(self) -> None:
+        self.external_operations.assert_ready_to_commit()
+
 
 @dataclass(frozen=True, slots=True)
 class _PaymentUnitOfWork:
@@ -191,6 +194,8 @@ class DefaultTransactionManager:
             transaction_started = True
             unit = build(session)
             yield unit
+            if isinstance(unit, _ReminderDispatchUnitOfWork):
+                unit.validate_before_commit()
             session.commit()
             transaction_started = False
         except BaseException as exc:

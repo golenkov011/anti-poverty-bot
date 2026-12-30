@@ -281,18 +281,18 @@ class SQLiteReminderExternalOperationCapability:
             raise RuntimeError("an unblocked Authorization Fence must be locked first")
         if self._order.occurrence_id is None or self._order.occurrence_user_id != self._order.fence_user_id:
             raise RuntimeError("a reminder occurrence must be locked after its Authorization Fence")
-        if (
-            self._order.occurrence_operation_id is None
-            and self._order.pending_operation_id is None
-        ):
-            # A fresh operation may be inserted for this locked occurrence; reads
-            # and transitions still require an exact operation-to-occurrence link.
-            pass
         if user_id is not None and user_id != self._order.fence_user_id:
             raise RuntimeError("reminder ExternalOperation belongs to another user")
 
     def assert_reminder_fence_locked(self, user_id: int) -> None:
         self._require_occurrence_scope(user_id)
+
+    def assert_ready_to_commit(self) -> None:
+        _require_transaction(self._connection)
+        if self._order.pending_operation_id is not None:
+            raise RuntimeError(
+                "prepared reminder ExternalOperation must be linked to its occurrence before commit"
+            )
 
     def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
         self._require_occurrence_scope()

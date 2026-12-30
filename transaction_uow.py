@@ -561,6 +561,9 @@ class ReminderExternalOperationCapability(Protocol):
     def assert_reminder_fence_locked(self, user_id: int) -> None:
         ...
 
+    def assert_ready_to_commit(self) -> None:
+        ...
+
     def get_operation(self, operation_id: UUID) -> ExternalOperationRecord | None:
         ...
 
