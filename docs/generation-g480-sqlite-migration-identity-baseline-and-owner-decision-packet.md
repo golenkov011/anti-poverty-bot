@@ -125,3 +125,15 @@ Please approve/reject each item or approve with a change:
 - O480-04: read-only readiness boundary (A or B).
 
 A concise response may be: “Утверждаю O480-01 A, O480-02 A, O480-03 A, O480-04 A.”
+
+
+## 8. Owner decisions — approved 2026-12-30
+
+The owner explicitly approved all recommended options:
+
+- **O480-01 A — approved.** Preserve `YYYYMMDD_NNN_short_slug` as the canonical format for new migrations. The exact G376 key `g374_user_authorization_fence` remains a grandfathered exception for that already approved PostgreSQL artifact. The current PostgreSQL key grammar must be expanded by a separately reviewed forward migration before future date-form keys can be accepted by PostgreSQL.
+- **O480-02 A — approved.** Assign `20261230_001_sqlite_external_operation` to the existing SQLite 0→1 artifact. Its SQL payload remains byte-for-byte unchanged; its pinned SHA-256 remains `611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5835`. This is source identity only, not an applied receipt.
+- **O480-03 A — approved.** Author one additive SQLite 1→2 migration adding `user_reminders.schedule_revision`, `task_reminders.schedule_revision`, and `action_tasks.task_revision`, each `INTEGER NOT NULL DEFAULT 1`. No triggers, fourth counter, generic version framework, or startup repair.
+- **O480-04 A — approved.** Ordinary startup readiness is read-only and fail-closed. It must not create migration metadata, apply DDL, backfill, repair, or write receipts.
+
+These approvals authorize source-controlled artifacts and source implementation within the approved boundary. They do **not** authorize migration execution against any database, disposable or production, nor Neon/Infrlo access, Telegram/provider calls, deployment, merge, or Actions runs. No database state or applied migration history is inferred.
