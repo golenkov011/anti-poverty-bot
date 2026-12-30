@@ -2008,7 +2008,10 @@ def test_action_plan_and_progress(commercial_db):
         ).fetchone()[0] == 2
         assert conn.execute(
             "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE user_id=123"
-        ).fetchone() == (1, 2)
+        ).fetchone()
+        assert tuple(conn.execute(
+            "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE user_id=123"
+        ).fetchone()) == (1, 2)
 
 
 def test_ai_consent_and_monthly_quota(commercial_db):
