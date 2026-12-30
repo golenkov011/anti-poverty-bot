@@ -1175,6 +1175,50 @@ def test_first_payment_recovery_rejects_malformed_recurring_consent(commercial_d
     assert get_subscription(user_id) is None
 
 
+def test_failed_intent_recovery_does_not_partially_update_on_malformed_payment_consent(commercial_db):
+    user_id = 8844
+    payload = "recovery-failed-intent-malformed-payment-consent"
+    charge = "recovery-failed-intent-malformed-payment-charge"
+    expiry = utc_now() + timedelta(days=30)
+    _seed_recoverable_confirmed_first_payment(user_id, payload, charge, expiry)
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE payment_intents SET status='failed',"
+            "recurring_consent_version=NULL,recurring_consent_text_hash=NULL,"
+            "recurring_consent_accepted_at=NULL,recurring_consent_action_id=NULL,"
+            "recurring_consent_period_days=NULL WHERE payload=?",
+            (payload,),
+        )
+        conn.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) "
+            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?)",
+            (
+                charge, payload, user_id, "helper", "XTR", 300,
+                utc_now().isoformat(), "2026-12-29-v1", "malformed",
+                utc_now().isoformat(), "invalid-consent", 30,
+            ),
+        )
+        conn.commit()
+
+    assert prepare_payment_recovery_confirmation(charge, 9001) is not None
+    assert claim_payment_recovery_confirmation(
+        charge, 9001, False, bot_identity="test-bot"
+    )
+    assert not recover_confirmed_first_payment(
+        charge, 9001, bot_identity="test-bot"
+    )
+    assert get_payment_intent(payload)["status"] == "failed"
+    assert get_telegram_payment_event_status(charge) == "needs_review"
+    confirmation = list_payment_recovery_confirmations()
+    assert len(confirmation) == 1
+    assert confirmation[0]["status"] == "processing"
+
+
 def test_payment_recovery_claim_serializes_behind_account_close_fence(commercial_db, monkeypatch):
     from sqlite_payment_capabilities import create_sqlite_transaction_manager
 
