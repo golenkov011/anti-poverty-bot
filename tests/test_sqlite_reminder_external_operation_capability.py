@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import sqlite3
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -75,22 +75,22 @@ def _db():
     return db, occurrences, operations
 
 
-def _operation():
+def _operation(created_at=NOW):
     envelope = ExternalOperationEnvelope(
         operation_id=uuid4(), domain=ExternalOperationDomain.OPERATIONAL,
         operation_type="telegram_reminder_send", provider="telegram",
-        fingerprint=GenerationOperationFingerprint(HASH), created_at=NOW,
+        fingerprint=GenerationOperationFingerprint(HASH), created_at=created_at,
         user_id=7,
     )
     return new_external_operation(envelope)
 
 
-def _audit(record, prior, resulting, action):
+def _audit(record, prior, resulting, action, created_at=NOW):
     return ExternalOperationAuditEvent(
         event_id=uuid4(), operation_id=record.envelope.operation_id,
         domain=ExternalOperationDomain.OPERATIONAL, action_code=action,
         prior_status=prior, resulting_status=resulting,
-        actor_ref_hash=None, evidence_ref_hash=None, created_at=NOW,
+        actor_ref_hash=None, evidence_ref_hash=None, created_at=created_at,
     )
 
 
@@ -192,19 +192,16 @@ def test_reminder_external_operation_rejects_payment_record():
 def test_expired_claimed_operation_is_released_only_with_durable_no_running_evidence():
     db, occurrences, operations = _db()
     try:
-        _lock_occurrence(db, occurrences)
-        prepared = operations.insert_operation(
-            _operation(), audit_event=_audit(_operation(), None,
-                ExternalOperationStatus.PREPARED, "operation_prepared")
-        )
-        # Link before any operation read/claim.
-        occurrence_id = db.execute(
-            "SELECT occurrence_id FROM reminder_deliveries WHERE delivery_key='delivery:7:1'"
-        ).fetchone()[0]
-        occurrences.link_external_operation(
-            __import__("uuid").UUID(occurrence_id), prepared.envelope.operation_id
-        )
+        occurrence_id = _lock_occurrence(db, occurrences)
         claimed_at = NOW - timedelta(minutes=3)
+        record = _operation(created_at=claimed_at)
+        prepared = operations.insert_operation(
+            record, audit_event=_audit(
+                record, None, ExternalOperationStatus.PREPARED,
+                "operation_prepared", created_at=claimed_at,
+            )
+        )
+        occurrences.link_external_operation(occurrence_id, prepared.envelope.operation_id)
         token = uuid4()
         claimed, _ = operations.claim_operation(
             operation_id=prepared.envelope.operation_id,
@@ -233,12 +230,15 @@ def test_expired_claimed_operation_is_not_released_if_running_audit_exists():
     db, occurrences, operations = _db()
     try:
         occurrence_id = _lock_occurrence(db, occurrences)
+        claimed_at = NOW - timedelta(minutes=3)
+        record = _operation(created_at=claimed_at)
         prepared = operations.insert_operation(
-            _operation(), audit_event=_audit(_operation(), None,
-                ExternalOperationStatus.PREPARED, "operation_prepared")
+            record, audit_event=_audit(
+                record, None, ExternalOperationStatus.PREPARED,
+                "operation_prepared", created_at=claimed_at,
+            )
         )
         occurrences.link_external_operation(occurrence_id, prepared.envelope.operation_id)
-        claimed_at = NOW - timedelta(minutes=3)
         token = uuid4()
         claimed, _ = operations.claim_operation(
             operation_id=prepared.envelope.operation_id,
