@@ -33,7 +33,7 @@ def _database():
         INSERT INTO user_authorization_fences VALUES
             (1, 0, 0, NULL, '2026-12-30T09:00:00.000000Z'),
             (2, 0, 0, NULL, '2026-12-30T09:00:00.000000Z');
-        CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY);
+        CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'prepared', lease_expires_at TEXT);
         CREATE TABLE reminder_deliveries (
             occurrence_id TEXT PRIMARY KEY,
             delivery_key TEXT NOT NULL UNIQUE,
@@ -151,7 +151,7 @@ def test_link_external_operation_is_once_only_and_idempotent():
         occurrences.insert_occurrence_if_absent(item)
         occurrences.lock_occurrence(item.occurrence_id)
         operation_id = uuid4()
-        connection.execute("INSERT INTO external_operations VALUES (?)", (str(operation_id),))
+        connection.execute("INSERT INTO external_operations (operation_id) VALUES (?)", (str(operation_id),))
         linked = occurrences.link_external_operation(item.occurrence_id, operation_id)
         assert linked.external_operation_id == operation_id
         assert occurrences.link_external_operation(item.occurrence_id, operation_id) == linked
@@ -208,6 +208,42 @@ def test_due_scan_is_bounded_and_deterministic():
         rows = occurrences.list_due_occurrences(now=NOW, limit=1)
         assert len(rows) == 1
         assert rows[0].occurrence_id == first.occurrence_id
+    finally:
+        connection.rollback()
+        connection.close()
+
+
+def test_due_scan_excludes_unknown_operations_but_keeps_succeeded_projection():
+    connection, fence, occurrences = _database()
+    try:
+        fence.lock_authorization_fence(1)
+        unknown = _occurrence(key="user:1:unknown")
+        succeeded = _occurrence(key="user:1:succeeded")
+        occurrences.insert_occurrence_if_absent(unknown)
+        occurrences.insert_occurrence_if_absent(succeeded)
+        unknown_operation = uuid4()
+        succeeded_operation = uuid4()
+        connection.execute(
+            "INSERT INTO external_operations (operation_id,status,lease_expires_at) VALUES (?,?,?)",
+            (str(unknown_operation), "unknown", None),
+        )
+        connection.execute(
+            "INSERT INTO external_operations (operation_id,status,lease_expires_at) VALUES (?,?,?)",
+            (str(succeeded_operation), "succeeded", None),
+        )
+        occurrences.lock_occurrence(unknown.occurrence_id)
+        occurrences.link_external_operation(unknown.occurrence_id, unknown_operation)
+        # One occurrence lock per transaction; commit and open a fresh transaction.
+        connection.commit()
+        connection.execute("BEGIN IMMEDIATE")
+        order = SQLiteTransactionLockOrder()
+        fence = SQLiteAuthorizationFenceCapability(connection, order)
+        occurrences = SQLiteReminderOccurrenceCapability(connection, order)
+        fence.lock_authorization_fence(1)
+        occurrences.lock_occurrence(succeeded.occurrence_id)
+        occurrences.link_external_operation(succeeded.occurrence_id, succeeded_operation)
+        rows = occurrences.list_due_occurrences(now=NOW, limit=10)
+        assert [item.occurrence_id for item in rows] == [succeeded.occurrence_id]
     finally:
         connection.rollback()
         connection.close()

@@ -124,10 +124,16 @@ class SQLiteReminderOccurrenceCapability:
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
         cursor = self._connection.execute(
-            "SELECT * FROM reminder_deliveries "
-            "WHERE occurrence_state='active' AND scheduled_at<=? "
-            "ORDER BY scheduled_at,occurrence_id LIMIT ?",
-            (now_text, limit),
+            "SELECT rd.* FROM reminder_deliveries rd "
+            "WHERE rd.occurrence_state='active' AND rd.scheduled_at<=? "
+            "AND (rd.external_operation_id IS NULL OR EXISTS ("
+            "SELECT 1 FROM external_operations eo "
+            "WHERE eo.operation_id=rd.external_operation_id AND ("
+            "eo.status IN ('prepared','retryable_failure','succeeded') OR "
+            "(eo.status IN ('claimed','running') AND eo.lease_expires_at<=?)"
+            "))) "
+            "ORDER BY rd.scheduled_at,rd.occurrence_id LIMIT ?",
+            (now_text, now_text, limit),
         )
         return tuple(_occurrence_from_row(row) for row in (
             _row_dict(cursor, item) for item in cursor.fetchall()
