@@ -457,7 +457,11 @@ class SQLiteReminderExternalOperationCapability:
         self._check_audit(audit_event, record, prior=None, resulting=record.status)
         if self._order.occurrence_operation_id is not None or self._order.pending_operation_id is not None:
             raise RuntimeError("locked reminder occurrence already has an ExternalOperation")
-        if self._read(record.envelope.operation_id) is not None:
+        existing = self._connection.execute(
+            "SELECT 1 FROM external_operations WHERE operation_id=?",
+            (str(record.envelope.operation_id),),
+        ).fetchone()
+        if existing is not None:
             raise ValueError("reminder ExternalOperation ID already exists")
         self._connection.execute(
             "INSERT INTO external_operations "
@@ -581,7 +585,9 @@ class SQLiteReminderExternalOperationCapability:
             proof_ref_hash=proof_ref_hash,
             issued_at=now,
         )
-        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        updated = release_claimed_external_operation_if_not_started(
+            current, now=now, proof=proof
+        )
         audit = ExternalOperationAuditEvent(
             event_id=uuid4(), operation_id=operation_id,
             domain=ExternalOperationDomain.OPERATIONAL,

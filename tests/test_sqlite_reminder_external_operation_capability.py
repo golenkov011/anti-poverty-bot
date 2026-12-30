@@ -267,3 +267,27 @@ def test_claimed_operation_is_not_released_if_running_audit_exists():
     finally:
         db.rollback()
         db.close()
+
+
+def test_reminder_external_operation_rejects_duplicate_unlinked_operation_id():
+    db, occurrences, operations = _db()
+    try:
+        _lock_occurrence(db, occurrences)
+        record = _operation()
+        db.execute(
+            "INSERT INTO external_operations "
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            operations._operation_values(record),
+        )
+        with pytest.raises(ValueError, match="already exists"):
+            operations.insert_operation(
+                record, audit_event=_audit(record, None, record.status, "operation_prepared")
+            )
+    finally:
+        db.rollback()
+        db.close()
