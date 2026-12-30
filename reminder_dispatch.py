@@ -37,10 +37,14 @@ class ReminderDispatchClaim:
 def delivery_key_for(snapshot: ReminderDispatchSourceSnapshot) -> str:
     """Return one stable key for an exact source schedule revision."""
     task_revision = snapshot.task_revision if snapshot.task_revision is not None else 0
+    scheduled_at = (
+        snapshot.scheduled_at.astimezone(timezone.utc)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z")
+    )
     return (
         f"{snapshot.source_kind.value}:{snapshot.source_id}:"
-        f"{snapshot.scheduled_at.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")}:"
-        f"{snapshot.schedule_revision}:{task_revision}"
+        f"{scheduled_at}:{snapshot.schedule_revision}:{task_revision}"
     )
 
 
