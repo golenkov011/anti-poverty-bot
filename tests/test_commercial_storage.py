@@ -2873,8 +2873,8 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
     candidate = prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001)
     assert candidate is not None
     assert candidate["is_first_recurring"] == 0
-    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True)
-    assert recover_confirmed_renewal_payment(renewal_charge, 9001)
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True, bot_identity='test-bot')
+    assert recover_confirmed_renewal_payment(renewal_charge, 9001, bot_identity='test-bot')
 
     subscription = get_subscription(user_id)
     assert subscription["telegram_charge_id"] == first_charge
@@ -2889,9 +2889,9 @@ def test_confirmed_renewal_recovery_extends_exact_chain_atomically(commercial_db
     assert get_telegram_payment_event_status(renewal_charge) == "processed"
     assert list_confirmed_payment_reviews(user_id) == []
     assert list_payment_recovery_confirmations() == []
-    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True, bot_identity='test-bot')
     with pytest.raises(ValueError, match="not confirmed"):
-        recover_confirmed_renewal_payment(renewal_charge, 9001)
+        recover_confirmed_renewal_payment(renewal_charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id)["expires_at"] == renewal_expiry.isoformat()
 
 
@@ -4812,9 +4812,9 @@ def test_renewal_recovery_cannot_enable_auto_renew_without_original_consent(comm
     )
 
     assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
-    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
-    assert claim_payment_recovery_confirmation(renewal_charge, 9001, False)
-    assert recover_confirmed_renewal_payment(renewal_charge, 9001)
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True, bot_identity='test-bot')
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, False, bot_identity='test-bot')
+    assert recover_confirmed_renewal_payment(renewal_charge, 9001, bot_identity='test-bot')
 
     subscription = get_subscription(user_id)
     assert subscription["last_payment_charge_id"] == renewal_charge
@@ -4839,11 +4839,11 @@ def test_renewal_recovery_is_blocked_when_privacy_revoke_wins(commercial_db):
     )
 
     assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True, bot_identity='test-bot')
     commercial_storage.revoke_privacy_consent(user_id)
 
     with pytest.raises(ValueError, match="blocked by the authorization fence"):
-        recover_confirmed_renewal_payment(renewal_charge, 9001)
+        recover_confirmed_renewal_payment(renewal_charge, 9001, bot_identity='test-bot')
     subscription = get_subscription(user_id)
     assert subscription["expires_at"] == first_expiry.isoformat()
     assert subscription["last_payment_charge_id"] == first_charge
@@ -4976,11 +4976,11 @@ def test_renewal_recovery_is_blocked_after_account_close_fence(commercial_db):
     )
 
     assert prepare_payment_renewal_recovery_confirmation(renewal_charge, 9001) is not None
-    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    assert claim_payment_recovery_confirmation(renewal_charge, 9001, True, bot_identity='test-bot')
     commercial_storage.begin_account_close(user_id)
 
     with pytest.raises(ValueError, match="blocked by the authorization fence"):
-        recover_confirmed_renewal_payment(renewal_charge, 9001)
+        recover_confirmed_renewal_payment(renewal_charge, 9001, bot_identity='test-bot')
     subscription = get_subscription(user_id)
     assert subscription["expires_at"] == first_expiry.isoformat()
     assert subscription["last_payment_charge_id"] == first_charge
@@ -5173,8 +5173,8 @@ def test_recovery_claim_is_blocked_after_account_close_for_first_and_renewal(com
     commercial_storage.begin_account_close(first_user)
     commercial_storage.begin_account_close(renewal_user)
 
-    assert not claim_payment_recovery_confirmation(first_charge, 9001, False)
-    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True)
+    assert not claim_payment_recovery_confirmation(first_charge, 9001, False, bot_identity='test-bot')
+    assert not claim_payment_recovery_confirmation(renewal_charge, 9001, True, bot_identity='test-bot')
     pending = {row["charge_id"]: row for row in list_payment_recovery_confirmations()}
     assert pending[first_charge]["status"] == "pending"
     assert pending[first_charge]["auto_renew"] is None
