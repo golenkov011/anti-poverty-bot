@@ -2006,9 +2006,6 @@ def test_action_plan_and_progress(commercial_db):
             "SELECT schedule_revision FROM task_reminders WHERE task_id=?",
             (tasks[0]["task_id"],),
         ).fetchone()[0] == 2
-        assert conn.execute(
-            "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE user_id=123"
-        ).fetchone()
         assert tuple(conn.execute(
             "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE user_id=123"
         ).fetchone()) == (1, 2)
