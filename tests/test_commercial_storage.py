@@ -113,6 +113,22 @@ def commercial_db(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
     storage.init_db()
     init_commercial_db()
+    with storage.get_db() as conn:
+        for table_name, column_name in (
+            ("user_reminders", "schedule_revision"),
+            ("task_reminders", "schedule_revision"),
+            ("action_tasks", "task_revision"),
+        ):
+            columns = {
+                row["name"] for row in conn.execute(
+                    f"PRAGMA table_info({table_name})"
+                ).fetchall()
+            }
+            if column_name not in columns:
+                conn.execute(
+                    f"ALTER TABLE {table_name} ADD COLUMN {column_name} INTEGER NOT NULL DEFAULT 1"
+                )
+        conn.commit()
 
 
 def test_commercial_schema_initialization_creates_all_required_tables(commercial_db):
@@ -1981,6 +1997,18 @@ def test_action_plan_and_progress(commercial_db):
     assert complete_task(123, tasks[0]["task_id"])
     assert not complete_task(123, tasks[0]["task_id"])
     assert task_progress(123) == (1, 2)
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT task_revision FROM action_tasks WHERE task_id=?",
+            (tasks[0]["task_id"],),
+        ).fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT schedule_revision FROM task_reminders WHERE task_id=?",
+            (tasks[0]["task_id"],),
+        ).fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE user_id=123"
+        ).fetchone() == (1, 2)
 
 
 def test_ai_consent_and_monthly_quota(commercial_db):
@@ -2007,8 +2035,16 @@ def test_reminders_are_disabled_by_default_and_can_be_enabled(commercial_db):
     set_reminders(123, True)
     # First reminder is scheduled 24 hours in the future.
     assert 123 not in get_due_reminders()
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT schedule_revision FROM user_reminders WHERE user_id=123"
+        ).fetchone()[0] == 1
     set_reminders(123, False)
     assert 123 not in get_due_reminders()
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT schedule_revision FROM user_reminders WHERE user_id=123"
+        ).fetchone()[0] == 2
 
 
 
@@ -4044,6 +4080,14 @@ def test_reminder_interval_is_persistent_and_controls_daily_and_task_repeats(com
             "SELECT next_at,last_sent_at FROM task_reminders WHERE task_id='interval-task'"
         ).fetchone()
     assert datetime.fromisoformat(row["next_at"]) - datetime.fromisoformat(row["last_sent_at"]) == timedelta(hours=72)
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT schedule_revision FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT schedule_revision FROM task_reminders WHERE task_id='interval-task'"
+        ).fetchone()[0] == 2
     with pytest.raises(ValueError):
         set_reminder_interval_hours(user_id, 36)
 
@@ -4063,6 +4107,11 @@ def test_daily_reminder_advance_uses_configured_interval(commercial_db, monkeypa
     assert row["interval_hours"] == 48
     # 09:00 UTC is three hours earlier than the fixed noon reference.
     assert datetime.fromisoformat(row["next_at"]) == fixed_now + timedelta(hours=45)
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT schedule_revision FROM user_reminders WHERE user_id=?",
+            (user_id,),
+        ).fetchone()[0] == 2
 
 
 def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, monkeypatch):
@@ -4387,6 +4436,15 @@ def test_task_schedule_history_records_repeated_manual_reschedules(commercial_db
     assert history["events"][0]["new_due_at"] == first_due
     assert history["events"][1]["old_due_at"] == first_due
     assert history["events"][1]["new_due_at"] == (base + timedelta(days=14)).isoformat()
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT task_revision FROM action_tasks WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()[0] == 3
+        assert conn.execute(
+            "SELECT schedule_revision FROM task_reminders WHERE task_id=?",
+            (task["task_id"],),
+        ).fetchone()[0] == 3
 
 
 def test_task_schedule_history_is_scoped_to_owner_and_valid_id(commercial_db):
@@ -4417,6 +4475,23 @@ def test_repeatedly_rescheduled_tasks_detects_only_active_manual_repeats(commerc
     assert len(found) == 1
     assert found[0]["task_id"] == repeated["task_id"]
     assert found[0]["change_count"] == 2
+    with storage.get_db() as conn:
+        assert conn.execute(
+            "SELECT task_revision FROM action_tasks WHERE task_id=?",
+            (repeated["task_id"],),
+        ).fetchone()[0] == 3
+        assert conn.execute(
+            "SELECT schedule_revision FROM task_reminders WHERE task_id=?",
+            (repeated["task_id"],),
+        ).fetchone()[0] == 3
+        assert conn.execute(
+            "SELECT task_revision FROM action_tasks WHERE task_id=?",
+            (ordinary["task_id"],),
+        ).fetchone()[0] == 3
+        assert conn.execute(
+            "SELECT schedule_revision FROM task_reminders WHERE task_id=?",
+            (ordinary["task_id"],),
+        ).fetchone()[0] == 3
 
 
 def test_repeated_reschedule_query_rejects_unsafe_limits(commercial_db):
