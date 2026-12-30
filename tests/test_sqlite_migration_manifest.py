@@ -14,6 +14,7 @@ BASELINE_SHA256 = "611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5
 REVISION_KEY = "20261230_002_reminder_source_revisions"
 OCCURRENCE_KEY = "20261230_003_reminder_occurrence_external_operation_scope"
 RECOVERY_KEY = "20261230_004_payment_recovery_evidence_provenance"
+SUBSCRIPTION_INBOX_KEY = "20261230_005_telegram_subscription_update_inbox"
 
 
 def _manifest():
@@ -38,8 +39,10 @@ def test_sqlite_manifest_has_unique_contiguous_version_chain():
         assert entry["schema_version"] == current_version + 1
         current_version = entry["schema_version"]
 
-    assert current_version == 4
-    assert keys == [BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY, RECOVERY_KEY]
+    assert current_version == 5
+    assert keys == [
+        BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY, RECOVERY_KEY, SUBSCRIPTION_INBOX_KEY
+    ]
 
 
 def test_sqlite_manifest_checksums_match_exact_artifact_bytes():
@@ -143,3 +146,23 @@ def test_payment_recovery_provenance_migration_is_additive_and_short_lived():
     assert "create table" not in sql
     assert "insert into schema_migrations" not in sql
     assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+
+def test_subscription_update_inbox_migration_creates_exact_t1_t2_schema():
+    entry = _manifest()["migrations"][4]
+    sql = (MIGRATIONS / entry["file"]).read_text(encoding="utf-8").casefold()
+    assert entry["migration_key"] == SUBSCRIPTION_INBOX_KEY
+    assert entry["predecessor_schema_version"] == 4
+    assert entry["schema_version"] == 5
+    assert "create table telegram_subscription_update_inbox" in sql
+    assert "create table telegram_subscription_update_conflicts" in sql
+    assert "primary key (bot_identity, update_id)" in sql
+    assert "primary key (bot_identity, update_id, incoming_fingerprint)" in sql
+    assert "hmac-sha256-v1" in sql
+    assert "needs_review" in sql
+    assert "raw_payload" not in sql
+    assert "invoice_payload" not in sql
+    assert "create index idx_telegram_subscription_update_inbox_user_status_received_update" in sql
+    assert "create index idx_telegram_subscription_update_inbox_bot_user_received_update" in sql
+    assert "create index idx_telegram_subscription_update_conflicts_bot_user_update" in sql
+    assert "insert into schema_migrations" not in sql
+    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)

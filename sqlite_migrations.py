@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SUPPORTED_SCHEMA_VERSION = 4
+SUPPORTED_SCHEMA_VERSION = 5
 _KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
 _REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
 _REQUIRED_EXTERNAL_OPERATION_TABLES = {
@@ -185,6 +185,127 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
         }
         if not required_recovery_triggers.issubset(recovery_triggers):
             raise SQLiteSchemaReadinessError("Payment recovery evidence provenance triggers are incomplete")
+
+        required_subscription_tables = {
+            "telegram_subscription_update_inbox",
+            "telegram_subscription_update_conflicts",
+        }
+        missing_subscription_tables = required_subscription_tables - present_tables
+        if missing_subscription_tables:
+            missing = ", ".join(sorted(missing_subscription_tables))
+            raise SQLiteSchemaReadinessError(
+                f"Telegram subscription-update schema tables are missing: {missing}"
+            )
+
+        inbox_columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(telegram_subscription_update_inbox)"
+            )
+        }
+        required_inbox_columns = {
+            "bot_identity", "update_id", "user_id", "payload_digest",
+            "digest_algorithm_version", "digest_key_version", "state", "received_at",
+            "status", "chain_initial_charge_id", "sequence_epoch", "failure_reason",
+            "processed_at",
+        }
+        if inbox_columns != required_inbox_columns:
+            raise SQLiteSchemaReadinessError(
+                "Telegram subscription-update inbox columns are incomplete or incompatible"
+            )
+
+        conflict_columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(telegram_subscription_update_conflicts)"
+            )
+        }
+        required_conflict_columns = {
+            "bot_identity", "update_id", "user_id", "incoming_fingerprint", "received_at",
+        }
+        if conflict_columns != required_conflict_columns:
+            raise SQLiteSchemaReadinessError(
+                "Telegram subscription-update conflict columns are incomplete or incompatible"
+            )
+
+        required_subscription_indexes = {
+            "idx_telegram_subscription_update_inbox_user_status_received_update":
+                ("telegram_subscription_update_inbox", ("user_id", "status", "received_at", "update_id")),
+            "idx_telegram_subscription_update_inbox_bot_user_received_update":
+                ("telegram_subscription_update_inbox", ("bot_identity", "user_id", "received_at", "update_id")),
+            "idx_telegram_subscription_update_conflicts_bot_user_update":
+                ("telegram_subscription_update_conflicts", ("bot_identity", "user_id", "update_id")),
+        }
+        for index_name, (table_name, expected_columns) in required_subscription_indexes.items():
+            index_rows = connection.execute(
+                f"PRAGMA index_info({index_name})"
+            ).fetchall()
+            actual_columns = tuple(row["name"] for row in index_rows)
+            if actual_columns != expected_columns:
+                raise SQLiteSchemaReadinessError(
+                    f"Telegram subscription-update index is missing or incompatible: {index_name}"
+                )
+
+        inbox_schema_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='telegram_subscription_update_inbox'"
+        ).fetchone()
+        conflict_schema_row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='telegram_subscription_update_conflicts'"
+        ).fetchone()
+        inbox_sql = " ".join((inbox_schema_row["sql"] or "").casefold().split())
+        conflict_sql = " ".join((conflict_schema_row["sql"] or "").casefold().split())
+        inbox_contract = (
+            "primary key (bot_identity, update_id)",
+            "digest_algorithm_version = 'hmac-sha256-v1'",
+            "state in ('active', 'canceled', 'failed')",
+            "status in ('received', 'processed', 'needs_review')",
+            "payload_digest not glob '*[^0-9a-f]*'",
+        )
+        conflict_contract = (
+            "primary key (bot_identity, update_id, incoming_fingerprint)",
+            "incoming_fingerprint not glob '*[^0-9a-f]*'",
+        )
+        if (
+            any(token not in inbox_sql for token in inbox_contract)
+            or any(token not in conflict_sql for token in conflict_contract)
+        ):
+            raise SQLiteSchemaReadinessError(
+                "Telegram subscription-update schema constraints are incompatible"
+            )
+
+        invalid_subscription_data = connection.execute(
+            "SELECT 1 FROM telegram_subscription_update_inbox WHERE "
+            "length(trim(bot_identity)) NOT BETWEEN 1 AND 80 "
+            "OR typeof(update_id) != 'integer' OR update_id < 0 "
+            "OR typeof(user_id) != 'integer' OR user_id <= 0 "
+            "OR length(payload_digest) != 64 OR payload_digest GLOB '*[^0-9a-f]*' "
+            "OR digest_algorithm_version != 'hmac-sha256-v1' "
+            "OR length(trim(digest_key_version)) NOT BETWEEN 1 AND 80 "
+            "OR state NOT IN ('active','canceled','failed') "
+            "OR status NOT IN ('received','processed','needs_review') "
+            "OR (status='received' AND processed_at IS NOT NULL) "
+            "OR (status='processed' AND processed_at IS NULL) "
+            "OR (sequence_epoch IS NOT NULL AND "
+            "(typeof(sequence_epoch) != 'integer' OR sequence_epoch <= 0)) "
+            "LIMIT 1"
+        ).fetchone()
+        if invalid_subscription_data is not None:
+            raise SQLiteSchemaReadinessError(
+                "Telegram subscription-update inbox data is invalid"
+            )
+        invalid_subscription_conflicts = connection.execute(
+            "SELECT 1 FROM telegram_subscription_update_conflicts WHERE "
+            "length(trim(bot_identity)) NOT BETWEEN 1 AND 80 "
+            "OR typeof(update_id) != 'integer' OR update_id < 0 "
+            "OR typeof(user_id) != 'integer' OR user_id <= 0 "
+            "OR length(incoming_fingerprint) != 64 "
+            "OR incoming_fingerprint GLOB '*[^0-9a-f]*' "
+            "LIMIT 1"
+        ).fetchone()
+        if invalid_subscription_conflicts is not None:
+            raise SQLiteSchemaReadinessError(
+                "Telegram subscription-update conflict data is invalid"
+            )
 
         actual_receipts = [
             (row["migration_key"], row["checksum"], row["schema_version"], row["applied_at"])

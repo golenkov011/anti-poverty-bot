@@ -78,6 +78,11 @@ def _seed_ready_database(path, manifest=None):
                 encoding="utf-8"
             )
         )
+        conn.executescript(
+            (ROOT / "migrations" / "sqlite_telegram_subscription_update_inbox_v5.sql").read_text(
+                encoding="utf-8"
+            )
+        )
         conn.execute(
             "CREATE TABLE user_reminders ("
             "user_id INTEGER PRIMARY KEY, schedule_revision INTEGER NOT NULL DEFAULT 1)"
@@ -96,7 +101,7 @@ def test_readiness_accepts_exact_supported_sqlite_schema(tmp_path):
     database = tmp_path / "ready.sqlite3"
     _seed_ready_database(database)
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 4
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 5
 
 
 def test_readiness_fails_when_migration_ledger_is_missing(tmp_path):
@@ -337,3 +342,38 @@ def test_readiness_fails_when_reminder_occurrence_foreign_key_is_missing(tmp_pat
         conn.execute("DROP TABLE old_reminder_deliveries")
     with pytest.raises(SQLiteSchemaReadinessError, match="foreign key is missing"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+def test_readiness_fails_when_subscription_update_inbox_table_is_missing(tmp_path):
+    database = tmp_path / "missing-subscription-inbox.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute("DROP TABLE telegram_subscription_update_inbox")
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="subscription-update schema tables"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
+def test_readiness_fails_when_subscription_update_conflict_index_is_missing(tmp_path):
+    database = tmp_path / "missing-subscription-conflict-index.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "DROP INDEX idx_telegram_subscription_update_conflicts_bot_user_update"
+        )
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="index is missing or incompatible"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
+def test_readiness_rejects_extra_raw_payload_column_in_subscription_inbox(tmp_path):
+    database = tmp_path / "raw-payload-column.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "ALTER TABLE telegram_subscription_update_inbox "
+            "ADD COLUMN invoice_payload TEXT"
+        )
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="columns are incomplete or incompatible"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
+

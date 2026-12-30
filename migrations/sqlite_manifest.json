@@ -30,6 +30,13 @@
       "predecessor_schema_version": 3,
       "schema_version": 4,
       "sha256": "66d6ee5b8a2888f8d8b1614db589da2ca76e49e137f5b7c98373b4754ba65597"
+    },
+    {
+      "migration_key": "20261230_005_telegram_subscription_update_inbox",
+      "file": "sqlite_telegram_subscription_update_inbox_v5.sql",
+      "predecessor_schema_version": 4,
+      "schema_version": 5,
+      "sha256": "7b2bbe27696b517847b4059cac68263e11cd9ec841c8742aabe9e603a12a7a52"
     }
   ]
 }
