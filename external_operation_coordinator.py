@@ -285,7 +285,7 @@ class ExternalOperationCoordinator:
         context: UserDataContext | None = None,
         allow_closing: bool = False,
     ) -> ExternalOperationRecord:
-        self._require_caller_owned_payment_uow(envelope)
+        self._require_caller_owned_uow(envelope)
         with self._repository.unit_of_work(write=True) as uow:
             return self.prepare_in(
                 uow, envelope, actor_ref_hash=actor_ref_hash,
