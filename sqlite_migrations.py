@@ -233,23 +233,17 @@ def _apply_one_migration(connection, entry, artifact_path):
             f"SQLite migration artifact cannot be read: {artifact_path.name}"
         ) from exc
 
-    connection.execute("BEGIN IMMEDIATE")
-    try:
-        _execute_sql_artifact(connection, sql_text)
-        connection.execute(
-            "INSERT INTO schema_migrations "
-            "(migration_key,checksum,applied_at,schema_version) VALUES (?,?,?,?)",
-            (
-                entry["migration_key"],
-                entry["sha256"],
-                datetime.now(timezone.utc).isoformat(),
-                entry["schema_version"],
-            ),
-        )
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
+    _execute_sql_artifact(connection, sql_text)
+    connection.execute(
+        "INSERT INTO schema_migrations "
+        "(migration_key,checksum,applied_at,schema_version) VALUES (?,?,?,?)",
+        (
+            entry["migration_key"],
+            entry["sha256"],
+            datetime.now(timezone.utc).isoformat(),
+            entry["schema_version"],
+        ),
+    )
 
 
 def apply_sqlite_migrations(
@@ -260,9 +254,10 @@ def apply_sqlite_migrations(
 ):
     """Explicitly apply pending SQLite migrations; never called by ordinary startup.
 
-    An unversioned database requires an explicit operator confirmation before the
-    0->1 baseline can be installed. Existing partial external-operation tables or
-    an empty/conflicting ledger are treated as unknown history and rejected.
+    An unversioned database requires explicit operator confirmation before the
+    0->1 baseline can be installed. Existing partial external-operation tables
+    or an empty/conflicting ledger are treated as unknown history and rejected.
+    All pending DDL and its immutable receipts commit in one SQLite transaction.
     """
     manifest_path = (
         Path(manifest_path)
@@ -279,6 +274,8 @@ def apply_sqlite_migrations(
     database = Path(database_path)
     if not database.is_file():
         raise SQLiteSchemaReadinessError("SQLite database file is missing")
+    if allow_unversioned_baseline is not True and allow_unversioned_baseline is not False:
+        raise SQLiteSchemaReadinessError("Baseline confirmation must be an explicit boolean")
 
     required_application_tables = {"user_reminders", "task_reminders", "action_tasks"}
     external_operation_tables = {
@@ -297,60 +294,66 @@ def apply_sqlite_migrations(
         if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
             raise SQLiteSchemaReadinessError("SQLite foreign-key enforcement is unavailable")
 
-        present_tables = _table_names(connection)
-        missing_application_tables = required_application_tables - present_tables
-        if missing_application_tables:
-            missing = ", ".join(sorted(missing_application_tables))
-            raise SQLiteSchemaReadinessError(
-                f"Required application tables must be bootstrapped first: {missing}"
-            )
-
-        ledger_exists = "schema_migrations" in present_tables
-        if not ledger_exists:
-            if not allow_unversioned_baseline:
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            present_tables = _table_names(connection)
+            missing_application_tables = required_application_tables - present_tables
+            if missing_application_tables:
+                missing = ", ".join(sorted(missing_application_tables))
                 raise SQLiteSchemaReadinessError(
-                    "Unversioned SQLite database requires explicit baseline confirmation"
+                    f"Required application tables must be bootstrapped first: {missing}"
                 )
-            partial_tables = external_operation_tables & present_tables
-            if partial_tables:
-                raise SQLiteSchemaReadinessError(
-                    "Unversioned external-operation schema is partial or has unknown history"
-                )
-            applied_count = 0
-        else:
-            ledger_columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(schema_migrations)")
-            }
-            if not _REQUIRED_LEDGER_COLUMNS.issubset(ledger_columns):
-                raise SQLiteSchemaReadinessError("SQLite migration ledger structure is unsupported")
 
-            actual = [
-                (row["migration_key"], row["checksum"], row["schema_version"], row["applied_at"])
-                for row in connection.execute(
-                    "SELECT migration_key,checksum,schema_version,applied_at "
-                    "FROM schema_migrations ORDER BY schema_version"
-                )
-            ]
-            actual_without_time = [(key, digest, version) for key, digest, version, _ in actual]
-            expected_prefix = expected_receipts[:len(actual)]
-            if (
-                not actual
-                or len(actual) > len(expected_receipts)
-                or actual_without_time != expected_prefix
-                or any(not isinstance(applied_at, str) or not applied_at.strip()
-                       for _, _, _, applied_at in actual)
-            ):
-                raise SQLiteSchemaReadinessError(
-                    "SQLite migration history is unknown or conflicting"
-                )
-            applied_count = len(actual)
+            ledger_exists = "schema_migrations" in present_tables
+            if not ledger_exists:
+                if not allow_unversioned_baseline:
+                    raise SQLiteSchemaReadinessError(
+                        "Unversioned SQLite database requires explicit baseline confirmation"
+                    )
+                partial_tables = external_operation_tables & present_tables
+                if partial_tables:
+                    raise SQLiteSchemaReadinessError(
+                        "Unversioned external-operation schema is partial or has unknown history"
+                    )
+                applied_count = 0
+            else:
+                ledger_columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(schema_migrations)")
+                }
+                if not _REQUIRED_LEDGER_COLUMNS.issubset(ledger_columns):
+                    raise SQLiteSchemaReadinessError("SQLite migration ledger structure is unsupported")
 
-        for entry in entries[applied_count:]:
-            _apply_one_migration(
-                connection,
-                entry,
-                manifest_path.parent / entry["file"],
-            )
+                actual = [
+                    (row["migration_key"], row["checksum"], row["schema_version"], row["applied_at"])
+                    for row in connection.execute(
+                        "SELECT migration_key,checksum,schema_version,applied_at "
+                        "FROM schema_migrations ORDER BY schema_version"
+                    )
+                ]
+                actual_without_time = [(key, digest, version) for key, digest, version, _ in actual]
+                expected_prefix = expected_receipts[:len(actual)]
+                if (
+                    not actual
+                    or len(actual) > len(expected_receipts)
+                    or actual_without_time != expected_prefix
+                    or any(not isinstance(applied_at, str) or not applied_at.strip()
+                           for _, _, _, applied_at in actual)
+                ):
+                    raise SQLiteSchemaReadinessError(
+                        "SQLite migration history is unknown or conflicting"
+                    )
+                applied_count = len(actual)
+
+            for entry in entries[applied_count:]:
+                _apply_one_migration(
+                    connection,
+                    entry,
+                    manifest_path.parent / entry["file"],
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
 
         connection.close()
         connection = None
