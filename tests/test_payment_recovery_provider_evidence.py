@@ -191,3 +191,38 @@ def test_first_payment_pending_receipt_does_not_require_preexisting_chain_identi
         require_chain_identity=False,
     )
     assert result.source == "provider_receipt"
+
+
+def test_new_epoch_pending_receipt_is_ambiguous_when_another_chain_receipt_is_pending():
+    previous = _receipt(state="canceled", status="processed", update_id=50,
+                        chain="initial-charge", payload="previous-invoice")
+    pending_exact = _receipt(state="active", status="received", update_id=70,
+                             chain="initial-charge", payload=PAYLOAD)
+    pending_other = _receipt(state="canceled", status="received", update_id=71,
+                             chain="initial-charge", payload="another-renewal-invoice")
+    previous["received_at"] = "2026-12-01T10:00:00+00:00"
+    pending_exact["received_at"] = "2026-12-10T10:00:00+00:00"
+    pending_other["received_at"] = "2026-12-10T10:01:00+00:00"
+
+    result = _resolve([previous, pending_exact, pending_other],
+                      chain_initial_charge_id="initial-charge",
+                      require_chain_identity=True)
+
+    assert result.ambiguous is True
+    assert result.source == "ambiguous"
+
+
+def test_recovery_rejects_exact_processed_receipt_older_than_latest_chain_receipt():
+    exact_old = _receipt(state="active", status="processed", update_id=50,
+                         chain="initial-charge", payload=PAYLOAD)
+    latest_other = _receipt(state="canceled", status="processed", update_id=51,
+                            chain="initial-charge", payload="another-renewal-invoice")
+    exact_old["received_at"] = "2026-12-30T10:00:00+00:00"
+    latest_other["received_at"] = "2026-12-30T10:01:00+00:00"
+
+    result = _resolve([exact_old, latest_other],
+                      chain_initial_charge_id="initial-charge",
+                      require_chain_identity=True)
+
+    assert result.ambiguous is True
+    assert result.source == "ambiguous"

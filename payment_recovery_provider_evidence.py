@@ -81,11 +81,18 @@ def resolve_payment_recovery_provider_evidence(
 
     retained_keys = dict(keys)
     matches: list[Mapping[str, object]] = []
+    chain_rows: list[Mapping[str, object]] = []
     for row in rows:
         row_bot = _field(row, "bot_identity")
         row_user = _field(row, "user_id")
         if row_bot != bot_identity or row_user != user_id:
             continue
+
+        if (
+            chain_initial_charge_id is not None
+            and _field(row, "chain_initial_charge_id") == chain_initial_charge_id
+        ):
+            chain_rows.append(row)
 
         algorithm = _field(row, "digest_algorithm_version")
         key_version = _field(row, "digest_key_version")
@@ -164,6 +171,31 @@ def resolve_payment_recovery_provider_evidence(
     if not matches:
         return PaymentRecoveryProviderEvidence(source="operator_attestation")
 
+    # T2 orders every receipt in a subscription chain, not only receipts whose
+    # invoice payload matches the payment being recovered. Otherwise an older
+    # exact receipt could override a later event for another renewal invoice.
+    chain_processed = [
+        row for row in chain_rows if _field(row, "status") == "processed"
+    ]
+    chain_pending = [
+        row for row in chain_rows if _field(row, "status") == "received"
+    ]
+    latest_chain_processed = None
+    if chain_processed:
+        latest_chain_processed = max(
+            chain_processed,
+            key=lambda row: (
+                _field(row, "received_at") or "",
+                _field(row, "update_id") if type(_field(row, "update_id")) is int else -1,
+            ),
+        )
+
+    if any(_field(row, "status") == "needs_review" for row in chain_rows):
+        return PaymentRecoveryProviderEvidence(
+            source="ambiguous", ambiguous=True,
+            reason="subscription_chain_has_receipt_requiring_review",
+        )
+
     if any(_field(row, "status") == "needs_review" for row in matches):
         return PaymentRecoveryProviderEvidence(
             source="ambiguous", ambiguous=True,
@@ -180,14 +212,8 @@ def resolve_payment_recovery_provider_evidence(
 
     if pending:
         selected = pending[0]
-        if processed:
-            previous = max(
-                processed,
-                key=lambda row: (
-                    _field(row, "received_at") or "",
-                    _field(row, "update_id") or -1,
-                ),
-            )
+        previous = latest_chain_processed
+        if previous is not None:
             previous_at = _received_at(_field(previous, "received_at"))
             selected_at = _received_at(_field(selected, "received_at"))
             previous_id = _field(previous, "update_id")
@@ -200,10 +226,19 @@ def resolve_payment_recovery_provider_evidence(
                     source="ambiguous", ambiguous=True,
                     reason="provider_receipt_sequence_metadata_missing",
                 )
-            if selected_at - previous_at < timedelta(days=7) and selected_id <= previous_id:
+            if selected_at - previous_at < timedelta(days=7):
+                if selected_id <= previous_id:
+                    return PaymentRecoveryProviderEvidence(
+                        source="ambiguous", ambiguous=True,
+                        reason="stale_or_out_of_order_provider_receipt",
+                    )
+            elif any(
+                _field(row, "update_id") != _field(selected, "update_id")
+                for row in chain_pending
+            ):
                 return PaymentRecoveryProviderEvidence(
                     source="ambiguous", ambiguous=True,
-                    reason="stale_or_out_of_order_provider_receipt",
+                    reason="new_sequence_epoch_has_other_pending_chain_receipts",
                 )
     else:
         selected = max(
@@ -213,6 +248,13 @@ def resolve_payment_recovery_provider_evidence(
                 _field(row, "update_id") or -1,
             ),
         )
+        if latest_chain_processed is not None and (
+            _field(selected, "update_id") != _field(latest_chain_processed, "update_id")
+        ):
+            return PaymentRecoveryProviderEvidence(
+                source="ambiguous", ambiguous=True,
+                reason="exact_receipt_is_not_latest_processed_chain_event",
+            )
 
     state = _field(selected, "state")
     update_id = _field(selected, "update_id")
