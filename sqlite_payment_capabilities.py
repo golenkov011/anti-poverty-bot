@@ -760,7 +760,7 @@ class SQLitePaymentRecoveryCapability:
         if first_mode is None and renewal_state is None:
             return False
         chain_initial_charge_id = (
-            renewal_state[0]["telegram_charge_id"] if renewal_state is not None else None
+            renewal_state[0]["telegram_charge_id"] if renewal_state is not None else charge_id
         )
         evidence = self._provider_evidence(
             candidate=candidate, user_id=user_id, bot_identity=bot_identity,
@@ -863,7 +863,8 @@ class SQLitePaymentRecoveryCapability:
         if mode is None or candidate["user_id"] != user_id:
             raise ValueError("Payment review evidence is missing or inconsistent")
         evidence = self._provider_evidence(
-            candidate=candidate, user_id=user_id, bot_identity=bot_identity, keys=keys
+            candidate=candidate, user_id=user_id, bot_identity=bot_identity,
+            keys=keys, chain_initial_charge_id=charge_id,
         )
         self._require_same_recovery_evidence(confirmation, evidence)
         if not self._first_chain_matches(candidate):

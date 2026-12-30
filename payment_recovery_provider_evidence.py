@@ -124,6 +124,13 @@ def resolve_payment_recovery_provider_evidence(
                 reason="unsupported_provider_receipt_status",
             )
         receipt_chain = _field(row, "chain_initial_charge_id")
+        if status == "processed" and (
+            not isinstance(receipt_chain, str) or not receipt_chain
+        ):
+            return PaymentRecoveryProviderEvidence(
+                source="ambiguous", ambiguous=True,
+                reason="processed_receipt_missing_chain_identity",
+            )
         if (
             chain_initial_charge_id is not None
             and receipt_chain is not None

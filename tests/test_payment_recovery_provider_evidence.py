@@ -125,22 +125,26 @@ def test_empty_receipt_set_allows_attestation_without_configured_keys():
 
 
 def test_processed_receipt_history_uses_latest_t2_ordering():
-    older = _receipt(state="canceled", status="processed", update_id=40)
-    newer = _receipt(state="active", status="processed", update_id=41)
+    older = _receipt(state="canceled", status="processed", update_id=40, chain="initial-charge")
+    newer = _receipt(state="active", status="processed", update_id=41, chain="initial-charge")
     older["received_at"] = "2026-12-30T10:00:00+00:00"
     newer["received_at"] = "2026-12-30T10:01:00+00:00"
-    result = _resolve([older, newer])
+    result = _resolve(
+        [older, newer], chain_initial_charge_id="initial-charge"
+    )
     assert result.source == "provider_receipt"
     assert result.auto_renew is True
     assert result.update_id == 41
 
 
 def test_pending_receipt_must_follow_processed_update_sequence():
-    previous = _receipt(state="active", status="processed", update_id=50)
-    pending = _receipt(state="canceled", status="received", update_id=49)
+    previous = _receipt(state="active", status="processed", update_id=50, chain="initial-charge")
+    pending = _receipt(state="canceled", status="received", update_id=49, chain="initial-charge")
     previous["received_at"] = "2026-12-30T10:00:00+00:00"
     pending["received_at"] = "2026-12-30T10:01:00+00:00"
-    result = _resolve([previous, pending])
+    result = _resolve(
+        [previous, pending], chain_initial_charge_id="initial-charge"
+    )
     assert result.ambiguous is True
 
 
