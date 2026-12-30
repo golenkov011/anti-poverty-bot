@@ -1,0 +1,185 @@
+"""Read-only, fail-closed readiness checks for the supported SQLite schema."""
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from pathlib import Path
+
+
+SUPPORTED_SCHEMA_VERSION = 2
+_KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
+_REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
+_REQUIRED_REVISION_COLUMNS = {
+    "user_reminders": ("schedule_revision",),
+    "task_reminders": ("schedule_revision",),
+    "action_tasks": ("task_revision",),
+}
+
+
+class SQLiteSchemaReadinessError(RuntimeError):
+    """The configured database is not at the exact supported schema revision."""
+
+
+def _load_verified_manifest(manifest_path):
+    path = Path(manifest_path)
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise SQLiteSchemaReadinessError("SQLite migration manifest is unavailable or invalid") from exc
+
+    if (
+        manifest.get("format_version") != 1
+        or manifest.get("backend") != "sqlite"
+        or manifest.get("canonical_migration_key_format") != "YYYYMMDD_NNN_short_slug"
+    ):
+        raise SQLiteSchemaReadinessError("SQLite migration manifest contract is unsupported")
+
+    entries = manifest.get("migrations")
+    if not isinstance(entries, list) or not entries:
+        raise SQLiteSchemaReadinessError("SQLite migration manifest has no migration chain")
+
+    current_version = 0
+    keys = set()
+    expected_receipts = []
+    for entry in entries:
+        try:
+            key = entry["migration_key"]
+            filename = entry["file"]
+            predecessor = entry["predecessor_schema_version"]
+            version = entry["schema_version"]
+            expected_digest = entry["sha256"]
+        except (KeyError, TypeError) as exc:
+            raise SQLiteSchemaReadinessError("SQLite migration manifest entry is incomplete") from exc
+
+        if (
+            not isinstance(key, str)
+            or not _KEY_PATTERN.fullmatch(key)
+            or key in keys
+            or type(predecessor) is not int
+            or type(version) is not int
+            or predecessor != current_version
+            or version != current_version + 1
+            or not isinstance(filename, str)
+            or Path(filename).name != filename
+            or not isinstance(expected_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)
+        ):
+            raise SQLiteSchemaReadinessError("SQLite migration manifest chain is invalid")
+
+        artifact_path = path.parent / filename
+        try:
+            actual_digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise SQLiteSchemaReadinessError(
+                f"SQLite migration artifact is unavailable: {filename}"
+            ) from exc
+        if actual_digest != expected_digest:
+            raise SQLiteSchemaReadinessError(
+                f"SQLite migration artifact checksum mismatch: {filename}"
+            )
+
+        keys.add(key)
+        current_version = version
+        expected_receipts.append((key, expected_digest, version))
+
+    if current_version != SUPPORTED_SCHEMA_VERSION:
+        raise SQLiteSchemaReadinessError("SQLite schema version is unsupported")
+
+    return expected_receipts
+
+
+def check_sqlite_schema_readiness(database_path, manifest_path=None):
+    """Verify the exact SQLite migration history and revision columns without writes."""
+    manifest_path = (
+        Path(manifest_path)
+        if manifest_path is not None
+        else Path(__file__).resolve().parent / "migrations" / "sqlite_manifest.json"
+    )
+    expected_receipts = _load_verified_manifest(manifest_path)
+
+    database = Path(database_path)
+    if not database.is_file():
+        raise SQLiteSchemaReadinessError("SQLite database file is missing")
+
+    connection = None
+    try:
+        connection = sqlite3.connect(
+            database.resolve().as_uri() + "?mode=ro",
+            uri=True,
+            timeout=2.0,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+
+        ledger_exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone()
+        if ledger_exists is None:
+            raise SQLiteSchemaReadinessError("SQLite migration ledger is missing")
+
+        ledger_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(schema_migrations)")
+        }
+        if not _REQUIRED_LEDGER_COLUMNS.issubset(ledger_columns):
+            raise SQLiteSchemaReadinessError("SQLite migration ledger structure is unsupported")
+
+        actual_receipts = [
+            (row["migration_key"], row["checksum"], row["schema_version"], row["applied_at"])
+            for row in connection.execute(
+                "SELECT migration_key,checksum,schema_version,applied_at "
+                "FROM schema_migrations ORDER BY schema_version"
+            )
+        ]
+        expected_with_time = [(key, digest, version) for key, digest, version in expected_receipts]
+        actual_without_time = [(key, digest, version) for key, digest, version, _ in actual_receipts]
+        if (
+            actual_without_time != expected_with_time
+            or any(not isinstance(applied_at, str) or not applied_at.strip()
+                   for _, _, _, applied_at in actual_receipts)
+        ):
+            raise SQLiteSchemaReadinessError("SQLite migration history is unknown or conflicting")
+
+        for table_name, required_columns in _REQUIRED_REVISION_COLUMNS.items():
+            table_columns = {
+                row["name"]: row
+                for row in connection.execute(f"PRAGMA table_info({table_name})")
+            }
+            if not table_columns:
+                raise SQLiteSchemaReadinessError(f"Required SQLite table is missing: {table_name}")
+            for column_name in required_columns:
+                column = table_columns.get(column_name)
+                if column is None:
+                    raise SQLiteSchemaReadinessError(
+                        f"Required revision column is missing: {table_name}.{column_name}"
+                    )
+                default_value = str(column["dflt_value"]).strip("() ") if column["dflt_value"] is not None else None
+                if (
+                    str(column["type"]).upper() != "INTEGER"
+                    or column["notnull"] != 1
+                    or default_value != "1"
+                ):
+                    raise SQLiteSchemaReadinessError(
+                        f"Revision column contract is unsupported: {table_name}.{column_name}"
+                    )
+
+        return SUPPORTED_SCHEMA_VERSION
+    except SQLiteSchemaReadinessError:
+        raise
+    except sqlite3.Error as exc:
+        raise SQLiteSchemaReadinessError("SQLite schema readiness check failed") from exc
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def check_storage_readiness():
+    """Check the configured backend without initializing or modifying its schema."""
+    backend = os.getenv("STORAGE_BACKEND", "sqlite").strip().casefold()
+    if backend != "sqlite":
+        raise SQLiteSchemaReadinessError(
+            f"Read-only schema readiness is not implemented for backend: {backend}"
+        )
+    database_path = os.getenv("SQLITE_DB_PATH", "users_data.db").strip() or "users_data.db"
+    return check_sqlite_schema_readiness(database_path)

@@ -11,8 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'app'))
 
 from bot import router
 from polling import TelegramPollingRetryMiddleware
-from storage import init_db
-from commercial_storage import init_commercial_db
+from sqlite_migrations import check_storage_readiness
 from commercial import router as commercial_router, reminder_worker
 
 load_dotenv()
@@ -43,10 +42,9 @@ async def main():
         print("ERROR: BOT_TOKEN not found")
         raise SystemExit(1)
 
-    # Fail before opening a Telegram HTTP session if the configured storage
-    # cannot initialize or its schema is unavailable.
-    init_db()
-    init_commercial_db()
+    # Ordinary startup is read-only. Schema creation and migration belong to
+    # the explicit bootstrap path, never to the Telegram worker process.
+    check_storage_readiness()
 
     bot = Bot(token=BOT_TOKEN)
     # Обрабатываем RetryAfter только для GetUpdates, не замедляя остальные запросы.
