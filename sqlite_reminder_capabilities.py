@@ -23,7 +23,6 @@ from external_operation import (
     finish_external_operation,
     mark_external_operation_needs_review,
     mark_external_operation_running,
-    reconcile_external_operation,
     release_expired_claimed_external_operation,
 )
 from external_operation_repository import (
