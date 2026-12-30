@@ -216,7 +216,7 @@ def test_expired_claimed_operation_is_released_only_with_durable_no_running_evid
                 actor_ref_hash=None, evidence_ref_hash=None, created_at=claimed_at,
             ),
         )
-        recovered = operations.release_expired_claimed_operation_if_not_started(
+        recovered = operations.release_claimed_operation_if_not_started(
             operation_id=claimed.envelope.operation_id, now=NOW
         )
         assert recovered.status is ExternalOperationStatus.RETRYABLE_FAILURE
@@ -261,7 +261,7 @@ def test_expired_claimed_operation_is_not_released_if_running_audit_exists():
              "operation_running", "claimed", "running", None, None, NOW.isoformat()),
         )
         with pytest.raises(ExternalOperationEvidenceError, match="RUNNING evidence"):
-            operations.release_expired_claimed_operation_if_not_started(
+            operations.release_claimed_operation_if_not_started(
                 operation_id=claimed.envelope.operation_id, now=NOW
             )
     finally:

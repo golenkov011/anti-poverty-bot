@@ -132,9 +132,21 @@ def prepare_occurrence_claim(
                 raise RuntimeError("linked reminder ExternalOperation is missing")
 
             if operation.status is ExternalOperationStatus.CLAIMED:
-                if operation.lease_expires_at is None or operation.lease_expires_at > now:
+                if operation.lease_expires_at is not None and operation.lease_expires_at > now:
+                    current = uow.source.get_dispatch_snapshot(
+                        occurrence.occurrence_id, privacy_version=privacy_version, now=now,
+                    )
+                    if current is None:
+                        uow.external_operations.release_claimed_operation_if_not_started(
+                            operation_id=operation.envelope.operation_id, now=now,
+                        )
+                        uow.occurrences.transition_occurrence_state(
+                            occurrence.occurrence_id,
+                            expected_state=ReminderOccurrenceState.ACTIVE,
+                            target_state=ReminderOccurrenceState.SUPERSEDED,
+                        )
                     return None
-                operation = uow.external_operations.release_expired_claimed_operation_if_not_started(
+                operation = uow.external_operations.release_claimed_operation_if_not_started(
                     operation_id=operation.envelope.operation_id, now=now,
                 )
             elif operation.status is ExternalOperationStatus.RUNNING:

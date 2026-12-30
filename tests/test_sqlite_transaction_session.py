@@ -233,7 +233,7 @@ class _ReminderExternalOperations:
     def release_expired_claimed_operation(self, **kwargs):
         return None
 
-    def release_expired_claimed_operation_if_not_started(self, **kwargs):
+    def release_claimed_operation_if_not_started(self, **kwargs):
         return None
 
     def expire_running_operation(self, **kwargs):

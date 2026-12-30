@@ -529,7 +529,7 @@ class PaymentExternalOperationCapability(Protocol):
         now: datetime, audit_event: ExternalOperationAuditEvent,
     ) -> ExternalOperationRecord:
         ...
-    def release_expired_claimed_operation_if_not_started(
+    def release_claimed_operation_if_not_started(
         self, *, operation_id: UUID, now: datetime, actor_ref_hash: str | None = None
     ) -> ExternalOperationRecord:
         ...

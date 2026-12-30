@@ -536,7 +536,7 @@ class SQLiteReminderExternalOperationCapability:
             expected_lease_token=expected_lease_token, audit_event=audit_event,
         )
 
-    def release_expired_claimed_operation_if_not_started(
+    def release_claimed_operation_if_not_started(
         self, *, operation_id: UUID, now: datetime, actor_ref_hash: str | None = None
     ) -> ExternalOperationRecord:
         current = self._read(operation_id)
@@ -546,8 +546,6 @@ class SQLiteReminderExternalOperationCapability:
             raise GenerationConflict("only CLAIMED reminder operations can be recovered")
         if current.lease_token is None or current.lease_expires_at is None:
             raise GenerationConflict("CLAIMED reminder operation has no complete lease")
-        if current.lease_expires_at > now:
-            raise GenerationConflict("CLAIMED reminder lease has not expired")
         running = self._connection.execute(
             "SELECT 1 FROM external_operation_audit_events "
             "WHERE operation_id=? AND resulting_status='running' LIMIT 1",
@@ -579,7 +577,7 @@ class SQLiteReminderExternalOperationCapability:
         audit = ExternalOperationAuditEvent(
             event_id=uuid4(), operation_id=operation_id,
             domain=ExternalOperationDomain.OPERATIONAL,
-            action_code="operation_claim_expired_before_running",
+            action_code="operation_claim_released_before_running",
             prior_status=ExternalOperationStatus.CLAIMED,
             resulting_status=ExternalOperationStatus.RETRYABLE_FAILURE,
             actor_ref_hash=actor_ref_hash, evidence_ref_hash=proof_ref_hash,

@@ -197,7 +197,7 @@ def test_reminder_dispatch_uow_exposes_only_fence_occurrence_operation_and_sourc
         "claim_operation",
         "transition_operation",
         "release_expired_claimed_operation",
-        "release_expired_claimed_operation_if_not_started",
+        "release_claimed_operation_if_not_started",
         "expire_running_operation",
         "mark_operation_needs_review",
         "reconcile_unknown",
