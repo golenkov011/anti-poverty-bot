@@ -36,7 +36,7 @@
       "file": "sqlite_telegram_subscription_update_inbox_v5.sql",
       "predecessor_schema_version": 4,
       "schema_version": 5,
-      "sha256": "7b2bbe27696b517847b4059cac68263e11cd9ec841c8742aabe9e603a12a7a52"
+      "sha256": "6b28bdb7451e31fb1656ea6eb72eb5031576c98cd2366908261924a4bf28ca61"
     }
   ]
 }
