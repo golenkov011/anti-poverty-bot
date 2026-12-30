@@ -230,3 +230,26 @@ def test_readiness_fails_when_external_operation_schema_table_is_missing(tmp_pat
 
     with pytest.raises(SQLiteSchemaReadinessError, match="external_operation_notifications"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
+def test_manual_migration_rolls_back_baseline_when_revision_ddl_conflicts(tmp_path):
+    database = tmp_path / "atomic-rollback.sqlite3"
+    _seed_legacy_application_tables(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "ALTER TABLE action_tasks ADD COLUMN task_revision INTEGER NOT NULL DEFAULT 1"
+        )
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="Explicit SQLite migration failed"):
+        apply_sqlite_migrations(
+            database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+        )
+
+    with sqlite3.connect(database) as conn:
+        names = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    assert "schema_migrations" not in names
+    assert "external_operations" not in names
