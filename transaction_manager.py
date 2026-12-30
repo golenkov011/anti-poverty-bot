@@ -37,6 +37,10 @@ from transaction_uow import (
     FencedSubscriptionUpdateApplicationComposedUnitOfWork,
     ReadinessComposedUnitOfWork,
     ReadinessQueryCapability,
+    ReminderDispatchCapabilitySet,
+    ReminderDispatchComposedUnitOfWork,
+    ReminderOccurrenceCapability,
+    ReminderExternalOperationCapability,
     TransactionBackendSession,
     TransactionBackendSessionFactory,
     TransactionPurpose,
@@ -55,6 +59,16 @@ from transaction_uow import (
 
 
 _T = TypeVar("_T")
+
+
+@dataclass(frozen=True, slots=True)
+class _ReminderDispatchUnitOfWork:
+    """Fence-first reminder composition without payment or product context."""
+
+    purpose: TransactionPurpose
+    authorization_fence: AuthorizationFenceCapability
+    occurrences: ReminderOccurrenceCapability
+    external_operations: ReminderExternalOperationCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +255,32 @@ class DefaultTransactionManager:
                 expense_breakdowns=capabilities.expense_breakdowns,
                 financial_history=capabilities.financial_history,
                 diagnostic_finalization=capabilities.diagnostic_finalization,
+            )
+
+        return self._unit_of_work(read_only=False, build=build)
+
+    def reminder_dispatch_unit_of_work(
+        self,
+    ) -> AbstractContextManager[ReminderDispatchComposedUnitOfWork]:
+        """Open one write transaction with only fence-first reminder capabilities."""
+        purpose = TransactionPurpose.REMINDER_DISPATCH
+        validate_transaction_request(purpose=purpose, write=True)
+
+        def build(session: TransactionBackendSession) -> ReminderDispatchComposedUnitOfWork:
+            capabilities = session.reminder_dispatch_capabilities()
+            if not isinstance(capabilities, ReminderDispatchCapabilitySet):
+                raise TypeError("backend did not provide a dedicated reminder-dispatch capability set")
+            if not isinstance(capabilities.authorization_fence, AuthorizationFenceCapability):
+                raise TypeError("backend did not provide an authorization-fence capability for reminders")
+            if not isinstance(capabilities.occurrences, ReminderOccurrenceCapability):
+                raise TypeError("backend did not provide a reminder occurrence capability")
+            if not isinstance(capabilities.external_operations, ReminderExternalOperationCapability):
+                raise TypeError("backend did not provide a reminder ExternalOperation capability")
+            return _ReminderDispatchUnitOfWork(
+                purpose=purpose,
+                authorization_fence=capabilities.authorization_fence,
+                occurrences=capabilities.occurrences,
+                external_operations=capabilities.external_operations,
             )
 
         return self._unit_of_work(read_only=False, build=build)
