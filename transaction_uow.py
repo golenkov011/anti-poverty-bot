@@ -346,7 +346,8 @@ class PaymentRecoveryCapability(Protocol):
 
     def claim_confirmation(
         self, *, charge_id: str, admin_id: int, user_id: int,
-        auto_renew: bool, now: datetime
+        auto_renew: bool, bot_identity: str,
+        keys: tuple[tuple[str, bytes], ...], now: datetime
     ) -> bool:
         ...
 
@@ -356,7 +357,8 @@ class PaymentRecoveryCapability(Protocol):
         ...
 
     def recover_first_payment(
-        self, *, charge_id: str, admin_id: int, user_id: int, now: datetime
+        self, *, charge_id: str, admin_id: int, user_id: int,
+        bot_identity: str, keys: tuple[tuple[str, bytes], ...], now: datetime
     ) -> bool:
         ...
 
