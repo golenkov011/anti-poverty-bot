@@ -57,6 +57,14 @@ def _user_data_transaction_manager():
 
 
 
+def _payment_recovery_hmac_keys() -> tuple[tuple[str, bytes], ...]:
+    """Return retained keys; missing configuration still permits no-receipt attestation."""
+    try:
+        return load_payment_hmac_keyring().keys
+    except ValueError:
+        return ()
+
+
 def _payment_recovery_transaction_manager():
     """Build the SQLite-only fenced recovery UoW; other backends fail closed."""
     if _backend() != "sqlite":
@@ -1139,7 +1147,7 @@ def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact first-payment recovery only under an open authorization fence."""
     if not charge_id or type(admin_id) is not int or not isinstance(bot_identity, str) or not bot_identity:
         raise ValueError("Invalid payment recovery identity")
-    keyring = load_payment_hmac_keyring()
+    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -1162,7 +1170,7 @@ def claim_payment_recovery_confirmation(
         or not isinstance(bot_identity, str) or not bot_identity
     ):
         return False
-    keyring = load_payment_hmac_keyring()
+    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -1174,7 +1182,7 @@ def claim_payment_recovery_confirmation(
         return uow.recovery.claim_confirmation(
             charge_id=charge_id, admin_id=admin_id, user_id=user_id,
             auto_renew=auto_renew, bot_identity=bot_identity,
-            keys=keyring.keys, now=utc_now(),
+            keys=keys, now=utc_now(),
         )
 
 
@@ -1219,7 +1227,7 @@ def recover_confirmed_first_payment(
         or not isinstance(bot_identity, str) or not bot_identity
     ):
         raise ValueError("Invalid payment recovery identity")
-    keyring = load_payment_hmac_keyring()
+    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -1230,7 +1238,7 @@ def recover_confirmed_first_payment(
         uow.payment.lock_payment_scope(user_id)
         recovered = uow.recovery.recover_first_payment(
             charge_id=charge_id, admin_id=admin_id, user_id=user_id,
-            bot_identity=bot_identity, keys=keyring.keys, now=utc_now()
+            bot_identity=bot_identity, keys=keys, now=utc_now()
         )
         if not recovered:
             raise ValueError("Payment recovery evidence changed or is not eligible")
@@ -3746,7 +3754,7 @@ def prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int)
     """Prepare exact renewal recovery only under an open authorization fence."""
     if not charge_id or type(admin_id) is not int or not isinstance(bot_identity, str) or not bot_identity:
         raise ValueError("Invalid renewal recovery identity")
-    keyring = load_payment_hmac_keyring()
+    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -3769,7 +3777,7 @@ def recover_confirmed_renewal_payment(
         or not isinstance(bot_identity, str) or not bot_identity
     ):
         raise ValueError("Invalid renewal recovery identity")
-    keyring = load_payment_hmac_keyring()
+    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -3780,7 +3788,7 @@ def recover_confirmed_renewal_payment(
         uow.payment.lock_payment_scope(user_id)
         recovered = uow.recovery.recover_renewal_payment(
             charge_id=charge_id, admin_id=admin_id, user_id=user_id,
-            bot_identity=bot_identity, keys=keyring.keys, now=utc_now()
+            bot_identity=bot_identity, keys=keys, now=utc_now()
         )
         if not recovered:
             raise ValueError("Renewal recovery evidence changed or is not eligible")
