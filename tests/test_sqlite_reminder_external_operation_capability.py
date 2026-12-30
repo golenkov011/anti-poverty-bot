@@ -189,7 +189,7 @@ def test_reminder_external_operation_rejects_payment_record():
         db.close()
 
 
-def test_expired_claimed_operation_is_released_only_with_durable_no_running_evidence():
+def test_claimed_operation_is_released_before_running_only_with_durable_no_running_evidence():
     db, occurrences, operations = _db()
     try:
         occurrence_id = _lock_occurrence(db, occurrences)
@@ -207,7 +207,7 @@ def test_expired_claimed_operation_is_released_only_with_durable_no_running_evid
             operation_id=prepared.envelope.operation_id,
             expected_status=ExternalOperationStatus.PREPARED,
             expected_fencing_version=0, now=claimed_at, owner_id="worker-1",
-            lease_token=token, lease_expires_at=NOW - timedelta(minutes=1),
+            lease_token=token, lease_expires_at=NOW + timedelta(minutes=1),
             audit_event=ExternalOperationAuditEvent(
                 event_id=uuid4(), operation_id=prepared.envelope.operation_id,
                 domain=ExternalOperationDomain.OPERATIONAL, action_code="operation_claimed",

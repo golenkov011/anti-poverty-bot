@@ -798,6 +798,37 @@ def release_expired_claimed_external_operation(
     )
 
 
+def release_claimed_external_operation_if_not_started(
+    record: ExternalOperationRecord,
+    *,
+    now: datetime,
+    proof: ClaimNotStartedProof,
+) -> ExternalOperationRecord:
+    """Release a CLAIMED lease when durable evidence proves RUNNING never committed."""
+    _aware(now, "now")
+    if not isinstance(proof, ClaimNotStartedProof) or proof._issuer is not _CLAIM_PROOF_ISSUER:
+        raise ExternalOperationLeaseError("trusted claim-not-started proof is required")
+    if record.status is not ExternalOperationStatus.CLAIMED:
+        raise GenerationConflict("only CLAIMED operations can be released before RUNNING")
+    if (
+        proof.operation_id != record.envelope.operation_id
+        or proof.lease_token != record.lease_token
+        or proof.fencing_version != record.fencing_version
+    ):
+        raise ExternalOperationLeaseError("claim-not-started proof is stale or mismatched")
+    if proof.issued_at > now:
+        raise ExternalOperationLeaseError("claim-not-started proof cannot be issued in the future")
+    return replace(
+        record,
+        status=ExternalOperationStatus.RETRYABLE_FAILURE,
+        fencing_version=record.fencing_version + 1,
+        lease_owner=None,
+        lease_token=None,
+        lease_expires_at=None,
+        updated_at=now,
+    )
+
+
 def expire_running_external_operation(
     record: ExternalOperationRecord,
     *,

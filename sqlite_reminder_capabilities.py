@@ -25,6 +25,7 @@ from external_operation import (
     mark_external_operation_needs_review,
     mark_external_operation_running,
     release_expired_claimed_external_operation,
+    release_claimed_external_operation_if_not_started,
     _issue_claim_not_started_proof,
 )
 from external_operation_repository import (
@@ -529,7 +530,9 @@ class SQLiteReminderExternalOperationCapability:
             raise LookupError("reminder ExternalOperation not found")
         if current.fencing_version != expected_fencing_version or current.lease_token != expected_lease_token:
             raise GenerationConflict("reminder ExternalOperation claim proof is stale")
-        updated = release_expired_claimed_external_operation(current, now=now, proof=proof)
+        updated = release_claimed_external_operation_if_not_started(
+            current, now=now, proof=proof
+        )
         return self._persist_transition(
             current, updated, expected_status=ExternalOperationStatus.CLAIMED,
             expected_fencing_version=expected_fencing_version,
