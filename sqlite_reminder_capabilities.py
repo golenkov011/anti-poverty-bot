@@ -24,7 +24,6 @@ from external_operation import (
     finish_external_operation,
     mark_external_operation_needs_review,
     mark_external_operation_running,
-    release_expired_claimed_external_operation,
     release_claimed_external_operation_if_not_started,
     _issue_claim_not_started_proof,
 )

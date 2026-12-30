@@ -226,7 +226,7 @@ def test_claimed_operation_is_released_before_running_only_with_durable_no_runni
         db.close()
 
 
-def test_expired_claimed_operation_is_not_released_if_running_audit_exists():
+def test_claimed_operation_is_not_released_if_running_audit_exists():
     db, occurrences, operations = _db()
     try:
         occurrence_id = _lock_occurrence(db, occurrences)
