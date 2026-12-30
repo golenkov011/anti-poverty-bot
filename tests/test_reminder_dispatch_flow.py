@@ -390,3 +390,29 @@ def test_confirmed_success_after_privacy_revoke_does_not_restore_deleted_schedul
     assert status == ExternalOperationStatus.SUCCEEDED.value
     assert occurrence_count == 0
     assert reminder_count == 0
+
+
+def test_pre_send_authorization_releases_and_purges_when_fence_is_blocked(tmp_path):
+    manager, path = _manager(tmp_path)
+    claim = _claim(manager)
+    assert claim is not None
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            (USER_ID,),
+        )
+
+    assert authorize_and_mark_running(
+        manager, claim, privacy_version=PRIVACY_VERSION, now=NOW
+    ) is None
+    with sqlite3.connect(path) as db:
+        status = db.execute(
+            "SELECT status FROM external_operations WHERE operation_id=?",
+            (str(claim.operation_id),),
+        ).fetchone()[0]
+        occurrence_count = db.execute(
+            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
+            (str(claim.occurrence_id),),
+        ).fetchone()[0]
+    assert status == ExternalOperationStatus.RETRYABLE_FAILURE.value
+    assert occurrence_count == 0
