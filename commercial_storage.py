@@ -2283,6 +2283,7 @@ def get_archived_open_tasks(user_id: int, limit: int = 30):
 
 def carry_forward_archived_task(user_id: int, task_id: str, days_from_today: int):
     """Copy one user-confirmed unfinished archived task into the active plan."""
+    _require_sqlite_revision_backend("archived task carry-forward")
     if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
         raise ValueError("Carried task due date must be between 1 and 30 days")
     if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
