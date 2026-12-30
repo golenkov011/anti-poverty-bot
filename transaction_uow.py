@@ -658,6 +658,10 @@ class ReminderOccurrenceCapability(ReminderOccurrenceRepository, Protocol):
     def lock_occurrence(self, occurrence_id: UUID) -> ReminderOccurrence:
         ...
 
+    def purge_after_blocked_dispatch(self, occurrence_id: UUID) -> bool:
+        """Erase a blocked user's occurrence after its provider operation is terminal."""
+        ...
+
 
 @runtime_checkable
 class AuthorizationFenceCapability(Protocol):

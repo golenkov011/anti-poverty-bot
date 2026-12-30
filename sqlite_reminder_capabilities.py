@@ -273,6 +273,30 @@ class SQLiteReminderOccurrenceCapability:
         return cursor.rowcount == 1
 
 
+    def purge_after_blocked_dispatch(self, occurrence_id: UUID) -> bool:
+        """Erase occurrence data after revocation once no provider call is in flight."""
+        current = self._require_occurrence_lock(occurrence_id)
+        if self._order.fence_dispatch_blocked is not True:
+            return False
+        if current.external_operation_id is not None:
+            operation = self._connection.execute(
+                "SELECT status FROM external_operations WHERE operation_id=?",
+                (str(current.external_operation_id),),
+            ).fetchone()
+            if operation is None:
+                raise RuntimeError("linked reminder ExternalOperation is missing during privacy purge")
+            if operation[0] in {
+                ExternalOperationStatus.CLAIMED.value,
+                ExternalOperationStatus.RUNNING.value,
+            }:
+                return False
+        cursor = self._connection.execute(
+            "DELETE FROM reminder_deliveries WHERE occurrence_id=? AND user_id=?",
+            (str(occurrence_id), current.user_id),
+        )
+        return cursor.rowcount == 1
+
+
 class SQLiteReminderExternalOperationCapability:
     """Reminder-only ExternalOperation persistence; caller owns the transaction.
 
