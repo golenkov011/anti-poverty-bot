@@ -47,11 +47,13 @@ def _connection(*, consent=True, blocked=False, payment_status="paid",
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
             due_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
             completed_at TEXT, schedule_locked INTEGER NOT NULL DEFAULT 0,
-            plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT
+            plan_id TEXT NOT NULL DEFAULT '', supersedes_task_id TEXT,
+            task_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE task_reminders (
             task_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, enabled INTEGER NOT NULL,
-            next_at TEXT NOT NULL, last_sent_at TEXT
+            next_at TEXT NOT NULL, last_sent_at TEXT,
+            schedule_revision INTEGER NOT NULL DEFAULT 1
         );
         CREATE TABLE action_plan_revisions (
             plan_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, previous_plan_id TEXT,
@@ -75,15 +77,15 @@ def _connection(*, consent=True, blocked=False, payment_status="paid",
         (subscription_status, subscription_plan, latest_charge, expiry),
     )
     connection.execute(
-        "INSERT INTO action_tasks VALUES ('old-open',7,'Старая задача',?,'open',?,NULL,0,'old-plan',NULL)",
+        "INSERT INTO action_tasks VALUES ('old-open',7,'Старая задача',?,'open',?,NULL,0,'old-plan',NULL,1)",
         ((NOW + timedelta(days=2)).isoformat(), now),
     )
     connection.execute(
-        "INSERT INTO action_tasks VALUES ('old-done',7,'Выполненная задача',?,'done',?,?,0,'old-plan',NULL)",
+        "INSERT INTO action_tasks VALUES ('old-done',7,'Выполненная задача',?,'done',?,?,0,'old-plan',NULL,1)",
         ((NOW - timedelta(days=1)).isoformat(), now, (NOW - timedelta(hours=2)).isoformat()),
     )
     connection.execute(
-        "INSERT INTO task_reminders VALUES ('old-open',7,1,?,NULL)",
+        "INSERT INTO task_reminders VALUES ('old-open',7,1,?,NULL,1)",
         ((NOW + timedelta(days=2)).isoformat(),),
     )
     connection.commit()
@@ -127,6 +129,19 @@ def test_premium_plan_archives_previous_plan_and_creates_tasks_and_reminders_ato
         "SELECT enabled FROM task_reminders WHERE task_id='old-open'"
     ).fetchone()[0] == 0
     assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id IN ('old-open','old-done') "
+        "ORDER BY task_id"
+    ).fetchall() == [(2,), (2,)]
+    assert connection.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id='old-open'"
+    ).fetchone()[0] == 2
+    assert connection.execute(
+        "SELECT MIN(task_revision),MAX(task_revision) FROM action_tasks WHERE plan_id<>'old-plan'"
+    ).fetchone() == (1, 1)
+    assert connection.execute(
+        "SELECT MIN(schedule_revision),MAX(schedule_revision) FROM task_reminders WHERE task_id<>'old-open'"
+    ).fetchone() == (1, 1)
+    assert connection.execute(
         "SELECT COUNT(*) FROM task_reminders WHERE task_id NOT IN ('old-open') AND enabled=1"
     ).fetchone()[0] == 2
     connection.close()
@@ -164,6 +179,9 @@ def test_premium_plan_creation_is_idempotent_for_exact_charge_and_content():
     assert connection.execute("SELECT COUNT(*) FROM action_plan_revisions").fetchone()[0] == 1
     assert connection.execute(
         "SELECT COUNT(*) FROM action_tasks WHERE plan_id<>'old-plan'"
+    ).fetchone()[0] == 2
+    assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id='old-open'"
     ).fetchone()[0] == 2
     connection.close()
 
