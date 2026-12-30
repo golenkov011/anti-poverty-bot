@@ -746,7 +746,7 @@ class SQLiteUserDataPaidFollowupCapability:
             raise ValueError("Task reschedule must be between 1 and 30 days")
         new_due_at = (now.astimezone(timezone.utc) + timedelta(days=days_from_today)).isoformat()
         current = self._connection.execute(
-            "SELECT due_at,schedule_locked FROM action_tasks "
+            "SELECT due_at FROM action_tasks "
             "WHERE user_id=? AND task_id=? AND status='open'",
             (user_id, task_id),
         ).fetchone()

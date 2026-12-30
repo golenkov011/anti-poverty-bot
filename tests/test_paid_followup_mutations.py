@@ -201,3 +201,35 @@ def test_reschedule_rejects_missing_task_without_creating_history():
     assert updated is False
     assert connection.execute("SELECT COUNT(*) FROM task_schedule_events").fetchone()[0] == 0
     connection.close()
+
+
+def test_reschedule_noop_does_not_increment_task_or_reminder_revision():
+    connection = _connection()
+    target = (NOW + timedelta(days=7)).isoformat()
+    connection.execute(
+        "UPDATE action_tasks SET due_at=?,schedule_locked=1 WHERE task_id='task-1'",
+        (target,),
+    )
+    connection.execute(
+        "UPDATE task_reminders SET next_at=? WHERE task_id='task-1'",
+        (target,),
+    )
+    connection.commit()
+    manager = _manager(connection)
+
+    with manager.user_data_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(7)
+        updated = uow.paid_followup.reschedule_task(
+            user_id=7, task_id="task-1", days_from_today=7,
+            privacy_version=PRIVACY_VERSION, now=NOW,
+        )
+
+    assert updated is False
+    assert connection.execute(
+        "SELECT task_revision FROM action_tasks WHERE task_id='task-1'"
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT schedule_revision FROM task_reminders WHERE task_id='task-1'"
+    ).fetchone()[0] == 1
+    assert connection.execute("SELECT COUNT(*) FROM task_schedule_events").fetchone()[0] == 0
+    connection.close()
