@@ -25,6 +25,7 @@
 ## Изменения
 
 - В пять вызовов добавлен явный тестовый `bot_identity="test-bot"`, соответствующий обязательному контракту текущего recovery API.
+- Фикстура `payment_db` теперь также задаёт `SQLITE_DB_PATH` на тот же временный файл, который использует `storage.DB_PATH`. Это исключает случайное расхождение тестовой БД и UoW connection при наличии внешней переменной окружения.
 - Устаревший monkeypatch `cs._execute` удалён из rollback-теста.
 - Вместо него тест создаёт SQLite trigger `fail_recovery_chain_update`, который прерывает реальный UPDATE `telegram_subscription_chains.last_charge_id` внутри UoW.
 - Проверка ожидает `sqlite3.IntegrityError` с заданной причиной, после чего существующие state assertions проверяют, что транзакция не оставила частично применённые payment, review, subscription или chain изменения, а confirmation осталась в processing для ручного восстановления.
