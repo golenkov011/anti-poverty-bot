@@ -664,6 +664,82 @@ def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expi
 
 
 
+def test_chain_cancel_confirmation_preparation_and_claim_require_open_fence(
+    commercial_db,
+):
+    user_id = 8840
+    charge = "chain-cancel-fence-gated"
+    payload = "chain-cancel-fence-gated-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+
+    commercial_storage.begin_account_close(user_id)
+
+    assert not claim_chain_cancel_confirmation(charge, 9001)
+    assert not prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    rows = list_chain_cancel_confirmations()
+    assert all(row["initial_charge_id"] != charge for row in rows)
+
+
+def test_chain_cancel_confirmation_creation_serializes_before_account_close(
+    commercial_db,
+):
+    user_id = 8841
+    charge = "chain-cancel-fence-race"
+    payload = "chain-cancel-fence-race-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+
+    manager = commercial_storage._payment_recovery_transaction_manager()
+    close_started = Event()
+
+    def close_account():
+        close_started.set()
+        return commercial_storage.begin_account_close(user_id)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with manager.subscription_cancellation_unit_of_work() as uow:
+            fence = uow.authorization_fence.lock_authorization_fence(user_id)
+            assert fence.dispatch_blocked is False
+            uow.payment.lock_payment_scope(user_id)
+            assert uow.subscription_cancellation.prepare_chain_cancel_confirmation(
+                initial_charge_id=charge,
+                user_id=user_id,
+                admin_id=9001,
+                now=utc_now(),
+            )
+            close_future = executor.submit(close_account)
+            assert close_started.wait(timeout=2)
+
+        closed_fence = close_future.result(timeout=5)
+        assert closed_fence.dispatch_blocked is True
+
+    assert not claim_chain_cancel_confirmation(charge, 9001)
+    assert all(
+        row["initial_charge_id"] != charge
+        for row in list_chain_cancel_confirmations()
+    )
+
+
 def test_acknowledged_chain_cancel_confirmation_is_retained_and_not_reopened(
     commercial_db,
 ):
