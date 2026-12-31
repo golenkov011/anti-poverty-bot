@@ -1365,6 +1365,39 @@ def test_renewal_recovery_uses_exact_processed_hmac_provider_receipt(payment_db,
     assert chain["auto_renew"] == "disabled"
     assert chain["last_charge_id"] == charge_id
 
+
+def test_renewal_recovery_fails_closed_when_provider_receipt_hmac_key_is_missing(
+    payment_db, monkeypatch,
+):
+    _first, _latest, charge_id, _expiry = _seed_recoverable_renewal(
+        "provider-key-missing", 7035
+    )
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", "22" * 32)
+    assert subscription_updates.record_subscription_update(
+        bot_identity="test-bot",
+        update_id=731005,
+        user_id=7035,
+        invoice_payload="payload-recovery-provider-key-missing",
+        state="canceled",
+    ) == "inserted"
+    assert subscription_updates.apply_subscription_update(
+        bot_identity="test-bot", update_id=731005, user_id=7035
+    ) == "processed"
+
+    assert cs.prepare_payment_renewal_recovery_confirmation(charge_id, 9001)
+    monkeypatch.delenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION")
+    monkeypatch.delenv("PAYMENT_HMAC_KEY_V1")
+    assert cs.claim_payment_recovery_confirmation(
+        charge_id, 9001, auto_renew=False, bot_identity="test-bot"
+    ) is False
+    with storage.get_db() as conn:
+        confirmation = conn.execute(
+            "SELECT status FROM payment_recovery_confirmations WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+    assert confirmation["status"] == "pending"
+
 def test_renewal_recovery_claim_and_replay_are_one_shot(payment_db):
     first_charge_id, _latest_charge_id, charge_id, _expiry = (
         _seed_recoverable_renewal("one-shot", 7031)
