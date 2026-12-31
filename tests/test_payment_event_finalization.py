@@ -1302,7 +1302,7 @@ def test_confirmed_renewal_recovery_updates_subscription_and_chain_atomically(pa
     chain = cs.get_telegram_subscription_chain(first_charge_id)
     assert subscription["last_payment_charge_id"] == candidate_charge_id
     assert subscription["expires_at"] == candidate_expiry.isoformat()
-    assert subscription["auto_renew"] is False
+    assert subscription["auto_renew"] == 0
     assert chain["last_charge_id"] == candidate_charge_id
     assert chain["expires_at"] == candidate_expiry.isoformat()
     assert chain["auto_renew"] == "disabled"
