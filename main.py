@@ -13,29 +13,35 @@ from bot import router
 from polling import TelegramPollingRetryMiddleware
 from sqlite_migrations import check_storage_readiness
 from commercial import router as commercial_router, reminder_worker
+from subscription_update_recovery_worker import subscription_update_recovery_worker
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
 
-async def run_workers(polling_coro, reminder_coro):
-    """Supervise polling and reminders as one process-level unit."""
+async def run_workers(polling_coro, reminder_coro, subscription_update_coro=None):
+    """Supervise polling and all recovery/reminder workers as one process unit."""
     polling_task = asyncio.create_task(polling_coro, name="telegram-polling")
-    reminder_task = asyncio.create_task(reminder_coro, name="reminder-worker")
+    worker_coroutines = {"reminder-worker": reminder_coro}
+    if subscription_update_coro is not None:
+        worker_coroutines["subscription-update-recovery-worker"] = subscription_update_coro
+    worker_tasks = {
+        name: asyncio.create_task(coro, name=name)
+        for name, coro in worker_coroutines.items()
+    }
+    tasks = {polling_task, *worker_tasks.values()}
     try:
-        done, _ = await asyncio.wait(
-            {polling_task, reminder_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if reminder_task in done:
-            reminder_task.result()
-            raise RuntimeError("Reminder worker terminated unexpectedly")
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for name, task in worker_tasks.items():
+            if task in done:
+                task.result()
+                raise RuntimeError(f"{name} terminated unexpectedly")
         await polling_task
     finally:
-        for task in (polling_task, reminder_task):
+        for task in tasks:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(polling_task, reminder_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 async def main():
     if not BOT_TOKEN:
@@ -73,6 +79,7 @@ async def main():
                 allowed_updates=dp.resolve_used_update_types(),
             ),
             reminder_worker(bot),
+            subscription_update_recovery_worker(),
         )
     finally:
         await bot.session.close()

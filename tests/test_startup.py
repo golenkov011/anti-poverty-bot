@@ -84,3 +84,57 @@ def test_polling_normal_exit_cancels_reminder_worker():
         assert reminder_cancelled.is_set()
 
     asyncio.run(scenario())
+
+
+
+def test_subscription_update_recovery_worker_crash_stops_polling():
+    async def scenario():
+        polling_started = asyncio.Event()
+        polling_cancelled = asyncio.Event()
+
+        async def polling():
+            polling_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                polling_cancelled.set()
+
+        async def reminders():
+            await asyncio.Event().wait()
+
+        async def recovery():
+            await polling_started.wait()
+            raise RuntimeError("simulated subscription recovery worker crash")
+
+        with pytest.raises(RuntimeError, match="simulated subscription recovery worker crash"):
+            await main_module.run_workers(polling(), reminders(), recovery())
+        assert polling_cancelled.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_polling_normal_exit_cancels_all_workers():
+    async def scenario():
+        reminder_cancelled = asyncio.Event()
+        recovery_cancelled = asyncio.Event()
+
+        async def polling():
+            await asyncio.sleep(0)
+
+        async def reminders():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                reminder_cancelled.set()
+
+        async def recovery():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                recovery_cancelled.set()
+
+        await main_module.run_workers(polling(), reminders(), recovery())
+        assert reminder_cancelled.is_set()
+        assert recovery_cancelled.is_set()
+
+    asyncio.run(scenario())
