@@ -692,7 +692,7 @@ def test_chain_cancel_confirmation_preparation_and_claim_require_open_fence(
 
 
 def test_chain_cancel_confirmation_creation_serializes_before_account_close(
-    commercial_db,
+    commercial_db, monkeypatch,
 ):
     user_id = 8841
     charge = "chain-cancel-fence-race"
@@ -710,10 +710,20 @@ def test_chain_cancel_confirmation_creation_serializes_before_account_close(
     )
 
     manager = commercial_storage._payment_recovery_transaction_manager()
-    close_started = Event()
+    begin_attempted = Event()
+    original_connect = sqlite3.connect
+
+    class BeginObservedConnection(sqlite3.Connection):
+        def execute(self, sql, parameters=(), /):
+            if sql == "BEGIN IMMEDIATE":
+                begin_attempted.set()
+            return super().execute(sql, parameters)
+
+    def traced_connect(*args, **kwargs):
+        kwargs["factory"] = BeginObservedConnection
+        return original_connect(*args, **kwargs)
 
     def close_account():
-        close_started.set()
         return commercial_storage.begin_account_close(user_id)
 
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -727,8 +737,12 @@ def test_chain_cancel_confirmation_creation_serializes_before_account_close(
                 admin_id=9001,
                 now=utc_now(),
             )
+            monkeypatch.setattr(commercial_storage.sqlite3, "connect", traced_connect)
             close_future = executor.submit(close_account)
-            assert close_started.wait(timeout=2)
+            assert begin_attempted.wait(timeout=2)
+            # The second connection reached SQLite's write-begin call while the
+            # first UoW still owns its IMMEDIATE transaction.
+            assert not close_future.done()
 
         closed_fence = close_future.result(timeout=5)
         assert closed_fence.dispatch_blocked is True
