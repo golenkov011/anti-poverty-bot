@@ -2401,7 +2401,8 @@ async def admin_payment_events(message: Message):
             f"Charge ID: {row['charge_id']} · пользователь: {row['user_id']}\n"
             f"Сумма: {row['amount']} {row['currency']} · {first}\n"
             f"Срок из Telegram: {row['expires_at'] or 'не получен'}\n"
-            f"Статус: {row['status']} · причина: {row['failure_reason'] or 'не указана'}\n"
+            f"Статус: {row['status']} · причина: "
+            f"{_payment_review_reason_label(row['failure_reason'])}\n"
             f"Получено: {row['received_at']}"
         )
     if len(rows) > 20:
