@@ -1604,21 +1604,6 @@ def list_acknowledged_chain_cancel_confirmations(limit: int = 100):
         ).fetchall()
 
 
-def finish_chain_cancel_confirmation(
-    initial_charge_id: str,
-    admin_id: int,
-) -> bool:
-    with get_db() as conn:
-        deleted = _execute(
-            conn,
-            "DELETE FROM subscription_cancel_confirmations "
-            "WHERE initial_charge_id=? AND admin_id=? AND status='processing'",
-            (initial_charge_id, admin_id),
-        )
-        conn.commit()
-        return deleted.rowcount == 1
-
-
 def mark_telegram_subscription_chain_cancelled(
     initial_charge_id: str,
     user_id: int,
