@@ -1703,6 +1703,32 @@ def test_subscription_cancellation_requires_exact_atomic_chain_match(commercial_
     assert list_telegram_subscription_chains(user_id)[0]["auto_renew"] == "enabled"
 
 
+def test_subscription_chain_list_projection_excludes_internal_payload_and_reason(commercial_db):
+    now = utc_now().isoformat()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO telegram_subscription_chains "
+            "(initial_charge_id,user_id,invoice_payload,plan,currency,amount,last_charge_id,"
+            "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "admin-chain-projection", 8820, "private-invoice-payload", "helper",
+                "XTR", 300, "admin-chain-projection", now, None, "unknown",
+                "review_required", "internal provider evidence reason", now, now,
+            ),
+        )
+        conn.commit()
+
+    rows = list_telegram_subscription_chains(8820)
+
+    assert len(rows) == 1
+    assert rows[0]["initial_charge_id"] == "admin-chain-projection"
+    assert rows[0]["user_id"] == 8820
+    assert rows[0]["state"] == "review_required"
+    assert "invoice_payload" not in rows[0].keys()
+    assert "review_reason" not in rows[0].keys()
+
+
 def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
     create_payment_intent(123, "helper", 300, "payload-123")
     values = {
