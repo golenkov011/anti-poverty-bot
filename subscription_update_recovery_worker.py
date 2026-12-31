@@ -177,6 +177,27 @@ def run_processed_canceled_reconciliation_cycle(
     )
 
 
+def run_subscription_update_recovery_passes(
+    *, page_size: int = 25,
+    max_candidates: int = 100,
+) -> tuple[SubscriptionUpdateRecoveryCycleResult | None, CanceledReconciliationCycleResult | None]:
+    """Run both bounded queues independently so one pass cannot suppress the other."""
+    results = []
+    for cycle_name, cycle in (
+        ("T1/T2 receipt recovery", run_subscription_update_recovery_cycle),
+        ("processed-canceled reconciliation", run_processed_canceled_reconciliation_cycle),
+    ):
+        try:
+            results.append(cycle(page_size=page_size, max_candidates=max_candidates))
+        except Exception as exc:
+            logger.error(
+                "Subscription update %s cycle failed (exception_type=%s)",
+                cycle_name, type(exc).__name__,
+            )
+            results.append(None)
+    return results[0], results[1]
+
+
 async def subscription_update_recovery_worker(
     *,
     interval_seconds: float = 60,
@@ -187,15 +208,7 @@ async def subscription_update_recovery_worker(
     if interval_seconds <= 0:
         raise ValueError("interval_seconds must be positive")
     while True:
-        for cycle_name, cycle in (
-            ("T1/T2 receipt recovery", run_subscription_update_recovery_cycle),
-            ("processed-canceled reconciliation", run_processed_canceled_reconciliation_cycle),
-        ):
-            try:
-                cycle(page_size=page_size, max_candidates=max_candidates)
-            except Exception as exc:
-                logger.error(
-                    "Subscription update %s cycle failed (exception_type=%s)",
-                    cycle_name, type(exc).__name__,
-                )
+        run_subscription_update_recovery_passes(
+            page_size=page_size, max_candidates=max_candidates,
+        )
         await asyncio.sleep(interval_seconds)
