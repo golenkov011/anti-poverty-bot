@@ -1247,12 +1247,11 @@ def test_failed_intent_recovery_rejects_expired_telegram_period(payment_db):
 
 
 
-def test_confirmed_renewal_recovery_updates_subscription_and_chain_atomically(payment_db):
-    first_charge_id = "charge-recovery-positive-first"
-    latest_charge_id = "charge-recovery-positive-latest"
-    candidate_charge_id = "charge-recovery-positive-candidate"
-    payload = "payload-recovery-positive"
-    user_id = 7030
+def _seed_recoverable_renewal(charge_suffix: str, user_id: int):
+    first_charge_id = f"charge-recovery-{charge_suffix}-first"
+    latest_charge_id = f"charge-recovery-{charge_suffix}-latest"
+    candidate_charge_id = f"charge-recovery-{charge_suffix}-candidate"
+    payload = f"payload-recovery-{charge_suffix}"
     _first_expiry, latest_expiry = _seed_confirmed_renewal(
         user_id=user_id,
         first_charge_id=first_charge_id,
@@ -1260,31 +1259,28 @@ def test_confirmed_renewal_recovery_updates_subscription_and_chain_atomically(pa
         payload=payload,
     )
     candidate_expiry = latest_expiry + timedelta(days=30)
-
     assert cs.record_telegram_payment_event(
-        charge_id=candidate_charge_id,
-        payload=payload,
-        user_id=user_id,
-        currency="XTR",
-        amount=300,
-        is_recurring=True,
-        is_first_recurring=False,
-        expires_at=candidate_expiry,
+        charge_id=candidate_charge_id, payload=payload, user_id=user_id,
+        currency="XTR", amount=300, is_recurring=True,
+        is_first_recurring=False, expires_at=candidate_expiry,
     )
     assert cs.mark_telegram_payment_event_review(
         candidate_charge_id, "simulated interrupted renewal"
     )
     assert cs.record_confirmed_payment_for_review(
-        charge_id=candidate_charge_id,
-        payload=payload,
-        user_id=user_id,
-        currency="XTR",
-        amount=300,
-        is_recurring=True,
-        is_first_recurring=False,
-        expires_at=candidate_expiry,
+        charge_id=candidate_charge_id, payload=payload, user_id=user_id,
+        currency="XTR", amount=300, is_recurring=True,
+        is_first_recurring=False, expires_at=candidate_expiry,
         reason="Simulated interrupted renewal",
     )
+    return first_charge_id, latest_charge_id, candidate_charge_id, candidate_expiry
+
+
+def test_confirmed_renewal_recovery_updates_subscription_and_chain_atomically(payment_db):
+    first_charge_id, latest_charge_id, candidate_charge_id, candidate_expiry = (
+        _seed_recoverable_renewal("positive", 7030)
+    )
+    user_id = 7030
 
     prepared = cs.prepare_payment_renewal_recovery_confirmation(
         candidate_charge_id, 9001
@@ -1320,6 +1316,60 @@ def test_confirmed_renewal_recovery_updates_subscription_and_chain_atomically(pa
         ).fetchone()
     assert review["status"] == "resolved"
     assert confirmation is None
+
+
+def test_renewal_recovery_claim_and_replay_are_one_shot(payment_db):
+    first_charge_id, _latest_charge_id, charge_id, _expiry = (
+        _seed_recoverable_renewal("one-shot", 7031)
+    )
+    assert cs.prepare_payment_renewal_recovery_confirmation(charge_id, 9001)
+    assert cs.claim_payment_recovery_confirmation(
+        charge_id, 9002, auto_renew=False, bot_identity="test-bot"
+    ) is False
+    assert cs.claim_payment_recovery_confirmation(
+        charge_id, 9001, auto_renew=False, bot_identity="test-bot"
+    ) is True
+    assert cs.claim_payment_recovery_confirmation(
+        charge_id, 9001, auto_renew=False, bot_identity="test-bot"
+    ) is False
+
+    assert cs.recover_confirmed_renewal_payment(
+        charge_id, 9001, bot_identity="test-bot"
+    ) is True
+    with pytest.raises(ValueError, match="Renewal recovery evidence is missing"):
+        cs.recover_confirmed_renewal_payment(
+            charge_id, 9001, bot_identity="test-bot"
+        )
+    assert cs.prepare_payment_renewal_recovery_confirmation(charge_id, 9001) is None
+    subscription = cs.get_subscription(7031)
+    chain = cs.get_telegram_subscription_chain(first_charge_id)
+    assert subscription["last_payment_charge_id"] == charge_id
+    assert chain["last_charge_id"] == charge_id
+
+
+def test_renewal_recovery_fence_blocks_preparation_and_claim(payment_db):
+    _first, _latest, charge_id, _expiry = _seed_recoverable_renewal(
+        "fence", 7032
+    )
+    assert cs.prepare_payment_renewal_recovery_confirmation(charge_id, 9001)
+    assert cs.begin_account_close(7032) is not None
+    assert cs.claim_payment_recovery_confirmation(
+        charge_id, 9001, auto_renew=False, bot_identity="test-bot"
+    ) is False
+    with storage.get_db() as conn:
+        confirmation = conn.execute(
+            "SELECT status FROM payment_recovery_confirmations WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+    assert confirmation["status"] == "pending"
+
+    _first2, _latest2, charge_id2, _expiry2 = _seed_recoverable_renewal(
+        "fence-before-prepare", 7033
+    )
+    assert cs.begin_account_close(7033) is not None
+    assert cs.prepare_payment_renewal_recovery_confirmation(
+        charge_id2, 9001
+    ) is None
 
 def test_renewal_recovery_rejects_initial_charge_relabelled_as_renewal(payment_db):
     first_charge_id = "charge-recovery-original"
