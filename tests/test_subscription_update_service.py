@@ -6,6 +6,8 @@ Neon, Infrlo, production service, or Telegram API is opened.
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -710,6 +712,12 @@ def test_t2_failure_keeps_t1_receipt_and_retry_applies_once(update_db: Path):
     )
     assert tuple(receipt_after_failure) == ("received", None, None)
     assert _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1011),
+    )[0] == "not_applicable"
+    assert _one(
         update_db, "SELECT auto_renew FROM subscriptions WHERE user_id=?", (USER_ID,)
     )[0] == 1
     assert _one(
@@ -990,3 +998,34 @@ def test_reconciliation_marker_failure_rolls_back_external_operation_and_audit(u
         (CANCEL_OPERATION_TYPE,),
     )[0] == "running"
     assert _one(update_db, "SELECT COUNT(*) FROM external_operation_audit_events")[0] == before_audit
+
+
+def test_concurrent_reconciliation_workers_create_one_transition_and_one_audit(update_db: Path):
+    _seed_cancellation_operation(update_db, running=True)
+    assert _record_update(update_id=1606, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1606, user_id=USER_ID,
+    ) == "processed"
+    barrier = Barrier(2)
+
+    def reconcile():
+        barrier.wait(timeout=5)
+        return update_service.reconcile_canceled_subscription_operation(
+            bot_identity=BOT_IDENTITY, update_id=1606, user_id=USER_ID,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = [pool.submit(reconcile).result(timeout=10) for _ in range(2)]
+
+    assert set(outcomes) == {"reconciled", "already_reconciled"}
+    assert _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1606),
+    )[0] == "completed"
+    assert _one(
+        update_db,
+        "SELECT COUNT(*) FROM external_operation_audit_events "
+        "WHERE action_code='operation_target_state_confirmed_cause_unverified'",
+    )[0] == 1
