@@ -2026,6 +2026,9 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         status: str, reason_code: str | None = None,
     ) -> str:
         self._require_lock(user_id, allow_blocked_cancellation=True)
+        SQLiteSubscriptionUpdateInboxCapability._validate_identity(bot_identity, update_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
         if status not in {"completed", "needs_review"}:
             raise ValueError("reconciliation status must be completed or needs_review")
         if status == "completed" and reason_code is not None:
@@ -2053,14 +2056,20 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         if cursor.rowcount == 1:
             return status
         row = self._connection.execute(
-            "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+            "SELECT cancellation_reconciliation_status,cancellation_reconciliation_reason "
+            "FROM telegram_subscription_update_inbox "
             "WHERE bot_identity=? AND update_id=? AND user_id=?",
             (bot_identity, update_id, user_id),
         ).fetchone()
         if row is None:
             raise LookupError("canceled subscription receipt disappeared during reconciliation")
         if row["cancellation_reconciliation_status"] in {"completed", "needs_review"}:
-            return row["cancellation_reconciliation_status"]
+            if (
+                row["cancellation_reconciliation_status"] == status
+                and row["cancellation_reconciliation_reason"] == reason_code
+            ):
+                return status
+            raise RuntimeError("canceled subscription reconciliation reached a conflicting terminal state")
         raise RuntimeError("canceled subscription reconciliation marker was not pending")
 
     def apply_update(
