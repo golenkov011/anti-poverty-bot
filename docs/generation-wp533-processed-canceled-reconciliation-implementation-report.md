@@ -19,7 +19,7 @@ The implementation remains source-only. It does not apply migrations or change a
 - Reconciliation now commits its terminal marker in the same Fence-first/payment-second UoW as the ExternalOperation transition and audit event.
 - Deterministic evidence gaps are parked as `needs_review`; transient exceptions roll back and leave `pending`.
 - A Telegram canceled event still cannot promote an ExternalOperation to `SUCCEEDED`. When the exact operation is not already successful, the existing conservative transition to `NEEDS_REVIEW` is retained.
-- Added a separate bounded worker pass for processed-canceled reconciliation. Failure in the T1/T2 pass does not suppress the second pass.
+- Added a separate bounded worker pass for processed-canceled reconciliation. Failure in the T1/T2 pass does not suppress the second pass. The long-running worker carries the composite cursor between cycles so a repeatedly failing first page cannot monopolize every bounded pass; the cursor resets after the scan reaches the end.
 - PostgreSQL remains explicitly fail-closed; no PostgreSQL adapter or migration was added.
 
 ## Regression coverage authored
