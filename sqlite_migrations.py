@@ -318,7 +318,7 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             "state in ('active', 'canceled', 'failed')",
             "status in ('received', 'processed', 'needs_review')",
             "status = 'processed' and processed_at is not null",
-            "cancellation_reconciliation_status in ('not_applicable', 'pending', 'completed', 'needs_review')",
+            "cancellation_reconciliation_status in ( 'not_applicable', 'pending', 'completed', 'needs_review'",
             "cancellation_reconciliation_reason is null or cancellation_reconciliation_reason in",
             "length(trim(received_at)) > 0",
         )
