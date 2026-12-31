@@ -1993,7 +1993,7 @@ async def admin_prepare_ai_request_review(message: Message):
 
 @router.message(Command("confirm_ai_request"))
 async def admin_confirm_ai_request_review(message: Message):
-    """Second step: apply only the exact provider-confirmed result."""
+    """Second step: apply the exact result entered as an operator attestation."""
     admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
     if not admin_raw or not admin_raw.isdigit() or message.from_user.id != int(admin_raw):
         await message.answer("Команда доступна только администратору.")
