@@ -83,6 +83,11 @@ def _seed_ready_database(path, manifest=None):
                 encoding="utf-8"
             )
         )
+        conn.executescript(
+            (ROOT / "migrations" / "sqlite_processed_canceled_reconciliation_v6.sql").read_text(
+                encoding="utf-8"
+            )
+        )
         conn.execute(
             "CREATE TABLE user_reminders ("
             "user_id INTEGER PRIMARY KEY, schedule_revision INTEGER NOT NULL DEFAULT 1)"
@@ -101,7 +106,7 @@ def test_readiness_accepts_exact_supported_sqlite_schema(tmp_path):
     database = tmp_path / "ready.sqlite3"
     _seed_ready_database(database)
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 5
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 6
 
 
 def test_readiness_fails_when_migration_ledger_is_missing(tmp_path):
@@ -377,3 +382,34 @@ def test_readiness_rejects_extra_raw_payload_column_in_subscription_inbox(tmp_pa
     with pytest.raises(SQLiteSchemaReadinessError, match="columns are incomplete or incompatible"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
 
+
+
+def test_v6_migration_backfills_only_processed_canceled_receipts(tmp_path):
+    database = tmp_path / "v6-backfill.sqlite3"
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "CREATE TABLE telegram_subscription_update_inbox ("
+            "bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL, "
+            "user_id INTEGER NOT NULL, state TEXT NOT NULL, status TEXT NOT NULL, "
+            "received_at TEXT NOT NULL, PRIMARY KEY(bot_identity,update_id))"
+        )
+        conn.executemany(
+            "INSERT INTO telegram_subscription_update_inbox "
+            "(bot_identity,update_id,user_id,state,status,received_at) VALUES (?,?,?,?,?,?)",
+            [
+                ("bot", 1, 10, "canceled", "processed", "2026-12-31T00:00:00.000000Z"),
+                ("bot", 2, 10, "active", "processed", "2026-12-31T00:01:00.000000Z"),
+                ("bot", 3, 10, "canceled", "received", "2026-12-31T00:02:00.000000Z"),
+                ("bot", 4, 10, "failed", "needs_review", "2026-12-31T00:03:00.000000Z"),
+            ],
+        )
+        migration = (ROOT / "migrations" / "sqlite_processed_canceled_reconciliation_v6.sql").read_text(
+            encoding="utf-8"
+        )
+        conn.executescript(migration)
+        rows = conn.execute(
+            "SELECT update_id,cancellation_reconciliation_status "
+            "FROM telegram_subscription_update_inbox ORDER BY update_id"
+        ).fetchall()
+    assert rows == [(1, "pending"), (2, "not_applicable"),
+                    (3, "not_applicable"), (4, "not_applicable")]

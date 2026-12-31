@@ -15,6 +15,7 @@ REVISION_KEY = "20261230_002_reminder_source_revisions"
 OCCURRENCE_KEY = "20261230_003_reminder_occurrence_external_operation_scope"
 RECOVERY_KEY = "20261230_004_payment_recovery_evidence_provenance"
 SUBSCRIPTION_INBOX_KEY = "20261230_005_telegram_subscription_update_inbox"
+CANCELED_RECONCILIATION_KEY = "20270101_001_processed_canceled_reconciliation"
 
 
 def _manifest():
@@ -166,3 +167,20 @@ def test_subscription_update_inbox_migration_creates_exact_t1_t2_schema():
     assert "create index idx_telegram_subscription_update_conflicts_bot_user_update" in sql
     assert "insert into schema_migrations" not in sql
     assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+
+
+def test_processed_canceled_reconciliation_migration_is_additive_and_backfills_pending():
+    entry = _manifest()["migrations"][5]
+    sql = (MIGRATIONS / entry["file"]).read_text(encoding="utf-8").casefold()
+    assert entry["migration_key"] == CANCELED_RECONCILIATION_KEY
+    assert entry["predecessor_schema_version"] == 5
+    assert entry["schema_version"] == 6
+    assert sql.count("alter table telegram_subscription_update_inbox") == 2
+    assert "cancellation_reconciliation_status" in sql
+    assert "cancellation_reconciliation_reason" in sql
+    assert "'not_applicable', 'pending', 'completed', 'needs_review'" in sql
+    assert "where status='processed' and state='canceled'" in sql
+    assert "create index idx_telegram_subscription_update_canceled_reconciliation_pending" in sql
+    assert "where status='processed'" in sql
+    assert "insert into schema_migrations" not in sql
+    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)

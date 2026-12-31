@@ -92,6 +92,10 @@ def _create_database(path: Path) -> None:
                 received_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'received',
                 chain_initial_charge_id TEXT, sequence_epoch INTEGER,
                 failure_reason TEXT, processed_at TEXT,
+                cancellation_reconciliation_status TEXT NOT NULL DEFAULT 'not_applicable'
+                    CHECK (cancellation_reconciliation_status IN
+                        ('not_applicable','pending','completed','needs_review')),
+                cancellation_reconciliation_reason TEXT,
                 PRIMARY KEY (bot_identity, update_id)
             );
             CREATE TABLE telegram_subscription_update_conflicts (
@@ -470,6 +474,12 @@ def test_canceled_update_disables_only_auto_renew_and_preserves_paid_entitlement
         (BOT_IDENTITY, 1001),
     )
     assert tuple(receipt) == ("processed", INITIAL_CHARGE_ID, 1)
+    assert _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1001),
+    )[0] == "pending"
 
 
 def test_canceled_update_moves_ambiguous_api_operation_to_needs_review_not_succeeded(
@@ -856,3 +866,17 @@ def test_duplicate_delivery_fails_closed_when_pinned_hmac_key_is_not_retained(
         (BOT_IDENTITY, 1402),
     )
     assert tuple(unchanged) == tuple(original)
+
+
+def test_active_and_failed_updates_do_not_enter_cancellation_reconciliation_queue(update_db: Path):
+    for update_id, state in ((1501, "active"), (1502, "failed")):
+        assert _record_update(update_id=update_id, state=state) == "inserted"
+        assert update_service.apply_subscription_update(
+            bot_identity=BOT_IDENTITY, update_id=update_id, user_id=USER_ID,
+        ) == "processed"
+        assert _one(
+            update_db,
+            "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND update_id=?",
+            (BOT_IDENTITY, update_id),
+        )[0] == "not_applicable"
