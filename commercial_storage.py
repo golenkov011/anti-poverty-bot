@@ -1494,69 +1494,79 @@ def prepare_chain_cancel_confirmation(
     user_id: int,
     admin_id: int,
 ) -> bool:
-    """Create a short-lived second-step confirmation for one exact chain."""
+    """Create a short-lived confirmation only while the user's fence is open."""
     if not initial_charge_id or type(user_id) is not int or type(admin_id) is not int:
         raise ValueError("Invalid subscription cancellation identity")
-    now = _iso(utc_now())
-    with get_db() as conn:
-        chain = _execute(
-            conn,
-            "SELECT user_id,auto_renew FROM telegram_subscription_chains "
-            "WHERE initial_charge_id=?",
-            (initial_charge_id,),
-        ).fetchone()
-        if (
-            chain is None
-            or chain["user_id"] != user_id
-            or chain["auto_renew"] != "enabled"
-        ):
+    with _payment_recovery_transaction_manager().subscription_cancellation_unit_of_work() as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        if fence.dispatch_blocked:
             return False
-        created = _execute(
-            conn,
-            "INSERT INTO subscription_cancel_confirmations "
-            "(initial_charge_id,user_id,admin_id,created_at,status) "
-            "VALUES (?,?,?,?, 'pending') "
-            "ON CONFLICT(initial_charge_id) DO UPDATE SET "
-            "user_id=excluded.user_id,admin_id=excluded.admin_id,"
-            "created_at=excluded.created_at,status='pending' "
-            "WHERE subscription_cancel_confirmations.status NOT IN "
-            "('processing','acknowledged_unresolved')",
-            (initial_charge_id, user_id, admin_id, now),
+        uow.payment.lock_payment_scope(user_id)
+        return uow.subscription_cancellation.prepare_chain_cancel_confirmation(
+            initial_charge_id=initial_charge_id,
+            user_id=user_id,
+            admin_id=admin_id,
+            now=utc_now(),
         )
-        conn.commit()
-        return created.rowcount == 1
 
 
 def claim_chain_cancel_confirmation(
     initial_charge_id: str,
     admin_id: int,
 ) -> bool:
-    """Atomically claim a pending confirmation; only one handler may call Telegram."""
+    """Claim a pending confirmation only while its owner's fence remains open."""
     if not initial_charge_id or type(admin_id) is not int:
         return False
-    cutoff = _iso(utc_now() - timedelta(minutes=10))
     with get_db() as conn:
-        row = _execute(
+        owner = _execute(
             conn,
-            "SELECT admin_id,created_at,status FROM subscription_cancel_confirmations "
+            "SELECT user_id FROM subscription_cancel_confirmations "
             "WHERE initial_charge_id=?",
             (initial_charge_id,),
         ).fetchone()
-        if (
-            row is None
-            or row["admin_id"] != admin_id
-            or row["status"] != "pending"
-            or row["created_at"] < cutoff
-        ):
+    if owner is None:
+        return False
+    user_id = owner["user_id"]
+    with _payment_recovery_transaction_manager().subscription_cancellation_unit_of_work() as uow:
+        fence = uow.authorization_fence.lock_authorization_fence(user_id)
+        if fence.dispatch_blocked:
             return False
-        claimed = _execute(
-            conn,
-            "UPDATE subscription_cancel_confirmations SET status='processing' "
-            "WHERE initial_charge_id=? AND admin_id=? AND status='pending' AND created_at>=?",
-            (initial_charge_id, admin_id, cutoff),
+        uow.payment.lock_payment_scope(user_id)
+        return uow.subscription_cancellation.claim_chain_cancel_confirmation(
+            initial_charge_id=initial_charge_id,
+            user_id=user_id,
+            admin_id=admin_id,
+            now=utc_now(),
+            max_age=timedelta(minutes=10),
         )
-        conn.commit()
-        return claimed.rowcount == 1
+
+
+def finish_chain_cancel_confirmation(
+    initial_charge_id: str,
+    admin_id: int,
+) -> bool:
+    """Remove a terminal processing confirmation under the fence/payment locks."""
+    if not initial_charge_id or type(admin_id) is not int:
+        return False
+    with get_db() as conn:
+        owner = _execute(
+            conn,
+            "SELECT user_id FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=? AND admin_id=? AND status='processing'",
+            (initial_charge_id, admin_id),
+        ).fetchone()
+    if owner is None:
+        return False
+    user_id = owner["user_id"]
+    with _payment_recovery_transaction_manager().subscription_cancellation_unit_of_work() as uow:
+        uow.authorization_fence.lock_authorization_fence(user_id)
+        uow.payment.lock_payment_scope(user_id)
+        return uow.subscription_cancellation.finish_chain_cancel_confirmation(
+            initial_charge_id=initial_charge_id,
+            user_id=user_id,
+            admin_id=admin_id,
+            now=utc_now(),
+        )
 
 
 

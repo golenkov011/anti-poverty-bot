@@ -2093,6 +2093,112 @@ class SQLiteSubscriptionCancellationCapability:
         if self._order.fence_dispatch_blocked is not False and not allow_blocked_after_confirmed_effect:
             raise RuntimeError("authorization fence blocks subscription cancellation")
 
+    def prepare_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
+    ) -> bool:
+        self._require_lock(user_id)
+        if (
+            not isinstance(initial_charge_id, str)
+            or not initial_charge_id
+            or initial_charge_id != initial_charge_id.strip()
+            or len(initial_charge_id) > 512
+            or type(user_id) is not int
+            or user_id <= 0
+            or type(admin_id) is not int
+            or admin_id <= 0
+        ):
+            raise ValueError("invalid subscription cancellation confirmation identity")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("confirmation time must be timezone-aware")
+        chain = self._connection.execute(
+            "SELECT user_id,auto_renew FROM telegram_subscription_chains "
+            "WHERE initial_charge_id=?",
+            (initial_charge_id,),
+        ).fetchone()
+        if (
+            chain is None
+            or chain["user_id"] != user_id
+            or chain["auto_renew"] != "enabled"
+        ):
+            return False
+        created = self._connection.execute(
+            "INSERT INTO subscription_cancel_confirmations "
+            "(initial_charge_id,user_id,admin_id,created_at,status) "
+            "VALUES (?,?,?,?, 'pending') "
+            "ON CONFLICT(initial_charge_id) DO UPDATE SET "
+            "user_id=excluded.user_id,admin_id=excluded.admin_id,"
+            "created_at=excluded.created_at,status='pending' "
+            "WHERE subscription_cancel_confirmations.status NOT IN "
+            "('processing','acknowledged_unresolved')",
+            (initial_charge_id, user_id, admin_id, _dump_dt(now)),
+        )
+        return created.rowcount == 1
+
+    def claim_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int,
+        now: datetime, max_age: timedelta,
+    ) -> bool:
+        self._require_lock(user_id)
+        if (
+            not isinstance(initial_charge_id, str)
+            or not initial_charge_id
+            or initial_charge_id != initial_charge_id.strip()
+            or len(initial_charge_id) > 512
+            or type(user_id) is not int
+            or user_id <= 0
+            or type(admin_id) is not int
+            or admin_id <= 0
+        ):
+            return False
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("confirmation time must be timezone-aware")
+        if not isinstance(max_age, timedelta) or max_age <= timedelta(0):
+            raise ValueError("confirmation max_age must be positive")
+        cutoff = _dump_dt(now - max_age)
+        row = self._connection.execute(
+            "SELECT admin_id,created_at,status FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=? AND user_id=?",
+            (initial_charge_id, user_id),
+        ).fetchone()
+        if (
+            row is None
+            or row["admin_id"] != admin_id
+            or row["status"] != "pending"
+            or row["created_at"] < cutoff
+        ):
+            return False
+        claimed = self._connection.execute(
+            "UPDATE subscription_cancel_confirmations SET status='processing' "
+            "WHERE initial_charge_id=? AND user_id=? AND admin_id=? "
+            "AND status='pending' AND created_at>=?",
+            (initial_charge_id, user_id, admin_id, cutoff),
+        )
+        return claimed.rowcount == 1
+
+    def finish_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
+    ) -> bool:
+        self._require_lock(user_id, allow_blocked_after_confirmed_effect=True)
+        if (
+            not isinstance(initial_charge_id, str)
+            or not initial_charge_id
+            or initial_charge_id != initial_charge_id.strip()
+            or len(initial_charge_id) > 512
+            or type(user_id) is not int
+            or user_id <= 0
+            or type(admin_id) is not int
+            or admin_id <= 0
+        ):
+            return False
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("confirmation time must be timezone-aware")
+        deleted = self._connection.execute(
+            "DELETE FROM subscription_cancel_confirmations "
+            "WHERE initial_charge_id=? AND user_id=? AND admin_id=? AND status='processing'",
+            (initial_charge_id, user_id, admin_id),
+        )
+        return deleted.rowcount == 1
+
     def get_cancellation_snapshot(
         self, *, user_id: int, initial_charge_id: str,
         allow_blocked_after_confirmed_effect: bool = False,

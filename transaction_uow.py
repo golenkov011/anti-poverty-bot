@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 from user_data_preference_contracts import (
@@ -454,6 +454,25 @@ class SubscriptionCancellationSnapshot:
 @runtime_checkable
 class SubscriptionCancellationCapability(Protocol):
     """Exact-chain cancellation reads and local finalization in caller-owned UoW."""
+
+    def prepare_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
+    ) -> bool:
+        """Create a pending admin confirmation while the user's fence is open."""
+        ...
+
+    def claim_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int,
+        now: datetime, max_age: timedelta,
+    ) -> bool:
+        """Atomically claim a pending confirmation while the user's fence is open."""
+        ...
+
+    def finish_chain_cancel_confirmation(
+        self, *, initial_charge_id: str, user_id: int, admin_id: int, now: datetime
+    ) -> bool:
+        """Remove a terminal processing confirmation, including after lifecycle block."""
+        ...
 
     def get_cancellation_snapshot(
         self, *, user_id: int, initial_charge_id: str,
