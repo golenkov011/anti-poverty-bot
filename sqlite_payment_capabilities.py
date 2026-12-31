@@ -1875,7 +1875,7 @@ class SQLiteSubscriptionUpdateRecoveryScanCapability:
                 "SELECT bot_identity,update_id,state,received_at "
                 "FROM telegram_subscription_update_inbox "
                 "WHERE user_id=? AND status='received' "
-                "ORDER BY received_at,bot_identity,update_id LIMIT 1",
+                "ORDER BY received_at,update_id,bot_identity LIMIT 1",
                 (user_id,),
             ).fetchone()
             if row is None:

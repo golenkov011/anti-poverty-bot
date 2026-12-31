@@ -22,6 +22,7 @@ from transaction_uow import (
     ReadinessQueryCapability,
     SubscriptionUpdateApplicationCapability,
     SubscriptionUpdateInboxCapability,
+    SubscriptionUpdateRecoveryScanCapability,
     TransactionBackendSession,
     TransactionPurpose,
     UserDataCapabilitySet,
@@ -238,6 +239,13 @@ class PostgresTransactionSession:
             )
         self._mark_built()
         return result
+
+    def subscription_update_recovery_scan_capability(self) -> SubscriptionUpdateRecoveryScanCapability:
+        """Fail closed until PostgreSQL has a reviewed scan adapter and parity tests."""
+        self._require_active()
+        if self._read_only is not True:
+            raise RuntimeError("subscription-update recovery scan requires a read-only transaction")
+        raise RuntimeError("PostgreSQL subscription-update recovery scan is not implemented")
 
     def readiness_capability(self) -> ReadinessQueryCapability:
         """Build only a read-only readiness projection."""

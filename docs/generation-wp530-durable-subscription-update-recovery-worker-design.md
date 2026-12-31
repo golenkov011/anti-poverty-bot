@@ -32,7 +32,7 @@ The capability returns only:
 
 It must not return invoice payload, HMAC digest, payment profile, or unrelated user data.
 
-The query is limited to `status='received'`, ordered by a stable cursor `(received_at, bot_identity, update_id)`, with a hard maximum page size. Keyset pagination avoids holding a database transaction while applying T2.
+The query is limited to `status='received'` and pages by ascending `user_id`, using the existing `(user_id, status, received_at, update_id)` index. Each page returns at most the oldest pending receipt per user, ordered within that user by `(received_at, update_id, bot_identity)`. The hard maximum page size bounds work. This user-keyset shape guarantees that one failed receipt can block only later receipts for that same user during the current cycle. Keyset pagination avoids holding a database transaction while applying T2.
 
 The scan transaction ends before any T2 call. It acquires no user fence, payment lock, or external-operation lock and performs no writes.
 
@@ -58,13 +58,13 @@ This avoids duplicate ownership state, lease expiry recovery, fencing tokens, an
 
 ### 3.4 Per-user ordering and failure isolation
 
-Candidates are read in receipt order. Within one worker cycle:
-- process earlier receipts for a user before later receipts;
-- if T2 raises for one receipt, skip later candidates for that same user during this cycle, because current T2 intentionally treats an earlier matching pending receipt as a review blocker;
+Candidates are paged by ascending `user_id`, with only the oldest `received` receipt for each user in a page. Within one worker cycle:
+- process the returned oldest receipt for each user;
+- if T2 raises, leave that receipt `received`; later receipts for that user are naturally deferred to a later cycle;
 - continue processing other users so one damaged receipt cannot starve the whole inbox;
 - do not mark a receipt processed merely because it was attempted.
 
-Use a bounded page size and bounded per-cycle work. Continue keyset pages until the cycle budget is reached. The next cycle starts from the beginning so rows inserted during a previous scan are not permanently skipped.
+Use a bounded page size and bounded per-cycle work. Continue keyset pages using the last `user_id` until the cycle budget is reached. Each new cycle starts with no cursor, so additional receipts for a user and rows inserted during a previous scan are not permanently skipped.
 
 ### 3.5 Worker supervision and retry cadence
 

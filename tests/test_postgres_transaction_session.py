@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import pytest
 
 import postgres_transaction_session as postgres_session
-from transaction_uow import TransactionPurpose, UserDataCapabilitySet
+from transaction_uow import (
+    SubscriptionUpdateRecoveryScanCapability, TransactionPurpose, UserDataCapabilitySet,
+)
 
 
 class _Status:
@@ -281,6 +283,16 @@ def test_readiness_capability_is_available_only_in_read_only_mode(fake_driver):
     session = _factory(connection, lambda conn, purpose: Readiness())()
     session.begin(read_only=True)
     assert isinstance(session.readiness_capability(), Readiness)
+    session.rollback()
+    session.close()
+
+
+def test_subscription_update_recovery_scan_fails_closed_on_postgres(fake_driver):
+    connection = _FakeConnection()
+    session = _factory(connection)()
+    session.begin(read_only=True)
+    with pytest.raises(RuntimeError, match="not implemented"):
+        session.subscription_update_recovery_scan_capability()
     session.rollback()
     session.close()
 
