@@ -1015,7 +1015,8 @@ def test_concurrent_reconciliation_workers_create_one_transition_and_one_audit(u
         )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        outcomes = [pool.submit(reconcile).result(timeout=10) for _ in range(2)]
+        futures = [pool.submit(reconcile) for _ in range(2)]
+        outcomes = [future.result(timeout=10) for future in futures]
 
     assert set(outcomes) == {"reconciled", "already_reconciled"}
     assert _one(
