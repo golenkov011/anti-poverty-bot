@@ -268,6 +268,8 @@ class SubscriptionUpdateReceipt:
     chain_initial_charge_id: str | None = None
     sequence_epoch: int | None = None
     failure_reason: str | None = None
+    cancellation_reconciliation_status: str = "not_applicable"
+    cancellation_reconciliation_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +328,11 @@ class SubscriptionUpdateRecoveryScanCapability(Protocol):
     ) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
         ...
 
+    def list_pending_canceled_reconciliations(
+        self, *, after: SubscriptionUpdateRecoveryCandidate | None, limit: int
+    ) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
+        ...
+
 
 @runtime_checkable
 class SubscriptionUpdateApplicationCapability(Protocol):
@@ -353,6 +360,12 @@ class SubscriptionUpdateApplicationCapability(Protocol):
         self, *, bot_identity: str, update_id: int, user_id: int, reason: str,
         chain_initial_charge_id: str | None = None, now: datetime,
     ) -> None:
+        ...
+
+    def finish_cancellation_reconciliation(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        status: str, reason_code: str | None = None,
+    ) -> str:
         ...
 
 

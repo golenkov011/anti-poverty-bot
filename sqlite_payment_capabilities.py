@@ -1754,6 +1754,8 @@ class SQLiteSubscriptionUpdateInboxCapability:
             received_at=_load_dt(row["received_at"]), status=row["status"],
             chain_initial_charge_id=row["chain_initial_charge_id"],
             sequence_epoch=row["sequence_epoch"], failure_reason=row["failure_reason"],
+            cancellation_reconciliation_status=row["cancellation_reconciliation_status"],
+            cancellation_reconciliation_reason=row["cancellation_reconciliation_reason"],
         )
 
     def record_update(
@@ -1827,7 +1829,8 @@ class SQLiteSubscriptionUpdateInboxCapability:
         row = self._connection.execute(
             "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
             "digest_key_version,state,received_at,status,chain_initial_charge_id,"
-            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "sequence_epoch,failure_reason,cancellation_reconciliation_status,"
+            "cancellation_reconciliation_reason FROM telegram_subscription_update_inbox "
             "WHERE bot_identity=? AND update_id=?",
             (bot_identity, update_id),
         ).fetchone()
@@ -1892,6 +1895,47 @@ class SQLiteSubscriptionUpdateRecoveryScanCapability:
             ))
         return tuple(candidates)
 
+    def list_pending_canceled_reconciliations(
+        self, *, after: SubscriptionUpdateRecoveryCandidate | None, limit: int
+    ) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
+        _require_active_transaction(self._connection)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        params = []
+        cursor_clause = ""
+        if after is not None:
+            if (
+                not isinstance(after, SubscriptionUpdateRecoveryCandidate)
+                or after.state != "canceled"
+                or type(after.user_id) is not int or after.user_id <= 0
+                or not isinstance(after.bot_identity, str) or not after.bot_identity
+                or type(after.update_id) is not int or after.update_id < 0
+                or not isinstance(after.received_at, datetime)
+                or after.received_at.tzinfo is None or after.received_at.utcoffset() is None
+            ):
+                raise ValueError("after must be a valid canceled-reconciliation cursor")
+            cursor_clause = "AND (received_at,user_id,bot_identity,update_id) > (?,?,?,?) "
+            params.extend((_dump_dt(after.received_at), after.user_id, after.bot_identity, after.update_id))
+        rows = self._connection.execute(
+            "SELECT user_id,bot_identity,update_id,state,received_at "
+            "FROM telegram_subscription_update_inbox "
+            "WHERE status='processed' AND state='canceled' "
+            "AND cancellation_reconciliation_status='pending' "
+            + cursor_clause
+            + "ORDER BY received_at,user_id,bot_identity,update_id LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        candidates = []
+        for row in rows:
+            received_at = _load_dt(row["received_at"])
+            if received_at is None:
+                raise RuntimeError("pending canceled receipt has no received_at timestamp")
+            candidates.append(SubscriptionUpdateRecoveryCandidate(
+                user_id=row["user_id"], bot_identity=row["bot_identity"],
+                update_id=row["update_id"], state=row["state"], received_at=received_at,
+            ))
+        return tuple(candidates)
+
 
 class SQLiteSubscriptionUpdateApplicationCapability:
     """T2 fenced application; every mutation shares the caller-owned UoW."""
@@ -1919,7 +1963,8 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         row = self._connection.execute(
             "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
             "digest_key_version,state,received_at,status,chain_initial_charge_id,"
-            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "sequence_epoch,failure_reason,cancellation_reconciliation_status,"
+            "cancellation_reconciliation_reason FROM telegram_subscription_update_inbox "
             "WHERE bot_identity=? AND update_id=? AND user_id=?",
             (bot_identity, update_id, user_id),
         ).fetchone()
@@ -1948,7 +1993,8 @@ class SQLiteSubscriptionUpdateApplicationCapability:
         rows = self._connection.execute(
             "SELECT bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
             "digest_key_version,state,received_at,status,chain_initial_charge_id,"
-            "sequence_epoch,failure_reason FROM telegram_subscription_update_inbox "
+            "sequence_epoch,failure_reason,cancellation_reconciliation_status,"
+            "cancellation_reconciliation_reason FROM telegram_subscription_update_inbox "
             "WHERE user_id=? AND status='received' ORDER BY received_at,update_id",
             (user_id,),
         ).fetchall()
@@ -1974,6 +2020,48 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             "WHERE bot_identity=? AND update_id=? AND status='received'",
             (reason[:500], chain_initial_charge_id, bot_identity, update_id),
         )
+
+    def finish_cancellation_reconciliation(
+        self, *, bot_identity: str, update_id: int, user_id: int,
+        status: str, reason_code: str | None = None,
+    ) -> str:
+        self._require_lock(user_id, allow_blocked_cancellation=True)
+        if status not in {"completed", "needs_review"}:
+            raise ValueError("reconciliation status must be completed or needs_review")
+        if status == "completed" and reason_code is not None:
+            raise ValueError("completed reconciliation cannot have a reason code")
+        if status == "needs_review" and not isinstance(reason_code, str):
+            raise ValueError("needs_review reconciliation requires a reason code")
+        allowed_reasons = {
+            "receipt_mismatch", "receipt_not_processed_canceled",
+            "receipt_missing_chain_sequence", "receipt_hmac_key_unavailable",
+            "chain_mismatch", "earlier_receipt_key_unavailable",
+            "earlier_receipt_pending", "local_cancellation_not_confirmed",
+            "no_matching_cancellation_operation", "operation_identity_mismatch",
+            "operation_not_reconcilable", "identity_alias_conflict",
+        }
+        if reason_code is not None and reason_code not in allowed_reasons:
+            raise ValueError("unsupported cancellation reconciliation reason code")
+        cursor = self._connection.execute(
+            "UPDATE telegram_subscription_update_inbox "
+            "SET cancellation_reconciliation_status=?,cancellation_reconciliation_reason=? "
+            "WHERE bot_identity=? AND update_id=? AND user_id=? "
+            "AND state='canceled' AND status='processed' "
+            "AND cancellation_reconciliation_status='pending'",
+            (status, reason_code, bot_identity, update_id, user_id),
+        )
+        if cursor.rowcount == 1:
+            return status
+        row = self._connection.execute(
+            "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND update_id=? AND user_id=?",
+            (bot_identity, update_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("canceled subscription receipt disappeared during reconciliation")
+        if row["cancellation_reconciliation_status"] in {"completed", "needs_review"}:
+            return row["cancellation_reconciliation_status"]
+        raise RuntimeError("canceled subscription reconciliation marker was not pending")
 
     def apply_update(
         self, *, bot_identity: str, update_id: int, user_id: int,
@@ -2114,11 +2202,13 @@ class SQLiteSubscriptionUpdateApplicationCapability:
             )
             if chain_update.rowcount != 1 or subscription_update.rowcount != 1:
                 raise RuntimeError("subscription activation sync lost its exact chain match")
+        reconciliation_status = "pending" if state == "canceled" else "not_applicable"
         processed = self._connection.execute(
             "UPDATE telegram_subscription_update_inbox SET status='processed',"
-            "chain_initial_charge_id=?,sequence_epoch=?,processed_at=?,failure_reason=NULL "
+            "chain_initial_charge_id=?,sequence_epoch=?,processed_at=?,failure_reason=NULL,"
+            "cancellation_reconciliation_status=?,cancellation_reconciliation_reason=NULL "
             "WHERE bot_identity=? AND update_id=? AND status='received'",
-            (chain_initial_charge_id, epoch, now_text, bot_identity, update_id),
+            (chain_initial_charge_id, epoch, now_text, reconciliation_status, bot_identity, update_id),
         )
         if processed.rowcount != 1:
             raise RuntimeError("subscription update receipt changed during application")

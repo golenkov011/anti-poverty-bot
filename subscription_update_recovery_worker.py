@@ -13,6 +13,7 @@ from subscription_update_service import (
     apply_subscription_update,
     reconcile_canceled_subscription_operation,
     scan_pending_subscription_update_recovery_candidates,
+    scan_pending_canceled_subscription_reconciliations,
 )
 
 
@@ -26,6 +27,14 @@ class SubscriptionUpdateRecoveryCycleResult:
     needs_review: int = 0
     failed: int = 0
     reconciliation_failed: int = 0
+
+
+@dataclass(frozen=True)
+class CanceledReconciliationCycleResult:
+    attempted: int = 0
+    completed: int = 0
+    needs_review: int = 0
+    failed: int = 0
 
 
 def run_subscription_update_recovery_cycle(
@@ -108,6 +117,66 @@ def run_subscription_update_recovery_cycle(
     )
 
 
+def run_processed_canceled_reconciliation_cycle(
+    *, page_size: int = 25,
+    max_candidates: int = 100,
+) -> CanceledReconciliationCycleResult:
+    """Recover the post-T2 crash window using a separate durable pending queue."""
+    if type(page_size) is not int or not 1 <= page_size <= 100:
+        raise ValueError("page_size must be an integer between 1 and 100")
+    if type(max_candidates) is not int or not 1 <= max_candidates <= 500:
+        raise ValueError("max_candidates must be an integer between 1 and 500")
+
+    attempted = completed = needs_review = failed = 0
+    after = None
+    while attempted < max_candidates:
+        requested = min(page_size, max_candidates - attempted)
+        candidates = scan_pending_canceled_subscription_reconciliations(
+            after=after, limit=requested,
+        )
+        if not candidates:
+            break
+        for candidate in candidates:
+            if attempted >= max_candidates:
+                break
+            after = candidate
+            attempted += 1
+            try:
+                outcome = reconcile_canceled_subscription_operation(
+                    bot_identity=candidate.bot_identity,
+                    update_id=candidate.update_id,
+                    user_id=candidate.user_id,
+                )
+            except Exception as exc:
+                failed += 1
+                logger.error(
+                    "Processed canceled subscription reconciliation failed "
+                    "(exception_type=%s)", type(exc).__name__,
+                )
+                continue
+            if outcome in {"reconciled", "already_reconciled"}:
+                completed += 1
+            elif outcome in {
+                "needs_review", "receipt_missing_chain_sequence",
+                "receipt_hmac_key_unavailable", "chain_mismatch",
+                "earlier_receipt_key_unavailable", "earlier_receipt_pending",
+                "local_cancellation_not_confirmed", "no_matching_cancellation_operation",
+                "operation_identity_mismatch", "operation_not_reconcilable",
+                "identity_alias_conflict",
+            }:
+                needs_review += 1
+            else:
+                failed += 1
+                logger.error("Processed canceled subscription reconciliation returned an unexpected outcome")
+        if len(candidates) < requested:
+            break
+
+    return CanceledReconciliationCycleResult(
+        attempted=attempted, completed=completed,
+        needs_review=needs_review, failed=failed,
+    )
+
+
 async def subscription_update_recovery_worker(
     *,
     interval_seconds: float = 60,
@@ -120,6 +189,9 @@ async def subscription_update_recovery_worker(
     while True:
         try:
             run_subscription_update_recovery_cycle(
+                page_size=page_size, max_candidates=max_candidates,
+            )
+            run_processed_canceled_reconciliation_cycle(
                 page_size=page_size, max_candidates=max_candidates,
             )
         except Exception as exc:

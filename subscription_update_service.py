@@ -108,6 +108,20 @@ def scan_pending_subscription_update_recovery_candidates(
         )
 
 
+def scan_pending_canceled_subscription_reconciliations(
+    *, after: SubscriptionUpdateRecoveryCandidate | None = None, limit: int = 25,
+) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
+    """Read-only composite-key scan of processed canceled receipts awaiting reconciliation."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+    if after is not None and not isinstance(after, SubscriptionUpdateRecoveryCandidate):
+        raise ValueError("after must be a subscription update recovery candidate or None")
+    with _manager().subscription_update_recovery_scan_unit_of_work() as uow:
+        return uow.subscription_updates.list_pending_canceled_reconciliations(
+            after=after, limit=limit,
+        )
+
+
 def apply_subscription_update(
     *, bot_identity: str, update_id: int, user_id: int,
 ) -> str:
@@ -249,12 +263,26 @@ def reconcile_canceled_subscription_operation(
             return "receipt_mismatch"
         if receipt.state != "canceled" or receipt.status != "processed":
             return "receipt_not_processed_canceled"
+        if receipt.cancellation_reconciliation_status == "completed":
+            return "already_reconciled"
+        if receipt.cancellation_reconciliation_status == "needs_review":
+            return "needs_review"
+        if receipt.cancellation_reconciliation_status != "pending":
+            return "receipt_not_pending"
+
+        def _finish(outcome: str, marker_status: str, reason_code: str | None = None) -> str:
+            uow.subscription_updates.finish_cancellation_reconciliation(
+                bot_identity=bot_identity, update_id=update_id, user_id=user_id,
+                status=marker_status, reason_code=reason_code,
+            )
+            return outcome
+
         if not receipt.chain_initial_charge_id or not receipt.sequence_epoch:
-            return "receipt_missing_chain_sequence"
+            return _finish("receipt_missing_chain_sequence", "needs_review", "receipt_missing_chain_sequence")
 
         receipt_key = dict(keyring.keys).get(receipt.digest_key_version)
         if receipt_key is None or receipt.digest_algorithm_version != "hmac-sha256-v1":
-            return "receipt_hmac_key_unavailable"
+            return _finish("receipt_hmac_key_unavailable", "needs_review", "receipt_hmac_key_unavailable")
 
         candidates = uow.subscription_updates.list_chain_candidates(user_id=user_id)
         matched = []
@@ -269,7 +297,7 @@ def reconcile_canceled_subscription_operation(
             if digest == receipt.payload_digest:
                 matched.append(candidate)
         if len(matched) != 1:
-            return "chain_mismatch"
+            return _finish("chain_mismatch", "needs_review", "chain_mismatch")
 
         chain = matched[0]
         # The existing T2 sequence policy must have accepted this receipt.
@@ -280,7 +308,7 @@ def reconcile_canceled_subscription_operation(
                 continue
             pending_key = dict(keyring.keys).get(pending.digest_key_version)
             if pending_key is None:
-                return "earlier_receipt_key_unavailable"
+                return _finish("earlier_receipt_key_unavailable", "needs_review", "earlier_receipt_key_unavailable")
             pending_digest = _payload_digest(
                 chain.invoice_payload,
                 key=pending_key,
@@ -290,7 +318,7 @@ def reconcile_canceled_subscription_operation(
                 pending.payload_digest == pending_digest
                 and pending.received_at <= receipt.received_at
             ):
-                return "earlier_receipt_pending"
+                return _finish("earlier_receipt_pending", "needs_review", "earlier_receipt_pending")
 
         snapshot = uow.subscription_cancellation.get_cancellation_snapshot(
             user_id=user_id,
@@ -303,7 +331,7 @@ def reconcile_canceled_subscription_operation(
             or snapshot.chain_auto_renew != "disabled"
             or snapshot.chain_state != "active"
         ):
-            return "local_cancellation_not_confirmed"
+            return _finish("local_cancellation_not_confirmed", "needs_review", "local_cancellation_not_confirmed")
 
         aliases = keyring.payment_identity_aliases(
             user_id=user_id,
@@ -319,13 +347,11 @@ def reconcile_canceled_subscription_operation(
             if candidate is None:
                 continue
             if operation is not None and operation.envelope.operation_id != candidate.envelope.operation_id:
-                raise ExternalOperationIdentityConflict(
-                    "cancellation HMAC aliases resolve to multiple operations"
-                )
+                return _finish("identity_alias_conflict", "needs_review", "identity_alias_conflict")
             operation = candidate
             matched_alias = alias
         if operation is None or matched_alias is None:
-            return "no_matching_cancellation_operation"
+            return _finish("no_matching_cancellation_operation", "needs_review", "no_matching_cancellation_operation")
         expected_fingerprint = build_payment_operation_fingerprint(
             schema=_CANCEL_FINGERPRINT_SCHEMA,
             operation_type=_CANCEL_OPERATION_TYPE,
@@ -346,8 +372,12 @@ def reconcile_canceled_subscription_operation(
             or operation.envelope.fingerprint != expected_fingerprint
             or operation.envelope.canonical_identity not in aliases
         ):
-            return "operation_identity_mismatch"
-        if operation.status is ExternalOperationStatus.SUCCEEDED:
+            return _finish("operation_identity_mismatch", "needs_review", "operation_identity_mismatch")
+        if operation.status in {
+            ExternalOperationStatus.SUCCEEDED,
+            ExternalOperationStatus.NEEDS_REVIEW,
+        }:
+            _finish("already_reconciled", "completed")
             return "already_reconciled"
         if operation.status not in {
             ExternalOperationStatus.PREPARED,
@@ -355,7 +385,7 @@ def reconcile_canceled_subscription_operation(
             ExternalOperationStatus.UNKNOWN,
             ExternalOperationStatus.NEEDS_REVIEW,
         }:
-            return "operation_not_reconcilable"
+            return _finish("operation_not_reconcilable", "needs_review", "operation_not_reconcilable")
 
         # The receipt proves the target subscription state, not that our API
         # cancellation request caused it. Keep the operation out of SUCCEEDED.
@@ -378,4 +408,5 @@ def reconcile_canceled_subscription_operation(
             actor_ref_hash=None,
             evidence_ref_hash=update_ref_hash,
         )
-        return "needs_review"
+        _finish("reconciled", "completed")
+        return "reconciled"
