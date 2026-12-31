@@ -727,3 +727,59 @@ def test_canceled_update_quarantines_prepared_cancellation_operation(
     assert tuple(audit) == (
         "operation_target_state_confirmed_cause_unverified", "prepared", "needs_review",
     )
+
+
+def test_duplicate_delivery_uses_pinned_hmac_key_after_rotation(
+    update_db: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    assert _record_update(update_id=1401, state="canceled") == "inserted"
+    original = _one(
+        update_db,
+        "SELECT payload_digest,digest_key_version FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1401),
+    )
+    assert original["digest_key_version"] == "V1"
+
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V2")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V2", "22" * 32)
+
+    assert _record_update(update_id=1401, state="canceled") == "duplicate"
+    replayed = _one(
+        update_db,
+        "SELECT payload_digest,digest_key_version,status "
+        "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1401),
+    )
+    assert tuple(replayed) == (original["payload_digest"], "V1", "received")
+
+
+def test_duplicate_delivery_fails_closed_when_pinned_hmac_key_is_not_retained(
+    update_db: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    assert _record_update(update_id=1402, state="canceled") == "inserted"
+    original = _one(
+        update_db,
+        "SELECT payload_digest,digest_key_version,status "
+        "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1402),
+    )
+    assert original["digest_key_version"] == "V1"
+
+    monkeypatch.delenv("PAYMENT_HMAC_KEY_V1")
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V2")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V2", "22" * 32)
+
+    with pytest.raises(
+        RuntimeError,
+        match="HMAC key version for the existing subscription receipt is unavailable",
+    ):
+        _record_update(update_id=1402, state="canceled")
+
+    unchanged = _one(
+        update_db,
+        "SELECT payload_digest,digest_key_version,status "
+        "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1402),
+    )
+    assert tuple(unchanged) == tuple(original)
