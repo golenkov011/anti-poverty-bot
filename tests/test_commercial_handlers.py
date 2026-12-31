@@ -857,6 +857,31 @@ def test_payment_recovery_pending_command_is_admin_only_and_read_only(monkeypatc
     assert bot.cancellations == [] and bot.refunds == []
 
 
+def test_payment_recovery_pending_command_bounds_telegram_output(monkeypatch):
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    rows = [
+        {
+            "charge_id": f"charge-{index}-" + ("x" * 300),
+            "user_id": 777 + index,
+            "admin_id": 9001,
+            "auto_renew": None,
+            "created_at": "2026-12-22T09:00:00+00:00",
+            "status": "processing",
+        }
+        for index in range(20)
+    ]
+    monkeypatch.setattr(
+        commercial, "list_payment_recovery_confirmations",
+        lambda **kwargs: rows,
+    )
+    message = FakeMessage("/payment_recovery_pending", FakeBot(), user_id=9001)
+
+    asyncio.run(commercial.admin_payment_recovery_pending(message))
+
+    assert len(message.answers) == 1
+    assert len(message.answers[0]) <= 3900
+
+
 def test_orphan_payment_recovery_requires_complete_exact_telegram_history(monkeypatch):
     event = {
         "charge_id": "orphan-history-charge",
