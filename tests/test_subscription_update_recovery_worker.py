@@ -150,13 +150,5 @@ def test_recovery_worker_runs_second_pass_even_if_first_pass_raises(monkeypatch)
 
     monkeypatch.setattr(worker, "run_subscription_update_recovery_cycle", fail_first)
     monkeypatch.setattr(worker, "run_processed_canceled_reconciliation_cycle", run_second)
-    # Exercise the same independently guarded cycle dispatch without starting the infinite loop.
-    for cycle_name, cycle in (
-        ("T1/T2 receipt recovery", worker.run_subscription_update_recovery_cycle),
-        ("processed-canceled reconciliation", worker.run_processed_canceled_reconciliation_cycle),
-    ):
-        try:
-            cycle(page_size=10, max_candidates=10)
-        except Exception:
-            continue
+    worker.run_subscription_update_recovery_passes(page_size=10, max_candidates=10)
     assert calls == ["t1-t2", "processed-canceled"]
