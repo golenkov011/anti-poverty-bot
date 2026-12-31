@@ -192,6 +192,8 @@ No explicit write transaction and no row lock. The route is admin-gated and boun
 
 ### R1 — prepare reconciliation
 
+Storage helper: `commercial_storage.py:2984-3036`.
+
 SQLite branch:
 1. `BEGIN IMMEDIATE`.
 2. Reads `ai_requests` by primary key.
@@ -210,6 +212,8 @@ PostgreSQL legacy branch:
 Storage helper: `commercial_storage.py:3037-3066`. The claim operation conditionally updates `ai_request_reconciliation_confirmations` for the exact `request_id`, `admin_id`, pending state and freshness cutoff. This is a separate transaction from preparation and reconciliation. The conditional UPDATE is the write/claim point; there is no preceding explicit `SELECT FOR UPDATE` in the claim helper.
 
 ### R3 — apply reconciliation
+
+Storage helper: `commercial_storage.py:3067-3157`.
 
 SQLite branch:
 1. `BEGIN IMMEDIATE`.
