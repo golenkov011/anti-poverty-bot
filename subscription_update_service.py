@@ -13,7 +13,6 @@ from datetime import datetime, timedelta, timezone
 
 from external_operation import (
     ExternalOperationDomain,
-    ExternalOperationIdentityConflict,
     ExternalOperationStatus,
     PaymentFingerprintSchema,
     build_external_reference_digest,

@@ -187,16 +187,15 @@ async def subscription_update_recovery_worker(
     if interval_seconds <= 0:
         raise ValueError("interval_seconds must be positive")
     while True:
-        try:
-            run_subscription_update_recovery_cycle(
-                page_size=page_size, max_candidates=max_candidates,
-            )
-            run_processed_canceled_reconciliation_cycle(
-                page_size=page_size, max_candidates=max_candidates,
-            )
-        except Exception as exc:
-            logger.error(
-                "Subscription update recovery scan cycle failed (exception_type=%s)",
-                type(exc).__name__,
-            )
+        for cycle_name, cycle in (
+            ("T1/T2 receipt recovery", run_subscription_update_recovery_cycle),
+            ("processed-canceled reconciliation", run_processed_canceled_reconciliation_cycle),
+        ):
+            try:
+                cycle(page_size=page_size, max_candidates=max_candidates)
+            except Exception as exc:
+                logger.error(
+                    "Subscription update %s cycle failed (exception_type=%s)",
+                    cycle_name, type(exc).__name__,
+                )
         await asyncio.sleep(interval_seconds)

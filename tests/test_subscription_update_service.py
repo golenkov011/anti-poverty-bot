@@ -104,6 +104,11 @@ def _create_database(path: Path) -> None:
                 received_at TEXT NOT NULL,
                 PRIMARY KEY (bot_identity, update_id, incoming_fingerprint)
             );
+            CREATE INDEX idx_telegram_subscription_update_canceled_reconciliation_pending
+                ON telegram_subscription_update_inbox
+                    (received_at,user_id,bot_identity,update_id)
+                WHERE status='processed' AND state='canceled'
+                  AND cancellation_reconciliation_status='pending';
             INSERT INTO user_authorization_fences
                 (user_id, authorization_version, dispatch_blocked, reason, updated_at)
             VALUES

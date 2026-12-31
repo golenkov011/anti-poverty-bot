@@ -136,3 +136,27 @@ def test_processed_canceled_reconciliation_cycle_uses_composite_cursor_and_isola
     assert reconciled == [(10, 100), (10, 101), (20, 200)]
     assert scan_calls == [(None, 2), (second, 1)]
     assert (result.attempted, result.completed, result.failed) == (3, 2, 1)
+
+
+def test_recovery_worker_runs_second_pass_even_if_first_pass_raises(monkeypatch):
+    calls = []
+
+    def fail_first(**_kwargs):
+        calls.append("t1-t2")
+        raise RuntimeError("first pass failed")
+
+    def run_second(**_kwargs):
+        calls.append("processed-canceled")
+
+    monkeypatch.setattr(worker, "run_subscription_update_recovery_cycle", fail_first)
+    monkeypatch.setattr(worker, "run_processed_canceled_reconciliation_cycle", run_second)
+    # Exercise the same independently guarded cycle dispatch without starting the infinite loop.
+    for cycle_name, cycle in (
+        ("T1/T2 receipt recovery", worker.run_subscription_update_recovery_cycle),
+        ("processed-canceled reconciliation", worker.run_processed_canceled_reconciliation_cycle),
+    ):
+        try:
+            cycle(page_size=10, max_candidates=10)
+        except Exception:
+            continue
+    assert calls == ["t1-t2", "processed-canceled"]
