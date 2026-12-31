@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Barrier
@@ -925,10 +926,10 @@ def test_exact_paid_payment_with_failed_intent_is_recoverable_and_activated(paym
     assert prepared is not None
     assert prepared["recovery_mode"] == "existing_payment_record_failed_intent"
     assert cs.claim_payment_recovery_confirmation(
-        "charge-failed-intent", 9001, auto_renew=False
+        "charge-failed-intent", 9001, auto_renew=False, bot_identity="test-bot"
     ) is True
 
-    assert cs.recover_confirmed_first_payment("charge-failed-intent", 9001) is True
+    assert cs.recover_confirmed_first_payment("charge-failed-intent", 9001, bot_identity="test-bot") is True
     with storage.get_db() as conn:
         intent = conn.execute(
             "SELECT status FROM payment_intents WHERE payload=?",
@@ -953,7 +954,7 @@ def test_exact_paid_payment_with_failed_intent_is_recoverable_and_activated(paym
     assert subscription["telegram_charge_id"] == "charge-failed-intent"
     assert cs.get_telegram_payment_event_status("charge-failed-intent") == "processed"
     with pytest.raises(ValueError, match="not confirmed"):
-        cs.recover_confirmed_first_payment("charge-failed-intent", 9001)
+        cs.recover_confirmed_first_payment("charge-failed-intent", 9001, bot_identity="test-bot")
     with storage.get_db() as conn:
         assert conn.execute(
             "SELECT COUNT(*) AS count FROM payments WHERE charge_id=?",
@@ -974,7 +975,7 @@ def test_failed_intent_recovery_rejects_mismatched_paid_payment(payment_db):
     ) is None
 
 
-def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db, monkeypatch):
+def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db):
     _seed_failed_intent_with_exact_paid_review("charge-failed-rollback")
     with storage.get_db() as conn:
         conn.execute("DELETE FROM subscriptions WHERE user_id=?", (7020,))
@@ -986,19 +987,24 @@ def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db, m
     prepared = cs.prepare_payment_recovery_confirmation("charge-failed-rollback", 9001)
     assert prepared is not None
     assert cs.claim_payment_recovery_confirmation(
-        "charge-failed-rollback", 9001, auto_renew=False
+        "charge-failed-rollback", 9001, auto_renew=False, bot_identity="test-bot"
     ) is True
-    original_execute = cs._execute
+    with storage.get_db() as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER fail_recovery_chain_update
+            BEFORE UPDATE OF last_charge_id ON telegram_subscription_chains
+            BEGIN
+                SELECT RAISE(ABORT, 'injected chain update failure');
+            END
+            """
+        )
+        conn.commit()
 
-    def fail_chain_write(conn, query, params=()):
-        if "UPDATE telegram_subscription_chains SET last_charge_id" in query:
-            raise RuntimeError("injected chain update failure")
-        return original_execute(conn, query, params)
-
-    monkeypatch.setattr(cs, "_execute", fail_chain_write)
-    with pytest.raises(RuntimeError, match="injected chain update failure"):
-        cs.recover_confirmed_first_payment("charge-failed-rollback", 9001)
-    monkeypatch.setattr(cs, "_execute", original_execute)
+    with pytest.raises(sqlite3.IntegrityError, match="injected chain update failure"):
+        cs.recover_confirmed_first_payment(
+            "charge-failed-rollback", 9001, bot_identity="test-bot"
+        )
 
     with storage.get_db() as conn:
         intent = conn.execute(
