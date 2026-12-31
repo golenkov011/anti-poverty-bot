@@ -1443,7 +1443,7 @@ def list_pending_telegram_payment_events(limit: int = 100):
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT charge_id,user_id,payload,currency,amount,is_recurring,"
+            "SELECT charge_id,user_id,currency,amount,is_recurring,"
             "is_first_recurring,expires_at,status,failure_reason,received_at "
             "FROM telegram_payment_events WHERE status IN ('received','needs_review') "
             "ORDER BY received_at LIMIT ?",
