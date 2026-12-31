@@ -35,6 +35,8 @@ from transaction_uow import (
     SubscriptionUpdateApplicationCapability,
     SubscriptionUpdateInboxComposedUnitOfWork,
     FencedSubscriptionUpdateApplicationComposedUnitOfWork,
+    SubscriptionUpdateRecoveryScanCapability,
+    SubscriptionUpdateRecoveryScanComposedUnitOfWork,
     ReadinessComposedUnitOfWork,
     ReadinessQueryCapability,
     ReminderDispatchCapabilitySet,
@@ -136,6 +138,12 @@ class _FencedSubscriptionUpdateApplicationUnitOfWork:
     authorization_fence: AuthorizationFenceCapability
     payment: PaymentTransactionCapability
     subscription_updates: SubscriptionUpdateApplicationCapability
+
+
+@dataclass(frozen=True, slots=True)
+class _SubscriptionUpdateRecoveryScanUnitOfWork:
+    purpose: TransactionPurpose
+    subscription_updates: SubscriptionUpdateRecoveryScanCapability
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,6 +474,23 @@ class DefaultTransactionManager:
             )
 
         return self._unit_of_work(read_only=False, build=build)
+
+    def subscription_update_recovery_scan_unit_of_work(
+        self,
+    ) -> AbstractContextManager[SubscriptionUpdateRecoveryScanComposedUnitOfWork]:
+        """Open a read-only, minimal-metadata subscription receipt scan."""
+        purpose = TransactionPurpose.SUBSCRIPTION_UPDATE_SCAN
+        validate_transaction_request(purpose=purpose, write=False)
+
+        def build(session: TransactionBackendSession) -> SubscriptionUpdateRecoveryScanComposedUnitOfWork:
+            capability = session.subscription_update_recovery_scan_capability()
+            if not isinstance(capability, SubscriptionUpdateRecoveryScanCapability):
+                raise TypeError("backend did not provide a read-only subscription-update scan capability")
+            return _SubscriptionUpdateRecoveryScanUnitOfWork(
+                purpose=purpose, subscription_updates=capability
+            )
+
+        return self._unit_of_work(read_only=True, build=build)
 
     def readiness_unit_of_work(
         self,

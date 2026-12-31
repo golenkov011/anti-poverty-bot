@@ -72,6 +72,8 @@ from transaction_uow import (
     TransactionPurpose,
     SubscriptionUpdateReceipt,
     SubscriptionChainCandidate,
+    SubscriptionUpdateRecoveryCandidate,
+    SubscriptionUpdateRecoveryScanCapability,
     SubscriptionCancellationSnapshot,
     UserDataCapabilitySet,
     ReminderDispatchCapabilitySet,
@@ -1844,6 +1846,53 @@ class SQLiteSubscriptionUpdateInboxCapability:
         )
 
 
+class SQLiteSubscriptionUpdateRecoveryScanCapability:
+    """Minimal read-only scan of the oldest pending receipt for each user."""
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def list_oldest_received_per_user(
+        self, *, after_user_id: int | None, limit: int
+    ) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
+        _require_active_transaction(self._connection)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+        if after_user_id is not None and (type(after_user_id) is not int or after_user_id <= 0):
+            raise ValueError("after_user_id must be a positive integer or None")
+
+        cursor_user_id = after_user_id if after_user_id is not None else 0
+        users = self._connection.execute(
+            "SELECT user_id FROM telegram_subscription_update_inbox "
+            "WHERE status='received' AND user_id>? "
+            "GROUP BY user_id ORDER BY user_id LIMIT ?",
+            (cursor_user_id, limit),
+        ).fetchall()
+        candidates = []
+        for user_row in users:
+            user_id = int(user_row[0])
+            row = self._connection.execute(
+                "SELECT bot_identity,update_id,state,received_at "
+                "FROM telegram_subscription_update_inbox "
+                "WHERE user_id=? AND status='received' "
+                "ORDER BY received_at,bot_identity,update_id LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if row is None:
+                continue
+            received_at = _load_dt(row[3])
+            if received_at is None:
+                raise RuntimeError("pending subscription receipt has no received_at timestamp")
+            candidates.append(SubscriptionUpdateRecoveryCandidate(
+                user_id=user_id,
+                bot_identity=row[0],
+                update_id=row[1],
+                state=row[2],
+                received_at=received_at,
+            ))
+        return tuple(candidates)
+
+
 class SQLiteSubscriptionUpdateApplicationCapability:
     """T2 fenced application; every mutation shares the caller-owned UoW."""
 
@@ -3591,7 +3640,7 @@ class SQLiteExternalOperationReadinessCapability:
 
 def sqlite_capability_builder(
     connection: sqlite3.Connection, purpose: TransactionPurpose
-) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | ReminderDispatchCapabilitySet | UserDataCapabilitySet | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLitePaymentRecoveryCapability]:
+) -> PaymentCapabilitySet | PaymentRefundCapabilitySet | SQLitePaymentEventCapability | SQLiteSubscriptionUpdateInboxCapability | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLiteSubscriptionUpdateApplicationCapability] | SQLiteExternalOperationReadinessCapability | SubscriptionUpdateRecoveryScanCapability | ReminderDispatchCapabilitySet | UserDataCapabilitySet | tuple[SQLiteAuthorizationFenceCapability, SQLitePaymentTransactionCapability, SQLitePaymentRecoveryCapability]:
     """Build the exact purpose-bound capabilities for SQLiteTransactionSession."""
     if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
         raise RuntimeError("capabilities require an active SQLite transaction")
@@ -3610,6 +3659,8 @@ def sqlite_capability_builder(
         )
     if purpose is TransactionPurpose.READINESS:
         return SQLiteExternalOperationReadinessCapability(connection)
+    if purpose is TransactionPurpose.SUBSCRIPTION_UPDATE_SCAN:
+        return SQLiteSubscriptionUpdateRecoveryScanCapability(connection)
     if purpose is TransactionPurpose.USER_DATA:
         order = _SQLiteLockOrder()
         authorization_fence = SQLiteAuthorizationFenceCapability(connection, order)

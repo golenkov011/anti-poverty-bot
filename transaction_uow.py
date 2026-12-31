@@ -53,6 +53,7 @@ class TransactionPurpose(StrEnum):
     FINALIZE = "finalize"
     RECONCILE = "reconcile"
     READINESS = "readiness"
+    SUBSCRIPTION_UPDATE_SCAN = "subscription_update_scan"
     INBOX_RECEIVE = "inbox_receive"
     SUBSCRIPTION_UPDATE_RECEIVE = "subscription_update_receive"
     SUBSCRIPTION_UPDATE_APPLY = "subscription_update_apply"
@@ -77,8 +78,8 @@ def validate_transaction_request(*, purpose: TransactionPurpose, write: bool) ->
         raise TypeError("purpose must be a TransactionPurpose")
     if type(write) is not bool:
         raise TypeError("write must be bool")
-    if purpose is TransactionPurpose.READINESS and write:
-        raise ValueError("READINESS transactions are strictly read-only")
+    if purpose in {TransactionPurpose.READINESS, TransactionPurpose.SUBSCRIPTION_UPDATE_SCAN} and write:
+        raise ValueError(f"{purpose.value.upper()} transactions are strictly read-only")
     if purpose in {TransactionPurpose.INBOX_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_RECEIVE, TransactionPurpose.SUBSCRIPTION_UPDATE_APPLY, TransactionPurpose.SUBSCRIPTION_CANCELLATION, TransactionPurpose.REFUND, TransactionPurpose.USER_DATA, TransactionPurpose.PAYMENT_RECOVERY, TransactionPurpose.REMINDER_DISPATCH} and not write:
         raise ValueError(f"{purpose.value} requires a write-capable transaction")
     if purpose in _PAYMENT_WRITE_PURPOSES and not write:
@@ -270,6 +271,17 @@ class SubscriptionUpdateReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class SubscriptionUpdateRecoveryCandidate:
+    """Minimal receipt metadata for the read-only recovery scheduler."""
+
+    user_id: int
+    bot_identity: str
+    update_id: int
+    state: str
+    received_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class SubscriptionChainCandidate:
     initial_charge_id: str
     invoice_payload: str
@@ -302,6 +314,16 @@ class SubscriptionUpdateInboxCapability(Protocol):
         self, *, bot_identity: str, update_id: int, user_id: int,
         incoming_fingerprint: str, received_at: datetime,
     ) -> None:
+        ...
+
+
+@runtime_checkable
+class SubscriptionUpdateRecoveryScanCapability(Protocol):
+    """Read-only scan; exposes no digest, invoice payload, fence, or mutation API."""
+
+    def list_oldest_received_per_user(
+        self, *, after_user_id: int | None, limit: int
+    ) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
         ...
 
 
@@ -1246,6 +1268,11 @@ class FencedSubscriptionUpdateApplicationComposedUnitOfWork(ComposedUnitOfWork, 
 
 
 @runtime_checkable
+class SubscriptionUpdateRecoveryScanComposedUnitOfWork(ComposedUnitOfWork, Protocol):
+    subscription_updates: SubscriptionUpdateRecoveryScanCapability
+
+
+@runtime_checkable
 class ReadinessQueryCapability(Protocol):
     """Read-only readiness projection; no insert/update/delete/DDL methods exist."""
 
@@ -1384,6 +1411,9 @@ class TransactionBackendSession(Protocol):
     def subscription_update_inbox_capability(self) -> SubscriptionUpdateInboxCapability:
         ...
 
+    def subscription_update_recovery_scan_capability(self) -> SubscriptionUpdateRecoveryScanCapability:
+        ...
+
     def subscription_update_application_capabilities(self) -> tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability]:
         ...
 
@@ -1451,6 +1481,12 @@ class TransactionManager(Protocol):
         ...
 
     def subscription_update_application_unit_of_work(self) -> AbstractContextManager[FencedSubscriptionUpdateApplicationComposedUnitOfWork]:
+        ...
+
+    def subscription_update_recovery_scan_unit_of_work(
+        self,
+    ) -> AbstractContextManager[SubscriptionUpdateRecoveryScanComposedUnitOfWork]:
+        """Open a read-only, minimal-metadata scan of pending subscription receipts."""
         ...
 
     def readiness_unit_of_work(

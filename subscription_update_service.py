@@ -92,6 +92,21 @@ def record_subscription_update(
         )
 
 
+def scan_pending_subscription_update_recovery_candidates(
+    *, after_user_id: int | None = None, limit: int = 25,
+):
+    """Return one oldest pending receipt per user using a read-only bounded scan."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+    if after_user_id is not None and (type(after_user_id) is not int or after_user_id <= 0):
+        raise ValueError("after_user_id must be a positive integer or None")
+    with _manager().subscription_update_recovery_scan_unit_of_work() as uow:
+        return uow.subscription_updates.list_oldest_received_per_user(
+            after_user_id=after_user_id,
+            limit=limit,
+        )
+
+
 def apply_subscription_update(
     *, bot_identity: str, update_id: int, user_id: int,
 ) -> str:

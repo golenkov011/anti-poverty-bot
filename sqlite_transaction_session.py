@@ -20,6 +20,7 @@ from transaction_uow import (
     TransactionPurpose,
     SubscriptionUpdateInboxCapability,
     SubscriptionUpdateApplicationCapability,
+    SubscriptionUpdateRecoveryScanCapability,
     AuthorizationFenceCapability,
     PaymentTransactionCapability,
     PaymentRecoveryCapability,
@@ -39,7 +40,7 @@ _PAYMENT_WRITE_PURPOSES = frozenset({
 
 CapabilityBuilder = Callable[
     [sqlite3.Connection, TransactionPurpose],
-    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | ReminderDispatchCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability],
+    PaymentCapabilitySet | PaymentRefundCapabilitySet | PaymentEventCapability | SubscriptionUpdateInboxCapability | UserDataCapabilitySet | ReminderDispatchCapabilitySet | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, SubscriptionUpdateApplicationCapability] | ReadinessQueryCapability | SubscriptionUpdateRecoveryScanCapability | tuple[AuthorizationFenceCapability, PaymentTransactionCapability, PaymentRecoveryCapability],
 ]
 ConnectionFactory = Callable[[], sqlite3.Connection]
 
@@ -259,6 +260,18 @@ class SQLiteTransactionSession:
             raise TypeError("SQLite builder returned invalid subscription-update application capabilities")
         self._capabilities_built = True
         return capabilities
+
+    def subscription_update_recovery_scan_capability(self) -> SubscriptionUpdateRecoveryScanCapability:
+        self._require_active()
+        if self._read_only is not True or self._capabilities_built:
+            raise RuntimeError("subscription-update recovery scan requires a fresh read-only transaction")
+        capability = self._capability_builder(
+            self._connection, TransactionPurpose.SUBSCRIPTION_UPDATE_SCAN
+        )
+        if not isinstance(capability, SubscriptionUpdateRecoveryScanCapability):
+            raise TypeError("SQLite builder returned an invalid subscription-update recovery scan capability")
+        self._capabilities_built = True
+        return capability
 
     def readiness_capability(self) -> ReadinessQueryCapability:
         """Build only the read-only readiness capability for READINESS."""
