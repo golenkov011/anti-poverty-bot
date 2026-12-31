@@ -3011,6 +3011,8 @@ def test_ai_request_review_command_prepares_exact_request_for_admin(monkeypatch)
     assert called == [("req-1",9001)]
     assert "confirm_ai_request" in message.answers[0]
     assert "0.75 ₽" in message.answers[0]
+    assert "операторское подтверждение" in message.answers[0].lower()
+    assert "независим" in message.answers[0].lower()
 
 
 def test_ai_request_review_and_confirmation_are_admin_only(monkeypatch):
@@ -3029,7 +3031,7 @@ def test_ai_request_review_and_confirmation_are_admin_only(monkeypatch):
     assert calls == []
 
 
-def test_ai_request_confirmation_applies_provider_verified_failure_once(monkeypatch):
+def test_ai_request_confirmation_applies_operator_attested_failure_once(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID","9001")
     calls=[]
     monkeypatch.setattr(commercial,"claim_ai_request_reconciliation",
@@ -3040,6 +3042,8 @@ def test_ai_request_confirmation_applies_provider_verified_failure_once(monkeypa
     asyncio.run(commercial.admin_confirm_ai_request_review(message))
     assert [item[0] for item in calls] == ["claim","reconcile"]
     assert "ровно один раз" in message.answers[0]
+    assert "операторское подтверждение" in message.answers[0].lower()
+    assert "provider" not in message.answers[0].lower()
 
 
 def test_ai_request_confirmation_rejects_negative_usage_before_claim(monkeypatch):
