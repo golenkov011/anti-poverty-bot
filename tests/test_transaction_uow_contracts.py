@@ -3,7 +3,8 @@ import pytest
 from transaction_uow import (
     PaymentExternalOperationCapability, PaymentComposedUnitOfWork,
     PaymentTransactionCapability, ReadinessComposedUnitOfWork,
-    ReadinessQueryCapability, TransactionPurpose,
+    ReadinessQueryCapability, SubscriptionUpdateRecoveryScanCapability,
+    TransactionPurpose,
     validate_payment_transaction_purpose, validate_transaction_request,
 )
 
@@ -34,6 +35,23 @@ def test_readiness_capability_is_structurally_read_only():
         if not name.startswith("_")
     }
     assert methods == {"get_external_operation_readiness"}
+
+
+
+def test_subscription_update_scan_purpose_is_strictly_read_only():
+    purpose = TransactionPurpose.SUBSCRIPTION_UPDATE_SCAN
+    validate_transaction_request(purpose=purpose, write=False)
+    with pytest.raises(ValueError, match="strictly read-only"):
+        validate_transaction_request(purpose=purpose, write=True)
+
+
+def test_subscription_update_scan_capability_has_only_the_bounded_list_method():
+    names = {
+        name for name in dir(SubscriptionUpdateRecoveryScanCapability)
+        if not name.startswith("_")
+    }
+    assert names == {"list_oldest_received_per_user"}
+
 
 
 def test_payment_lock_authority_exists_only_on_payment_capability():

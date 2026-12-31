@@ -253,6 +253,79 @@ def _seed_cancellation_operation(path: Path, *, running: bool) -> None:
 
 
 
+
+def test_recovery_scan_returns_oldest_received_receipt_per_user_without_sensitive_fields(
+    update_db: Path,
+):
+    assert _record_update(update_id=2101, state="canceled") == "inserted"
+    assert _record_update(update_id=2102, state="active") == "inserted"
+    assert _record_update(
+        update_id=2201, state="failed", user_id=OTHER_USER_ID,
+        invoice_payload="ab:premium:732:wp-b43-test",
+    ) == "inserted"
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            "UPDATE telegram_subscription_update_inbox SET status='needs_review' "
+            "WHERE bot_identity=? AND update_id=?",
+            (BOT_IDENTITY, 2102),
+        )
+        connection.commit()
+
+    candidates = update_service.scan_pending_subscription_update_recovery_candidates(
+        after_user_id=None, limit=10,
+    )
+
+    assert [(item.user_id, item.update_id, item.state) for item in candidates] == [
+        (USER_ID, 2101, "canceled"),
+        (OTHER_USER_ID, 2201, "failed"),
+    ]
+    assert all(not hasattr(item, "payload_digest") for item in candidates)
+    assert all(not hasattr(item, "invoice_payload") for item in candidates)
+    assert all(item.received_at == NOW for item in candidates)
+
+
+def test_recovery_scan_uses_user_id_keyset_pagination(update_db: Path):
+    _record_update(update_id=2301, user_id=USER_ID)
+    _record_update(
+        update_id=2302, user_id=OTHER_USER_ID,
+        invoice_payload="ab:premium:732:wp-b43-test",
+    )
+
+    first_page = update_service.scan_pending_subscription_update_recovery_candidates(
+        after_user_id=None, limit=1,
+    )
+    second_page = update_service.scan_pending_subscription_update_recovery_candidates(
+        after_user_id=first_page[-1].user_id, limit=1,
+    )
+    final_page = update_service.scan_pending_subscription_update_recovery_candidates(
+        after_user_id=second_page[-1].user_id, limit=1,
+    )
+
+    assert [item.user_id for item in first_page] == [USER_ID]
+    assert [item.user_id for item in second_page] == [OTHER_USER_ID]
+    assert final_page == ()
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101, True, 1.5])
+def test_recovery_scan_rejects_invalid_page_size_before_database_access(
+    update_db: Path, limit,
+):
+    with pytest.raises(ValueError, match="limit"):
+        update_service.scan_pending_subscription_update_recovery_candidates(
+            after_user_id=None, limit=limit,
+        )
+
+
+@pytest.mark.parametrize("after_user_id", [0, -1, True, "731"])
+def test_recovery_scan_rejects_invalid_user_cursor_before_database_access(
+    update_db: Path, after_user_id,
+):
+    with pytest.raises(ValueError, match="after_user_id"):
+        update_service.scan_pending_subscription_update_recovery_candidates(
+            after_user_id=after_user_id, limit=10,
+        )
+
+
 def test_provider_active_state_cannot_enable_auto_renew_without_user_consent(
     update_db: Path,
 ):
