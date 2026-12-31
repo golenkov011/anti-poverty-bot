@@ -15,6 +15,7 @@ import payment_confirmation_service as payment_confirmation
 @pytest.fixture
 def payment_db(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", str(tmp_path / "payment-events.sqlite3"))
+    monkeypatch.setenv("SQLITE_DB_PATH", storage.DB_PATH)
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
     storage.init_db()
     cs.init_commercial_db()
