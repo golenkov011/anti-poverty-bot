@@ -50,7 +50,10 @@ def test_subscription_update_scan_capability_has_only_the_bounded_list_method():
         name for name in dir(SubscriptionUpdateRecoveryScanCapability)
         if not name.startswith("_")
     }
-    assert names == {"list_oldest_received_per_user"}
+    assert names == {
+        "list_oldest_received_per_user",
+        "list_pending_canceled_reconciliations",
+    }
 
 
 
