@@ -164,7 +164,9 @@ def test_processed_canceled_reconciliation_cycle_returns_cursor_for_next_bounded
     def scan(*, after, limit):
         scan_calls.append((after, limit))
         if after is None:
-            return (first, second)
+            return (first,)
+        if after is first:
+            return (second,)
         return ()
 
     monkeypatch.setattr(worker, "scan_pending_canceled_subscription_reconciliations", scan)
@@ -178,6 +180,10 @@ def test_processed_canceled_reconciliation_cycle_returns_cursor_for_next_bounded
     second_cycle = worker.run_processed_canceled_reconciliation_cycle(
         max_candidates=1, after=first_cycle.next_cursor,
     )
-    assert scan_calls == [(None, 1), (first, 1)]
-    assert second_cycle.attempted == 0
-    assert second_cycle.next_cursor is None
+    third_cycle = worker.run_processed_canceled_reconciliation_cycle(
+        max_candidates=1, after=second_cycle.next_cursor,
+    )
+    assert scan_calls == [(None, 1), (first, 1), (second, 1)]
+    assert second_cycle.next_cursor is second
+    assert third_cycle.attempted == 0
+    assert third_cycle.next_cursor is None
