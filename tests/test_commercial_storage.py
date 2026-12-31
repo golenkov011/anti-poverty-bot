@@ -740,6 +740,42 @@ def test_chain_cancel_confirmation_creation_serializes_before_account_close(
     )
 
 
+def test_chain_cancel_confirmation_terminal_cleanup_is_allowed_after_fence_block(
+    commercial_db,
+):
+    user_id = 8842
+    charge = "chain-cancel-terminal-cleanup"
+    payload = "chain-cancel-terminal-cleanup-payload"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(user_id, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
+    assert prepare_chain_cancel_confirmation(charge, user_id, 9001)
+    assert claim_chain_cancel_confirmation(charge, 9001)
+
+    with storage.get_db() as conn:
+        conn.execute(
+            "UPDATE user_authorization_fences SET dispatch_blocked=1,"
+            "reason='account_close',authorization_version=authorization_version+1 "
+            "WHERE user_id=?",
+            (user_id,),
+        )
+        conn.commit()
+
+    assert finish_chain_cancel_confirmation(charge, 9001)
+    assert list_chain_cancel_confirmations() == []
+    subscription = get_subscription(user_id)
+    assert subscription["auto_renew"] == 1
+    assert subscription["expires_at"] == expiry.isoformat()
+
+
 def test_acknowledged_chain_cancel_confirmation_is_retained_and_not_reopened(
     commercial_db,
 ):
