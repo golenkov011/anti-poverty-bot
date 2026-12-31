@@ -104,3 +104,35 @@ def test_recovery_cycle_isolates_reconciliation_failure(monkeypatch):
 
     assert result.processed == 1
     assert result.reconciliation_failed == 1
+
+
+def test_processed_canceled_reconciliation_cycle_uses_composite_cursor_and_isolates_failures(
+    monkeypatch,
+):
+    first = _candidate(10, 100, "canceled")
+    second = _candidate(10, 101, "canceled")
+    third = _candidate(20, 200, "canceled")
+    scan_calls, reconciled = [], []
+
+    def scan(*, after, limit):
+        scan_calls.append((after, limit))
+        if after is None:
+            return (first, second)
+        if after is second:
+            return (third,)
+        return ()
+
+    def reconcile(*, bot_identity, update_id, user_id):
+        reconciled.append((user_id, update_id))
+        if update_id == 101:
+            raise RuntimeError("temporary failure")
+        return "reconciled"
+
+    monkeypatch.setattr(worker, "scan_pending_canceled_subscription_reconciliations", scan)
+    monkeypatch.setattr(worker, "reconcile_canceled_subscription_operation", reconcile)
+
+    result = worker.run_processed_canceled_reconciliation_cycle(page_size=2, max_candidates=3)
+
+    assert reconciled == [(10, 100), (10, 101), (20, 200)]
+    assert scan_calls == [(None, 2), (second, 1)]
+    assert (result.attempted, result.completed, result.failed) == (3, 2, 1)

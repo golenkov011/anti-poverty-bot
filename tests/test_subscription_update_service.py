@@ -493,7 +493,16 @@ def test_canceled_update_moves_ambiguous_api_operation_to_needs_review_not_succe
     ) == "processed"
     assert update_service.reconcile_canceled_subscription_operation(
         bot_identity=BOT_IDENTITY, update_id=1002, user_id=USER_ID,
-    ) == "needs_review"
+    ) == "reconciled"
+    assert update_service.reconcile_canceled_subscription_operation(
+        bot_identity=BOT_IDENTITY, update_id=1002, user_id=USER_ID,
+    ) == "already_reconciled"
+    assert _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1002),
+    )[0] == "completed"
 
     operation = _one(
         update_db,
@@ -790,7 +799,13 @@ def test_canceled_update_quarantines_prepared_cancellation_operation(
 
     assert update_service.reconcile_canceled_subscription_operation(
         bot_identity=BOT_IDENTITY, update_id=1006, user_id=USER_ID,
-    ) == "needs_review"
+    ) == "reconciled"
+    assert _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1006),
+    )[0] == "completed"
 
     operation = _one(
         update_db,
@@ -880,3 +895,93 @@ def test_active_and_failed_updates_do_not_enter_cancellation_reconciliation_queu
             "WHERE bot_identity=? AND update_id=?",
             (BOT_IDENTITY, update_id),
         )[0] == "not_applicable"
+
+
+def test_processed_canceled_reconciliation_scan_uses_composite_keyset_without_sensitive_fields(
+    update_db: Path,
+):
+    timestamp = NOW.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    with closing(_connect(update_db)) as connection:
+        for user_id, update_id in ((USER_ID, 1601), (USER_ID, 1602), (OTHER_USER_ID, 1603)):
+            connection.execute(
+                "INSERT INTO telegram_subscription_update_inbox "
+                "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+                "digest_key_version,state,received_at,status,chain_initial_charge_id,"
+                "sequence_epoch,processed_at,cancellation_reconciliation_status) "
+                "VALUES (?,?,?,?,?,?, 'canceled',?,'processed',?,1,?,'pending')",
+                (BOT_IDENTITY, update_id, user_id, "a" * 64, "hmac-sha256-v1",
+                 "V1", timestamp, INITIAL_CHARGE_ID, timestamp),
+            )
+        connection.commit()
+
+    first_page = update_service.scan_pending_canceled_subscription_reconciliations(limit=2)
+    second_page = update_service.scan_pending_canceled_subscription_reconciliations(
+        after=first_page[-1], limit=2,
+    )
+    assert [(item.user_id, item.update_id) for item in first_page] == [
+        (USER_ID, 1601), (USER_ID, 1602),
+    ]
+    assert [(item.user_id, item.update_id) for item in second_page] == [
+        (OTHER_USER_ID, 1603),
+    ]
+    assert set(first_page[0].__dataclass_fields__) == {
+        "user_id", "bot_identity", "update_id", "state", "received_at",
+    }
+
+
+def test_deterministic_reconciliation_gap_is_parked_and_removed_from_scan(update_db: Path):
+    assert _record_update(update_id=1604, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1604, user_id=USER_ID,
+    ) == "processed"
+
+    assert update_service.reconcile_canceled_subscription_operation(
+        bot_identity=BOT_IDENTITY, update_id=1604, user_id=USER_ID,
+    ) == "no_matching_cancellation_operation"
+    marker = _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status,cancellation_reconciliation_reason "
+        "FROM telegram_subscription_update_inbox WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1604),
+    )
+    assert tuple(marker) == ("needs_review", "no_matching_cancellation_operation")
+    assert all(
+        item.update_id != 1604
+        for item in update_service.scan_pending_canceled_subscription_reconciliations()
+    )
+
+
+def test_reconciliation_marker_failure_rolls_back_external_operation_and_audit(update_db: Path):
+    _seed_cancellation_operation(update_db, running=True)
+    assert _record_update(update_id=1605, state="canceled") == "inserted"
+    assert update_service.apply_subscription_update(
+        bot_identity=BOT_IDENTITY, update_id=1605, user_id=USER_ID,
+    ) == "processed"
+    before_audit = _one(update_db, "SELECT COUNT(*) FROM external_operation_audit_events")[0]
+
+    with closing(_connect(update_db)) as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_cancellation_reconciliation_marker "
+            "BEFORE UPDATE OF cancellation_reconciliation_status "
+            "ON telegram_subscription_update_inbox BEGIN "
+            "SELECT RAISE(ABORT, 'forced marker failure'); END"
+        )
+        connection.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="forced marker failure"):
+        update_service.reconcile_canceled_subscription_operation(
+            bot_identity=BOT_IDENTITY, update_id=1605, user_id=USER_ID,
+        )
+
+    assert _one(
+        update_db,
+        "SELECT cancellation_reconciliation_status FROM telegram_subscription_update_inbox "
+        "WHERE bot_identity=? AND update_id=?",
+        (BOT_IDENTITY, 1605),
+    )[0] == "pending"
+    assert _one(
+        update_db,
+        "SELECT status FROM external_operations WHERE operation_type=?",
+        (CANCEL_OPERATION_TYPE,),
+    )[0] == "running"
+    assert _one(update_db, "SELECT COUNT(*) FROM external_operation_audit_events")[0] == before_audit
