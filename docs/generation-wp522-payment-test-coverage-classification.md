@@ -19,7 +19,7 @@
 - **4 теста (37–40)** проверяют orchestration handler `commercial._buy` через текущие импортированные границы `reserve_payment_invoice_operation`, `start_payment_invoice_operation`, `finish_payment_invoice_operation`. WP521 исправил именно этот набор. Эти тесты проверяют последовательность и отображение исходов handler-а, но подменяют сервисы и не проверяют их реальные транзакции.
 - **2 теста (46, 48)** вызывают актуальный `payment_confirmation_service.settle_telegram_payment_event` и проверяют, что несовпадающие renewal evidence не меняют существующее entitlement. Это текущий UoW service-level путь.
 
-Итого: 41 тест относится к legacy/direct-storage или старому review entry point; 4 — к handler orchestration с подменёнными текущими service boundaries; 2 — к актуальному fenced settlement service; 1 из оставшихся 48? Нет: указанные группы суммируются в 48 (20 + 3 + 9 + 10 + 4 + 2 = 48).
+Итого: 42 теста относятся к legacy/direct-storage или старому review entry point; 4 — к handler orchestration с подменёнными текущими service boundaries; 2 — к актуальному fenced settlement service. Все группы вместе составляют 48 тестов (20 + 3 + 9 + 10 + 4 + 2 = 48).
 
 ## Проверка устаревших monkeypatch-атрибутов
 
