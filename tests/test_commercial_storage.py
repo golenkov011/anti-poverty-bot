@@ -13,6 +13,7 @@ from external_operation import build_external_reference_digest
 from sqlite_migrations import apply_sqlite_migrations
 from models import UserAnswers
 from diagnostic import diagnose
+from user_authorization_fence import AuthorizationFenceConflict
 from commercial_storage import (
     delete_account_data,
     accept_terms,
@@ -3391,7 +3392,7 @@ def test_orphan_stars_refund_marker_is_rejected_after_account_close_fence(commer
 
     commercial_storage.begin_account_close(user_id)
 
-    with pytest.raises(RuntimeError, match="blocked by the authorization fence"):
+    with pytest.raises(AuthorizationFenceConflict, match="blocked by the authorization fence"):
         record_orphan_star_payment_for_refund(
             "orphan-after-close", user_id, "orphan-payload", 500
         )
