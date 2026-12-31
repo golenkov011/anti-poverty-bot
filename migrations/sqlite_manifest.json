@@ -37,6 +37,13 @@
       "predecessor_schema_version": 4,
       "schema_version": 5,
       "sha256": "6b28bdb7451e31fb1656ea6eb72eb5031576c98cd2366908261924a4bf28ca61"
+    },
+    {
+      "migration_key": "20270101_001_processed_canceled_reconciliation",
+      "file": "sqlite_processed_canceled_reconciliation_v6.sql",
+      "predecessor_schema_version": 5,
+      "schema_version": 6,
+      "sha256": "067a7d53e1eb2fe6b4c453898132c4922d1e00adbb2ab80dc37fc08da93baed3"
     }
   ]
 }

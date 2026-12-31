@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SUPPORTED_SCHEMA_VERSION = 5
+SUPPORTED_SCHEMA_VERSION = 6
 _KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
 _REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
 _REQUIRED_EXTERNAL_OPERATION_TABLES = {
@@ -206,7 +206,8 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             "bot_identity", "update_id", "user_id", "payload_digest",
             "digest_algorithm_version", "digest_key_version", "state", "received_at",
             "status", "chain_initial_charge_id", "sequence_epoch", "failure_reason",
-            "processed_at",
+            "processed_at", "cancellation_reconciliation_status",
+            "cancellation_reconciliation_reason",
         }
         if inbox_columns != required_inbox_columns:
             raise SQLiteSchemaReadinessError(
@@ -261,6 +262,41 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
                     f"Telegram subscription-update index is missing or incompatible: {index_name}"
                 )
 
+        reconciliation_index_name = "idx_telegram_subscription_update_canceled_reconciliation_pending"
+        reconciliation_index_owner = connection.execute(
+            "SELECT tbl_name,sql FROM sqlite_master WHERE type='index' AND name=?",
+            (reconciliation_index_name,),
+        ).fetchone()
+        reconciliation_index_columns = tuple(
+            row["name"] for row in connection.execute(
+                f"PRAGMA index_info({reconciliation_index_name})"
+            )
+        )
+        reconciliation_index_definition = next(
+            (row for row in connection.execute(
+                "PRAGMA index_list(telegram_subscription_update_inbox)"
+            ) if row["name"] == reconciliation_index_name),
+            None,
+        )
+        reconciliation_index_sql = " ".join(
+            (reconciliation_index_owner["sql"] or "").casefold().split()
+        ) if reconciliation_index_owner else ""
+        if (
+            reconciliation_index_owner is None
+            or reconciliation_index_owner["tbl_name"] != "telegram_subscription_update_inbox"
+            or reconciliation_index_definition is None
+            or reconciliation_index_definition["unique"] != 0
+            or reconciliation_index_definition["partial"] != 1
+            or reconciliation_index_columns != (
+                "received_at", "user_id", "bot_identity", "update_id"
+            )
+            or "where status='processed' and state='canceled' "
+               "and cancellation_reconciliation_status='pending'" not in reconciliation_index_sql
+        ):
+            raise SQLiteSchemaReadinessError(
+                "Telegram canceled-reconciliation index is missing or incompatible"
+            )
+
         inbox_schema_row = connection.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' "
             "AND name='telegram_subscription_update_inbox'"
@@ -282,6 +318,8 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             "state in ('active', 'canceled', 'failed')",
             "status in ('received', 'processed', 'needs_review')",
             "status = 'processed' and processed_at is not null",
+            "cancellation_reconciliation_status in ('not_applicable', 'pending', 'completed', 'needs_review')",
+            "cancellation_reconciliation_reason is null or cancellation_reconciliation_reason in",
             "length(trim(received_at)) > 0",
         )
         conflict_contract = (
@@ -312,6 +350,22 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             "OR status NOT IN ('received','processed','needs_review') "
             "OR (status='received' AND processed_at IS NOT NULL) "
             "OR (status='processed' AND processed_at IS NULL) "
+            "OR cancellation_reconciliation_status NOT IN "
+            "('not_applicable','pending','completed','needs_review') "
+            "OR (cancellation_reconciliation_status != 'not_applicable' "
+            "AND (status != 'processed' OR state != 'canceled')) "
+            "OR (cancellation_reconciliation_status='needs_review' "
+            "AND cancellation_reconciliation_reason IS NULL) "
+            "OR (cancellation_reconciliation_status!='needs_review' "
+            "AND cancellation_reconciliation_reason IS NOT NULL) "
+            "OR (cancellation_reconciliation_reason IS NOT NULL AND "
+            "cancellation_reconciliation_reason NOT IN "
+            "('receipt_mismatch','receipt_not_processed_canceled',"
+            "'receipt_missing_chain_sequence','receipt_hmac_key_unavailable',"
+            "'chain_mismatch','earlier_receipt_key_unavailable',"
+            "'earlier_receipt_pending','local_cancellation_not_confirmed',"
+            "'no_matching_cancellation_operation','operation_identity_mismatch',"
+            "'operation_not_reconcilable','identity_alias_conflict')) "
             "OR (sequence_epoch IS NOT NULL AND "
             "(typeof(sequence_epoch) != 'integer' OR sequence_epoch <= 0)) "
             "LIMIT 1"
