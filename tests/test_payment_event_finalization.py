@@ -1372,6 +1372,7 @@ def test_renewal_recovery_fence_blocks_preparation_and_claim(payment_db):
         charge_id2, 9001
     ) is None
 
+
 def test_renewal_recovery_rejects_initial_charge_relabelled_as_renewal(payment_db):
     first_charge_id = "charge-recovery-original"
     renewal_charge_id = "charge-recovery-later"
