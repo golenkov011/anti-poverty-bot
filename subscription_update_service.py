@@ -22,6 +22,7 @@ from external_operation import (
 from external_operation_coordinator import ExternalOperationCoordinator
 from payment_hmac_keyring import load_payment_hmac_keyring
 from sqlite_payment_capabilities import create_sqlite_transaction_manager
+from transaction_uow import SubscriptionUpdateRecoveryCandidate
 from storage import _backend
 
 
@@ -94,7 +95,7 @@ def record_subscription_update(
 
 def scan_pending_subscription_update_recovery_candidates(
     *, after_user_id: int | None = None, limit: int = 25,
-):
+) -> tuple[SubscriptionUpdateRecoveryCandidate, ...]:
     """Return one oldest pending receipt per user using a read-only bounded scan."""
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer between 1 and 100")

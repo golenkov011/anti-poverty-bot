@@ -3,9 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 import postgres_transaction_session as postgres_session
-from transaction_uow import (
-    SubscriptionUpdateRecoveryScanCapability, TransactionPurpose, UserDataCapabilitySet,
-)
+from transaction_uow import TransactionPurpose, UserDataCapabilitySet
 
 
 class _Status:

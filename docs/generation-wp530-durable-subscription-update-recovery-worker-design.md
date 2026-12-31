@@ -104,6 +104,6 @@ Use independent database connections and deterministic barriers for concurrency 
 
 ## 7. Boundaries
 
-This document is a source-grounded design, not an implementation. No schema migration is required for the proposed read-only scan because all candidate fields and the `received` status already exist. No lease or attempt columns are proposed.
+This document is the design baseline. WP531 implements only the read-only scan contract and SQLite adapter. The scan reuses the existing `(user_id, status, received_at, update_id)` index and existing inbox fields, so no schema migration or lease/attempt columns are required. The implementation returns one oldest pending receipt per user, paged by user ID; it does not globally sort users by receipt timestamp.
 
-The current adapter is SQLite-only. No PostgreSQL parity is claimed. No live database, Telegram, provider, Actions, production configuration, merge, or deployment is touched by this design.
+The scan adapter remains SQLite-only. PostgreSQL explicitly fails closed until a reviewed scan adapter and parity tests exist. No live database, Telegram, provider, Actions, production configuration, merge, or deployment is touched by the design or WP531.
