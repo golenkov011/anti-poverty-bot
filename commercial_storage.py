@@ -1145,9 +1145,8 @@ def list_confirmed_payment_reviews(user_id: int | None = None, limit: int = 100)
 
 def prepare_payment_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact first-payment recovery only under an open authorization fence."""
-    if not charge_id or type(admin_id) is not int or not isinstance(bot_identity, str) or not bot_identity:
+    if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid payment recovery identity")
-    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
@@ -3756,9 +3755,8 @@ def mark_payment_refunded(charge_id: str) -> bool:
 
 def prepare_payment_renewal_recovery_confirmation(charge_id: str, admin_id: int):
     """Prepare exact renewal recovery only under an open authorization fence."""
-    if not charge_id or type(admin_id) is not int or not isinstance(bot_identity, str) or not bot_identity:
+    if not charge_id or type(admin_id) is not int:
         raise ValueError("Invalid renewal recovery identity")
-    keys = _payment_recovery_hmac_keys()
     with _payment_recovery_transaction_manager().payment_recovery_unit_of_work() as uow:
         user_id = uow.recovery.get_user_id(charge_id=charge_id)
         if user_id is None:
