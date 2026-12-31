@@ -19,6 +19,27 @@ def payment_db(tmp_path, monkeypatch):
     cs.init_commercial_db()
 
 
+def _stub_invoice_operation(monkeypatch, commercial):
+    """Stub the current payment-operation service boundary used by /buy."""
+    calls = {"finish": []}
+
+    def reserve(**kwargs):
+        calls["reserve"] = kwargs
+        return "operation-id"
+
+    def start(**kwargs):
+        calls["start"] = kwargs
+        return "lease-token", 1
+
+    def finish(**kwargs):
+        calls["finish"].append(kwargs)
+
+    monkeypatch.setattr(commercial, "reserve_payment_invoice_operation", reserve)
+    monkeypatch.setattr(commercial, "start_payment_invoice_operation", start)
+    monkeypatch.setattr(commercial, "finish_payment_invoice_operation", finish)
+    return calls
+
+
 def _seed_confirmed_first_payment(
     user_id=7001,
     charge_id="charge-exact-1",
@@ -1018,9 +1039,7 @@ def test_buy_invoice_creation_failure_marks_intent_failed(monkeypatch):
         return False
     monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
     monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
-    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
-    failed = []
-    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    operation_calls = _stub_invoice_operation(monkeypatch, commercial)
 
     async def fail_invoice(**kwargs):
         import commercial
@@ -1034,8 +1053,10 @@ def test_buy_invoice_creation_failure_marks_intent_failed(monkeypatch):
         answer=lambda *args, **kwargs: asyncio.sleep(0),
     )
     asyncio.run(commercial._buy(message, "helper"))
-    assert len(failed) == 1
-    assert failed[0].startswith("ab:helper:7022:")
+    assert len(operation_calls["finish"]) == 1
+    finished = operation_calls["finish"][0]
+    assert finished["target"].name == "RETRYABLE_FAILURE"
+    assert finished["payload"].startswith("ab:helper:7022:")
 
 
 @pytest.mark.parametrize(
@@ -1065,9 +1086,7 @@ def test_buy_uncertain_invoice_creation_keeps_intent_pending(
 
     monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
     monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
-    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
-    failed = []
-    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    operation_calls = _stub_invoice_operation(monkeypatch, commercial)
     calls = []
 
     async def fail_invoice(**kwargs):
@@ -1087,7 +1106,9 @@ def test_buy_uncertain_invoice_creation_keeps_intent_pending(
     asyncio.run(commercial._buy(message, "helper"))
 
     assert len(calls) == 1
-    assert failed == []
+    assert len(operation_calls["finish"]) == 1
+    assert operation_calls["finish"][0]["target"].name == "UNKNOWN"
+    assert operation_calls["finish"][0]["payload"] is None
     assert len(answers) == 1
     assert "/paysupport" in answers[0][0][0]
 
@@ -1107,9 +1128,7 @@ def test_buy_message_delivery_failure_keeps_intent_pending(monkeypatch):
         return False
     monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
     monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
-    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
-    failed = []
-    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    operation_calls = _stub_invoice_operation(monkeypatch, commercial)
     created = []
     async def create_invoice(**kwargs):
         created.append(kwargs["payload"])
@@ -1126,7 +1145,8 @@ def test_buy_message_delivery_failure_keeps_intent_pending(monkeypatch):
     )
     asyncio.run(commercial._buy(message, "helper"))
     assert len(created) == 1
-    assert failed == []
+    assert len(operation_calls["finish"]) == 1
+    assert operation_calls["finish"][0]["target"].name == "SUCCEEDED"
     assert answers == 2
 
 
@@ -1145,9 +1165,7 @@ def test_buy_successful_delivery_keeps_intent_pending(monkeypatch):
         return False
     monkeypatch.setattr(commercial, "_has_unrecorded_paid_invoice", no_orphan)
     monkeypatch.setattr(commercial, "_plan_price", lambda plan: 300)
-    monkeypatch.setattr(commercial, "create_payment_intent", lambda *args: True)
-    failed = []
-    monkeypatch.setattr(commercial, "mark_payment_intent_failed", failed.append)
+    operation_calls = _stub_invoice_operation(monkeypatch, commercial)
     async def create_invoice(**kwargs):
         return "https://t.me/$test-invoice"
     answers = []
@@ -1159,7 +1177,8 @@ def test_buy_successful_delivery_keeps_intent_pending(monkeypatch):
         answer=answer,
     )
     asyncio.run(commercial._buy(message, "helper"))
-    assert failed == []
+    assert len(operation_calls["finish"]) == 1
+    assert operation_calls["finish"][0]["target"].name == "SUCCEEDED"
     assert len(answers) == 1
 
 
