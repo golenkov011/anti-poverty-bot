@@ -1031,7 +1031,10 @@ def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
         "is_first_recurring": 1,
         "expires_at": "2027-01-21T00:00:00+00:00",
         "status": "needs_review",
-        "failure_reason": "activation conflict",
+        "failure_reason": (
+            "Admin payment event review; actor_ref=hmac-sha256-v1:V1:private-actor-fingerprint; "
+            "request_ref=hmac-sha256-v1:V1:private-request-fingerprint"
+        ),
         "received_at": "2026-12-22T09:00:00+00:00",
     }]
     calls = []
@@ -1051,6 +1054,11 @@ def test_payment_events_command_is_admin_only_and_read_only(monkeypatch):
     assert "inbox-admin-charge" in admin.answers[0]
     assert "inbox-admin-payload" not in admin.answers[0]
     assert "Payload:" not in admin.answers[0]
+    assert "Платёж направлен на ручную проверку" in admin.answers[0]
+    assert "actor_ref=" not in admin.answers[0]
+    assert "request_ref=" not in admin.answers[0]
+    assert "private-actor-fingerprint" not in admin.answers[0]
+    assert "private-request-fingerprint" not in admin.answers[0]
     assert "Только чтение" in admin.answers[0]
     assert bot.cancellations == []
     assert bot.refunds == []
