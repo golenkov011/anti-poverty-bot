@@ -2212,7 +2212,7 @@ async def admin_payment_recovery_pending(message: Message):
         )
     if len(rows) > 20:
         lines.append("Показаны первые 20 записей из 100.")
-    await message.answer("\n".join(lines))
+    await message.answer("\n".join(lines)[:3900])
 
 
 @router.message(Command("payment_recover"))
