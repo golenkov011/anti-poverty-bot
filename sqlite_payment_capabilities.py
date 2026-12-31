@@ -1097,6 +1097,47 @@ class SQLitePaymentRefundCapability:
         if not isinstance(snapshot.charge_id, str) or not snapshot.charge_id or len(snapshot.charge_id) > 512:
             raise ValueError("refund snapshot charge_id must be bounded and non-empty")
 
+    def record_orphan_star_payment_for_refund(
+        self, *, charge_id: str, user_id: int, payload: str, amount: int,
+        now: datetime,
+    ) -> bool:
+        if (
+            not isinstance(charge_id, str) or not charge_id or len(charge_id) > 512
+            or not isinstance(payload, str) or not payload or len(payload) > 512
+            or type(user_id) is not int or user_id <= 0
+            or type(amount) is not int or amount <= 0
+        ):
+            raise ValueError("Invalid orphan Stars payment identity")
+        self._require_payment_lock(user_id)
+        if self._order.fence_dispatch_blocked is not False:
+            raise AuthorizationFenceConflict(
+                "orphan Stars refund marker is blocked by the authorization fence"
+            )
+        now_text = _dump_dt(now)
+        cursor = self._connection.execute(
+            "SELECT user_id,payload,currency,amount FROM payments WHERE charge_id=?",
+            (charge_id,),
+        )
+        existing = _row_dict(cursor, cursor.fetchone())
+        if existing is not None:
+            if (
+                existing["user_id"] != user_id
+                or existing["payload"] != payload
+                or existing["currency"] != "XTR"
+                or existing["amount"] != amount
+            ):
+                raise ValueError(
+                    "Orphan Stars charge conflicts with the local payment ledger"
+                )
+            return True
+        self._connection.execute(
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at) "
+            "VALUES (?,?,?,'unmatched','XTR',?, 'paid',?)",
+            (charge_id, payload, user_id, amount, now_text),
+        )
+        return True
+
     def get_payment_for_refund(
         self, *, user_id: int, charge_id: str
     ) -> RefundPaymentSnapshot | None:

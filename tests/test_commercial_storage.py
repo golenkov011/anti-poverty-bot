@@ -3354,7 +3354,17 @@ def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db
     charge = "orphan-refund-marker"
     user_id = 8827
     payload = "orphan-refund-payload"
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,1,0,'authorized_restore',?)",
+            (user_id, utc_now().isoformat()),
+        )
     assert record_orphan_star_payment_for_refund(charge, user_id, payload, 777)
+    assert record_orphan_star_payment_for_refund(charge, user_id, payload, 777)
+    with pytest.raises(ValueError, match="conflicts with the local payment ledger"):
+        record_orphan_star_payment_for_refund(charge, user_id, "different-payload", 777)
     payment = get_payment_by_charge_id(charge)
     assert payment["plan"] == "unmatched"
     assert payment["currency"] == "XTR"
@@ -3367,6 +3377,73 @@ def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db
     assert mark_payment_refunded(charge)
     assert get_payment_by_charge_id(charge)["status"] == "refunded"
     assert not has_unresolved_payment_activity(user_id)
+
+
+def test_orphan_stars_refund_marker_is_rejected_after_account_close_fence(commercial_db):
+    user_id = 8830
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,1,0,'authorized_restore',?)",
+            (user_id, utc_now().isoformat()),
+        )
+
+    commercial_storage.begin_account_close(user_id)
+
+    with pytest.raises(RuntimeError, match="blocked by the authorization fence"):
+        record_orphan_star_payment_for_refund(
+            "orphan-after-close", user_id, "orphan-payload", 500
+        )
+    assert get_payment_by_charge_id("orphan-after-close") is None
+
+
+def test_orphan_stars_refund_marker_serializes_before_concurrent_account_close(commercial_db):
+    user_id = 8831
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,1,0,'authorized_restore',?)",
+            (user_id, utc_now().isoformat()),
+        )
+
+    manager = commercial_storage._payment_recovery_transaction_manager()
+    close_started = Event()
+
+    def close_account():
+        close_started.set()
+        return commercial_storage.begin_account_close(user_id)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with manager.payment_refund_unit_of_work() as uow:
+            fence = uow.authorization_fence.lock_authorization_fence(user_id)
+            assert fence.dispatch_blocked is False
+            uow.payment.lock_payment_scope(user_id)
+            assert uow.refund.record_orphan_star_payment_for_refund(
+                charge_id="orphan-before-close",
+                user_id=user_id,
+                payload="orphan-before-close-payload",
+                amount=650,
+                now=utc_now(),
+            )
+            close_future = executor.submit(close_account)
+            assert close_started.wait(timeout=2)
+
+        closed_fence = close_future.result(timeout=5)
+        assert closed_fence.dispatch_blocked is True
+
+    payment = get_payment_by_charge_id("orphan-before-close")
+    assert payment is not None
+    assert payment["plan"] == "unmatched"
+    assert payment["status"] == "paid"
+    with storage.get_db() as conn:
+        fence = conn.execute(
+            "SELECT dispatch_blocked,reason FROM user_authorization_fences WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    assert fence["dispatch_blocked"] == 1
+    assert fence["reason"] == "account_close"
 
 
 def test_stale_payment_event_reconciles_only_when_exact_entitlement_exists(commercial_db):

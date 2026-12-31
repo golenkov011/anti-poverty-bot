@@ -140,6 +140,13 @@ class RefundChainCandidate:
 class PaymentRefundCapability(Protocol):
     """Narrow payment-ledger mutations for a caller-owned refund UoW."""
 
+    def record_orphan_star_payment_for_refund(
+        self, *, charge_id: str, user_id: int, payload: str, amount: int,
+        now: datetime,
+    ) -> bool:
+        """Insert an unmatched refund-only marker after fence and payment locks."""
+        ...
+
     def get_payment_for_refund(
         self, *, user_id: int, charge_id: str
     ) -> RefundPaymentSnapshot | None:
