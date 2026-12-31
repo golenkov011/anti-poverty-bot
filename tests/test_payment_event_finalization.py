@@ -10,6 +10,7 @@ import pytest
 import storage
 import commercial_storage as cs
 import payment_confirmation_service as payment_confirmation
+import subscription_update_service as subscription_updates
 
 
 @pytest.fixture
@@ -1317,6 +1318,52 @@ def test_confirmed_renewal_recovery_updates_subscription_and_chain_atomically(pa
     assert review["status"] == "resolved"
     assert confirmation is None
 
+
+
+def test_renewal_recovery_uses_exact_processed_hmac_provider_receipt(payment_db, monkeypatch):
+    first_charge_id, _latest_charge_id, charge_id, _expiry = (
+        _seed_recoverable_renewal("provider-receipt", 7034)
+    )
+    monkeypatch.setenv("PAYMENT_HMAC_ACTIVE_KEY_VERSION", "V1")
+    monkeypatch.setenv("PAYMENT_HMAC_KEY_V1", "11" * 32)
+
+    assert subscription_updates.record_subscription_update(
+        bot_identity="test-bot",
+        update_id=731004,
+        user_id=7034,
+        invoice_payload="payload-recovery-provider-receipt",
+        state="canceled",
+    ) == "inserted"
+    assert subscription_updates.apply_subscription_update(
+        bot_identity="test-bot",
+        update_id=731004,
+        user_id=7034,
+    ) == "processed"
+
+    with storage.get_db() as conn:
+        receipt = conn.execute(
+            "SELECT status,chain_initial_charge_id,sequence_epoch "
+            "FROM telegram_subscription_update_inbox "
+            "WHERE bot_identity=? AND update_id=?",
+            ("test-bot", 731004),
+        ).fetchone()
+    assert receipt["status"] == "processed"
+    assert receipt["chain_initial_charge_id"] == first_charge_id
+    assert receipt["sequence_epoch"] == 1
+
+    assert cs.prepare_payment_renewal_recovery_confirmation(charge_id, 9001)
+    assert cs.claim_payment_recovery_confirmation(
+        charge_id, 9001, auto_renew=False, bot_identity="test-bot"
+    ) is True
+    assert cs.recover_confirmed_renewal_payment(
+        charge_id, 9001, bot_identity="test-bot"
+    ) is True
+
+    subscription = cs.get_subscription(7034)
+    chain = cs.get_telegram_subscription_chain(first_charge_id)
+    assert subscription["auto_renew"] == 0
+    assert chain["auto_renew"] == "disabled"
+    assert chain["last_charge_id"] == charge_id
 
 def test_renewal_recovery_claim_and_replay_are_one_shot(payment_db):
     first_charge_id, _latest_charge_id, charge_id, _expiry = (
