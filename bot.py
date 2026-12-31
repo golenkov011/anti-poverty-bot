@@ -1,15 +1,31 @@
 import logging
+import math
+import re
+import sqlite3
+from decimal import Decimal
+from dataclasses import replace
+
 from aiogram import Router, F
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from storage import init_db, get_user, save_user
-from diagnostic import diagnose
+
+from storage import (
+    complete_diagnostic,
+    delete_progress,
+    get_progress,
+    get_user,
+    ProgressDataError,
+    save_progress,
+    save_user,
+)
+from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import UserAnswers
 
 logging.basicConfig(level=logging.INFO)
 router = Router()
+
 
 class DiagnosticForm(StatesGroup):
     income = State()
@@ -23,110 +39,402 @@ class DiagnosticForm(StatesGroup):
     impulse = State()
     stability = State()
 
+
+STEP_CONFIG = {
+    "income": (
+        DiagnosticForm.income,
+        "Вопрос 1/10: Какой твой среднемесячный доход? (введи число, например 50000)",
+    ),
+    "essential": (
+        DiagnosticForm.essential,
+        "Вопрос 2/10: Обязательные расходы (аренда, еда, транспорт)?",
+    ),
+    "discretionary": (
+        DiagnosticForm.discretionary,
+        "Вопрос 3/10: Необязательные расходы (развлечения, хобби)?",
+    ),
+    "debt": (
+        DiagnosticForm.debt,
+        "Вопрос 4/10: Платежи по долгам/кредитам в месяц? (если нет, введи 0)",
+    ),
+    "savings": (
+        DiagnosticForm.savings,
+        "Вопрос 5/10: Сколько у тебя сбережений? (введи число)",
+    ),
+    "overdue": (
+        DiagnosticForm.overdue,
+        "Вопрос 6/10: Есть ли просроченные платежи? Ответь Да или Нет.",
+    ),
+    "tracking": (
+        DiagnosticForm.tracking,
+        "Вопрос 7/10: Ведёшь ли учёт расходов? Ответь Да или Нет.",
+    ),
+    "budget": (
+        DiagnosticForm.budget,
+        "Вопрос 8/10: Планируешь ли месячный бюджет? Ответь Да или Нет.",
+    ),
+    "impulse": (
+        DiagnosticForm.impulse,
+        "Вопрос 9/10: Бывают ли импульсивные покупки? Ответь Да или Нет.",
+    ),
+    "stability": (
+        DiagnosticForm.stability,
+        "Вопрос 10/10: Насколько стабилен твой доход? Ответь Стабильный или Нестабильный.",
+    ),
+}
+
+
+def parse_yes_no(value: object):
+    """Return a boolean for Russian yes/no answers, or None if invalid."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().casefold()
+    if normalized == "да":
+        return True
+    if normalized == "нет":
+        return False
+    return None
+
+
+def parse_income_stability(value: object):
+    """Normalize Russian income-stability answers, or return None if invalid."""
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().casefold()
+    if normalized == "стабильный":
+        return "стабильный"
+    if normalized == "нестабильный":
+        return "нестабильный"
+    return None
+
+
+def format_amount(value: float) -> str:
+    """Format a money amount with Russian separators and no redundant decimals."""
+    formatted = f"{value:,.2f}".replace(",", " ").replace(".", ",")
+    return formatted.rstrip("0").rstrip(",")
+
+
+def format_percent(value: float) -> str:
+    """Format a ratio as a percentage without overflowing binary floats."""
+    percentage = Decimal(str(value)) * Decimal("100")
+    return f"{percentage:,.0f}%".replace(",", " ")
+
+
 def get_kb(*buttons: str) -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=b)] for b in buttons], resize_keyboard=True)
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=button)] for button in buttons],
+        resize_keyboard=True,
+    )
+
+
+async def persist_progress(message: Message, answers: UserAnswers, next_step: str) -> bool:
+    """Save progress before advancing the in-memory conversation state."""
+    try:
+        save_progress(answers, next_step)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot save diagnostic progress for user %s", answers.user_id
+        )
+        await message.answer(
+            "Не удалось сохранить ответ из-за временной ошибки базы данных. "
+            "Текущий вопрос не изменён — повтори ответ немного позже."
+        )
+        return False
+    return True
+
 
 @router.message(Command("start"))
-async def cmd_start(message: Message):
-    await message.answer("Привет! Я проанализирую твои финансы. Нажми кнопку ниже.", reply_markup=get_kb("Начать диагностику"))
+async def cmd_start(message: Message, state: FSMContext):
+    # The FSM state is in RAM; saved progress remains in SQLite and can be resumed.
+    await state.clear()
+    await message.answer(
+        "Привет! Я проанализирую твои финансы. Нажми кнопку ниже.",
+        reply_markup=get_kb("Начать диагностику"),
+    )
+
 
 @router.message(Command("info"))
 async def cmd_info(message: Message):
     await message.answer("10 вопросов -> анализ данных -> план действий.")
 
+@router.message(Command("cancel"))
+async def cmd_cancel(message: Message, state: FSMContext):
+    try:
+        delete_progress(message.from_user.id)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot cancel diagnostic progress for user %s", message.from_user.id
+        )
+        await message.answer(
+            "Не удалось отменить диагностику из-за ошибки базы данных. "
+            "Сохранённый прогресс не удалён; попробуй ещё раз позже."
+        )
+        return
+    await state.clear()
+    await message.answer(
+        "Текущая диагностика отменена. Нажми кнопку, чтобы начать заново.",
+        reply_markup=get_kb("Начать диагностику"),
+    )
+
+
 @router.message(F.text == "Начать диагностику")
 async def start_diag(message: Message, state: FSMContext):
-    user = get_user(message.from_user.id)
-    await state.update_data(user_answers=user)
-    await message.answer("Вопрос 1/10: Какой твой среднемесячный доход? (введи число, например 50000)")
-    await state.set_state(DiagnosticForm.income)
+    # Prevent a second button press from restarting or duplicating the active question.
+    if await state.get_state() is not None:
+        await message.answer(
+            "Диагностика уже идёт. Ответь на текущий вопрос или отправь /cancel."
+        )
+        return
 
-async def process_number(message: Message, state: FSMContext, field: str, next_state: State, next_text: str):
+    user_id = message.from_user.id
     try:
-        val = float(message.text.replace(" ", "").replace(",", ".").replace("₽", "").replace("руб", ""))
-        if val < 0:
-            raise ValueError
+        progress = get_progress(user_id)
+        if progress is not None and progress.current_step not in STEP_CONFIG:
+            raise ProgressDataError("Saved diagnostic step is unknown")
+    except sqlite3.Error:
+        logging.exception("Cannot read diagnostic progress for user %s", user_id)
+        await message.answer(
+            "Временная ошибка базы данных. Сохранённые ответы не удалены. "
+            "Попробуй нажать кнопку ещё раз позже."
+        )
+        return
+    except ProgressDataError:
+        logging.exception("Cannot restore diagnostic progress for user %s", user_id)
+        await message.answer(
+            "Не удалось безопасно восстановить незавершённую диагностику. "
+            "Сохранённые данные не удалены. Если хочешь начать заново, "
+            "отправь /cancel, затем нажми «Начать диагностику»."
+        )
+        return
+
+    if progress is not None:
+        answers = progress
+        step = progress.current_step
+        prompt = "Продолжим диагностику с сохранённого шага.\n" + STEP_CONFIG[step][1]
+    else:
+        answers = UserAnswers(user_id=user_id)
+        step = "income"
+        prompt = STEP_CONFIG[step][1]
+        if not await persist_progress(message, answers, step):
+            return
+
+    await state.update_data(user_answers=answers)
+    await state.set_state(STEP_CONFIG[step][0])
+    await message.answer(prompt)
+
+
+
+def parse_money(value: object) -> float:
+    """Parse a non-negative finite amount in a common Russian number format."""
+    if not isinstance(value, str):
+        raise ValueError("Amount must be text")
+
+    normalized = value.strip().lower()
+    for suffix in ("руб.", "руб", "₽"):
+        if normalized.endswith(suffix):
+            normalized = normalized[:-len(suffix)].strip()
+            break
+
+    # Spaces are allowed only as correct thousands separators.
+    grouped = r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+"
+    plain = r"\d+"
+    decimal = r"(?:[,.]\d*)?"
+    leading_decimal = r"[,.]\d+"
+    if not re.fullmatch(rf"(?:{grouped}|{plain}){decimal}|{leading_decimal}", normalized):
+        raise ValueError("Amount has an invalid format")
+
+    amount_text = re.sub(r"[ \u00a0\u202f]", "", normalized).replace(",", ".")
+    amount = float(amount_text)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("Amount must be finite and non-negative")
+    return amount
+
+async def process_number(
+    message: Message,
+    state: FSMContext,
+    field: str,
+    next_state: State,
+    next_step: str,
+    next_text: str,
+):
+    try:
+        value = parse_money(message.text)
     except ValueError:
-        return await message.answer("Введи положительное число. Пример: 50000")
+        return await message.answer(
+            "Введи конечное число не меньше нуля. Пример: 50000"
+        )
+
     data = await state.get_data()
-    setattr(data["user_answers"], field, val)
-    await state.update_data(user_answers=data["user_answers"])
-    await message.answer(next_text)
+    answers = replace(data["user_answers"])
+    setattr(answers, field, value)
+    if next_step not in STEP_CONFIG:
+        raise ValueError(f"Unknown diagnostic step: {next_step}")
+    if not await persist_progress(message, answers, next_step):
+        return
+    await state.update_data(user_answers=answers)
     await state.set_state(next_state)
+    await message.answer(next_text)
+
 
 @router.message(DiagnosticForm.income)
 async def p_income(message: Message, state: FSMContext):
-    await process_number(message, state, "income", DiagnosticForm.essential, "Вопрос 2/10: Обязательные расходы (аренда, еда, транспорт)?")
+    await process_number(
+        message, state, "income", DiagnosticForm.essential,
+        "essential", STEP_CONFIG["essential"][1],
+    )
+
 
 @router.message(DiagnosticForm.essential)
 async def p_essential(message: Message, state: FSMContext):
-    await process_number(message, state, "essential_expenses", DiagnosticForm.discretionary, "Вопрос 3/10: Необязательные расходы (развлечения, хобби)?")
+    await process_number(
+        message, state, "essential_expenses", DiagnosticForm.discretionary,
+        "discretionary", STEP_CONFIG["discretionary"][1],
+    )
+
 
 @router.message(DiagnosticForm.discretionary)
 async def p_discretionary(message: Message, state: FSMContext):
-    await process_number(message, state, "discretionary_expenses", DiagnosticForm.debt, "Вопрос 4/10: Платежи по долгам/кредитам в месяц? (если нет, введи 0)")
+    await process_number(
+        message, state, "discretionary_expenses", DiagnosticForm.debt,
+        "debt", STEP_CONFIG["debt"][1],
+    )
+
 
 @router.message(DiagnosticForm.debt)
 async def p_debt(message: Message, state: FSMContext):
-    await process_number(message, state, "debt_payment", DiagnosticForm.savings, "Вопрос 5/10: Сколько у тебя сбережений? (введи число)")
+    await process_number(
+        message, state, "debt_payment", DiagnosticForm.savings,
+        "savings", STEP_CONFIG["savings"][1],
+    )
+
 
 @router.message(DiagnosticForm.savings)
 async def p_savings(message: Message, state: FSMContext):
-    await process_number(message, state, "savings", DiagnosticForm.overdue, "Вопрос 6/10: Есть ли просроченные платежи?")
+    await process_number(
+        message, state, "savings", DiagnosticForm.overdue,
+        "overdue", STEP_CONFIG["overdue"][1],
+    )
+
 
 @router.message(DiagnosticForm.overdue)
 async def p_overdue(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    data["user_answers"].has_overdue = (message.text == "Да")
-    await state.update_data(user_answers=data["user_answers"])
-    await message.answer("Вопрос 7/10: Ведёшь ли учёт расходов?")
+    answers = replace(data["user_answers"])
+    answers.has_overdue = answer
+    if not await persist_progress(message, answers, "tracking"):
+        return
+    await state.update_data(user_answers=answers)
     await state.set_state(DiagnosticForm.tracking)
+    await message.answer(STEP_CONFIG["tracking"][1])
+
 
 @router.message(DiagnosticForm.tracking)
 async def p_tracking(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    data["user_answers"].tracks_expenses = (message.text == "Да")
-    await state.update_data(user_answers=data["user_answers"])
-    await message.answer("Вопрос 8/10: Планируешь ли месячный бюджет?")
+    answers = replace(data["user_answers"])
+    answers.tracks_expenses = answer
+    if not await persist_progress(message, answers, "budget"):
+        return
+    await state.update_data(user_answers=answers)
     await state.set_state(DiagnosticForm.budget)
+    await message.answer(STEP_CONFIG["budget"][1])
+
 
 @router.message(DiagnosticForm.budget)
 async def p_budget(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    data["user_answers"].has_budget = (message.text == "Да")
-    await state.update_data(user_answers=data["user_answers"])
-    await message.answer("Вопрос 9/10: Бывают ли импульсивные покупки?")
+    answers = replace(data["user_answers"])
+    answers.has_budget = answer
+    if not await persist_progress(message, answers, "impulse"):
+        return
+    await state.update_data(user_answers=answers)
     await state.set_state(DiagnosticForm.impulse)
+    await message.answer(STEP_CONFIG["impulse"][1])
+
 
 @router.message(DiagnosticForm.impulse)
 async def p_impulse(message: Message, state: FSMContext):
-    if message.text not in ["Да", "Нет"]:
+    answer = parse_yes_no(message.text)
+    if answer is None:
         return await message.answer("Ответь Да или Нет")
     data = await state.get_data()
-    data["user_answers"].impulse_spending = (message.text == "Да")
-    await state.update_data(user_answers=data["user_answers"])
-    await message.answer("Вопрос 10/10: Насколько стабилен твой доход?")
+    answers = replace(data["user_answers"])
+    answers.impulse_spending = answer
+    if not await persist_progress(message, answers, "stability"):
+        return
+    await state.update_data(user_answers=answers)
     await state.set_state(DiagnosticForm.stability)
+    await message.answer(STEP_CONFIG["stability"][1])
+
 
 @router.message(DiagnosticForm.stability)
 async def p_stability(message: Message, state: FSMContext):
-    if message.text not in ["Стабильный", "Нестабильный"]:
+    stability = parse_income_stability(message.text)
+    if stability is None:
         return await message.answer("Ответь Стабильный или Нестабильный")
+
     data = await state.get_data()
-    answers = data["user_answers"]
-    answers.income_stability = message.text.lower()
-    save_user(answers)
-    result = diagnose(answers)
-    
-    text = f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\nУровень риска: {result.level}\nБаланс: {int(result.balance)} руб/мес\nДолговая нагрузка: {int(result.debt_ratio*100)}%\nРезерв: {round(result.reserve_months, 1)} мес.\n\n{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
-    for i, action in enumerate(result.plan, 1):
-        text += f"{i}. {action}\n"
-        
-    await message.answer(text, reply_markup=get_kb("Начать диагностику"))
+    answers = replace(data["user_answers"])
+    answers.income_stability = stability
+    answers.current_step = "complete"
+
+    # Calculate first: invalid data must never replace the last completed profile.
+    try:
+        result = diagnose(answers)
+    except (TypeError, ValueError, OverflowError):
+        logging.exception(
+            "Cannot calculate diagnostic for user %s", answers.user_id
+        )
+        await message.answer(
+            "Не удалось рассчитать результат из-за некорректных данных. "
+            "Сохранённый предыдущий профиль не изменён. Обратись в поддержку."
+        )
+        return
+
+    try:
+        complete_diagnostic(answers)
+    except sqlite3.Error:
+        logging.exception(
+            "Cannot complete diagnostic for user %s", answers.user_id
+        )
+        await message.answer(
+            "Не удалось сохранить итог диагностики из-за ошибки базы данных. "
+            "Ответы сохранены на предыдущем шаге; повтори последний ответ позже."
+        )
+        return
+
+    reserve_display = (
+        f"{round(result.reserve_months, 1)} мес."
+        if result.reserve_months is not None
+        else "не рассчитан: обязательные расходы не указаны или равны нулю"
+    )
+    debt_display = (
+        format_percent(result.debt_ratio)
+        if result.debt_ratio is not None
+        else "не рассчитывается (доход равен нулю)"
+    )
+    result_text = (
+        f"РЕЗУЛЬТАТ ДИАГНОСТИКИ\n\n"
+        f"Уровень риска: {RISK_LEVEL_LABELS[result.level]}\n"
+        f"Баланс: {format_amount(result.balance)} руб/мес\n"
+        f"Долговая нагрузка: {debt_display}\n"
+        f"Резерв: {reserve_display}\n\n"
+        f"{result.summary}\n\nПЛАН ДЕЙСТВИЙ:\n"
+    )
+    for index, action in enumerate(result.plan, 1):
+        result_text += f"{index}. {action}\n"
+
+    await message.answer(
+        result_text,
+        reply_markup=get_kb("Начать диагностику"),
+    )
     await state.clear()

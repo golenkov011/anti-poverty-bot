@@ -1,0 +1,328 @@
+import sqlite3
+
+from models import UserAnswers
+import storage
+
+
+def test_new_user_has_default_answers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+
+    user = storage.get_user(123)
+
+    assert user.user_id == 123
+    assert user.income == 0
+    assert user.current_step == "start"
+
+
+def test_save_and_reload_preserves_all_answer_fields(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    original = UserAnswers(
+        user_id=456,
+        income=70_000,
+        essential_expenses=20_000,
+        discretionary_expenses=5_000,
+        debt_payment=80_000,
+        savings=15_000,
+        has_overdue=True,
+        tracks_expenses=True,
+        has_budget=False,
+        impulse_spending=True,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+
+    storage.save_user(original)
+    restored = storage.get_user(456)
+
+    assert restored == original
+
+
+def test_saving_again_replaces_previous_user_record(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    storage.save_user(UserAnswers(user_id=789, income=100))
+
+    storage.save_user(UserAnswers(user_id=789, income=200))
+
+    assert storage.get_user(789).income == 200
+
+
+def test_progress_survives_reload_without_overwriting_completed_profile(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    completed = UserAnswers(user_id=321, income=90_000, current_step="complete")
+    storage.save_user(completed)
+
+    partial = UserAnswers(
+        user_id=321,
+        income=70_000,
+        essential_expenses=20_000,
+        income_stability="нестабильный",
+    )
+    storage.save_progress(partial, "discretionary")
+
+    restored = storage.get_progress(321)
+
+    assert restored == UserAnswers(
+        user_id=321,
+        income=70_000,
+        essential_expenses=20_000,
+        income_stability="нестабильный",
+        current_step="discretionary",
+    )
+    assert storage.get_user(321) == completed
+
+
+def test_progress_is_isolated_by_user_id(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    storage.save_progress(UserAnswers(user_id=1, income=10), "essential")
+    storage.save_progress(UserAnswers(user_id=2, income=20), "debt")
+
+    assert storage.get_progress(1).income == 10
+    assert storage.get_progress(1).current_step == "essential"
+    assert storage.get_progress(2).income == 20
+    assert storage.get_progress(2).current_step == "debt"
+
+
+def test_delete_progress_does_not_delete_completed_profile(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    completed = UserAnswers(user_id=654, income=55_000, current_step="complete")
+    storage.save_user(completed)
+    storage.save_progress(UserAnswers(user_id=654, income=60_000), "savings")
+
+    storage.delete_progress(654)
+
+    assert storage.get_progress(654) is None
+    assert storage.get_user(654) == completed
+
+
+def test_init_db_preserves_existing_user_data_and_adds_progress_table(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    connection = sqlite3.connect("users_data.db")
+    connection.execute(
+        "CREATE TABLE user_answers ("
+        "user_id INTEGER PRIMARY KEY, income REAL DEFAULT 0, "
+        "essential_expenses REAL DEFAULT 0, discretionary_expenses REAL DEFAULT 0, "
+        "debt_payment REAL DEFAULT 0, savings REAL DEFAULT 0, "
+        "has_overdue INTEGER DEFAULT 0, tracks_expenses INTEGER DEFAULT 0, "
+        "has_budget INTEGER DEFAULT 0, impulse_spending INTEGER DEFAULT 0, "
+        "income_stability TEXT DEFAULT 'stable', current_step TEXT DEFAULT 'start')"
+    )
+    connection.execute(
+        "INSERT INTO user_answers (user_id, income, current_step) VALUES (777, 42000, 'complete')"
+    )
+    connection.commit()
+    connection.close()
+
+    storage.init_db()
+
+    assert storage.get_user(777) == UserAnswers(
+        user_id=777, income=42_000, current_step="complete"
+    )
+    storage.save_progress(UserAnswers(user_id=777, income=43_000), "essential")
+    assert storage.get_progress(777).income == 43_000
+
+
+def test_complete_diagnostic_atomically_replaces_profile_and_clears_progress(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    previous = UserAnswers(user_id=987, income=50_000, current_step="complete")
+    storage.save_user(previous)
+    storage.save_progress(
+        UserAnswers(user_id=987, income=60_000, essential_expenses=20_000),
+        "discretionary",
+    )
+
+    completed = UserAnswers(
+        user_id=987,
+        income=80_000,
+        essential_expenses=25_000,
+        income_stability="нестабильный",
+        current_step="complete",
+    )
+    storage.complete_diagnostic(completed)
+
+    assert storage.get_user(987) == completed
+    assert storage.get_progress(987) is None
+
+
+def test_complete_diagnostic_rolls_back_profile_if_progress_cleanup_fails(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    previous = UserAnswers(user_id=6543, income=40_000, current_step="complete")
+    storage.save_user(previous)
+    storage.save_progress(UserAnswers(user_id=6543, income=70_000), "debt")
+
+    original_get_db = storage.get_db
+
+    class FailingConnection:
+        def __init__(self, conn):
+            self.conn = conn
+            self.row_factory = conn.row_factory
+
+        def execute(self, query, params=()):
+            if query.startswith("DELETE FROM diagnostic_progress"):
+                raise sqlite3.OperationalError("simulated cleanup failure")
+            return self.conn.execute(query, params)
+
+        def commit(self):
+            self.conn.commit()
+
+        def close(self):
+            self.conn.close()
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def failing_get_db():
+        conn = sqlite3.connect(storage.DB_PATH)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield FailingConnection(conn)
+        finally:
+            conn.close()
+
+    monkeypatch.setattr(storage, "get_db", failing_get_db)
+    try:
+        storage.complete_diagnostic(
+            UserAnswers(user_id=6543, income=99_000, current_step="complete")
+        )
+        assert False, "Expected the simulated cleanup failure"
+    except sqlite3.OperationalError:
+        pass
+
+    monkeypatch.setattr(storage, "get_db", original_get_db)
+    assert storage.get_user(6543) == previous
+    assert storage.get_progress(6543).income == 70_000
+
+
+def test_corrupt_progress_json_raises_specific_error_without_deleting_row(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (4321, "{broken json", "income"),
+        )
+        conn.commit()
+
+    try:
+        storage.get_progress(4321)
+        assert False, "Expected ProgressDataError"
+    except storage.ProgressDataError:
+        pass
+
+    with storage.get_db() as conn:
+        row = conn.execute(
+            "SELECT answers_json FROM diagnostic_progress WHERE user_id = ?",
+            (4321,),
+        ).fetchone()
+    assert row is not None
+    assert row["answers_json"] == "{broken json"
+
+
+def test_progress_with_mismatched_user_id_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+            "VALUES (?, ?, ?)",
+            (111, '{"user_id": 222}', "income"),
+        )
+        conn.commit()
+
+    try:
+        storage.get_progress(111)
+        assert False, "Expected ProgressDataError"
+    except storage.ProgressDataError:
+        pass
+
+
+
+def test_progress_rejects_invalid_financial_field_types_and_values(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+    valid = {
+        "user_id": 700,
+        "income": 70_000,
+        "essential_expenses": 20_000,
+        "discretionary_expenses": 5_000,
+        "debt_payment": 10_000,
+        "savings": 15_000,
+        "has_overdue": False,
+        "tracks_expenses": True,
+        "has_budget": True,
+        "impulse_spending": False,
+        "income_stability": "нестабильный",
+    }
+    invalid_payloads = []
+    for field, value in [
+        ("income", "70000"),
+        ("income", 10 ** 1000),
+        ("essential_expenses", True),
+        ("discretionary_expenses", -1),
+        ("debt_payment", float("inf")),
+        ("savings", float("nan")),
+        ("has_overdue", 0),
+        ("tracks_expenses", "yes"),
+        ("has_budget", 1),
+        ("impulse_spending", None),
+        ("income_stability", "sometimes"),
+        ("user_id", True),
+    ]:
+        invalid = dict(valid)
+        invalid["user_id"] = 700 + len(invalid_payloads)
+        invalid[field] = value
+        invalid_payloads.append(invalid)
+
+    for index, payload in enumerate(invalid_payloads):
+        user_id = payload["user_id"]
+        with storage.get_db() as conn:
+            conn.execute(
+                "INSERT INTO diagnostic_progress (user_id, answers_json, current_step) "
+                "VALUES (?, ?, ?)",
+                (user_id, json.dumps(payload), "income"),
+            )
+            conn.commit()
+
+        try:
+            storage.get_progress(user_id)
+            assert False, f"Expected invalid progress to be rejected: {payload}"
+        except storage.ProgressDataError:
+            pass
+
+        with storage.get_db() as conn:
+            row = conn.execute(
+                "SELECT user_id FROM diagnostic_progress WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        assert row is not None
+
+
+def test_progress_accepts_all_supported_income_stability_variants(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    storage.init_db()
+
+    for index, stability in enumerate(
+        ("stable", "unstable", "стабильный", "нестабильный", "нестабильная", " НЕСТАБИЛЬНАЯ "),
+        start=1,
+    ):
+        answers = UserAnswers(user_id=9000 + index, income_stability=stability)
+        storage.save_progress(answers, "stability")
+        restored = storage.get_progress(9000 + index)
+        assert restored is not None
+        assert restored.income_stability == stability
