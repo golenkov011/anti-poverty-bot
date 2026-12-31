@@ -1833,7 +1833,7 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert get_subscription(777) is not None
     chain = list_telegram_subscription_chains(777)[0]
     assert chain["state"] == "review_required"
-    assert "refund-charge" in chain["review_reason"]
+    assert "refund-charge" in get_telegram_subscription_chain(chain["initial_charge_id"])["review_reason"]
     assert mark_payment_refunded("refund-charge")
 
     # Refunding the charge that backs the current entitlement revokes it.
@@ -1843,7 +1843,7 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
     assert get_subscription(777) is None
     chain = list_telegram_subscription_chains(777)[0]
     assert chain["state"] == "review_required"
-    assert "refund-charge-renewal" in chain["review_reason"]
+    assert "refund-charge-renewal" in get_telegram_subscription_chain(chain["initial_charge_id"])["review_reason"]
 
 
 def test_existing_confirmed_review_conflict_is_not_reused_for_different_event(commercial_db):
