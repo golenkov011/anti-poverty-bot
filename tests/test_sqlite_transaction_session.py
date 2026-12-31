@@ -41,6 +41,9 @@ class _PaymentIntents:
 
 
 class _Refund:
+    def record_orphan_star_payment_for_refund(self, **kwargs):
+        return True
+
     def get_payment_for_refund(self, **kwargs):
         return None
 

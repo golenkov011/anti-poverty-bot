@@ -77,6 +77,7 @@ def test_refund_capability_is_narrow_and_does_not_expose_raw_connection():
         if not name.startswith("_")
     }
     assert methods == {
+        "record_orphan_star_payment_for_refund",
         "get_payment_for_refund",
         "list_refund_chain_candidates",
         "mark_refund_pending",
