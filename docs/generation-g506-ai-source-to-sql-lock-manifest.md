@@ -134,7 +134,7 @@ Critical handoff:
 
 Caller: `commercial.py:4237-4243` after the provider returns.
 
-The live route calls `settle_ai_request_by_id()`, which delegates to `_finish_ai_request()` in `commercial_storage.py:2840-2910` (current exact function range should be read with the source file; the relevant implementation begins at the `_finish_ai_request` definition).
+The live route calls `settle_ai_request_by_id()`, which delegates to `_finish_ai_request()` in `commercial_storage.py:2837-2901`; wrappers are at `2902-2916`.
 
 SQLite branch:
 1. Opens a separate storage connection.
@@ -179,9 +179,9 @@ The answer text is not persisted by this path. Delivery authorization is a separ
 
 Caller surfaces:
 - `commercial.py:1914-1955` — `/ai_requests_pending` read-only queue.
-- `commercial.py:1958 onward` — `/ai_request_review` preparation.
-- `commercial.py:2010 onward` — `/confirm_ai_request` claim and reconcile.
-- `commercial_storage.py:2960-3190` — storage functions (see individual function definitions).
+- `commercial.py:1958-2008` — `/ai_request_review` preparation.
+- `commercial.py:2010-2055` — `/confirm_ai_request` claim and reconcile.
+- `commercial_storage.py:2971-3157` — storage functions; exact ranges are listed below.
 
 ### R0 — read-only pending queue
 
@@ -207,7 +207,7 @@ PostgreSQL legacy branch:
 
 ### R2 — claim confirmation
 
-The claim operation conditionally updates `ai_request_reconciliation_confirmations` for the exact `request_id`, `admin_id`, pending state and freshness cutoff. This is a separate transaction from preparation and reconciliation. The conditional UPDATE is the write/claim point; there is no preceding explicit `SELECT FOR UPDATE` in the claim helper.
+Storage helper: `commercial_storage.py:3037-3066`. The claim operation conditionally updates `ai_request_reconciliation_confirmations` for the exact `request_id`, `admin_id`, pending state and freshness cutoff. This is a separate transaction from preparation and reconciliation. The conditional UPDATE is the write/claim point; there is no preceding explicit `SELECT FOR UPDATE` in the claim helper.
 
 ### R3 — apply reconciliation
 
