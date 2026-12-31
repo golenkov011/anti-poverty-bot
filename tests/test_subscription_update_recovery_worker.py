@@ -152,3 +152,32 @@ def test_recovery_worker_runs_second_pass_even_if_first_pass_raises(monkeypatch)
     monkeypatch.setattr(worker, "run_processed_canceled_reconciliation_cycle", run_second)
     worker.run_subscription_update_recovery_passes(page_size=10, max_candidates=10)
     assert calls == ["t1-t2", "processed-canceled"]
+
+
+def test_processed_canceled_reconciliation_cycle_returns_cursor_for_next_bounded_cycle(
+    monkeypatch,
+):
+    first = _candidate(10, 100, "canceled")
+    second = _candidate(20, 200, "canceled")
+    scan_calls = []
+
+    def scan(*, after, limit):
+        scan_calls.append((after, limit))
+        if after is None:
+            return (first, second)
+        return ()
+
+    monkeypatch.setattr(worker, "scan_pending_canceled_subscription_reconciliations", scan)
+    monkeypatch.setattr(
+        worker, "reconcile_canceled_subscription_operation",
+        lambda **_kwargs: "reconciled",
+    )
+
+    first_cycle = worker.run_processed_canceled_reconciliation_cycle(max_candidates=1)
+    assert first_cycle.next_cursor is first
+    second_cycle = worker.run_processed_canceled_reconciliation_cycle(
+        max_candidates=1, after=first_cycle.next_cursor,
+    )
+    assert scan_calls == [(None, 1), (first, 1)]
+    assert second_cycle.attempted == 0
+    assert second_cycle.next_cursor is None
