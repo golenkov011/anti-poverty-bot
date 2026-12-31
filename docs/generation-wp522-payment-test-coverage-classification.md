@@ -12,14 +12,14 @@
 
 В файле 48 тестов. Классификация по фактическим вызовам:
 
-- **20 тестов (1–20)** проверяют прежний прямой финализатор `commercial_storage.mark_telegram_payment_event_processed` и связанные legacy storage helpers. Они полезны как регрессионные/совместимые проверки старого механизма, но не доказывают работу текущего fenced settlement UoW.
-- **3 теста (21–23)** вызывают `payment_confirmation_service.review_telegram_payment_event`. Это отдельный старый review entry point; их нельзя приравнивать к актуальному административному пути `admin_payment_event_review_service.promote_payment_event_to_review` и его Fence-first capability.
-- **9 тестов (24–32)** проверяют прежний прямой `commercial_storage.reconcile_payment_event_as_processed`. Они не являются доказательством работы текущего fenced reconciliation service.
-- **10 тестов (33–36, 41–45, 47)** проверяют старые прямые storage-функции подготовки/восстановления failed-intent и renewal recovery. Их следует сохранить как legacy compatibility coverage до отдельного решения о миграции/удалении; не считать покрытием новых purpose-bound UoW.
+- **20 тестов (1–20)** проверяют прежний прямой финализатор `commercial_storage.mark_telegram_payment_event_processed` и связанные legacy storage helpers. Это legacy/direct-storage coverage, а не текущий fenced settlement UoW.
+- **3 теста (21–23)** вызывают `payment_confirmation_service.review_telegram_payment_event`. Этот метод уже открывает fenced payment UoW и вызывает settlement capability; это сервисное UoW-покрытие старой review-операции, а не прямой SQL и не замена отдельным тестам административного review service.
+- **9 тестов (24–32)** проверяют прежний прямой `commercial_storage.reconcile_payment_event_as_processed`. Они не доказывают работу текущего fenced reconciliation service.
+- **10 тестов (33–36, 41–45, 47)** вызывают модульные функции `commercial_storage.prepare/recover_payment...`, но эти функции в текущей ветке делегируют в `payment_recovery_unit_of_work`, берут Authorization Fence и payment scope до recovery capability. Поэтому это действующее fenced UoW-покрытие восстановления, а не legacy direct-SQL coverage. В WP523 исправлены устаревшие аргументы и неэффективная инъекция сбоя.
 - **4 теста (37–40)** проверяют orchestration handler `commercial._buy` через текущие импортированные границы `reserve_payment_invoice_operation`, `start_payment_invoice_operation`, `finish_payment_invoice_operation`. WP521 исправил именно этот набор. Эти тесты проверяют последовательность и отображение исходов handler-а, но подменяют сервисы и не проверяют их реальные транзакции.
 - **2 теста (46, 48)** вызывают актуальный `payment_confirmation_service.settle_telegram_payment_event` и проверяют, что несовпадающие renewal evidence не меняют существующее entitlement. Это текущий UoW service-level путь.
 
-Итого: 42 теста относятся к legacy/direct-storage или старому review entry point; 4 — к handler orchestration с подменёнными текущими service boundaries; 2 — к актуальному fenced settlement service. Все группы вместе составляют 48 тестов (20 + 3 + 9 + 10 + 4 + 2 = 48).
+Итого: 29 тестов относятся к legacy/direct-storage (20 + 9); 13 тестов проверяют текущие fenced UoW-сервисы (3 review + 10 recovery); 4 — handler orchestration с подменёнными текущими service boundaries; 2 — актуальный fenced settlement. Все группы составляют 48 тестов.
 
 ## Проверка устаревших monkeypatch-атрибутов
 
@@ -44,6 +44,10 @@
 - `tests/test_commercial_invoice_link_flow.py` и `tests/test_successful_payment_handler.py` — обработчики Telegram, но с подменой service boundaries.
 
 Это наличие тестов в репозитории, а не утверждение, что они были запущены в WP522.
+
+## Уточнение после WP523
+
+Первоначальная версия этого аудита ошибочно отнесла 10 recovery tests к legacy/direct-storage только потому, что они вызывают wrapper-функции из `commercial_storage.py`. Повторная проверка реализации показала, что эти wrappers делегируют в `payment_recovery_unit_of_work` и используют Fence-first порядок. Классификация выше исправлена. В WP523 дополнительно устранены две stale API calls и устаревший failure-injection spy.
 
 ## Выводы и дальнейшие действия
 
