@@ -1336,7 +1336,7 @@ def test_renewal_recovery_claim_and_replay_are_one_shot(payment_db):
     assert cs.recover_confirmed_renewal_payment(
         charge_id, 9001, bot_identity="test-bot"
     ) is True
-    with pytest.raises(ValueError, match="Renewal recovery evidence is missing"):
+    with pytest.raises(ValueError, match="Renewal recovery was not confirmed by this administrator"):
         cs.recover_confirmed_renewal_payment(
             charge_id, 9001, bot_identity="test-bot"
         )
@@ -1361,7 +1361,8 @@ def test_renewal_recovery_fence_blocks_preparation_and_claim(payment_db):
             "SELECT status FROM payment_recovery_confirmations WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
-    assert confirmation["status"] == "pending"
+    # Account-close lifecycle intentionally deletes recovery confirmations.
+    assert confirmation is None
 
     _first2, _latest2, charge_id2, _expiry2 = _seed_recoverable_renewal(
         "fence-before-prepare", 7033
