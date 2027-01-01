@@ -399,6 +399,7 @@ def test_unrecorded_paid_stars_invoice_is_detected(monkeypatch):
         lambda payload: {
             "user_id": 777,
             "currency": "XTR",
+            "plan": "helper",
             "amount": 300,
             "status": "expired",
         },
