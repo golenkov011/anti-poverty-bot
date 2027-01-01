@@ -75,7 +75,7 @@ def _manager(tmp_path):
                 FOREIGN KEY(external_operation_id) REFERENCES external_operations(operation_id)
             );
             INSERT INTO user_authorization_fences VALUES
-                (7,0,1,NULL,'2026-12-30T10:00:00Z');
+                (7,1,0,'authorized_restore','2026-12-30T10:00:00Z');
             INSERT INTO privacy_acceptances VALUES (7,'privacy-v1');
             INSERT INTO subscriptions VALUES (7,'active','2027-01-30T00:00:00Z');
             """
