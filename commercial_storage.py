@@ -1574,15 +1574,18 @@ def finish_chain_cancel_confirmation(
 
 
 def list_chain_cancel_confirmations(limit: int = 100):
-    """Read-only operator queue for pending or uncertain chain cancellation attempts."""
+    """Read-only operator queue for pending attempts whose owner may still act."""
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError("Confirmation limit must be between 1 and 500")
     with get_db() as conn:
         return _execute(
             conn,
-            "SELECT initial_charge_id,user_id,admin_id,created_at,status "
-            "FROM subscription_cancel_confirmations "
-            "WHERE status IN ('pending','processing') ORDER BY created_at LIMIT ?",
+            "SELECT c.initial_charge_id,c.user_id,c.admin_id,c.created_at,c.status "
+            "FROM subscription_cancel_confirmations c "
+            "WHERE c.status IN ('pending','processing') "
+            "AND NOT EXISTS (SELECT 1 FROM user_authorization_fences f "
+            "WHERE f.user_id=c.user_id AND f.dispatch_blocked=1) "
+            "ORDER BY c.created_at LIMIT ?",
             (limit,),
         ).fetchall()
 
