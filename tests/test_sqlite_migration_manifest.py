@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import sqlite3
 from pathlib import Path
 
 
@@ -185,3 +186,46 @@ def test_processed_canceled_reconciliation_migration_is_additive_and_backfills_p
     assert "where status='processed'" in sql
     assert "insert into schema_migrations" not in sql
     assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+
+
+def test_processed_canceled_reconciliation_migration_backfills_only_processed_canceled_rows(
+    tmp_path,
+):
+    database = tmp_path / "wp533-backfill.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "CREATE TABLE telegram_subscription_update_inbox ("
+            "bot_identity TEXT NOT NULL, update_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+            "payload_digest TEXT NOT NULL, digest_algorithm_version TEXT NOT NULL, "
+            "digest_key_version TEXT NOT NULL, state TEXT NOT NULL, received_at TEXT NOT NULL, "
+            "status TEXT NOT NULL, chain_initial_charge_id TEXT, sequence_epoch INTEGER, "
+            "failure_reason TEXT, processed_at TEXT, PRIMARY KEY(bot_identity,update_id))"
+        )
+        connection.executemany(
+            "INSERT INTO telegram_subscription_update_inbox "
+            "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,processed_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [
+                ("bot", 1, 101, "a" * 64, "hmac-sha256-v1", "V1", "canceled",
+                 "2027-01-01T00:00:00Z", "processed", "2027-01-01T00:01:00Z"),
+                ("bot", 2, 102, "b" * 64, "hmac-sha256-v1", "V1", "active",
+                 "2027-01-01T00:00:00Z", "processed", "2027-01-01T00:01:00Z"),
+                ("bot", 3, 103, "c" * 64, "hmac-sha256-v1", "V1", "canceled",
+                 "2027-01-01T00:00:00Z", "received", None),
+            ],
+        )
+        migration = (MIGRATIONS / "sqlite_processed_canceled_reconciliation_v6.sql").read_text(
+            encoding="utf-8"
+        )
+        connection.executescript(migration)
+        rows = connection.execute(
+            "SELECT update_id,cancellation_reconciliation_status "
+            "FROM telegram_subscription_update_inbox ORDER BY update_id"
+        ).fetchall()
+        assert rows == [(1, "pending"), (2, "not_applicable"), (3, "not_applicable")]
+        index = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' "
+            "AND name='idx_telegram_subscription_update_canceled_reconciliation_pending'"
+        ).fetchone()
+        assert index is not None
