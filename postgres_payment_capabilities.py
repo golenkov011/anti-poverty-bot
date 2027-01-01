@@ -179,6 +179,10 @@ class PostgresPaymentExternalOperationCapability:
 
     def _read(self, operation_id: UUID) -> ExternalOperationRecord | None:
         self._active()
+        if self._order.fence_user_id is None or self._order.payment_user_id is None:
+            raise RuntimeError("payment scope must be locked before operation access")
+        if self._order.fence_user_id != self._order.payment_user_id:
+            raise RuntimeError("payment scope and authorization fence user do not match")
         if not isinstance(operation_id, UUID):
             raise TypeError("operation_id must be a UUID")
         row = self._connection.execute(
@@ -219,7 +223,13 @@ class PostgresPaymentExternalOperationCapability:
             (event.event_id,),
         ).fetchone()
         if existing is not None:
-            if tuple(existing.values()) != values[1:]:
+            existing_values = (
+                existing["operation_id"], existing["domain"], existing["action_code"],
+                existing["prior_status"], existing["resulting_status"],
+                existing["actor_ref_hash"], existing["evidence_ref_hash"],
+                existing["created_at"],
+            )
+            if existing_values != values[1:]:
                 raise ExternalOperationIdentityConflict(
                     "audit event ID already has different content"
                 )
