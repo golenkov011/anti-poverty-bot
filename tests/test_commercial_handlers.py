@@ -2495,7 +2495,8 @@ def test_saved_expense_analysis_can_be_viewed_and_deleted(monkeypatch):
     monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("view must not require an active subscription")))
     monkeypatch.setattr(commercial, "get_expense_breakdown", lambda _: {
         "items": [{"category": "Продукты", "amount_kopecks": 1200000}],
-        "updated_at": "2026-12-22T00:00:00+00:00",        "expires_at": "2027-01-21T00:00:00+00:00",
+        "updated_at": "2026-12-22T00:00:00+00:00",
+        "expires_at": "2027-01-21T00:00:00+00:00",
     })
     deleted = []
     monkeypatch.setattr(commercial, "delete_expense_breakdown", lambda user_id: deleted.append(user_id) or True)
@@ -3493,7 +3494,8 @@ def test_reminders_time_and_timezone_commands_update_paid_user_schedule(monkeypa
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     times, zones = [], []
-    monkeypatch.setattr(commercial, "set_reminder_daily_time", lambda user_id, value: times.append((user_id, value)))    monkeypatch.setattr(commercial, "set_reminder_timezone", lambda user_id, value: zones.append((user_id, value)))
+    monkeypatch.setattr(commercial, "set_reminder_daily_time", lambda user_id, value: times.append((user_id, value)))
+    monkeypatch.setattr(commercial, "set_reminder_timezone", lambda user_id, value: zones.append((user_id, value)))
     time_message = FakeMessage("/reminders time 08:45", FakeBot(), user_id=9125)
     zone_message = FakeMessage("/reminders timezone Europe/Riga", FakeBot(), user_id=9125)
     asyncio.run(commercial.reminders(time_message))
@@ -3992,7 +3994,8 @@ def test_external_operations_queue_is_admin_only_read_only_and_redacted(monkeypa
 
 
 def test_ops_status_is_admin_only_and_does_not_expose_queue_identifiers(monkeypatch):
-    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")    calls = []
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
+    calls = []
     monkeypatch.setattr(
         commercial,
         "get_operational_queue_summary",
