@@ -1647,8 +1647,9 @@ def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch)
     import asyncio
 
     disabled = []
+    monkeypatch.setattr(commercial, "cleanup_expired_expense_breakdowns", lambda: None)
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
+    monkeypatch.setattr(commercial, "authorize_paid_followup_delivery", lambda user_id: False)
     monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
     monkeypatch.setattr(commercial, "update_reminder_settings_uow", lambda user_id, *, enabled: disabled.append((user_id, enabled)))
 
