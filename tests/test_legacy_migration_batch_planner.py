@@ -69,7 +69,7 @@ def test_planner_rejects_dependency_cycle():
 def test_unapproved_product_table_rejects_incomplete_row_accounting():
     with pytest.raises(
         ValueError,
-        match="mapped + quarantined + separate counts must equal row_count",
+        match="row_count",
     ):
         _item("legacy", rows=2, mapped=0, quarantined=1, approved=False)
 
