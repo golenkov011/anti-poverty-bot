@@ -83,9 +83,56 @@ The `action_plan_revisions`, `plan_diagnostic_links`, `action_tasks`, `financial
 | Subscription cancellation | `payment_user_locks`, `telegram_subscription_chains`, `subscriptions`, `subscription_cancel_confirmations`, `external_operations` |
 | Admin payment recovery | `payment_user_locks`, `payment_recovery_confirmations`, `payments`, `telegram_subscription_chains`, `subscriptions`, `confirmed_payment_reviews` |
 
-Subscription-update inbox requires a separate source inventory and schema mapping. It is not to be silently conflated with `telegram_payment_events`.
+Subscription-update inbox has its own source-controlled SQLite v5 migration (G485) and is not to be silently conflated with `telegram_payment_events`. Its PostgreSQL mapping is specified below.
 
-## 7. Missing PostgreSQL schema artifacts
+## 7. Subscription-update inbox mapping
+
+The separate SQLite v5 migration defines two additional tables. Their PostgreSQL mapping must preserve the T1/T2 receipt contract and must not store raw invoice payloads.
+
+### 7.1 `telegram_subscription_update_inbox`
+
+| Column | Proposed PostgreSQL type | Nullability | Contract |
+|---|---|---|---|
+| `bot_identity` | TEXT | NOT NULL | trimmed, 1..80 chars |
+| `update_id` | BIGINT | NOT NULL | non-negative; part of composite PK |
+| `user_id` | BIGINT | NOT NULL | positive |
+| `payload_digest` | TEXT | NOT NULL | lowercase SHA-256 hex |
+| `digest_algorithm_version` | TEXT | NOT NULL | exact `hmac-sha256-v1` |
+| `digest_key_version` | TEXT | NOT NULL | trimmed, 1..80 chars |
+| `state` | TEXT | NOT NULL | `active`, `canceled`, `failed` |
+| `received_at` | TEXT | NOT NULL | canonical UTC timestamp |
+| `status` | TEXT | NOT NULL | `received`, `processed`, `needs_review`; default `received` |
+| `chain_initial_charge_id` | TEXT | nullable | non-empty when present |
+| `sequence_epoch` | BIGINT | nullable | positive when present |
+| `failure_reason` | TEXT | nullable | bounded by source contract |
+| `processed_at` | TEXT | nullable | required when status is processed |
+
+Primary key: (`bot_identity`, `update_id`).
+
+Preserve the status/time relation: RECEIVED requires no processed_at; PROCESSED requires processed_at; NEEDS_REVIEW preserves the existing source allowance. Do not store raw invoice payloads.
+
+### 7.2 `telegram_subscription_update_conflicts`
+
+| Column | Proposed PostgreSQL type | Nullability | Contract |
+|---|---|---|---|
+| `bot_identity` | TEXT | NOT NULL | trimmed, 1..80 chars |
+| `update_id` | BIGINT | NOT NULL | non-negative |
+| `user_id` | BIGINT | NOT NULL | positive |
+| `incoming_fingerprint` | TEXT | NOT NULL | lowercase SHA-256 hex |
+| `received_at` | TEXT | NOT NULL | canonical UTC timestamp |
+
+Primary key: (`bot_identity`, `update_id`, `incoming_fingerprint`).
+
+### 7.3 Required indexes
+
+Preserve the exact source order:
+- `idx_telegram_subscription_update_inbox_user_status_received_update`: inbox (`user_id,status,received_at,update_id`);
+- `idx_telegram_subscription_update_inbox_bot_user_received_update`: inbox (`bot_identity,user_id,received_at,update_id`);
+- `idx_telegram_subscription_update_conflicts_bot_user_update`: conflicts (`bot_identity,user_id,update_id`).
+
+The SQLite v5 migration is a source contract only. The PostgreSQL migration must be a separate additive artifact with its own immutable bytes, key, checksum and fingerprint scope.
+
+## 8. Missing PostgreSQL schema artifacts
 
 The current branch contains:
 - G374 Authorization Fence SQL;
@@ -95,7 +142,7 @@ The current branch contains:
 
 It does not contain a PostgreSQL migration/schema artifact for the nine commercial tables listed above. Therefore adapters depending on those tables may be designed and fake-driver tested, but they cannot be claimed PG17-integrated or runtime-ready. Do not write executable SQL or run migrations under this source-only authorization.
 
-## 8. Next safe implementation sequence
+## 9. Next safe implementation sequence
 
 1. Review G426 type choices, especially integer-to-BOOLEAN conversion and consent fields.
 2. Implement payment inbox receipt adapter against the proposed table mapping.
@@ -105,7 +152,7 @@ It does not contain a PostgreSQL migration/schema artifact for the nine commerci
 6. Implement refund and subscription application/cancellation in G422 dependency order.
 7. Only after a separately approved schema/migration and disposable target, run PG17 integration and concurrency/failure-injection tests.
 
-## 9. Non-actions
+## 10. Non-actions
 
 - No executable PostgreSQL DDL or migration was authored.
 - No Neon/PostgreSQL connection or catalog inspection occurred.
@@ -113,6 +160,6 @@ It does not contain a PostgreSQL migration/schema artifact for the nine commerci
 - No tests or GitHub Actions were run.
 - No runtime backend/configuration, merge, PR or deployment was changed.
 
-## 10. Verdict
+## 11. Verdict
 
 G426 establishes the table-level mapping required to begin source-only PostgreSQL payment adapters without guessing table names or silently altering existing storage semantics. The full payment/subscription family remains NOT READY until its schema artifacts, adapters, complete purpose-bound composition and PostgreSQL 17 integration evidence are available.
