@@ -35,6 +35,15 @@ def payment_db(tmp_path, monkeypatch):
         conn.commit()
 
 
+def _buy_after_explicit_consent(message, commercial):
+    message.text = commercial._recurring_consent_disclosure("helper", 300)
+    return asyncio.run(
+        commercial._buy(
+            message, "helper", recurring_consent_action_id="test-consent-action"
+        )
+    )
+
+
 def _stub_invoice_operation(monkeypatch, commercial):
     """Stub the current payment-operation service boundary used by /buy."""
     calls = {"finish": []}
@@ -1007,8 +1016,8 @@ def test_failed_intent_transition_rolls_back_with_recovery_failure(payment_db):
     with storage.get_db() as conn:
         conn.execute(
             """
-            CREATE TRIGGER fail_recovery_chain_update
-            BEFORE UPDATE OF last_charge_id ON telegram_subscription_chains
+            CREATE TRIGGER fail_recovery_chain_insert
+            BEFORE INSERT ON telegram_subscription_chains
             BEGIN
                 SELECT RAISE(ABORT, 'injected chain update failure');
             END
@@ -1073,7 +1082,7 @@ def test_buy_invoice_creation_failure_marks_intent_failed(monkeypatch):
         bot=SimpleNamespace(create_invoice_link=fail_invoice),
         answer=lambda *args, **kwargs: asyncio.sleep(0),
     )
-    asyncio.run(commercial._buy(message, "helper"))
+    _buy_after_explicit_consent(message, commercial)
     assert len(operation_calls["finish"]) == 1
     finished = operation_calls["finish"][0]
     assert finished["target"].name == "RETRYABLE_FAILURE"
@@ -1124,7 +1133,7 @@ def test_buy_uncertain_invoice_creation_keeps_intent_pending(
         bot=SimpleNamespace(create_invoice_link=fail_invoice),
         answer=answer,
     )
-    asyncio.run(commercial._buy(message, "helper"))
+    _buy_after_explicit_consent(message, commercial)
 
     assert len(calls) == 1
     assert len(operation_calls["finish"]) == 1
@@ -1164,7 +1173,7 @@ def test_buy_message_delivery_failure_keeps_intent_pending(monkeypatch):
         bot=SimpleNamespace(create_invoice_link=create_invoice),
         answer=fail_delivery,
     )
-    asyncio.run(commercial._buy(message, "helper"))
+    _buy_after_explicit_consent(message, commercial)
     assert len(created) == 1
     assert len(operation_calls["finish"]) == 1
     assert operation_calls["finish"][0]["target"].name == "SUCCEEDED"
@@ -1197,7 +1206,7 @@ def test_buy_successful_delivery_keeps_intent_pending(monkeypatch):
         bot=SimpleNamespace(create_invoice_link=create_invoice),
         answer=answer,
     )
-    asyncio.run(commercial._buy(message, "helper"))
+    _buy_after_explicit_consent(message, commercial)
     assert len(operation_calls["finish"]) == 1
     assert operation_calls["finish"][0]["target"].name == "SUCCEEDED"
     assert len(answers) == 1
