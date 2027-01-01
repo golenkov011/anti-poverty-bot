@@ -317,3 +317,19 @@ def test_reminder_operation_rejects_external_reference_alias_fields():
             reference_algorithm_version=digest.algorithm_version,
             reference_key_version=digest.key_version,
         )
+
+
+def test_leased_record_can_represent_missing_expiry_for_fail_closed_quarantine():
+    claimed, token = claim(new_external_operation(make_envelope()))
+    damaged = claimed.__class__(
+        envelope=claimed.envelope,
+        status=claimed.status,
+        attempt_count=claimed.attempt_count,
+        fencing_version=claimed.fencing_version,
+        created_at=claimed.created_at,
+        updated_at=claimed.updated_at,
+        lease_owner=claimed.lease_owner,
+        lease_token=token,
+        lease_expires_at=None,
+    )
+    assert damaged.lease_expires_at is None
