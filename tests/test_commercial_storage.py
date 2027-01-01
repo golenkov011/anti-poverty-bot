@@ -1790,15 +1790,6 @@ def test_payment_intent_and_subscription_activation_are_idempotent(commercial_db
     assert list_telegram_subscription_chains(123)[0]["auto_renew"] == "disabled"
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"user_id": 999},
-        {"plan": "premium"},
-        {"currency": "RUB"},
-        {"amount": 301},
-    ],
-)
 def test_subscription_cancellation_requires_exact_atomic_chain_match(commercial_db):
     user_id = 1234
     payload = "cancel-atomic-payload"
@@ -1856,6 +1847,15 @@ def test_subscription_chain_list_projection_excludes_internal_payload_and_reason
     assert "review_reason" not in rows[0].keys()
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"user_id": 999},
+        {"plan": "premium"},
+        {"currency": "RUB"},
+        {"amount": 301},
+    ],
+)
 def test_subscription_rejects_mismatched_payment_intent(commercial_db, kwargs):
     create_payment_intent(123, "helper", 300, "payload-123")
     values = {

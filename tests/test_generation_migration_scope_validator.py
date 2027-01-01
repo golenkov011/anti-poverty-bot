@@ -2,7 +2,7 @@ import pytest
 
 from legacy_generation_migration import LegacyTableClass
 from legacy_migration_batch_planner import LegacyTableBatchInput
-from generation_migration_scope_validator import validate_generation_migration_scope
+from tools.generation_migration_scope_validator import validate_generation_migration_scope
 
 
 def _manifest(*entries):
