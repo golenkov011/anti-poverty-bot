@@ -1512,9 +1512,14 @@ def test_first_payment_recovery_uses_retained_payment_consent_when_intent_eviden
     assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
     assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     assert get_subscription(user_id)["auto_renew"] == 1
-    payment = get_payment_by_charge_id(charge)
-    assert payment["recurring_consent_version"] == "2026-12-29-v1"
-    assert payment["recurring_consent_action_id"] == "retained-payment-consent"
+    with storage.get_db() as conn:
+        payment_consent = conn.execute(
+            "SELECT recurring_consent_version,recurring_consent_action_id "
+            "FROM payments WHERE charge_id=?",
+            (charge,),
+        ).fetchone()
+    assert payment_consent["recurring_consent_version"] == "2026-12-29-v1"
+    assert payment_consent["recurring_consent_action_id"] == "retained-payment-consent"
 
 
 def test_first_payment_recovery_rejects_mismatched_existing_chain_identity(commercial_db):
