@@ -143,8 +143,22 @@ class PostgresPaymentIntentReservationCapability:
             raise ValueError("amount must be a positive integer")
         if not isinstance(query_id, str) or not query_id or len(query_id) > 256:
             raise ValueError("query_id must be a bounded non-empty string")
-        if not isinstance(allowed_plans, tuple) or not allowed_plans:
-            raise ValueError("allowed_plans must be a non-empty tuple")
+        if (
+            not isinstance(allowed_plans, tuple)
+            or not allowed_plans
+            or any(not isinstance(plan, str) or not plan for plan in allowed_plans)
+        ):
+            raise ValueError("allowed_plans must be a non-empty tuple of plan codes")
+        if (
+            not isinstance(expected_recurring_consent_version, str)
+            or not expected_recurring_consent_version.strip()
+            or not isinstance(expected_recurring_consent_text_hash, str)
+            or len(expected_recurring_consent_text_hash) != 64
+            or any(character not in "0123456789abcdef" for character in expected_recurring_consent_text_hash)
+            or type(expected_recurring_consent_period_days) is not int
+            or expected_recurring_consent_period_days <= 0
+        ):
+            raise ValueError("expected recurring-consent evidence is invalid")
 
         now_text = self._timestamp(now)
         now_utc = now.astimezone(timezone.utc)
