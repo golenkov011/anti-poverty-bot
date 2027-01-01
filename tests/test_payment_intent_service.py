@@ -190,7 +190,7 @@ def test_reservation_creates_intent_and_prepared_operation_atomically(payment_db
     intent = _payment_intent(payment_db)
     operation = _operation(payment_db, operation_id)
 
-    assert intent["status"] == "expired"
+    assert intent["status"] == "pending"
     assert intent["user_id"] == USER_ID
     assert intent["amount"] == AMOUNT
     assert intent["recurring_consent_version"] == CONSENT_VERSION
