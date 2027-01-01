@@ -16,6 +16,31 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
 
 
+def _install_paid_followup_uow(monkeypatch, **methods):
+    calls = []
+
+    def record_method(name, callback):
+        def wrapped(**kwargs):
+            calls.append((name, kwargs))
+            return callback(**kwargs)
+        return wrapped
+
+    paid_followup = SimpleNamespace(**{
+        name: record_method(name, callback)
+        for name, callback in methods.items()
+    })
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(
+            lock_authorization_fence=lambda user_id: None,
+        ),
+        paid_followup=paid_followup,
+    )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda *_: True)
+    return calls
+
+
 def _install_paid_task_completion(monkeypatch, result):
     calls = []
 
@@ -2210,42 +2235,46 @@ def test_progress_command_requires_active_paid_subscription(monkeypatch):
     asyncio.run(commercial.show_progress(message))
 
     assert reads == []
-    assert any("платных тарифах" in answer for answer in message.answers)
+    assert any("действующее согласие" in answer.lower() and "платная подписка" in answer.lower() for answer in message.answers)
 
 
 def test_enabling_reminders_requires_active_paid_subscription(monkeypatch):
     writes = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
-    monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: writes.append(enabled))
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: None)
+    monkeypatch.setattr(
+        commercial, "update_reminder_settings_uow",
+        lambda user_id, **kwargs: writes.append((user_id, kwargs)),
+    )
     message = FakeMessage("/reminders on", FakeBot())
 
     asyncio.run(commercial.reminders(message))
 
     assert writes == []
-    assert any("платных тарифах" in answer for answer in message.answers)
+    assert any("доступно в платных тарифах" in answer for answer in message.answers)
 
 
 def test_disabling_reminders_remains_available_after_subscription_expiry(monkeypatch):
     writes = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
-    monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: writes.append(enabled))
+    monkeypatch.setattr(
+        commercial, "update_reminder_settings_uow",
+        lambda user_id, **kwargs: writes.append((user_id, kwargs)) or {"enabled": False},
+    )
     message = FakeMessage("/reminders off", FakeBot())
 
     asyncio.run(commercial.reminders(message))
 
-    assert writes == [False]
+    assert writes == [(9001, {"enabled": False})]
     assert any("выключены" in answer for answer in message.answers)
 
 
 def test_reminder_worker_disables_paid_reminders_after_subscription_expiry(monkeypatch):
     disabled = []
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
-    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: None)
-    monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
+    monkeypatch.setattr(commercial, "authorize_paid_followup_delivery", lambda user_id: False)
     monkeypatch.setattr(
-        commercial, "set_reminders",
-        lambda user_id, enabled: disabled.append((user_id, enabled)),
+        commercial, "update_reminder_settings_uow",
+        lambda user_id, **kwargs: disabled.append((user_id, kwargs.get("enabled"))),
     )
 
     async def stop_worker(_):
@@ -2266,11 +2295,7 @@ def test_reminder_worker_disables_paid_reminders_after_subscription_expiry(monke
 def test_reminder_worker_delivers_with_active_subscription(monkeypatch):
     advanced = []
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
-    monkeypatch.setattr(
-        commercial, "get_subscription",
-        lambda user_id: {"plan": "helper", "status": "active"},
-    )
+    monkeypatch.setattr(commercial, "authorize_paid_followup_delivery", lambda user_id: True)
     monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
     monkeypatch.setattr(commercial, "advance_reminder", lambda user_id: advanced.append(user_id))
 
@@ -2294,7 +2319,7 @@ def test_reminder_worker_delivers_task_specific_due_reminder(monkeypatch):
     advanced = []
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [])
     monkeypatch.setattr(
-        commercial, "get_due_task_reminders",
+        commercial, "get_due_task_reminder_candidates",
         lambda: [{
             "task_id": "task-due-1",
             "user_id": 9001,
@@ -2302,14 +2327,13 @@ def test_reminder_worker_delivers_task_specific_due_reminder(monkeypatch):
             "due_at": "2026-12-22T10:00:00+00:00",
         }],
     )
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(commercial, "authorize_paid_followup_delivery", lambda _: True)
     monkeypatch.setattr(
-        commercial, "get_subscription",
-        lambda _: {"plan": "helper", "status": "active"},
-    )
-    monkeypatch.setattr(
-        commercial, "is_task_reminder_due",
-        lambda user_id, task_id: (user_id, task_id) == (9001, "task-due-1"),
+        commercial, "get_task_reminder_delivery_snapshot",
+        lambda user_id, task_id: SimpleNamespace(
+            title="Проверить расходы",
+            due_at="2026-12-22T10:00:00+00:00",
+        ),
     )
     monkeypatch.setattr(
         commercial, "advance_task_reminder",
@@ -2346,12 +2370,10 @@ def test_task_reminder_is_not_advanced_when_entitlement_check_fails(monkeypatch)
             "due_at": "2026-12-22T10:00:00+00:00",
         }],
     )
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
-
-    def fail_subscription_lookup(_):
-        raise RuntimeError("storage unavailable")
-
-    monkeypatch.setattr(commercial, "get_subscription", fail_subscription_lookup)
+    monkeypatch.setattr(
+        commercial, "authorize_paid_followup_delivery",
+        lambda _: (_ for _ in ()).throw(RuntimeError("storage unavailable")),
+    )
     monkeypatch.setattr(
         commercial, "advance_task_reminder",
         lambda user_id, task_id: advanced.append((user_id, task_id)),
@@ -2473,7 +2495,7 @@ def test_expense_flow_collects_reports_and_persists_completed_breakdown(monkeypa
 
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
     saved = []
-    monkeypatch.setattr(commercial, "save_expense_breakdown", lambda user_id, items: saved.append((user_id, items)))
+    monkeypatch.setattr(commercial, "save_expense_breakdown_uow", lambda user_id, items: saved.append((user_id, items)) or {"saved": True})
 
     async def paid(*args, **kwargs):
         return True
@@ -2517,13 +2539,13 @@ def test_saved_expense_analysis_can_be_viewed_and_deleted(monkeypatch):
     async def paid(*args, **kwargs):
         return True
     monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("view must not require an active subscription")))
-    monkeypatch.setattr(commercial, "get_expense_breakdown", lambda _: {
+    monkeypatch.setattr(commercial, "get_expense_breakdown_uow", lambda _: {
         "items": [{"category": "Продукты", "amount_kopecks": 1200000}],
         "updated_at": "2026-12-22T00:00:00+00:00",
         "expires_at": "2027-01-21T00:00:00+00:00",
     })
     deleted = []
-    monkeypatch.setattr(commercial, "delete_expense_breakdown", lambda user_id: deleted.append(user_id) or True)
+    monkeypatch.setattr(commercial, "delete_expense_breakdown_uow", lambda user_id: deleted.append(user_id) or True)
     state = FSMContext(
         storage=MemoryStorage(),
         key=StorageKey(bot_id=1, chat_id=9001, user_id=9001),
@@ -3290,27 +3312,24 @@ def test_calendar_command_shows_weekly_tasks_and_progress(monkeypatch):
 
     start = datetime(2026, 12, 1, tzinfo=timezone.utc)
     monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
-    monkeypatch.setattr(
-        commercial,
-        "get_plan_calendar",
-        lambda _: [
-            {
-                "task_id": "task-a",
-                "title": "Составить бюджет",
-                "due_at": (start + timedelta(days=2)).isoformat(),
-                "status": "done",
-                "completed_at": (start + timedelta(days=1)).isoformat(),
-                "created_at": start.isoformat(),
-            },
-            {
-                "task_id": "task-b",
-                "title": "Проверить расходы",
-                "due_at": (start + timedelta(days=9)).isoformat(),
-                "status": "open",
-                "completed_at": None,
-                "created_at": start.isoformat(),
-            },
-        ],
+    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: asyncio.sleep(0, result=True))
+    tasks = (
+        SimpleNamespace(
+            task_id="task-a", title="Составить бюджет",
+            due_at=(start + timedelta(days=2)).isoformat(),
+            status="done", completed_at=(start + timedelta(days=1)).isoformat(),
+            created_at=start.isoformat(),
+        ),
+        SimpleNamespace(
+            task_id="task-b", title="Проверить расходы",
+            due_at=(start + timedelta(days=9)).isoformat(),
+            status="open", completed_at=None, created_at=start.isoformat(),
+        ),
+    )
+    _install_paid_followup_uow(
+        monkeypatch,
+        rebalance_overdue_tasks=lambda **kwargs: 0,
+        get_plan_calendar=lambda **kwargs: tasks,
     )
     monkeypatch.setattr(commercial, "utc_now", lambda: start + timedelta(days=3))
     message = FakeMessage("/calendar", FakeBot())
@@ -3330,20 +3349,20 @@ def test_plan_history_command_displays_previous_plan_completion(monkeypatch):
     monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
     monkeypatch.setattr(
         commercial,
-        "get_plan_history",
+        "get_plan_history_with_consent",
         lambda user_id, limit: [
-            {
-                "created_at": "2026-12-01T10:00:00+00:00",
-                "total": 5,
-                "completed": 3,
-                "first_due_at": "2026-12-02T10:00:00+00:00",
-                "last_due_at": "2026-12-31T10:00:00+00:00",
-                "next_revision_source": "diagnostic_refresh",
-                "revised_at": "2026-12-23T10:00:00+00:00",
-                "previous_open_count": 2,
-                "previous_done_count": 3,
-                "new_task_count": 4,
-            }
+            SimpleNamespace(
+                created_at="2026-12-01T10:00:00+00:00",
+                total=5, completed=3,
+                first_due_at="2026-12-02T10:00:00+00:00",
+                last_due_at="2026-12-31T10:00:00+00:00",
+                next_revision_source="diagnostic_refresh",
+                revised_at="2026-12-23T10:00:00+00:00",
+                previous_open_count=2, previous_done_count=3, new_task_count=4,
+                diagnostic_income_kopecks=None, diagnostic_balance_kopecks=None,
+                diagnostic_recorded_at=None, diagnostic_debt_ratio=None,
+                diagnostic_reserve_months=None, diagnostic_risk_level=None,
+            )
         ],
     )
     message = FakeMessage("/plan_history", FakeBot())
@@ -3367,12 +3386,11 @@ def test_plan_archive_command_lists_unfinished_tasks_and_transfer_instruction(mo
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     monkeypatch.setattr(
-        commercial, "get_archived_open_tasks",
-        lambda user_id, limit: [{
-            "task_id": "a" * 32,
-            "title": "Сверить расходы",
-            "due_at": "2026-12-20T10:00:00+00:00",
-        }],
+        commercial, "get_archived_open_tasks_with_consent",
+        lambda user_id, limit: (SimpleNamespace(
+            task_id="a" * 32, title="Сверить расходы",
+            due_at="2026-12-20T10:00:00+00:00",
+        ),),
     )
     message = FakeMessage("/plan_archive", FakeBot(), user_id=9001)
 
@@ -3390,12 +3408,10 @@ def test_plan_archive_command_handles_corrupt_legacy_due_date(monkeypatch):
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     monkeypatch.setattr(
-        commercial, "get_archived_open_tasks",
-        lambda user_id, limit: [{
-            "task_id": "c" * 32,
-            "title": "Сверить расходы",
-            "due_at": "not-a-date",
-        }],
+        commercial, "get_archived_open_tasks_with_consent",
+        lambda user_id, limit: (SimpleNamespace(
+            task_id="c" * 32, title="Сверить расходы", due_at="not-a-date",
+        ),),
     )
     message = FakeMessage("/plan_archive", FakeBot(), user_id=9001)
 
@@ -3411,9 +3427,9 @@ def test_carry_archived_task_command_requires_user_selected_days(monkeypatch):
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     carried = []
-    monkeypatch.setattr(
-        commercial, "carry_forward_archived_task",
-        lambda user_id, task_id, days: carried.append((user_id, task_id, days)) or "b" * 32,
+    calls = _install_paid_followup_uow(
+        monkeypatch,
+        carry_forward_archived_task=lambda **kwargs: carried.append(kwargs) or "b" * 32,
     )
     fixed_now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
     monkeypatch.setattr(commercial, "utc_now", lambda: fixed_now)
@@ -3432,10 +3448,6 @@ def test_carry_archived_task_command_rejects_invalid_days_without_mutation(monke
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     carried = []
-    monkeypatch.setattr(
-        commercial, "carry_forward_archived_task",
-        lambda *args: carried.append(args) or "b" * 32,
-    )
     message = FakeMessage("/carry_task " + "a" * 32 + " 31", FakeBot(), user_id=9001)
 
     asyncio.run(commercial.carry_archived_task(message))
@@ -3447,10 +3459,7 @@ def test_carry_archived_task_command_rejects_invalid_days_without_mutation(monke
 def test_calendar_command_fails_closed_when_subscription_is_inactive(monkeypatch):
     reads = []
     monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
-    monkeypatch.setattr(
-        commercial, "get_plan_calendar",
-        lambda _: reads.append("calendar") or [],
-    )
+    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: asyncio.sleep(0, result=False))
     message = FakeMessage("/calendar", FakeBot())
 
     asyncio.run(commercial.show_plan_calendar(message))
@@ -3461,9 +3470,9 @@ def test_calendar_command_fails_closed_when_subscription_is_inactive(monkeypatch
 def test_reschedule_command_moves_only_requested_task(monkeypatch):
     moved = []
     monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
-    monkeypatch.setattr(
-        commercial, "reschedule_task",
-        lambda user_id, task_id, days: moved.append((user_id, task_id, days)) or True,
+    _install_paid_followup_uow(
+        monkeypatch,
+        reschedule_task=lambda **kwargs: moved.append(kwargs) or True,
     )
     message = FakeMessage("/reschedule task-123 7", FakeBot())
 
@@ -3476,10 +3485,6 @@ def test_reschedule_command_moves_only_requested_task(monkeypatch):
 def test_reschedule_command_rejects_out_of_range_days_without_mutation(monkeypatch):
     moved = []
     monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
-    monkeypatch.setattr(
-        commercial, "reschedule_task",
-        lambda *args: moved.append(args) or True,
-    )
     message = FakeMessage("/reschedule task-123 31", FakeBot())
 
     asyncio.run(commercial.reschedule_plan_task(message))
@@ -3496,8 +3501,8 @@ def test_reminders_interval_command_persists_paid_user_preference(monkeypatch):
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     intervals = []
     monkeypatch.setattr(
-        commercial, "set_reminder_interval_hours",
-        lambda user_id, hours: intervals.append((user_id, hours)),
+        commercial, "update_reminder_settings_uow",
+        lambda user_id, **kwargs: intervals.append((user_id, kwargs)) or {"ok": True},
     )
     message = FakeMessage("/reminders interval 72", FakeBot(), user_id=9123)
     asyncio.run(commercial.reminders(message))
@@ -3512,8 +3517,8 @@ def test_reminders_interval_command_rejects_unsupported_value_without_write(monk
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     writes = []
     monkeypatch.setattr(
-        commercial, "set_reminder_interval_hours",
-        lambda user_id, hours: writes.append((user_id, hours)),
+        commercial, "update_reminder_settings_uow",
+        lambda user_id, **kwargs: writes.append((user_id, kwargs)) or {"ok": True},
     )
     message = FakeMessage("/reminders interval 36", FakeBot(), user_id=9124)
     asyncio.run(commercial.reminders(message))
@@ -3527,8 +3532,13 @@ def test_reminders_time_and_timezone_commands_update_paid_user_schedule(monkeypa
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     times, zones = [], []
-    monkeypatch.setattr(commercial, "set_reminder_daily_time", lambda user_id, value: times.append((user_id, value)))
-    monkeypatch.setattr(commercial, "set_reminder_timezone", lambda user_id, value: zones.append((user_id, value)))
+    monkeypatch.setattr(
+        commercial, "update_reminder_settings_uow",
+        lambda user_id, **kwargs: (
+            times.append((user_id, kwargs["daily_time"])) if "daily_time" in kwargs
+            else zones.append((user_id, kwargs["timezone_name"]))
+        ) or {"ok": True},
+    )
     time_message = FakeMessage("/reminders time 08:45", FakeBot(), user_id=9125)
     zone_message = FakeMessage("/reminders timezone Europe/Riga", FakeBot(), user_id=9125)
     asyncio.run(commercial.reminders(time_message))
@@ -3737,22 +3747,17 @@ def test_task_history_command_shows_owned_schedule_changes(monkeypatch):
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     monkeypatch.setattr(
         commercial,
-        "get_task_schedule_history",
-        lambda user_id, task_id: {
-            "task": {
-                "title": "Проверить бюджет",
-                "status": "open",
-                "due_at": "2026-12-30T12:00:00+00:00",
-            },
-            "events": [
-                {
-                    "old_due_at": "2026-12-23T12:00:00+00:00",
-                    "new_due_at": "2026-12-25T12:00:00+00:00",
-                    "source": "manual",
-                    "created_at": "2026-12-23T12:00:00+00:00",
-                }
-            ],
-        },
+        "get_task_schedule_history_with_consent",
+        lambda user_id, task_id: SimpleNamespace(
+            title="Проверить бюджет", status="open",
+            due_at="2026-12-30T12:00:00+00:00",
+            events=(SimpleNamespace(
+                old_due_at="2026-12-23T12:00:00+00:00",
+                new_due_at="2026-12-25T12:00:00+00:00",
+                source="manual",
+                created_at="2026-12-23T12:00:00+00:00",
+            ),),
+        ),
     )
     message = FakeMessage("/task_history " + "a" * 32, FakeBot())
 
@@ -3907,25 +3912,22 @@ def test_plan_history_displays_original_financial_snapshot(monkeypatch):
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     monkeypatch.setattr(
         commercial,
-        "get_plan_history",
-        lambda user_id, limit: [{
-            "plan_id": "plan-1",
-            "created_at": "2026-12-01T12:00:00+00:00",
-            "total": 3,
-            "completed": 1,
-            "next_revision_source": "diagnostic_refresh",
-            "revised_at": "2026-12-23T12:00:00+00:00",
-            "previous_open_count": 2,
-            "previous_done_count": 1,
-            "new_task_count": 4,
-            "diagnostic_recorded_at": "2026-12-01T12:00:00+00:00",
-            "diagnostic_snapshot_id": "snapshot-1",
-            "diagnostic_income_kopecks": 8_000_000,
-            "diagnostic_balance_kopecks": 1_500_000,
-            "diagnostic_debt_ratio": "0.25",
-            "diagnostic_reserve_months": "2.0",
-            "diagnostic_risk_level": "medium",
-        }],
+        "get_plan_history_with_consent",
+        lambda user_id, limit: [SimpleNamespace(
+            plan_id="plan-1",
+            created_at="2026-12-01T12:00:00+00:00",
+            total=3, completed=1,
+            next_revision_source="diagnostic_refresh",
+            revised_at="2026-12-23T12:00:00+00:00",
+            previous_open_count=2, previous_done_count=1, new_task_count=4,
+            diagnostic_recorded_at="2026-12-01T12:00:00+00:00",
+            diagnostic_snapshot_id="snapshot-1",
+            diagnostic_income_kopecks=8_000_000,
+            diagnostic_balance_kopecks=1_500_000,
+            diagnostic_debt_ratio="0.25",
+            diagnostic_reserve_months="2.0",
+            diagnostic_risk_level="medium",
+        )],
     )
     message = FakeMessage("/plan_history", FakeBot())
 
@@ -3947,18 +3949,17 @@ def test_plan_history_command_supports_legacy_rows_without_diagnostic_links(monk
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     monkeypatch.setattr(
         commercial,
-        "get_plan_history",
-        lambda user_id, limit: [{
-            "plan_id": "legacy-plan",
-            "created_at": "2026-11-15T09:30:00+00:00",
-            "total": 4,
-            "completed": 2,
-            "next_revision_source": None,
-            "revised_at": None,
-            "previous_open_count": 0,
-            "previous_done_count": 0,
-            "new_task_count": 0,
-        }],
+        "get_plan_history_with_consent",
+        lambda user_id, limit: [SimpleNamespace(
+            plan_id="legacy-plan",
+            created_at="2026-11-15T09:30:00+00:00",
+            total=4, completed=2,
+            next_revision_source=None, revised_at=None,
+            previous_open_count=0, previous_done_count=0, new_task_count=0,
+            diagnostic_income_kopecks=None, diagnostic_balance_kopecks=None,
+            diagnostic_recorded_at=None, diagnostic_debt_ratio=None,
+            diagnostic_reserve_months=None, diagnostic_risk_level=None,
+        )],
     )
     message = FakeMessage("/plan_history", FakeBot())
 
