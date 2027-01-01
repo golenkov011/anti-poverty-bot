@@ -633,7 +633,7 @@ def test_expired_running_refund_recovers_from_exact_history_after_review_write_f
                 BEGIN SELECT RAISE(ABORT, 'injected chain update failure'); END;
                 CREATE TRIGGER reject_refund_needs_review
                 BEFORE UPDATE OF status ON external_operations
-                WHEN NEW.status='NEEDS_REVIEW'
+                WHEN NEW.status='needs_review'
                 BEGIN SELECT RAISE(ABORT, 'injected review write failure'); END;
                 """
             )
