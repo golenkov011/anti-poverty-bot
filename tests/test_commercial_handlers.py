@@ -3380,7 +3380,8 @@ def test_calendar_command_shows_weekly_tasks_and_progress(monkeypatch):
 
 
 def test_plan_history_command_displays_previous_plan_completion(monkeypatch):
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"status": "active"})
+    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: asyncio.sleep(0, result=True))
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     monkeypatch.setattr(
         commercial,
         "get_plan_history_with_consent",
@@ -3419,6 +3420,7 @@ def test_plan_archive_command_lists_unfinished_tasks_and_transfer_instruction(mo
         return True
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     monkeypatch.setattr(
         commercial, "get_archived_open_tasks_with_consent",
         lambda user_id, limit: (SimpleNamespace(
@@ -3441,6 +3443,7 @@ def test_plan_archive_command_handles_corrupt_legacy_due_date(monkeypatch):
         return True
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     monkeypatch.setattr(
         commercial, "get_archived_open_tasks_with_consent",
         lambda user_id, limit: (SimpleNamespace(
@@ -3791,6 +3794,7 @@ def test_task_history_command_shows_owned_schedule_changes(monkeypatch):
         return True
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     monkeypatch.setattr(
         commercial,
         "get_task_schedule_history_with_consent",
@@ -3956,6 +3960,7 @@ def test_plan_history_displays_original_financial_snapshot(monkeypatch):
         return True
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     monkeypatch.setattr(
         commercial,
         "get_plan_history_with_consent",
@@ -3993,6 +3998,7 @@ def test_plan_history_command_supports_legacy_rows_without_diagnostic_links(monk
         return True
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     monkeypatch.setattr(
         commercial,
         "get_plan_history_with_consent",
