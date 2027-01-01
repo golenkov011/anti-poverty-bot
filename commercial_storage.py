@@ -769,7 +769,10 @@ def activate_subscription(
             current_expiry = datetime.fromisoformat(current["expires_at"])
             if current_expiry.tzinfo is None:
                 current_expiry = current_expiry.replace(tzinfo=timezone.utc)
-            if expiry <= current_expiry:
+            expiry_datetime = datetime.fromisoformat(expiry)
+            if expiry_datetime.tzinfo is None:
+                expiry_datetime = expiry_datetime.replace(tzinfo=timezone.utc)
+            if expiry_datetime <= current_expiry:
                 raise ValueError("Renewal expiry does not extend the current subscription")
             chain_rows = _execute(
                 conn,
