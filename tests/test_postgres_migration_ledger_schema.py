@@ -62,7 +62,7 @@ def test_truncate_is_rejected_by_statement_trigger():
 def test_manifest_proposes_g374_as_first_linear_migration():
     manifest = json.loads(_read_utf8_lf(MANIFEST_PATH))
 
-    assert manifest["status"] == "PROPOSED_NOT_APPROVED_FOR_EXECUTION"
+    assert manifest["status"] == "APPROVED_DESIGN_ONLY_NOT_AUTHORIZED_FOR_EXECUTION"
     assert manifest["baseline"]["schema_version"] == 0
     assert manifest["migrations"] == [
         {
