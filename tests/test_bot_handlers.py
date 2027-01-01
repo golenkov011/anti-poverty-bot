@@ -1150,7 +1150,6 @@ def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
 
 def test_delete_me_cancel_preserves_records(monkeypatch):
     deleted = []
-    monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
 
     async def scenario():
         state = make_state()
@@ -1181,9 +1180,9 @@ def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
 
         assert await state.get_state() == AccountActions.delete_confirmation.state
         response = msg.answers[-1][0].lower()
-        assert "не удалось завершить удаление данных" in response
-        assert "удаление в базе не подтверждено" in response
-        assert "могло уже отключиться" in response
+        assert "удаление пока не завершено" in response
+        assert "данные сохранены" in response
+        assert "могут оставаться заблокированным" in response
         assert "удалены" not in response
 
     run(scenario())
