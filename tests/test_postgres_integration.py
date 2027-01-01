@@ -2198,7 +2198,7 @@ def test_postgres_ai_settlement_keeps_ledger_reserved_when_usage_is_inconsistent
     assert short_usage["input_tokens"] == 0
 
 
-def test_postgres_stale_payment_event_reconciliation_refuses_payment_in_refund_pending(postgres_db):
+def test_postgres_stale_payment_event_reconciliation_refuses_payment_in_refund_pending(postgres_user_id):
     user_id = 8831
     payload = "pg-stale-inbox-refund-pending"
     charge = "pg-stale-inbox-refund-pending-charge"
