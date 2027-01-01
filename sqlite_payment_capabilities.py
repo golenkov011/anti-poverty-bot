@@ -11,10 +11,11 @@ import hashlib
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from external_operation import (
     ClaimNotStartedProof,
+    _issue_claim_not_started_proof,
     ExternalOperationDomain,
     ExternalOperationIdentity,
     ExternalOperationIdentityConflict,
@@ -28,6 +29,7 @@ from external_operation import (
     mark_external_operation_needs_review,
     reconcile_external_operation,
     release_expired_claimed_external_operation,
+    release_claimed_external_operation_if_not_started,
 )
 from external_operation_repository import (
     ExternalOperationAuditEvent,
@@ -3569,6 +3571,66 @@ class SQLiteExternalOperationRepository:
                 updated.status.value, updated.attempt_count, updated.fencing_version,
                 _dump_dt(updated.updated_at), str(operation_id), str(expected_lease_token),
                 expected_fencing_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise GenerationConflict("claimed operation release compare-and-swap failed")
+        self._append_audit(audit_event)
+        return updated
+
+    def release_claimed_operation_if_not_started(
+        self, *, operation_id: UUID, now: datetime, actor_ref_hash: str | None = None
+    ) -> ExternalOperationRecord:
+        """Release CLAIMED only while its durable state proves RUNNING never committed."""
+        current = self._read(operation_id)
+        if current is None:
+            raise LookupError("external operation not found")
+        self._require_payment_lock(current.envelope.user_id)
+        if current.status is not ExternalOperationStatus.CLAIMED:
+            raise GenerationConflict("only CLAIMED operations can be released before RUNNING")
+        if current.lease_token is None:
+            raise ExternalOperationLeaseError("CLAIMED operation has no active lease token")
+
+        proof_ref_hash = hashlib.sha256(
+            (
+                "payment-claim-not-started-v1|"
+                f"{current.envelope.operation_id}|{current.lease_token}|"
+                f"{current.fencing_version}|{_dump_dt(current.updated_at)}"
+            ).encode("utf-8")
+        ).hexdigest()
+        proof = _issue_claim_not_started_proof(
+            operation_id=current.envelope.operation_id,
+            lease_token=current.lease_token,
+            fencing_version=current.fencing_version,
+            proof_ref_hash=proof_ref_hash,
+            issued_at=now,
+        )
+        updated = release_claimed_external_operation_if_not_started(
+            current, now=now, proof=proof
+        )
+        audit_event = ExternalOperationAuditEvent(
+            event_id=uuid4(),
+            operation_id=current.envelope.operation_id,
+            domain=ExternalOperationDomain.PAYMENT,
+            action_code="claim_released_before_running",
+            prior_status=current.status,
+            resulting_status=updated.status,
+            actor_ref_hash=actor_ref_hash,
+            evidence_ref_hash=proof_ref_hash,
+            created_at=now,
+        )
+        self._check_audit(
+            audit_event, updated,
+            prior=current.status, resulting=updated.status,
+        )
+        cursor = self._connection.execute(
+            "UPDATE external_operations SET status=?,attempt_count=?,fencing_version=?,"
+            "lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=?,completed_at=NULL "
+            "WHERE operation_id=? AND status='claimed' AND lease_token=? AND fencing_version=?",
+            (
+                updated.status.value, updated.attempt_count, updated.fencing_version,
+                _dump_dt(updated.updated_at), str(operation_id), str(current.lease_token),
+                current.fencing_version,
             ),
         )
         if cursor.rowcount != 1:
