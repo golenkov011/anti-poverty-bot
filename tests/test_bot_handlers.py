@@ -1182,7 +1182,7 @@ def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
         response = msg.answers[-1][0].lower()
         assert "удаление пока не завершено" in response
         assert "данные сохранены" in response
-        assert "могут оставаться заблокированным" in response
+        assert "аккаунт может оставаться заблокированным" in response
         assert "удалены" not in response
 
     run(scenario())
