@@ -51,7 +51,7 @@ def _db():
             task_revision INTEGER, external_operation_id TEXT UNIQUE,
             occurrence_state TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
-        INSERT INTO user_authorization_fences VALUES (7,0,0,NULL,'2026-12-30T10:00:00Z');
+        INSERT INTO user_authorization_fences VALUES (7,0,1,NULL,'2026-12-30T10:00:00Z');
         INSERT INTO privacy_acceptances VALUES (7,'privacy-v1');
         INSERT INTO subscriptions VALUES (7,'active','2027-01-30T00:00:00Z');
         """
