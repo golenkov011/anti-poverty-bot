@@ -270,7 +270,7 @@ def test_confirmed_refund_finalizes_even_if_dispatch_fence_blocks_after_provider
     async def telegram_call(user_id, charge_id):
         with closing(sqlite3.connect(refund_db)) as connection:
             connection.execute(
-                "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+                "UPDATE user_authorization_fences SET dispatch_blocked=1,reason='privacy_revoke' WHERE user_id=?",
                 (user_id,),
             )
             connection.commit()
@@ -804,6 +804,14 @@ def test_refund_is_blocked_by_legacy_cancellation_alias_without_workflow_id(
 def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Path):
     from payment_hmac_keyring import load_payment_hmac_keyring
 
+    keyring = load_payment_hmac_keyring()
+    cancellation_identity = keyring.active_payment_identity(
+        user_id=USER_ID,
+        provider="telegram",
+        operation_type=refunds._CANCEL_OPERATION_TYPE,
+        reference_kind=refunds._CANCEL_REFERENCE_KIND,
+        provider_reference=CHARGE_ID,
+    )
     expected_cancellation_fingerprint = refunds.build_payment_operation_fingerprint(
         schema=refunds._CANCEL_FINGERPRINT_SCHEMA,
         operation_type=refunds._CANCEL_OPERATION_TYPE,
@@ -831,9 +839,12 @@ def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Pa
             "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
             "envelope_created_at,updated_at,completed_at) "
             "VALUES (?,'payment','telegram_subscription_auto_renew_cancel','telegram',?,"
-            "NULL,?,'hmac-sha256-v1','V1',?,1,?,'succeeded',1,1,NULL,NULL,NULL,?,?,?,?)",
+            "NULL,?,?,?, ?,1,?,'succeeded',1,1,NULL,NULL,NULL,?,?,?,?)",
             (
-                operation_id, USER_ID, "f" * 64, expected_cancellation_fingerprint.value,
+                operation_id, USER_ID, cancellation_identity.external_reference_hash,
+                cancellation_identity.reference_algorithm_version,
+                cancellation_identity.reference_key_version,
+                expected_cancellation_fingerprint.value,
                 str(workflow_id), NOW.isoformat(), NOW.isoformat(),
                 NOW.isoformat(), NOW.isoformat(),
             ),
