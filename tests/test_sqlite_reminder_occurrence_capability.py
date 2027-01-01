@@ -31,8 +31,8 @@ def _database():
             updated_at TEXT NOT NULL
         );
         INSERT INTO user_authorization_fences VALUES
-            (1, 0, 1, NULL, '2026-12-30T09:00:00.000000Z'),
-            (2, 0, 1, NULL, '2026-12-30T09:00:00.000000Z');
+            (1, 1, 0, 'authorized_restore', '2026-12-30T09:00:00.000000Z'),
+            (2, 1, 0, 'authorized_restore', '2026-12-30T09:00:00.000000Z');
         CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'prepared', lease_expires_at TEXT);
         CREATE TABLE reminder_deliveries (
             occurrence_id TEXT PRIMARY KEY,
