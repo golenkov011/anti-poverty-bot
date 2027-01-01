@@ -168,7 +168,10 @@ def test_successful_provider_result_is_not_delivered_when_persistence_fails(
         commercial, "finish_payment_invoice_operation", fail_finish
     )
 
-    asyncio.run(commercial._buy(message, "premium", user_id=USER_ID))
+    asyncio.run(commercial._buy(
+        message, "premium", user_id=USER_ID,
+        recurring_consent_action_id="callback-query-test",
+    ))
 
     assert events == [
         "reserve",
