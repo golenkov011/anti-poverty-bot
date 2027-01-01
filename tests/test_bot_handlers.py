@@ -76,8 +76,12 @@ def assume_existing_test_users_have_accepted_privacy_notice(monkeypatch):
 def test_diagnostic_is_blocked_without_privacy_consent(monkeypatch):
     progress_reads = []
     monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
+    def forbidden_progress_read():
+        progress_reads.append("progress_storage_accessed")
+        raise AssertionError("progress storage must not be accessed without privacy consent")
+
     monkeypatch.setattr(
-        bot_module, "get_progress", lambda user_id: progress_reads.append(user_id)
+        bot_module, "_user_data_transaction_manager", forbidden_progress_read
     )
 
     async def scenario():
