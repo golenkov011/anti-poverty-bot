@@ -93,7 +93,23 @@ def test_v3_rebuild_preserves_every_original_external_operation_column_and_check
     rebuilt_checks = {
         _normalized(item) for item in rebuilt if item.upper().startswith("CHECK")
     }
-    assert original_checks <= rebuilt_checks
+    original_scope_check = next(
+        item for item in original_checks
+        if "(domain = 'product' and generation_id is not null)" in item
+    )
+    rebuilt_scope_check = next(
+        item for item in rebuilt_checks
+        if "(domain = 'product' and generation_id is not null)" in item
+    )
+    # V3 adds exactly one narrowly scoped operational reminder exception.
+    without_reminder_exception = re.sub(
+        r"\s+or\s+\(\s*operation_type = 'telegram_reminder_send'\s+"
+        r"and user_id is not null\s+and generation_id is null\s*\)",
+        "",
+        rebuilt_scope_check,
+    )
+    assert without_reminder_exception == original_scope_check
+    assert (original_checks - {original_scope_check}) <= rebuilt_checks
 
 
 def test_v3_rebuild_copies_all_columns_and_recreates_parent_indexes():
