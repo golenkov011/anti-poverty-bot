@@ -362,7 +362,7 @@ def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: None)
     monkeypatch.setattr(
         commercial,
         "get_subscription_for_cancellation",
