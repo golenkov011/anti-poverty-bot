@@ -8,6 +8,7 @@ from transaction_uow import (
     PaymentExternalOperationCapability,
     PaymentIntentCapability,
     PaymentSettlementCapability,
+    ReminderDispatchCapabilitySet,
     TransactionPurpose,
 )
 
@@ -860,14 +861,21 @@ def test_payment_recovery_does_not_infer_owner_from_confirmation_without_review(
     connection.close()
 
 
-def test_sqlite_reminder_dispatch_builder_fails_closed_until_adapter_exists():
+def test_sqlite_reminder_dispatch_builder_returns_narrow_capability_set():
     connection = sqlite3.connect(":memory:")
     connection.execute("BEGIN IMMEDIATE")
 
-    with pytest.raises(RuntimeError, match="SQLite reminder dispatch adapter is not implemented"):
-        sqlite_caps.sqlite_capability_builder(
-            connection, TransactionPurpose.REMINDER_DISPATCH
-        )
+    capabilities = sqlite_caps.sqlite_capability_builder(
+        connection, TransactionPurpose.REMINDER_DISPATCH
+    )
+
+    assert isinstance(capabilities, ReminderDispatchCapabilitySet)
+    assert isinstance(capabilities.authorization_fence, sqlite_caps.SQLiteAuthorizationFenceCapability)
+    assert isinstance(capabilities.occurrences, sqlite_caps.SQLiteReminderOccurrenceCapability)
+    assert isinstance(capabilities.external_operations, sqlite_caps.SQLiteReminderExternalOperationCapability)
+    assert isinstance(capabilities.source, sqlite_caps.SQLiteReminderDispatchSourceCapability)
+    assert not hasattr(capabilities, "payment")
+    assert not hasattr(capabilities, "refund")
 
     connection.rollback()
     connection.close()
