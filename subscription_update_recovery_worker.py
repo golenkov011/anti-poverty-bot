@@ -21,6 +21,16 @@ from subscription_update_service import (
 logger = logging.getLogger(__name__)
 
 
+_RECONCILIATION_NEEDS_REVIEW_OUTCOMES = frozenset({
+    "needs_review", "receipt_missing_chain_sequence",
+    "receipt_hmac_key_unavailable", "chain_mismatch",
+    "earlier_receipt_key_unavailable", "earlier_receipt_pending",
+    "local_cancellation_not_confirmed", "no_matching_cancellation_operation",
+    "operation_identity_mismatch", "operation_not_reconcilable",
+    "identity_alias_conflict",
+})
+
+
 @dataclass(frozen=True)
 class SubscriptionUpdateRecoveryCycleResult:
     attempted: int = 0
@@ -87,13 +97,17 @@ def run_subscription_update_recovery_cycle(
                             update_id=candidate.update_id,
                             user_id=candidate.user_id,
                         )
-                        if reconciliation not in {
-                            "reconciled", "already_reconciled",
-                            "no_matching_cancellation_operation",
-                        }:
+                        if reconciliation in _RECONCILIATION_NEEDS_REVIEW_OUTCOMES:
+                            needs_review += 1
                             logger.warning(
                                 "Subscription cancellation reconciliation requires review "
                                 "(result=%s)", reconciliation,
+                            )
+                        elif reconciliation not in {"reconciled", "already_reconciled"}:
+                            reconciliation_failed += 1
+                            logger.error(
+                                "Subscription cancellation reconciliation returned an "
+                                "unexpected outcome"
                             )
                     except Exception as exc:
                         reconciliation_failed += 1
@@ -162,14 +176,7 @@ def run_processed_canceled_reconciliation_cycle(
                 continue
             if outcome in {"reconciled", "already_reconciled"}:
                 completed += 1
-            elif outcome in {
-                "needs_review", "receipt_missing_chain_sequence",
-                "receipt_hmac_key_unavailable", "chain_mismatch",
-                "earlier_receipt_key_unavailable", "earlier_receipt_pending",
-                "local_cancellation_not_confirmed", "no_matching_cancellation_operation",
-                "operation_identity_mismatch", "operation_not_reconcilable",
-                "identity_alias_conflict",
-            }:
+            elif outcome in _RECONCILIATION_NEEDS_REVIEW_OUTCOMES:
                 needs_review += 1
             else:
                 failed += 1
