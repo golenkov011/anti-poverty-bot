@@ -183,8 +183,7 @@ def test_reminder_dispatch_uow_exposes_only_fence_occurrence_operation_and_sourc
     )
 
     assert {
-        name for name in dir(ReminderDispatchComposedUnitOfWork)
-        if not name.startswith("_")
+        name for name in get_type_hints(ReminderDispatchComposedUnitOfWork)
     } == {"purpose", "authorization_fence", "occurrences", "external_operations", "source"}
 
     assert {
