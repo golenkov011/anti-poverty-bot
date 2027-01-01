@@ -188,7 +188,7 @@ def test_user_data_session_route_rejects_read_only():
 def test_user_data_capability_builder_returns_a_narrow_capability_set():
     connection = _connection_with_lifecycle_rows()
     connection.execute("BEGIN IMMEDIATE")
-    capabilities = sqlite_capability_builder(connection, TransactionPurpose.USER_DATA)
+    capabilities = sqlite_capability_builder(connection._anchor, TransactionPurpose.USER_DATA)
     assert isinstance(capabilities, UserDataCapabilitySet)
     assert isinstance(capabilities.lifecycle, UserDataLifecycleCapability)
     assert not hasattr(capabilities, "payment")
