@@ -241,7 +241,7 @@ def test_confirmed_success_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
     ) is not None
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
 
