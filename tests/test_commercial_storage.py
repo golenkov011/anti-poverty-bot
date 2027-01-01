@@ -1372,10 +1372,16 @@ def test_failed_intent_recovery_does_not_partially_update_on_malformed_payment_c
     assert claim_payment_recovery_confirmation(
         charge, 9001, False, bot_identity="test-bot"
     )
-    assert not recover_confirmed_first_payment(
-        charge, 9001, bot_identity="test-bot"
-    )
+    with pytest.raises(ValueError, match="evidence changed or is not eligible"):
+        recover_confirmed_first_payment(
+            charge, 9001, bot_identity="test-bot"
+        )
     assert get_payment_intent(payload)["status"] == "failed"
+    payment = get_payment_by_charge_id(charge)
+    assert payment["status"] == "paid"
+    assert payment["recurring_consent_text_hash"] == "malformed"
+    assert payment["recurring_consent_action_id"] == "invalid-consent"
+    assert get_subscription(user_id) is None
     assert get_telegram_payment_event_status(charge) == "needs_review"
     confirmation = list_payment_recovery_confirmations()
     assert len(confirmation) == 1
