@@ -39,7 +39,7 @@ from bot import (
     parse_yes_no,
     start_diag,
 )
-from storage import ProgressDataError, StorageError
+from storage import StorageError
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
@@ -83,6 +83,7 @@ def _patch_diagnostic_uow(
 
     class FakeDiagnosticProgress:
         def get_progress_record(self, *, user_id, privacy_version):
+            assert privacy_version == bot_module.PRIVACY_NOTICE_VERSION
             if reads is not None:
                 reads.append(user_id)
             if read_error is not None:
@@ -94,6 +95,7 @@ def _patch_diagnostic_uow(
         def save_progress_record(
             self, *, user_id, answers_json, current_step, privacy_version
         ):
+            assert privacy_version == bot_module.PRIVACY_NOTICE_VERSION
             if save_error is not None:
                 if isinstance(save_error, BaseException):
                     raise save_error
@@ -174,10 +176,10 @@ def test_diagnostic_is_blocked_without_privacy_consent(monkeypatch):
 def test_active_diagnostic_stops_if_privacy_consent_is_missing(monkeypatch):
     persisted = []
     monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
-    monkeypatch.setattr(
-        bot_module, "persist_progress",
-        lambda *args, **kwargs: persisted.append(args),
-    )
+    async def record_persist_attempt(*args, **kwargs):
+        persisted.append(args)
+
+    monkeypatch.setattr(bot_module, "persist_progress", record_persist_attempt)
 
     async def scenario():
         state = make_state()
