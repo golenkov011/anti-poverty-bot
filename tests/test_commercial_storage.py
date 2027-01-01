@@ -3986,6 +3986,7 @@ def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(comm
     monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
     user_id = 55204
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     first = UserAnswers(
         user_id=user_id,
         income=70_000,
@@ -4040,6 +4041,7 @@ def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(comm
 def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_db):
     user_id = 55101
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
     storage.save_user(previous)
     answers = UserAnswers(
@@ -4076,6 +4078,7 @@ def test_finalize_diagnostic_commits_profile_snapshot_and_tasks_once(commercial_
 def test_finalize_diagnostic_accepts_tenth_answer_and_deduplication_metadata(commercial_db):
     user_id = 55106
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
     storage.save_user(previous)
 
@@ -4104,6 +4107,7 @@ def test_finalize_diagnostic_accepts_tenth_answer_and_deduplication_metadata(com
 def test_finalize_diagnostic_rejects_invalid_tenth_answer(commercial_db):
     user_id = 55107
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     answers = UserAnswers(user_id=user_id, income=80_000, current_step="complete")
     answers.income_stability = "maybe"
     result = diagnose(UserAnswers(user_id=user_id, income=80_000))
@@ -4121,6 +4125,7 @@ def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_f
 ):
     user_id = 55102
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
     storage.save_user(previous)
     old_task = add_plan_tasks(user_id, ["Существующая задача"])
@@ -4163,6 +4168,7 @@ def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_f
 def test_finalize_diagnostic_refuses_progress_not_at_final_question(commercial_db):
     user_id = 55103
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
     storage.save_user(previous)
     answers = UserAnswers(
@@ -4187,6 +4193,7 @@ def test_finalize_diagnostic_rejects_answers_that_differ_from_persisted_progress
 
     user_id = 55104
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
     storage.save_user(previous)
     answers = UserAnswers(
@@ -4229,6 +4236,7 @@ def test_finalize_diagnostic_rejects_answers_that_differ_from_persisted_progress
 def test_finalize_diagnostic_rejects_corrupt_persisted_progress_without_mutation(commercial_db):
     user_id = 55105
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     previous = UserAnswers(user_id=user_id, income=40_000, current_step="complete")
     storage.save_user(previous)
     answers = UserAnswers(
@@ -4299,6 +4307,7 @@ def test_new_diagnostic_keeps_previous_profile_and_cancel_preserves_it(commercia
 def test_second_completed_diagnostic_replaces_open_plan_without_mixing_runs(commercial_db):
     user_id = 55202
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     first = UserAnswers(
         user_id=user_id,
         income=70_000,
@@ -4758,6 +4767,7 @@ def test_finalize_diagnostic_keeps_all_tasks_and_exact_90_day_checkpoints(commer
     monkeypatch.setattr(commercial_storage, "utc_now", lambda: base)
     user_id = 55301
     _seed_open_authorization_fence(user_id)
+    accept_privacy_consent(user_id)
     answers = UserAnswers(
         user_id=user_id,
         income=80_000,
