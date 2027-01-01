@@ -5123,20 +5123,16 @@ def test_unresolved_external_operation_query_is_bounded_read_only_and_minimal(co
     old_time = (utc_now() - timedelta(hours=2)).isoformat()
     new_time = utc_now().isoformat()
     with storage.get_db() as conn:
-        conn.execute(
-            "CREATE TABLE external_operations ("
-            "operation_id TEXT PRIMARY KEY, domain TEXT NOT NULL, operation_type TEXT NOT NULL, "
-            "provider TEXT NOT NULL, user_id INTEGER, status TEXT NOT NULL, "
-            "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, payload TEXT)"
-        )
         conn.executemany(
             "INSERT INTO external_operations "
-            "(operation_id,domain,operation_type,provider,user_id,status,created_at,updated_at,payload) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
+            "(operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "fingerprint_hash,fingerprint_schema_version,status,attempt_count,"
+            "fencing_version,created_at,envelope_created_at,updated_at,completed_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
-                ("op-unknown", "payment", "create_invoice", "telegram", 123456, "unknown", old_time, old_time, "secret-payload"),
-                ("op-review", "payment", "refund", "telegram", 654321, "needs_review", new_time, new_time, "secret-payload"),
-                ("op-done", "payment", "cancel", "telegram", 111111, "succeeded", old_time, old_time, "secret-payload"),
+                ("00000000-0000-0000-0000-000000000001", "operational", "create_invoice", "telegram", 123456, "generation-123456", "0" * 64, 1, "unknown", 0, 0, old_time, old_time, old_time, None),
+                ("00000000-0000-0000-0000-000000000002", "operational", "refund", "telegram", 654321, "generation-654321", "1" * 64, 1, "needs_review", 0, 0, new_time, new_time, new_time, None),
+                ("00000000-0000-0000-0000-000000000003", "operational", "cancel", "telegram", 111111, "generation-111111", "2" * 64, 1, "succeeded", 0, 0, old_time, old_time, old_time, old_time),
             ],
         )
         conn.commit()
