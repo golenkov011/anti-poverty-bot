@@ -3464,7 +3464,7 @@ def test_carry_archived_task_command_requires_user_selected_days(monkeypatch):
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     carried = []
-    calls = _install_paid_followup_uow(
+    _install_paid_followup_uow(
         monkeypatch,
         carry_forward_archived_task=lambda **kwargs: carried.append(kwargs) or "b" * 32,
     )
@@ -3521,13 +3521,12 @@ def test_reschedule_command_moves_only_requested_task(monkeypatch):
 
     asyncio.run(commercial.reschedule_plan_task(message))
 
-    assert moved == [{
-        "user_id": 9001,
-        "task_id": "task-123",
-        "days_from_today": 7,
-        "privacy_version": commercial.PRIVACY_NOTICE_VERSION,
-        "now": moved[0]["now"],
-    }]
+    assert len(moved) == 1
+    assert moved[0]["user_id"] == 9001
+    assert moved[0]["task_id"] == "task-123"
+    assert moved[0]["days_from_today"] == 7
+    assert moved[0]["privacy_version"] == commercial.PRIVACY_NOTICE_VERSION
+    assert isinstance(moved[0]["now"], datetime)
     assert any("перенесён на 7 дн." in answer for answer in message.answers)
 
 
