@@ -136,7 +136,10 @@ def test_definitive_telegram_rejection_closes_intent_without_retry(monkeypatch):
         commercial, "finish_payment_invoice_operation", capture_finish
     )
 
-    asyncio.run(commercial._buy(message, "premium", user_id=USER_ID))
+    asyncio.run(commercial._buy(
+        message, "premium", user_id=USER_ID,
+        recurring_consent_action_id="callback-query-test",
+    ))
 
     assert events == [
         "reserve",
