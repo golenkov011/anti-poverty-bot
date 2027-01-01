@@ -2654,7 +2654,7 @@ class SQLitePaymentSettlementCapability:
                     "recurring_consent_version,recurring_consent_text_hash,"
                     "recurring_consent_accepted_at,recurring_consent_action_id,"
                     "recurring_consent_period_days) "
-                    "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?) ON CONFLICT(charge_id) DO NOTHING",
+                    "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?) ON CONFLICT(charge_id) DO NOTHING",
                     (
                         charge_id,event["payload"],event["user_id"],intent["plan"],
                         event["currency"],event["amount"],now_text,
