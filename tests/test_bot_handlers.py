@@ -546,7 +546,7 @@ def test_start_command_clears_memory_state_but_preserves_saved_progress(monkeypa
         msg = FakeMessage("/start")
         await cmd_start(msg, state)
         assert await state.get_state() is None
-        assert "Привет" in msg.answers[-1][0]
+        assert "С возвращением!" in msg.answers[-1][0]
         assert deleted == []
 
     run(scenario())
