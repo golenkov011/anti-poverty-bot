@@ -656,3 +656,95 @@ class PostgresPaymentExternalOperationCapability:
             where_params=(expected_status.value, expected_fencing_version),
             audit_event=audit_event,
         )
+
+
+class PostgresPaymentEventCapability:
+    """T1 durable Telegram payment receipt; no fence or entitlement access."""
+
+    _IMMUTABLE_COLUMNS = (
+        "user_id,payload,currency,amount,is_recurring,is_first_recurring,expires_at"
+    )
+
+    def __init__(self, connection) -> None:
+        self._connection = connection
+
+    def _active(self) -> None:
+        if self._connection.info.transaction_status != TransactionStatus.INTRANS:
+            raise RuntimeError("payment inbox capability requires its active owning transaction")
+
+    @staticmethod
+    def _validate(
+        *, charge_id: str, user_id: int, payload: str, currency: str,
+        amount: int, is_recurring: bool, is_first_recurring: bool | None,
+        expires_at: datetime | None, received_at: datetime,
+    ) -> tuple:
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 256:
+            raise ValueError("charge_id must be a bounded non-empty string")
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(payload, str) or not payload or len(payload) > 128:
+            raise ValueError("payload must be a bounded non-empty string")
+        if not isinstance(currency, str) or not currency or len(currency) > 16:
+            raise ValueError("currency must be a bounded non-empty string")
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("amount must be a positive integer")
+        if type(is_recurring) is not bool:
+            raise ValueError("is_recurring must be bool")
+        if is_first_recurring is not None and type(is_first_recurring) is not bool:
+            raise ValueError("is_first_recurring must be bool or None")
+        if expires_at is not None and (
+            not isinstance(expires_at, datetime)
+            or expires_at.tzinfo is None or expires_at.utcoffset() is None
+        ):
+            raise ValueError("expires_at must be timezone-aware")
+        return (
+            user_id, payload, currency, amount, is_recurring, is_first_recurring,
+            _dump_dt(expires_at) if expires_at is not None else None,
+            _dump_dt(received_at),
+        )
+
+    def record_event(
+        self, *, charge_id: str, user_id: int, payload: str, currency: str,
+        amount: int, is_recurring: bool, is_first_recurring: bool | None,
+        expires_at: datetime | None, received_at: datetime,
+    ) -> bool:
+        self._active()
+        values = self._validate(
+            charge_id=charge_id, user_id=user_id, payload=payload, currency=currency,
+            amount=amount, is_recurring=is_recurring,
+            is_first_recurring=is_first_recurring, expires_at=expires_at,
+            received_at=received_at,
+        )
+        cursor = self._connection.execute(
+            "INSERT INTO telegram_payment_events "
+            "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,"
+            "expires_at,status,received_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'received',%s) "
+            "ON CONFLICT (charge_id) DO NOTHING",
+            (charge_id, *values),
+        )
+        if cursor.rowcount == 1:
+            return True
+        if cursor.rowcount != 0:
+            raise RuntimeError("payment event insert returned an invalid row count")
+        row = self._connection.execute(
+            "SELECT " + self._IMMUTABLE_COLUMNS
+            + " FROM telegram_payment_events WHERE charge_id=%s",
+            (charge_id,),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Telegram payment event conflict could not be reconciled")
+        actual = tuple(row[column] for column in self._IMMUTABLE_COLUMNS.split(","))
+        if actual != values[:-1]:
+            raise ValueError("Telegram charge ID conflicts with an existing payment event")
+        return False
+
+    def get_event_status(self, charge_id: str) -> str | None:
+        self._active()
+        if not isinstance(charge_id, str) or not charge_id or len(charge_id) > 256:
+            raise ValueError("charge_id is required")
+        row = self._connection.execute(
+            "SELECT status FROM telegram_payment_events WHERE charge_id=%s",
+            (charge_id,),
+        ).fetchone()
+        return row["status"] if row is not None else None
