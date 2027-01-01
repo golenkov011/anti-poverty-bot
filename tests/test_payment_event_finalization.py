@@ -1463,8 +1463,10 @@ def test_renewal_recovery_fence_blocks_preparation_and_claim(payment_db):
             "SELECT status FROM payment_recovery_confirmations WHERE charge_id=?",
             (charge_id,),
         ).fetchone()
-    # Account-close lifecycle intentionally deletes recovery confirmations.
-    assert confirmation is None
+    # Beginning account closure blocks new recovery work but retains the
+    # pending confirmation until verified terminal cancellation/finalization.
+    assert confirmation is not None
+    assert confirmation["status"] == "pending"
 
     _first2, _latest2, charge_id2, _expiry2 = _seed_recoverable_renewal(
         "fence-before-prepare", 7033
