@@ -37,7 +37,7 @@ def _db():
             dispatch_blocked INTEGER NOT NULL, reason TEXT, updated_at TEXT NOT NULL
         );
         INSERT INTO user_authorization_fences VALUES
-            (7, 0, 1, NULL, '2026-12-30T10:00:00.000000Z');
+            (7, 1, 0, 'authorized_restore', '2026-12-30T10:00:00.000000Z');
         CREATE TABLE external_operations (
             operation_id TEXT PRIMARY KEY, domain TEXT NOT NULL, operation_type TEXT NOT NULL,
             provider TEXT NOT NULL, user_id INTEGER, generation_id TEXT,
