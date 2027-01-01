@@ -104,6 +104,7 @@ from commercial_storage import (
     prepare_chain_cancel_confirmation,
     claim_chain_cancel_confirmation,
     finish_chain_cancel_confirmation,
+    list_chain_cancel_confirmations,
     list_acknowledged_chain_cancel_confirmations,
     get_reminder_settings_uow,
     update_reminder_settings_uow,
