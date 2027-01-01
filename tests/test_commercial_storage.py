@@ -643,6 +643,14 @@ def test_chain_cancellation_requires_fresh_admin_confirmation_and_preserves_expi
     expiry = utc_now() + timedelta(days=30)
     payload = "chain-cancel-safe-payload"
     charge = "chain-cancel-safe-original"
+    with storage.get_db() as conn:
+        conn.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,1,0,'authorized_restore',?)",
+            (user_id, utc_now().isoformat()),
+        )
+        conn.commit()
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
