@@ -2362,7 +2362,7 @@ def test_task_reminder_is_not_advanced_when_entitlement_check_fails(monkeypatch)
     advanced = []
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [])
     monkeypatch.setattr(
-        commercial, "get_due_task_reminders",
+        commercial, "get_due_task_reminder_candidates",
         lambda: [{
             "task_id": "task-due-2",
             "user_id": 9001,
@@ -2407,52 +2407,86 @@ def test_done_command_fails_closed_when_paid_followup_uow_fails(monkeypatch):
     assert "не удалось подтвердить изменение" in message.answers[0].lower()
 
 
+def _install_ai_authorization_uow(monkeypatch, *, privacy_check, ai_check, paid_check):
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(
+            lock_authorization_fence=lambda user_id: None,
+        ),
+        privacy_consent=SimpleNamespace(
+            authorize_sensitive_data_delivery=privacy_check,
+        ),
+        ai_consent=SimpleNamespace(has_ai_consent=ai_check),
+        paid_followup=SimpleNamespace(get_progress_snapshot=paid_check),
+        diagnostic_progress=SimpleNamespace(
+            get_completed_profile=lambda **kwargs: (_ for _ in ()).throw(
+                AssertionError("profile must not be read after failed authorization")
+            ),
+        ),
+    )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
+
+
 def test_ai_command_fails_closed_when_privacy_consent_lookup_fails(monkeypatch):
-    def fail_lookup(_):
+    def fail_lookup(**kwargs):
         raise RuntimeError("simulated storage outage")
 
-    monkeypatch.setattr(commercial, "has_privacy_consent", fail_lookup)
-    monkeypatch.setattr(
-        commercial, "get_subscription",
-        lambda _: (_ for _ in ()).throw(AssertionError("subscription must not be checked")),
+    _install_ai_authorization_uow(
+        monkeypatch,
+        privacy_check=fail_lookup,
+        ai_check=lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("AI consent must not be checked after privacy failure")
+        ),
+        paid_check=lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("subscription must not be checked after privacy failure")
+        ),
     )
     message = FakeMessage("/ask финансовый вопрос", FakeBot())
 
     asyncio.run(commercial.ask_ai(message))
 
     assert len(message.answers) == 1
-    assert "не удалось проверить согласие" in message.answers[0].lower()
+    assert "не удалось безопасно проверить доступ" in message.answers[0].lower()
     assert "запрос не отправлен" in message.answers[0].lower()
 
 
 def test_ai_command_fails_closed_when_provider_consent_lookup_fails(monkeypatch):
-    def fail_lookup(_):
+    def fail_lookup(**kwargs):
         raise RuntimeError("simulated storage outage")
 
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
-    monkeypatch.setattr(commercial, "get_subscription", lambda _: {"plan": "helper"})
-    monkeypatch.setattr(commercial, "has_ai_consent", fail_lookup)
+    _install_ai_authorization_uow(
+        monkeypatch,
+        privacy_check=lambda **kwargs: True,
+        ai_check=fail_lookup,
+        paid_check=lambda **kwargs: (_ for _ in ()).throw(
+            AssertionError("paid access must not be checked after AI-consent failure")
+        ),
+    )
     message = FakeMessage("/ask финансовый вопрос", FakeBot())
 
     asyncio.run(commercial.ask_ai(message))
 
     assert len(message.answers) == 1
-    assert "не удалось проверить отдельное согласие" in message.answers[0].lower()
+    assert "не удалось безопасно проверить доступ" in message.answers[0].lower()
     assert "запрос не отправлен" in message.answers[0].lower()
 
 
 def test_ai_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
-    def fail_lookup(_):
+    def fail_lookup(**kwargs):
         raise RuntimeError("simulated storage outage")
 
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
-    monkeypatch.setattr(commercial, "get_subscription", fail_lookup)
+    _install_ai_authorization_uow(
+        monkeypatch,
+        privacy_check=lambda **kwargs: True,
+        ai_check=lambda **kwargs: True,
+        paid_check=fail_lookup,
+    )
     message = FakeMessage("/ask Как увеличить резерв?", FakeBot())
 
     asyncio.run(commercial.ask_ai(message))
 
     assert len(message.answers) == 1
-    assert "не удалось проверить подписку" in message.answers[0].lower()
+    assert "не удалось безопасно проверить доступ" in message.answers[0].lower()
     assert "запрос не отправлен" in message.answers[0].lower()
 
 
