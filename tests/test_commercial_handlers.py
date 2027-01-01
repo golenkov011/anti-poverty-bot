@@ -2580,6 +2580,7 @@ def test_saved_expense_analysis_can_be_viewed_and_deleted(monkeypatch):
     from aiogram.fsm.storage.base import StorageKey
 
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
     async def paid(*args, **kwargs):
         return True
     monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("view must not require an active subscription")))
