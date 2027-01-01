@@ -4465,7 +4465,11 @@ def test_ai_request_manual_reconciliation_requires_same_admin_and_fresh_confirma
     assert not prepare_ai_request_reconciliation(request_id, 9001)
 
 
-def test_ai_request_manual_reconciliation_fails_closed_if_usage_reserve_mismatch(commercial_db):
+def test_ai_request_manual_reconciliation_fails_closed_if_usage_reserve_mismatch(
+    commercial_db, monkeypatch
+):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
     request_id = begin_ai_request(9904, 5, 50, "2026-12")
     assert request_id
     assert prepare_ai_request_reconciliation(request_id, 9001) is not None
