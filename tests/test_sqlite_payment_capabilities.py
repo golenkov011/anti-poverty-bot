@@ -149,6 +149,7 @@ def test_begin_immediate_serializes_writers_and_rollback_releases_the_lock(tmp_p
 
 
 def _refund_capabilities(connection, *, payment_status="paid"):
+    connection.row_factory = sqlite3.Row
     connection.executescript(
         """
         CREATE TABLE user_authorization_fences (
@@ -334,9 +335,9 @@ def test_refund_finalization_preserves_all_legacy_side_effects_atomically():
     assert connection.execute(
         "SELECT status FROM payments WHERE charge_id='charge-1'"
     ).fetchone()[0] == "refunded"
-    assert connection.execute(
+    assert tuple(connection.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
-    ).fetchone() == ("cancelled", 0)
+    ).fetchone()) == ("cancelled", 0)
     assert connection.execute(
         "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
     ).fetchone()[0] == "resolved"
@@ -370,9 +371,9 @@ def test_refund_finalization_failure_rolls_back_every_side_effect():
     assert connection.execute(
         "SELECT status FROM payments WHERE charge_id='charge-1'"
     ).fetchone()[0] == "refund_pending"
-    assert connection.execute(
+    assert tuple(connection.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
-    ).fetchone() == ("active", 1)
+    ).fetchone()) == ("active", 1)
     assert connection.execute(
         "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
     ).fetchone()[0] == "needs_review"
@@ -392,9 +393,9 @@ def test_refunded_reconciliation_resolves_only_review_and_inbox_records():
     from datetime import datetime, timezone
     now = datetime(2026, 12, 27, tzinfo=timezone.utc)
     assert capabilities.refund.reconcile_refunded_payment(snapshot=snapshot, now=now) is True
-    assert connection.execute(
+    assert tuple(connection.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
-    ).fetchone() == ("active", 1)
+    ).fetchone()) == ("active", 1)
     assert connection.execute(
         "SELECT state FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
     ).fetchone()[0] == "active"
@@ -665,18 +666,18 @@ def test_refund_finalization_rolls_back_when_chain_immutable_identity_changes():
     assert connection.execute(
         "SELECT status FROM payments WHERE charge_id='charge-1'"
     ).fetchone()[0] == "refund_pending"
-    assert connection.execute(
+    assert tuple(connection.execute(
         "SELECT status,auto_renew FROM subscriptions WHERE user_id=1"
-    ).fetchone() == ("active", 1)
+    ).fetchone()) == ("active", 1)
     assert connection.execute(
         "SELECT status FROM telegram_payment_events WHERE charge_id='charge-1'"
     ).fetchone()[0] == "received"
     assert connection.execute(
         "SELECT status FROM confirmed_payment_reviews WHERE charge_id='charge-1'"
     ).fetchone()[0] == "needs_review"
-    assert connection.execute(
+    assert tuple(connection.execute(
         "SELECT state,review_reason FROM telegram_subscription_chains WHERE initial_charge_id='charge-1'"
-    ).fetchone() == ("active", None)
+    ).fetchone()) == ("active", None)
 
     connection.close()
 
