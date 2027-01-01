@@ -1452,9 +1452,10 @@ def test_buy_blocks_new_invoice_when_previous_telegram_payment_is_unrecorded(mon
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
-    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: None)
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda *_: False)
     monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
 
     async def has_orphan(_, user_id):
@@ -1475,9 +1476,10 @@ def test_buy_fails_closed_when_telegram_payment_history_is_unavailable(monkeypat
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
     monkeypatch.setenv("SUPPORT_CONTACT", "@support")
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
-    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: None)
+    monkeypatch.setattr(commercial, "get_subscription_for_cancellation", lambda *_: None)
     monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
+    monkeypatch.setattr(commercial, "has_unresolved_payment_activity", lambda *_: False)
     monkeypatch.setattr(commercial, "_plan_price", lambda _: 300)
 
     async def unavailable(_, user_id):
