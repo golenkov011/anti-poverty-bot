@@ -91,7 +91,10 @@ def test_diagnostic_is_blocked_without_privacy_consent(monkeypatch):
         await start_diag(msg, state)
 
         assert await state.get_state() is None
-        assert "accept_privacy" in msg.answers[-1][0]
+        response = msg.answers[-1][0].lower()
+        assert "/privacy" in response
+        assert "согласие" in response
+        assert "финансовые ответы не собираются" in response
         assert progress_reads == []
 
     run(scenario())
