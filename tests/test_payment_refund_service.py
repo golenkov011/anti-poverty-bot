@@ -179,7 +179,7 @@ def test_confirmed_provider_refund_finalizes_ledger_and_operation_atomically(
         "SELECT status,workflow_id FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
     )
-    assert operation["status"] == "SUCCEEDED"
+    assert operation["status"] == "succeeded"
     from payment_hmac_keyring import load_payment_hmac_keyring
     expected_workflow_id = load_payment_hmac_keyring().workflow_id(
         key_version="V1",
@@ -314,7 +314,7 @@ def test_uncertain_provider_result_is_unknown_and_never_retried(
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "UNKNOWN"
+    )["status"] == "unknown"
 
 
 def test_unknown_refund_reconciles_only_from_exact_positive_history_evidence(
@@ -342,7 +342,7 @@ def test_unknown_refund_reconciles_only_from_exact_positive_history_evidence(
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "SUCCEEDED"
+    )["status"] == "succeeded"
 
 
 @pytest.mark.parametrize(
@@ -370,7 +370,7 @@ def test_inexact_or_incomplete_history_cannot_confirm_refund(
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "UNKNOWN"
+    )["status"] == "unknown"
 
 
 def test_exact_history_evidence_can_resolve_needs_review_after_atomic_finalize_failure(
@@ -396,7 +396,7 @@ def test_exact_history_evidence_can_resolve_needs_review_after_atomic_finalize_f
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "NEEDS_REVIEW"
+    )["status"] == "needs_review"
 
     with closing(sqlite3.connect(refund_db)) as connection:
         connection.execute("DROP TRIGGER reject_refund_chain")
@@ -418,7 +418,7 @@ def test_exact_history_evidence_can_resolve_needs_review_after_atomic_finalize_f
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "SUCCEEDED"
+    )["status"] == "succeeded"
 
 
 def test_legacy_refund_pending_without_operation_is_manual_review(
@@ -648,7 +648,7 @@ def test_expired_running_refund_recovers_from_exact_history_after_review_write_f
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "RUNNING"
+    )["status"] == "running"
 
     with closing(sqlite3.connect(refund_db)) as connection:
         connection.executescript(
@@ -673,7 +673,7 @@ def test_expired_running_refund_recovers_from_exact_history_after_review_write_f
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "SUCCEEDED"
+    )["status"] == "succeeded"
 
 
 def test_exact_history_does_not_expire_a_live_running_refund_lease(refund_db: Path):
@@ -698,7 +698,7 @@ def test_exact_history_does_not_expire_a_live_running_refund_lease(refund_db: Pa
         refund_db,
         "SELECT status FROM external_operations WHERE operation_type=?",
         ("telegram_star_payment_refund",),
-    )["status"] == "RUNNING"
+    )["status"] == "running"
 
 
 
