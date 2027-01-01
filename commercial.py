@@ -222,15 +222,22 @@ def parse_debt_line(value: str) -> DebtItem:
 def parse_expense_line(value: str) -> ExpenseItem:
     """Parse one private expense line: category — amount in whole rubles/kopecks."""
     raw = value or ""
-    separator = re.search(r"[—:-]", raw)
-    if separator is None:
+    parsed = None
+    for separator in re.finditer(r"[—:-]", raw):
+        category_candidate = raw[:separator.start()].strip()
+        amount_candidate = raw[separator.end():].strip()
+        if (
+            category_candidate
+            and not category_candidate.endswith(("—", ":", "-"))
+            and re.fullmatch(r"\d+(?:[,.]\d{1,2})?", amount_candidate)
+        ):
+            parsed = (category_candidate, amount_candidate)
+            break
+    if parsed is None:
         raise ValueError("Use the format: category — amount, e.g. Food — 12000")
-    category = raw[:separator.start()].strip()
-    amount_text = raw[separator.end():].strip()
-    if not category or len(category) > 40:
+    category, amount_text = parsed
+    if len(category) > 40:
         raise ValueError("Category must contain 1 to 40 characters")
-    if not re.fullmatch(r"\d+(?:[,.]\d{1,2})?", amount_text):
-        raise ValueError("Use the format: category — amount, e.g. Food — 12000")
     amount_text = amount_text.replace(",", ".")
     from decimal import InvalidOperation
     try:
