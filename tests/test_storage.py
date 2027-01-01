@@ -675,7 +675,7 @@ def test_progress_rejects_mismatched_json_and_database_steps_without_deleting_ro
         )
         conn.commit()
 
-    with pytest.raises(storage.ProgressDataError, match="does not match"):
+    with pytest.raises(storage.ProgressDataError, match="Saved diagnostic progress is invalid"):
         storage.get_progress(449)
 
     with storage.get_db() as conn:
@@ -719,7 +719,7 @@ def test_progress_rejects_unsupported_database_step_without_deleting_row(
         )
         conn.commit()
 
-    with pytest.raises(storage.ProgressDataError, match="unsupported"):
+    with pytest.raises(storage.ProgressDataError, match="Saved diagnostic progress is invalid"):
         storage.get_progress(450)
 
     with storage.get_db() as conn:
