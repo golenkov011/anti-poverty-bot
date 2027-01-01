@@ -258,6 +258,8 @@ class _FakePostgresConnection:
             return _FakeResult([("on" if self.read_only else "off",)])
         if "SELECT a.attname FROM pg_attribute" in query:
             return _FakeResult([("id",), ("user_id",), ("created_at",), ("payload",)])
+        if "duplicate_groups" in query:
+            return _FakeResult([(1,)])
         if "SELECT COUNT(*) FROM \"public\".\"sample_records\"" in query:
             if "WHERE" not in query:
                 return _FakeResult([(4,)])
