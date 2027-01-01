@@ -4,6 +4,11 @@ from datetime import datetime, timezone
 import pytest
 
 import sqlite_payment_capabilities as sqlite_caps
+from sqlite_reminder_capabilities import (
+    SQLiteReminderDispatchSourceCapability,
+    SQLiteReminderExternalOperationCapability,
+    SQLiteReminderOccurrenceCapability,
+)
 from transaction_uow import (
     PaymentExternalOperationCapability,
     PaymentIntentCapability,
@@ -871,9 +876,9 @@ def test_sqlite_reminder_dispatch_builder_returns_narrow_capability_set():
 
     assert isinstance(capabilities, ReminderDispatchCapabilitySet)
     assert isinstance(capabilities.authorization_fence, sqlite_caps.SQLiteAuthorizationFenceCapability)
-    assert isinstance(capabilities.occurrences, sqlite_caps.SQLiteReminderOccurrenceCapability)
-    assert isinstance(capabilities.external_operations, sqlite_caps.SQLiteReminderExternalOperationCapability)
-    assert isinstance(capabilities.source, sqlite_caps.SQLiteReminderDispatchSourceCapability)
+    assert isinstance(capabilities.occurrences, SQLiteReminderOccurrenceCapability)
+    assert isinstance(capabilities.external_operations, SQLiteReminderExternalOperationCapability)
+    assert isinstance(capabilities.source, SQLiteReminderDispatchSourceCapability)
     assert not hasattr(capabilities, "payment")
     assert not hasattr(capabilities, "refund")
 
