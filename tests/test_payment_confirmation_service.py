@@ -501,9 +501,14 @@ def test_renewal_extends_existing_subscription_and_chain(payment_db: Path):
     with closing(_connect(payment_db)) as connection:
         first_expiry = EXPIRY_FIRST.isoformat()
         connection.execute(
-            "INSERT INTO payments (charge_id,payload,user_id,plan,currency,amount,status,created_at) "
-            "VALUES (?,?,?,?,?,?,'paid',?)",
-            (CHARGE_FIRST,PAYLOAD,USER_ID,PLAN,"XTR",AMOUNT,NOW.isoformat()),
+            "INSERT INTO payments "
+            "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
+            "recurring_consent_version,recurring_consent_text_hash,"
+            "recurring_consent_accepted_at,recurring_consent_action_id,"
+            "recurring_consent_period_days) "
+            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
+            (CHARGE_FIRST,PAYLOAD,USER_ID,PLAN,"XTR",AMOUNT,NOW.isoformat(),"
+            "CONSENT_VERSION,CONSENT_HASH,NOW.isoformat(),CONSENT_ACTION_ID,30),
         )
         connection.execute(
             "INSERT INTO subscriptions "
