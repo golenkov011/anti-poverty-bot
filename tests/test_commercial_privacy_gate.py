@@ -14,32 +14,55 @@ class FakeMessage:
 
 
 def test_ai_consent_cannot_be_granted_before_privacy_consent(monkeypatch):
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
-    granted = []
-    monkeypatch.setattr(commercial, "set_ai_consent", granted.append)
+    attempted = []
+
+    def reject_without_privacy(**kwargs):
+        attempted.append(kwargs)
+        raise PermissionError("privacy consent required")
+
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(
+            lock_authorization_fence=lambda user_id: None,
+        ),
+        ai_consent=SimpleNamespace(set_ai_consent=reject_without_privacy),
+    )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: __import__("contextlib").nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
 
     message = FakeMessage("/ai_consent")
     import asyncio
     asyncio.run(commercial.ai_consent(message))
 
-    assert granted == []
+    assert len(attempted) == 1
     assert "/privacy" in message.answers[-1]
     assert "/accept_privacy" in message.answers[-1]
 
 
 def test_ai_question_is_not_processed_after_privacy_consent_is_withdrawn(monkeypatch):
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
     subscription_lookups = []
-    monkeypatch.setattr(
-        commercial,
-        "get_subscription",
-        lambda user_id: subscription_lookups.append(user_id),
+    ai_consent_reads = []
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(
+            lock_authorization_fence=lambda user_id: None,
+        ),
+        privacy_consent=SimpleNamespace(
+            authorize_sensitive_data_delivery=lambda **kwargs: False,
+        ),
+        ai_consent=SimpleNamespace(
+            has_ai_consent=lambda **kwargs: ai_consent_reads.append(kwargs) or False,
+        ),
+        paid_followup=SimpleNamespace(
+            get_progress_snapshot=lambda **kwargs: subscription_lookups.append(kwargs),
+        ),
     )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: __import__("contextlib").nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
 
     message = FakeMessage("/ask Как сократить расходы?")
     import asyncio
     asyncio.run(commercial.ask_ai(message))
 
+    assert ai_consent_reads
     assert subscription_lookups == []
     assert "не передаётся ИИ" in message.answers[-1]
 
