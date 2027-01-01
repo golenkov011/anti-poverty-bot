@@ -179,7 +179,7 @@ def _refund_capabilities(connection, *, payment_status="paid"):
             review_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         );
         INSERT INTO user_authorization_fences VALUES
-            (1, 0, 0, NULL, '2026-12-24T00:00:00.000000Z');
+            (1, 0, 1, NULL, '2026-12-24T00:00:00.000000Z');
         INSERT INTO payments VALUES
             ('charge-1','payload-1',1,'helper','XTR',100,'PAID_STATUS','2026-12-24T00:00:00.000000Z');
         INSERT INTO subscriptions VALUES
