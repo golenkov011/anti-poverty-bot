@@ -3926,6 +3926,8 @@ async def reminders(message: Message):
                     if not value.isdigit():
                         raise ValueError("interval")
                     interval_hours = int(value)
+                    if interval_hours not in {24, 48, 72, 168}:
+                        raise ValueError("interval")
                     updated = update_reminder_settings_uow(
                         message.from_user.id, interval_hours=interval_hours
                     )
