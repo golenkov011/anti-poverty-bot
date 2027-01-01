@@ -2516,9 +2516,13 @@ def test_parse_expense_line_accepts_rubles_and_kopecks():
     assert item.category == "Продукты"
     assert item.amount_kopecks == 123456
 
+    hyphenated_category = commercial.parse_expense_line("Товары-для-дома — 12")
+    assert hyphenated_category.category == "Товары-для-дома"
+    assert hyphenated_category.amount_kopecks == 1200
+
 
 def test_parse_expense_line_rejects_bad_or_unsafe_values():
-    for value in ("Продукты", "Еда — -10", "Еда — 1.001", " — 100", "Еда — 999999999999999999999"):
+    for value in ("Продукты", "Еда — -10", "Еда — +10", "Еда — 1.001", " — 100", "Еда — 999999999999999999999"):
         try:
             commercial.parse_expense_line(value)
         except ValueError:
