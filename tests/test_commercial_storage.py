@@ -796,6 +796,7 @@ def test_chain_cancel_confirmation_terminal_cleanup_is_allowed_after_fence_block
     charge = "chain-cancel-terminal-cleanup"
     payload = "chain-cancel-terminal-cleanup-payload"
     expiry = utc_now() + timedelta(days=30)
+    _seed_open_authorization_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
