@@ -422,6 +422,13 @@ class PaymentRecoveryCapability(Protocol):
 class PaymentSettlementCapability(Protocol):
     """Fenced payment settlement and review writes inside one payment UoW."""
 
+    def create_premium_plan(
+        self, *, user_id: int, charge_id: str, privacy_version: str,
+        task_titles: tuple[str, ...], due_days: tuple[int, ...], now: datetime,
+    ) -> int:
+        """Create a plan only for the exact currently paid premium entitlement."""
+        ...
+
     def settle_confirmed_payment(
         self, *, charge_id: str, user_id: int, now: datetime,
     ) -> PaymentSettlementResult:
