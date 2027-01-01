@@ -670,7 +670,7 @@ def test_start_does_not_enter_questionnaire_when_postgres_initial_save_fails(mon
         await start_diag(msg, state)
 
         assert await state.get_state() is None
-        assert "не удалось сохранить ответ" in msg.answers[-1][0].lower()
+        assert "не удалось безопасно сохранить ответ" in msg.answers[-1][0].lower()
         assert await state.get_data() == {}
 
     run(scenario())
