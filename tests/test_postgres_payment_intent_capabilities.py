@@ -241,3 +241,72 @@ def test_failed_intent_requires_exact_payment_lock(monkeypatch):
         adapter.mark_payment_intent_failed(payload=PAYLOAD, user_id=USER_ID)
 
     assert connection.calls == []
+
+
+
+@pytest.mark.parametrize("created_at", [
+    (NOW - timedelta(minutes=31)).isoformat(),
+    (NOW + timedelta(minutes=1)).isoformat(),
+])
+def test_checkout_claim_rejects_stale_or_future_invoice(monkeypatch, created_at):
+    intent = _intent(created_at=created_at)
+    connection = _Connection([((), 0), ([intent], 1)])
+    adapter = _adapter(connection, monkeypatch)
+
+    assert adapter.claim_payment_intent_for_checkout(
+        payload=PAYLOAD, user_id=USER_ID, currency="XTR", amount=500,
+        query_id="query-77", allowed_plans=("premium",), now=NOW,
+        expected_recurring_consent_version=CONSENT_VERSION,
+        expected_recurring_consent_text_hash=CONSENT_HASH,
+        expected_recurring_consent_period_days=30,
+    ) is False
+    assert len(connection.calls) == 2
+
+
+def test_checkout_claim_refuses_another_live_intent(monkeypatch):
+    connection = _Connection([
+        ((), 0), ([_intent()], 1), ([{"payload": "other-live"}], 1),
+    ])
+    adapter = _adapter(connection, monkeypatch)
+
+    assert adapter.claim_payment_intent_for_checkout(
+        payload=PAYLOAD, user_id=USER_ID, currency="XTR", amount=500,
+        query_id="query-77", allowed_plans=("premium",), now=NOW,
+        expected_recurring_consent_version=CONSENT_VERSION,
+        expected_recurring_consent_text_hash=CONSENT_HASH,
+        expected_recurring_consent_period_days=30,
+    ) is False
+    assert len(connection.calls) == 3
+
+
+def test_checkout_claim_rejects_invalid_expected_consent_before_sql(monkeypatch):
+    connection = _Connection()
+    adapter = _adapter(connection, monkeypatch)
+
+    with pytest.raises(ValueError, match="expected recurring-consent"):
+        adapter.claim_payment_intent_for_checkout(
+            payload=PAYLOAD, user_id=USER_ID, currency="XTR", amount=500,
+            query_id="query-77", allowed_plans=("premium",), now=NOW,
+            expected_recurring_consent_version=CONSENT_VERSION,
+            expected_recurring_consent_text_hash="invalid",
+            expected_recurring_consent_period_days=30,
+        )
+    assert connection.calls == []
+
+
+def test_failed_intent_returns_false_when_no_pending_row_was_updated(monkeypatch):
+    connection = _Connection([((), 0)])
+    adapter = _adapter(connection, monkeypatch)
+
+    assert adapter.mark_payment_intent_failed(payload=PAYLOAD, user_id=USER_ID) is False
+
+
+def test_capability_rejects_inactive_transaction_before_sql(monkeypatch):
+    connection = _Connection()
+    adapter = _adapter(connection, monkeypatch)
+    connection.info.transaction_status = _Status.IDLE
+
+    with pytest.raises(RuntimeError, match="active owning transaction"):
+        adapter.mark_payment_intent_failed(payload=PAYLOAD, user_id=USER_ID)
+
+    assert connection.calls == []
