@@ -106,7 +106,10 @@ def test_uncertain_telegram_result_is_recorded_unknown_without_retry(monkeypatch
         monkeypatch, provider_error=TimeoutError("simulated timeout")
     )
 
-    asyncio.run(commercial._buy(message, "premium", user_id=USER_ID))
+    asyncio.run(commercial._buy(
+        message, "premium", user_id=USER_ID,
+        recurring_consent_action_id="callback-query-test",
+    ))
 
     assert events == [
         "reserve",
