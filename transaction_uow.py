@@ -205,6 +205,13 @@ class PaymentIntentCapability(Protocol):
     ) -> bool:
         ...
 
+    def create_premium_plan(
+        self, *, user_id: int, charge_id: str, privacy_version: str,
+        task_titles: tuple[str, ...], due_days: tuple[int, ...], now: datetime,
+    ) -> int:
+        """Create a premium plan only for the exact latest paid charge and current consent."""
+        ...
+
     def mark_payment_intent_failed(self, *, payload: str, user_id: int) -> bool:
         ...
 
@@ -441,12 +448,6 @@ class PaymentSettlementCapability(Protocol):
         ...
 
 
-    def create_premium_plan(
-        self, *, user_id: int, charge_id: str, privacy_version: str,
-        task_titles: tuple[str, ...], due_days: tuple[int, ...], now: datetime,
-    ) -> int:
-        """Create a premium plan only for the exact latest paid charge and current consent."""
-        ...
 
 
 
