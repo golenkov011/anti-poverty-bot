@@ -2294,7 +2294,9 @@ def test_reminder_worker_disables_paid_reminders_after_subscription_expiry(monke
 
 def test_reminder_worker_delivers_with_active_subscription(monkeypatch):
     advanced = []
+    monkeypatch.setattr(commercial, "cleanup_expired_expense_breakdowns", lambda: None)
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
+    monkeypatch.setattr(commercial, "get_due_task_reminder_candidates", lambda: [])
     monkeypatch.setattr(commercial, "authorize_paid_followup_delivery", lambda user_id: True)
     monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
     monkeypatch.setattr(commercial, "advance_reminder", lambda user_id: advanced.append(user_id))
@@ -2311,7 +2313,10 @@ def test_reminder_worker_delivers_with_active_subscription(monkeypatch):
         pass
 
     assert len(bot.notifications) == 1
-    assert bot.notifications[0][0] == (9001,)
+    args, kwargs = bot.notifications[0]
+    assert args[0] == 9001
+    assert "Отключить напоминания: /reminders off." in args[1]
+    assert kwargs == {}
     assert advanced == [9001]
 
 
