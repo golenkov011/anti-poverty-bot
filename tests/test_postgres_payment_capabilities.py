@@ -6,6 +6,7 @@ import pytest
 import postgres_payment_capabilities as pg_payment
 from postgres_authorization_fence import PostgresTransactionLockOrder
 from user_authorization_fence import AuthorizationFenceConflict
+from transaction_uow import PaymentExternalOperationCapability, PaymentTransactionCapability
 
 
 class _Status:
@@ -149,3 +150,15 @@ def test_external_operation_read_rejects_missing_payment_lock_before_sql(monkeyp
         repository.get_operation(uuid4())
 
     assert connection.calls == []
+
+def test_postgres_payment_capabilities_match_narrow_runtime_protocols(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection()
+    order = _locked_order()
+    payment = pg_payment.PostgresPaymentTransactionCapability(connection, order)
+    external_operations = pg_payment.PostgresPaymentExternalOperationCapability(
+        connection, order
+    )
+
+    assert isinstance(payment, PaymentTransactionCapability)
+    assert isinstance(external_operations, PaymentExternalOperationCapability)
