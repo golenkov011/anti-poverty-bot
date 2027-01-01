@@ -11,6 +11,7 @@ import storage
 import commercial_storage as cs
 import payment_confirmation_service as payment_confirmation
 import subscription_update_service as subscription_updates
+from sqlite_migrations import apply_sqlite_migrations
 
 
 @pytest.fixture
@@ -20,6 +21,7 @@ def payment_db(tmp_path, monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "sqlite")
     storage.init_db()
     cs.init_commercial_db()
+    apply_sqlite_migrations(storage.DB_PATH, allow_unversioned_baseline=True)
 
 
 def _stub_invoice_operation(monkeypatch, commercial):
