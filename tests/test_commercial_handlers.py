@@ -3771,6 +3771,9 @@ def test_financial_history_requires_current_privacy_consent(monkeypatch):
 
 def test_financial_history_formats_saved_snapshots(monkeypatch):
     monkeypatch.setattr(
+        bot_module, "authorize_sensitive_data_delivery", lambda user_id: True
+    )
+    monkeypatch.setattr(
         bot_module, "get_financial_snapshots_with_consent",
         lambda user_id, limit: [
             SimpleNamespace(
