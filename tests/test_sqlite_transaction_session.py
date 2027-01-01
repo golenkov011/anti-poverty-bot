@@ -36,6 +36,9 @@ class _PaymentIntents:
     def claim_payment_intent_for_checkout(self, **kwargs):
         return True
 
+    def create_premium_plan(self, **kwargs):
+        return 1
+
     def mark_payment_intent_failed(self, **kwargs):
         return True
 
@@ -86,6 +89,9 @@ class _ExternalOperations:
         return None
 
     def release_expired_claimed_operation(self, *args, **kwargs):
+        return None
+
+    def release_claimed_operation_if_not_started(self, *args, **kwargs):
         return None
 
     def expire_running_operation(self, *args, **kwargs):
@@ -200,6 +206,9 @@ class _ReminderOccurrences:
         return None
 
     def transition_occurrence_state(self, *args, **kwargs):
+        return False
+
+    def purge_after_blocked_dispatch(self, occurrence_id):
         return False
 
 
@@ -692,7 +701,7 @@ def test_recovery_capabilities_use_separate_one_shot_session_route():
     assert isinstance(fence, _Fence)
     assert isinstance(payment, _Payment)
     assert isinstance(recovery, _Recovery)
-    with pytest.raises(RuntimeError, match="already built"):
+    with pytest.raises(RuntimeError, match="fresh write transaction"):
         session.payment_recovery_capabilities()
     session.rollback()
     session.close()
