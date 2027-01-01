@@ -4331,7 +4331,7 @@ def test_payment_event_reconcile_command_does_not_claim_success_on_unknown_resul
 
     assert "результат не подтверждён" in message.answers[-1].lower()
     assert "проверь /payment_events" in message.answers[-1].lower()
-    assert "повторно" in message.answers[-1].lower()
+    assert "не повторяй сверку" in message.answers[-1].lower()
 
 
 @pytest.mark.asyncio
