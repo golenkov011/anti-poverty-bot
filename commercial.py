@@ -221,31 +221,17 @@ def parse_debt_line(value: str) -> DebtItem:
 
 def parse_expense_line(value: str) -> ExpenseItem:
     """Parse one private expense line: category — amount in whole rubles/kopecks."""
-    match = re.fullmatch(
-        r"\s*(.{1,40}?)\s*(?:—|:|-)\s*(\d+(?:[,.]\d{1,2})?)\s*",
-        value or "",
-    )
-    if not match:
+    raw = value or ""
+    separator = re.search(r"[—:-]", raw)
+    if separator is None:
         raise ValueError("Use the format: category — amount, e.g. Food — 12000")
-    category = match.group(1).strip()
+    category = raw[:separator.start()].strip()
+    amount_text = raw[separator.end():].strip()
     if not category or len(category) > 40:
         raise ValueError("Category must contain 1 to 40 characters")
-    amount_text = match.group(2).replace(",", ".")
-    from decimal import InvalidOperation
-    try:
-        amount = Decimal(amount_text)
-    except InvalidOperation as exc:
-        raise ValueError("Invalid expense amount") from exc
-    if not amount.is_finite() or amount < 0:
-        raise ValueError("Expense amount must be non-negative")
-    scaled = amount * 100
-    if scaled != scaled.to_integral_value():
-        raise ValueError("Expense amount cannot contain fractions of a kopeck")
-    amount_kopecks = int(scaled)
-    if amount_kopecks > MAX_MONEY_KOPECKS:
-        raise ValueError("Expense amount exceeds the supported range")
-    return ExpenseItem(category=category, amount_kopecks=amount_kopecks)
-
+    if not re.fullmatch(r"\d+(?:[,.]\d{1,2})?", amount_text):
+        raise ValueError("Use the format: category — amount, e.g. Food — 12000")
+    amount_text = amount_text.replace(",", ".")
 
 PLANS = {
     "helper": {
