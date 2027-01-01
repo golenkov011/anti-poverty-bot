@@ -157,16 +157,24 @@ def test_temporary_database_read_failure_does_not_overwrite_or_delete_progress(
     partial = UserAnswers(user_id=101, income=72_000)
     storage.save_progress(partial, "savings", last_message_id=900)
 
-    original_get_db = storage.get_db
-
-    class FailingDatabase:
+    class FailingUnitOfWork:
         def __enter__(self):
             raise sqlite3.OperationalError("simulated temporary database outage")
 
         def __exit__(self, exc_type, exc, traceback):
             return False
 
-    monkeypatch.setattr(storage, "get_db", FailingDatabase)
+    class FailingTransactionManager:
+        def user_data_unit_of_work(self):
+            return FailingUnitOfWork()
+
+    # Inject the failure at the current USER_DATA UoW boundary. Patching the
+    # legacy storage.get_db helper no longer exercises this read path.
+    monkeypatch.setattr(
+        bot_module,
+        "_user_data_transaction_manager",
+        lambda: FailingTransactionManager(),
+    )
 
     async def scenario():
         state = make_state()
@@ -178,7 +186,6 @@ def test_temporary_database_read_failure_does_not_overwrite_or_delete_progress(
         assert "сохранённые ответы не удалены" in message.answers[-1][0].lower()
 
     run(scenario())
-    monkeypatch.setattr(storage, "get_db", original_get_db)
     assert storage.get_user(101) == completed
     restored = storage.get_progress(101)
     assert restored.income_kopecks == 7_200_000
