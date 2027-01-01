@@ -615,6 +615,8 @@ def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
 
 def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch):
     completed_users = []
+    # Keep this handler test independent from the commercial subscription database.
+    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
     _patch_diagnostic_result_delivery(monkeypatch)
 
