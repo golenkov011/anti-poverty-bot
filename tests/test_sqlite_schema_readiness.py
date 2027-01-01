@@ -270,7 +270,7 @@ def test_manual_migration_refuses_partial_unversioned_external_schema(tmp_path):
     with sqlite3.connect(database) as conn:
         conn.execute("CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY)")
 
-    with pytest.raises(SQLiteSchemaReadinessError, match="unversioned external-operation"):
+    with pytest.raises(SQLiteSchemaReadinessError, match="Unversioned external-operation"):
         apply_sqlite_migrations(
             database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
         )
@@ -293,12 +293,9 @@ def test_manual_migration_preflights_required_application_tables(tmp_path):
 
 def test_manual_migration_refuses_empty_or_unknown_ledger(tmp_path):
     database = tmp_path / "unknown-ledger.sqlite3"
-    _seed_legacy_application_tables(database)
+    _seed_ready_database(database)
     with sqlite3.connect(database) as conn:
-        conn.execute(
-            "CREATE TABLE schema_migrations (migration_key TEXT PRIMARY KEY, "
-            "checksum TEXT NOT NULL, applied_at TEXT NOT NULL, schema_version INTEGER NOT NULL)"
-        )
+        conn.execute("DELETE FROM schema_migrations")
 
     with pytest.raises(SQLiteSchemaReadinessError, match="history"):
         apply_sqlite_migrations(
@@ -362,6 +359,14 @@ def test_readiness_fails_when_reminder_occurrence_foreign_key_is_missing(tmp_pat
             "created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
         )
         conn.execute("DROP TABLE old_reminder_deliveries")
+        conn.execute(
+            "CREATE INDEX idx_reminder_deliveries_due_state_scheduled_occurrence "
+            "ON reminder_deliveries (occurrence_state, scheduled_at, occurrence_id)"
+        )
+        conn.execute(
+            "CREATE INDEX idx_reminder_deliveries_user_source_revision "
+            "ON reminder_deliveries (user_id, source_kind, source_id, schedule_revision, task_revision)"
+        )
     with pytest.raises(SQLiteSchemaReadinessError, match="foreign key is missing"):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
 
