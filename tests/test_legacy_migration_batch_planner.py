@@ -69,7 +69,7 @@ def test_planner_rejects_dependency_cycle():
 def test_unapproved_product_table_must_quarantine_every_row():
     with pytest.raises(ValueError, match="quarantine every row"):
         build_legacy_migration_batch_plan(
-            (_item("legacy", mapped=1, quarantined=0, approved=False),),
+            (_item("legacy", rows=2, mapped=0, quarantined=1, approved=False),),
             approved_manifest_tables=frozenset({"legacy"}),
         )
 
