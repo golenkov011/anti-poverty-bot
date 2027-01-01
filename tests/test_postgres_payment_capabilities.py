@@ -99,9 +99,9 @@ def test_payment_scope_rejects_invalid_user_without_sql(monkeypatch, user_id):
 def test_payment_scope_rejects_different_user_in_same_transaction(monkeypatch):
     monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
     connection = _Connection()
-    capability = pg_payment.PostgresPaymentTransactionCapability(
-        connection, _locked_order()
-    )
+    order = _locked_order()
+    order.payment_user_id = 7
+    capability = pg_payment.PostgresPaymentTransactionCapability(connection, order)
 
     with pytest.raises(RuntimeError, match="multiple users"):
         capability.lock_payment_scope(8)
