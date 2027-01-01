@@ -3500,14 +3500,20 @@ def test_carry_archived_task_command_rejects_invalid_days_without_mutation(monke
 
 
 def test_calendar_command_fails_closed_when_subscription_is_inactive(monkeypatch):
-    reads = []
+    manager_reads = []
+    monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
     monkeypatch.setattr(commercial, "get_subscription", lambda _: None)
-    monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: asyncio.sleep(0, result=False))
+
+    def unexpected_uow():
+        manager_reads.append("opened")
+        raise AssertionError("calendar UoW must not open without paid access")
+
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", unexpected_uow)
     message = FakeMessage("/calendar", FakeBot())
 
     asyncio.run(commercial.show_plan_calendar(message))
 
-    assert reads == []
+    assert manager_reads == []
     assert any("платных тарифах" in answer for answer in message.answers)
 
 def test_reschedule_command_moves_only_requested_task(monkeypatch):
