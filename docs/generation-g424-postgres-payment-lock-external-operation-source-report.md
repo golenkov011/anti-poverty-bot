@@ -16,16 +16,14 @@ It does not implement a PostgreSQL capability builder, payment intent, payment i
 
 ## 2. Locking decision
 
-The approved PostgreSQL schema mapping currently contains no separate payment-lock table. This slice therefore uses the existing user's Authorization Fence row as the per-user serialization anchor and re-acquires that exact row with `SELECT ... FOR UPDATE` after the fence capability has locked it.
+The source-of-truth SQLite DDL and existing commercial-storage PostgreSQL-compatible SQL use a dedicated `payment_user_locks` table. The PostgreSQL adapter now follows that contract:
+1. `INSERT INTO payment_user_locks (user_id) VALUES (%s) ON CONFLICT (user_id) DO NOTHING`;
+2. `SELECT user_id FROM payment_user_locks WHERE user_id=%s FOR UPDATE`;
+3. set the shared lock-order state only after the exact row is returned.
 
-This preserves:
-- fence-first ordering;
-- same-user ownership;
-- serialization of concurrent operations for one user;
-- independent progress for different users;
-- no new schema object or migration requirement.
+The fence must already be locked for the same user. The payment lock row is persistent and is not deleted as part of ordinary operations. This is the established lock protocol, not a substitute lock on the Authorization Fence row.
 
-This is an implementation decision for source-level review, not a claim that database concurrency behavior has been integration-tested. If later reviewed schema work introduces a dedicated payment-scope row, that would require a separately versioned design and migration.
+The PostgreSQL schema artifact for this table is not yet present. The adapter therefore remains source-only and is not runtime-wired. The table mapping is recorded separately in G425; no DDL or migration was authored or executed.
 
 ## 3. Payment ExternalOperation behavior
 
@@ -51,9 +49,10 @@ The adapter intentionally implements the narrow `PaymentExternalOperationCapabil
 
 New file: `tests/test_postgres_payment_capabilities.py`.
 
-Ten test functions (13 cases including parameterized invalid IDs) cover:
+Eleven test functions (14 cases including parameterized invalid IDs) cover:
 - fence-first payment lock requirement;
-- same-user row-lock SQL and lock-order state;
+- idempotent lock-row creation, exact payment-row lock SQL and lock-order state;
+- missing payment-lock row fail-closed behavior;
 - invalid user IDs;
 - cross-user lock rejection;
 - operation access blocked before payment lock;
