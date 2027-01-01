@@ -193,3 +193,24 @@ def test_malformed_persisted_state_fails_closed(status):
 
     with pytest.raises(AuthorizationFenceConflict, match="invalid"):
         capability.lock_authorization_fence(7)
+
+def test_lock_requires_an_active_owning_transaction(status):
+    connection = _Connection([_row()])
+    connection.info.transaction_status = _Status.IDLE
+    capability, _ = _capability(connection)
+
+    with pytest.raises(RuntimeError, match="active owning transaction"):
+        capability.lock_authorization_fence(7)
+
+    assert connection.calls == []
+
+
+def test_snapshot_cannot_be_read_for_another_user(status):
+    connection = _Connection([_row()])
+    capability, _ = _capability(connection)
+    capability.lock_authorization_fence(7)
+
+    with pytest.raises(RuntimeError, match="locked"):
+        capability.read_authorization_fence_snapshot(8)
+
+    assert len(connection.calls) == 1
