@@ -2349,12 +2349,17 @@ def test_refund_state_requires_pending_and_finalizes_once(commercial_db):
         amount=300,
         expires_at=utc_now() + timedelta(days=30),
     )
-    assert mark_payment_refunded("refund-state-charge")
+    # Finalization is forbidden until a refund has been durably reserved.
+    assert not mark_payment_refunded("refund-state-charge")
+    assert get_payment_by_charge_id("refund-state-charge")["status"] == "paid"
+
+    # Reserving is idempotent while pending; finalization is idempotent after success.
+    assert mark_payment_refund_pending("refund-state-charge")
     assert mark_payment_refund_pending("refund-state-charge")
     assert get_payment_by_charge_id("refund-state-charge")["status"] == "refund_pending"
     assert mark_payment_refunded("refund-state-charge")
-    assert mark_payment_refund_pending("refund-state-charge")
-    assert not mark_payment_refunded("refund-state-charge")
+    assert mark_payment_refunded("refund-state-charge")
+    assert not mark_payment_refund_pending("refund-state-charge")
     assert get_payment_by_charge_id("refund-state-charge")["status"] == "refunded"
 
 
