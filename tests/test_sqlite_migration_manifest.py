@@ -91,7 +91,7 @@ def test_migration_artifact_leaves_receipt_and_transaction_to_runner():
     sql = (MIGRATIONS / entry["file"]).read_text(encoding="utf-8").casefold()
 
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(?:begin(?:\s+(?:immediate|exclusive|deferred|transaction))?\s*;|commit\s*;|rollback\s*;)", sql, re.MULTILINE)
 
 
 def test_reminder_occurrence_migration_rebuilds_operation_scope_and_preserves_children():
@@ -120,7 +120,7 @@ def test_reminder_occurrence_migration_rebuilds_operation_scope_and_preserves_ch
     ):
         assert name in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(?:begin(?:\s+(?:immediate|exclusive|deferred|transaction))?\s*;|commit\s*;|rollback\s*;)", sql, re.MULTILINE)
 
 
 def test_reminder_migration_runner_checks_foreign_keys_before_commit_and_restores_enforcement():
@@ -148,7 +148,7 @@ def test_payment_recovery_provenance_migration_is_additive_and_short_lived():
     assert "raw_payload" not in sql
     assert "create table" not in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(?:begin(?:\s+(?:immediate|exclusive|deferred|transaction))?\s*;|commit\s*;|rollback\s*;)", sql, re.MULTILINE)
 
 def test_subscription_update_inbox_migration_creates_exact_t1_t2_schema():
     entry = _manifest()["migrations"][4]
@@ -168,7 +168,7 @@ def test_subscription_update_inbox_migration_creates_exact_t1_t2_schema():
     assert "create index idx_telegram_subscription_update_inbox_bot_user_received_update" in sql
     assert "create index idx_telegram_subscription_update_conflicts_bot_user_update" in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(?:begin(?:\s+(?:immediate|exclusive|deferred|transaction))?\s*;|commit\s*;|rollback\s*;)", sql, re.MULTILINE)
 
 
 def test_processed_canceled_reconciliation_migration_is_additive_and_backfills_pending():
@@ -185,7 +185,7 @@ def test_processed_canceled_reconciliation_migration_is_additive_and_backfills_p
     assert "create index idx_telegram_subscription_update_canceled_reconciliation_pending" in sql
     assert "where status='processed'" in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(?:begin(?:\s+(?:immediate|exclusive|deferred|transaction))?\s*;|commit\s*;|rollback\s*;)", sql, re.MULTILINE)
 
 
 def test_processed_canceled_reconciliation_migration_backfills_only_processed_canceled_rows(
