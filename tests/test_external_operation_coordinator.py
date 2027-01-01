@@ -301,7 +301,7 @@ def test_reminder_prepare_requires_a_fence_first_reminder_capability():
         generation_id=None,
     )
 
-    class ReminderScopedUow:
+    class ReminderScopedUow(ReminderExternalOperationCapability):
         def __init__(self, delegate):
             self.delegate = delegate
             self.locked_users = []
@@ -310,8 +310,14 @@ def test_reminder_prepare_requires_a_fence_first_reminder_capability():
             self.locked_users.append(user_id)
             assert user_id == 42
 
-        def __getattr__(self, name):
-            return getattr(self.delegate, name)
+        def __getattribute__(self, name):
+            if name in {"delegate", "locked_users", "assert_reminder_fence_locked"}:
+                return object.__getattribute__(self, name)
+            delegate = object.__getattribute__(self, "delegate")
+            try:
+                return getattr(delegate, name)
+            except AttributeError:
+                return object.__getattribute__(self, name)
 
     with repo.unit_of_work(write=True) as base_uow:
         reminder_uow = ReminderScopedUow(base_uow)
