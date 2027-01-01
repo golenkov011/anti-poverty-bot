@@ -165,10 +165,32 @@ def test_transition_rejects_stale_version_without_mutating_lock_state(status):
         updated_at=datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc),
     )
 
+    with pytest.raises(AuthorizationFenceConflict, match="version is stale"):
+        capability.transition_authorization_fence(transition)
+
+    assert order.fence_dispatch_blocked is False
+    assert len(connection.calls) == 2
+    assert all(not sql.lstrip().upper().startswith("UPDATE") for sql, _ in connection.calls)
+
+
+def test_transition_rejects_compare_and_swap_miss_without_mutating_lock_state(status):
+    connection = _Connection([_row(), _row(), None])
+    capability, order = _capability(connection)
+    capability.lock_authorization_fence(7)
+    transition = AuthorizationFenceTransition(
+        user_id=7,
+        expected_version=1,
+        reason=AuthorizationFenceReason.PRIVACY_REVOKE,
+        dispatch_blocked=True,
+        updated_at=datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc),
+    )
+
     with pytest.raises(AuthorizationFenceConflict, match="compare-and-swap"):
         capability.transition_authorization_fence(transition)
 
     assert order.fence_dispatch_blocked is False
+    assert len(connection.calls) == 3
+    assert connection.calls[2][0].lstrip().upper().startswith("UPDATE")
 
 
 def test_transition_requires_fence_lock_before_update(status):
