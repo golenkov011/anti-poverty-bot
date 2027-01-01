@@ -215,6 +215,8 @@ def test_prepare_inserts_operation_alias_and_audit_in_same_uow(monkeypatch):
     connection = _Connection([
         None,  # no existing alias
         None,  # operation ID is unused
+        None,  # operation insert
+        None,  # alias insert
         {"operation_id": record.envelope.operation_id},  # alias insert verification
         None,  # audit event ID is unused
     ])
