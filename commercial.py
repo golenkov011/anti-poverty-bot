@@ -4098,7 +4098,7 @@ async def ask_ai(message: Message):
                     privacy_version=PRIVACY_NOTICE_VERSION,
                     now=utc_now(),
                 )
-                if paid_snapshot is not None:
+                if paid_snapshot is not None and paid_snapshot.plan in PLANS:
                     profile = uow.diagnostic_progress.get_completed_profile(
                         user_id=message.from_user.id,
                         privacy_version=PRIVACY_NOTICE_VERSION,
@@ -4127,10 +4127,6 @@ async def ask_ai(message: Message):
     if paid_snapshot is None:
         await message.answer("ИИ-сопровождение доступно по платным тарифам. Посмотреть: /plans.")
         return
-    if profile is None:
-        await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
-        return
-
     plan = paid_snapshot.plan
     if plan not in PLANS:
         logging.error("AI assistant denied unknown subscription plan")
@@ -4139,6 +4135,10 @@ async def ask_ai(message: Message):
             "обратись в поддержку. Запрос не отправлен."
         )
         return
+    if profile is None:
+        await message.answer("Сначала пройди финансовую диагностику, чтобы ИИ видел актуальные показатели.")
+        return
+
     limit = PLANS[plan]["quota"]
     try:
         global_ai_limit = int(os.getenv("AI_MONTHLY_GLOBAL_LIMIT", "0"))
