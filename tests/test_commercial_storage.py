@@ -149,6 +149,11 @@ def commercial_db(tmp_path, monkeypatch):
         )
 
 
+def _seed_open_authorization_fence(user_id: int) -> None:
+    """Represent an existing user whose dispatch authorization was restored."""
+    _seed_open_authorization_fence(user_id)
+
+
 def test_commercial_schema_initialization_creates_all_required_tables(commercial_db):
     expected_tables = {
         "action_tasks",
@@ -699,6 +704,7 @@ def test_chain_cancel_confirmation_preparation_and_claim_require_open_fence(
     charge = "chain-cancel-fence-gated"
     payload = "chain-cancel-fence-gated-payload"
     expiry = utc_now() + timedelta(days=30)
+    _seed_open_authorization_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
@@ -726,6 +732,7 @@ def test_chain_cancel_confirmation_creation_serializes_before_account_close(
     charge = "chain-cancel-fence-race"
     payload = "chain-cancel-fence-race-payload"
     expiry = utc_now() + timedelta(days=30)
+    _seed_open_authorization_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
