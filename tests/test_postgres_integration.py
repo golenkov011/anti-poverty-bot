@@ -22,11 +22,6 @@ from models import UserAnswers
 from diagnostic import diagnose
 import storage
 
-# PostgreSQL schema setup is shared by the integration-test module. Re-running
-# the full DDL and legacy backfills for every test caused the suite to spend
-# most of its time repeating identical initialization work.
-_POSTGRES_SCHEMA_INITIALIZED = False
-
 from commercial_storage import (
     activate_subscription,
     delete_account_data,
@@ -95,6 +90,12 @@ from commercial_storage import (
     advance_task_reminder,
     utc_now,
 )
+
+
+# PostgreSQL schema setup is shared by the integration-test module. Re-running
+# the full DDL and legacy backfills for every test caused the suite to spend
+# most of its time repeating identical initialization work.
+_POSTGRES_SCHEMA_INITIALIZED = False
 
 
 def _validate_test_database_target(database_url: str, allowed_host: str) -> None:
