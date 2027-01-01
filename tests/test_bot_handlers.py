@@ -170,7 +170,7 @@ def test_start_shows_separate_consent_button_and_button_records_consent(monkeypa
         assert "остатки задолженности" in msg.answers[1][0]
         assert "не записывается" in msg.answers[1][0]
         assert "черновик диалога" in msg.answers[1][0]
-        assert "2026-12-22-savings-planning-v5" in msg.answers[1][0]
+        assert bot_module.PRIVACY_NOTICE_VERSION in msg.answers[1][0]
         assert "сумма финансовой цели" in msg.answers[1][0]
         assert "ежемесячный взнос" in msg.answers[1][0]
         assert "ввод расходов и расчёты долгов и накоплений" in msg.answers[1][0]
