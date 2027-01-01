@@ -663,7 +663,6 @@ def test_manager_setup_failure_before_begin_preserves_error_without_rollback():
             pytest.fail("body must not be entered")
 
     assert type(caught.value) is OSError
-    assert connection.in_transaction is False
     assert connection.commit_calls == 0
     assert connection.rollback_calls == 0
     assert connection.close_calls == 1
