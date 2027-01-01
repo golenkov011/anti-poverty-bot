@@ -1357,16 +1357,13 @@ def test_failed_intent_recovery_does_not_partially_update_on_malformed_payment_c
             (payload,),
         )
         conn.execute(
-            "INSERT INTO payments "
-            "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
-            "recurring_consent_version,recurring_consent_text_hash,"
-            "recurring_consent_accepted_at,recurring_consent_action_id,"
-            "recurring_consent_period_days) "
-            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
+            "UPDATE payments SET recurring_consent_version=?,"
+            "recurring_consent_text_hash=?,recurring_consent_accepted_at=?,"
+            "recurring_consent_action_id=?,recurring_consent_period_days=? "
+            "WHERE charge_id=?",
             (
-                charge, payload, user_id, "helper", "XTR", 300,
-                utc_now().isoformat(), "2026-12-29-v1", "malformed",
-                utc_now().isoformat(), "invalid-consent", 30,
+                "2026-12-29-v1", "malformed", utc_now().isoformat(),
+                "invalid-consent", 30, charge,
             ),
         )
         conn.commit()
@@ -1486,15 +1483,13 @@ def test_first_payment_recovery_uses_retained_payment_consent_when_intent_eviden
             (payload,),
         )
         conn.execute(
-            "INSERT INTO payments "
-            "(charge_id,payload,user_id,plan,currency,amount,status,created_at,"
-            "recurring_consent_version,recurring_consent_text_hash,"
-            "recurring_consent_accepted_at,recurring_consent_action_id,"
-            "recurring_consent_period_days) VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
+            "UPDATE payments SET recurring_consent_version=?,"
+            "recurring_consent_text_hash=?,recurring_consent_accepted_at=?,"
+            "recurring_consent_action_id=?,recurring_consent_period_days=? "
+            "WHERE charge_id=?",
             (
-                charge, payload, user_id, "helper", "XTR", 300,
-                utc_now().isoformat(), "2026-12-29-v1", "b" * 64,
-                utc_now().isoformat(), "retained-payment-consent", 30,
+                "2026-12-29-v1", "b" * 64, utc_now().isoformat(),
+                "retained-payment-consent", 30, charge,
             ),
         )
         conn.commit()
