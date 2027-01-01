@@ -3576,6 +3576,7 @@ def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db
             "VALUES (?,1,0,'authorized_restore',?)",
             (user_id, utc_now().isoformat()),
         )
+        conn.commit()
     assert record_orphan_star_payment_for_refund(charge, user_id, payload, 777)
     assert record_orphan_star_payment_for_refund(charge, user_id, payload, 777)
     with pytest.raises(ValueError, match="conflicts with the local payment ledger"):
@@ -3603,6 +3604,7 @@ def test_orphan_stars_refund_marker_is_rejected_after_account_close_fence(commer
             "VALUES (?,1,0,'authorized_restore',?)",
             (user_id, utc_now().isoformat()),
         )
+        conn.commit()
 
     commercial_storage.begin_account_close(user_id)
 
@@ -3622,6 +3624,7 @@ def test_orphan_stars_refund_marker_serializes_before_concurrent_account_close(c
             "VALUES (?,1,0,'authorized_restore',?)",
             (user_id, utc_now().isoformat()),
         )
+        conn.commit()
 
     manager = commercial_storage._payment_recovery_transaction_manager()
     close_started = Event()
