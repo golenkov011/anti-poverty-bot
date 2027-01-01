@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import commercial
@@ -26,7 +27,7 @@ def test_ai_consent_cannot_be_granted_before_privacy_consent(monkeypatch):
         ),
         ai_consent=SimpleNamespace(set_ai_consent=reject_without_privacy),
     )
-    manager = SimpleNamespace(user_data_unit_of_work=lambda: __import__("contextlib").nullcontext(uow))
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: nullcontext(uow))
     monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
 
     message = FakeMessage("/ai_consent")
