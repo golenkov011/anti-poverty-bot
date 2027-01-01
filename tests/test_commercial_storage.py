@@ -3155,9 +3155,10 @@ def test_ai_reservation_settlement_uses_original_period(commercial_db, monkeypat
 
 
 def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial_db):
+    payload = "inbox-payload-1"
     event = {
         "charge_id": "inbox-charge-1",
-        "payload": "inbox-payload-1",
+        "payload": payload,
         "user_id": 8801,
         "currency": "XTR",
         "amount": 300,
@@ -3181,6 +3182,20 @@ def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial
     assert rows[0]["status"] == "needs_review"
     assert rows[0]["failure_reason"] == "activation interrupted"
 
+    # Review state alone is not proof that the paid entitlement was committed.
+    assert mark_telegram_payment_event_processed("inbox-charge-1") is False
+    assert get_telegram_payment_event_status("inbox-charge-1") == "needs_review"
+
+    assert create_payment_intent(8801, "helper", 300, payload)
+    assert activate_subscription(
+        charge_id="inbox-charge-1",
+        payload=payload,
+        user_id=8801,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=event["expires_at"],
+    )
     assert mark_telegram_payment_event_processed("inbox-charge-1") is True
     assert mark_telegram_payment_event_processed("inbox-charge-1") is True
     assert list_pending_telegram_payment_events() == []
@@ -3508,6 +3523,7 @@ def test_unresolved_payment_activity_blocks_new_checkout_until_reconciled(commer
     charge = "unresolved-activity-charge"
     expiry = utc_now() + timedelta(days=30)
 
+    assert create_payment_intent(user_id, "helper", 300, payload)
     assert record_telegram_payment_event(
         charge_id=charge,
         payload=payload,
@@ -3520,10 +3536,21 @@ def test_unresolved_payment_activity_blocks_new_checkout_until_reconciled(commer
     )
     assert has_unresolved_payment_activity(user_id)
 
+    # The inbox cannot be cleared until the exact paid entitlement is durable.
+    assert mark_telegram_payment_event_processed(charge) is False
+    assert has_unresolved_payment_activity(user_id)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
     assert mark_telegram_payment_event_processed(charge)
     assert not has_unresolved_payment_activity(user_id)
 
-    assert create_payment_intent(user_id, "helper", 300, payload)
     assert record_confirmed_payment_for_review(
         charge_id="unresolved-review-charge",
         payload=payload,
