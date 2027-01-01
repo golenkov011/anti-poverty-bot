@@ -1152,7 +1152,12 @@ async def successful_payment(message: Message):
 
     if result.status is PaymentSettlementStatus.ALREADY_PROCESSED:
         try:
-            _ensure_premium_plan_for_payment(user_id, charge_id)
+            subscription = get_subscription(user_id)
+            if (
+                isinstance(subscription, dict)
+                and subscription.get("last_payment_charge_id") == charge_id
+            ):
+                _ensure_premium_plan_for_payment(user_id, charge_id)
         except Exception:
             log_exception_safely("Could not recover Premium plan creation after duplicate payment")
         await message.answer("Этот платёж уже обработан. Повторная активация не требуется.")
