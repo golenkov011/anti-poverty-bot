@@ -994,7 +994,11 @@ def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypa
         commercial, "get_payment_by_charge_id",
         lambda *args: {"charge_id": charge},
     )
-    monkeypatch.setattr(commercial, "claim_payment_recovery_confirmation", lambda *args: True)
+    claim_calls = []
+    monkeypatch.setattr(
+        commercial, "claim_payment_recovery_confirmation",
+        lambda *args, **kwargs: claim_calls.append((args, kwargs)) or True,
+    )
     monkeypatch.setattr(
         commercial, "recover_confirmed_first_payment",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("temporary storage failure")),
@@ -1006,6 +1010,7 @@ def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypa
     )
     message = FakeMessage(f"/confirm_payment_recover {charge} disabled", FakeBot(), user_id=9001)
     asyncio.run(commercial.admin_confirm_payment_recovery(message))
+    assert claim_calls == [((charge, 9001, False), {"bot_identity": "9000"})]
     assert released == [(charge, 9001)]
     assert "доступ не подтверждён" in message.answers[-1].lower()
 
