@@ -522,7 +522,7 @@ def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch)
     assert recorded[0]["charge_id"] == "confirmed-conflict-charge"
     assert recorded[0]["is_first_recurring"] is True
     assert settlements == [{"charge_id": "confirmed-conflict-charge", "user_id": 9001}]
-    assert "ручную сверку" in message.answers[-1].lower()
+    assert "для ручной сверки" in message.answers[-1].lower()
     assert "не оплачивай повторно" in message.answers[-1].lower()
 
 
