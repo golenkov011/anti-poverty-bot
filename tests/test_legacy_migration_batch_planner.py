@@ -66,12 +66,21 @@ def test_planner_rejects_dependency_cycle():
         )
 
 
-def test_unapproved_product_table_must_quarantine_every_row():
-    with pytest.raises(ValueError, match="quarantine every row"):
-        build_legacy_migration_batch_plan(
-            (_item("legacy", rows=2, mapped=0, quarantined=2, approved=False),),
-            approved_manifest_tables=frozenset({"legacy"}),
-        )
+def test_unapproved_product_table_rejects_incomplete_row_accounting():
+    with pytest.raises(
+        ValueError,
+        match="mapped + quarantined + separate counts must equal row_count",
+    ):
+        _item("legacy", rows=2, mapped=0, quarantined=1, approved=False)
+
+
+def test_unapproved_product_table_with_full_quarantine_is_planned_safely():
+    plan = build_legacy_migration_batch_plan(
+        (_item("legacy", rows=2, mapped=0, quarantined=2, approved=False),),
+        approved_manifest_tables=frozenset({"legacy"}),
+    )
+    assert plan.ordered_tables[0].action is MigrationAction.QUARANTINE_ONLY
+    assert plan.ordered_tables[0].quarantined_count == 2
 
 
 def test_mixed_table_cannot_be_backfilled_or_separated():
