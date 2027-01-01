@@ -15,6 +15,19 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
 
 
+def _install_paid_progress_snapshot(monkeypatch, snapshot):
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(
+            lock_authorization_fence=lambda user_id: None,
+        ),
+        paid_followup=SimpleNamespace(
+            get_progress_snapshot=lambda **kwargs: snapshot,
+        ),
+    )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda *_: True)
+
 class FakeBot:
     def __init__(self, *, cancellation_result=True, refund_result=True, transactions=None):
         self.id = 9000
@@ -2130,22 +2143,21 @@ def test_orphan_stars_refund_lookup_scans_second_history_page():
 def test_progress_displays_large_balance_and_one_kopeck_delta_exactly(monkeypatch):
     latest_kopecks = 8_999_999_999_999_999_999
     previous_kopecks = latest_kopecks - 1
-    monkeypatch.setattr(commercial, "task_progress", lambda user_id: (0, 0))
-    monkeypatch.setattr(
-        commercial,
-        "get_financial_snapshots",
-        lambda user_id, limit: [
-            {
-                "recorded_at": "2026-12-22T12:00:00+00:00",
-                "balance_kopecks": latest_kopecks,
-                "risk_level": "medium",
-            },
-            {
-                "recorded_at": "2026-12-21T12:00:00+00:00",
-                "balance_kopecks": previous_kopecks,
-                "risk_level": "medium",
-            },
-        ],
+    _install_paid_progress_snapshot(
+        monkeypatch,
+        SimpleNamespace(
+            done=0,
+            total=0,
+            financial_snapshots=[
+                ("2026-12-22T12:00:00+00:00", 0, latest_kopecks, None, None, "medium"),
+                ("2026-12-21T12:00:00+00:00", 0, previous_kopecks, None, None, "medium"),
+            ],
+            completed_on_time=0,
+            completed_late=0,
+            open_overdue=0,
+            repeated_tasks=(),
+            average_late_days=0,
+        ),
     )
     message = FakeMessage("/progress", FakeBot())
 
@@ -2170,9 +2182,7 @@ def test_done_command_requires_active_paid_subscription(monkeypatch):
 
 def test_progress_command_requires_active_paid_subscription(monkeypatch):
     reads = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
-    monkeypatch.setattr(commercial, "task_progress", lambda _: reads.append("tasks") or (1, 2))
-    monkeypatch.setattr(commercial, "get_financial_snapshots", lambda *_: reads.append("snapshots") or [])
+    _install_paid_progress_snapshot(monkeypatch, None)
     message = FakeMessage("/progress", FakeBot())
 
     asyncio.run(commercial.show_progress(message))
@@ -3794,30 +3804,19 @@ def test_financial_snapshot_comparison_does_not_invent_missing_metrics():
 
 
 def test_progress_repeated_reschedule_warning_includes_actionable_task_id(monkeypatch):
-    async def allow_paid(*args, **kwargs):
-        return True
-
-    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
-    monkeypatch.setattr(commercial, "task_progress", lambda user_id: (1, 2))
-    monkeypatch.setattr(
-        commercial,
-        "get_plan_adherence",
-        lambda user_id: {
-            "completed_on_time": 1,
-            "completed_late": 0,
-            "open_overdue": 1,
-            "open_upcoming": 0,
-            "average_late_days": 0.0,
-        },
+    _install_paid_progress_snapshot(
+        monkeypatch,
+        SimpleNamespace(
+            done=1,
+            total=2,
+            financial_snapshots=(),
+            completed_on_time=1,
+            completed_late=0,
+            open_overdue=1,
+            repeated_tasks=(("a" * 32, "Сверить расходы", 2),),
+            average_late_days=0.0,
+        ),
     )
-    monkeypatch.setattr(
-        commercial,
-        "get_repeatedly_rescheduled_tasks",
-        lambda user_id: [
-            {"task_id": "a" * 32, "title": "Сверить расходы", "change_count": 2}
-        ],
-    )
-    monkeypatch.setattr(commercial, "get_financial_snapshots", lambda user_id, limit: [])
     message = FakeMessage("/progress", FakeBot())
 
     asyncio.run(commercial.show_progress(message))
