@@ -18,11 +18,12 @@ class PostgresPaymentIntentReservationCapability:
         self._order = order
 
     def _require_payment_lock(self, user_id: int) -> None:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
         if self._connection.info.transaction_status != TransactionStatus.INTRANS:
             raise RuntimeError("payment intent capability requires its active owning transaction")
         if (
-            type(user_id) is not int
-            or self._order.payment_user_id != user_id
+            self._order.payment_user_id != user_id
             or self._order.fence_user_id != user_id
         ):
             raise RuntimeError("payment lock and Authorization Fence must belong to this user")
@@ -80,12 +81,12 @@ class PostgresPaymentIntentReservationCapability:
             or recurring_consent_accepted_at.utcoffset() is None
         ):
             raise ValueError("recurring consent evidence is invalid")
+        now_text = self._timestamp(now)
         now_utc = now.astimezone(timezone.utc)
         accepted_at_utc = recurring_consent_accepted_at.astimezone(timezone.utc)
         if accepted_at_utc > now_utc:
             raise ValueError("recurring consent evidence is invalid")
 
-        now_text = self._timestamp(now)
         cutoff = self._timestamp(now - timedelta(minutes=30))
         checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
         self._connection.execute(
@@ -145,8 +146,8 @@ class PostgresPaymentIntentReservationCapability:
         if not isinstance(allowed_plans, tuple) or not allowed_plans:
             raise ValueError("allowed_plans must be a non-empty tuple")
 
-        now_utc = now.astimezone(timezone.utc)
         now_text = self._timestamp(now)
+        now_utc = now.astimezone(timezone.utc)
         checkout_cutoff = self._timestamp(now - timedelta(minutes=10))
         self._connection.execute(
             "UPDATE payment_intents SET status='expired' "
