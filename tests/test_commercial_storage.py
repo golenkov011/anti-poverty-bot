@@ -1149,11 +1149,14 @@ def _record_recovery_subscription_receipt(
         conn.execute(
             "INSERT INTO telegram_subscription_update_inbox "
             "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
-            "digest_key_version,state,received_at,status,chain_initial_charge_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "digest_key_version,state,received_at,status,processed_at,"
+            "chain_initial_charge_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 bot_identity, update_id, user_id, digest, "hmac-sha256-v1",
-                "V1", state, utc_now().isoformat(), status, chain_initial_charge_id,
+                "V1", state, utc_now().isoformat(), status,
+                utc_now().isoformat() if status == "processed" else None,
+                chain_initial_charge_id,
             ),
         )
         conn.commit()
