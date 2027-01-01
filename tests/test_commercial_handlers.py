@@ -372,6 +372,7 @@ def test_buy_is_blocked_if_expired_subscription_still_auto_renews(monkeypatch):
             "auto_renew": 1,
         },
     )
+    monkeypatch.setattr(commercial, "has_accepted_terms", lambda *_: True)
     bot = FakeBot()
     message = FakeMessage("/buy_premium", bot, user_id=9001)
 
