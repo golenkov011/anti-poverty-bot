@@ -343,6 +343,8 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
     saved_progress = []
     completed_users = []
     _patch_diagnostic_uow(monkeypatch, saved=saved_progress)
+    # This handler test covers orchestration, not the commercial subscription database.
+    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
 
     async def scenario():
