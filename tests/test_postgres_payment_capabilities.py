@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -6,6 +7,11 @@ import pytest
 import postgres_payment_capabilities as pg_payment
 from postgres_authorization_fence import PostgresTransactionLockOrder
 from user_authorization_fence import AuthorizationFenceConflict
+from external_operation import (
+    ExternalOperationAuditEvent, ExternalOperationDomain, ExternalOperationEnvelope,
+    ExternalOperationIdentity, ExternalOperationStatus, new_external_operation,
+)
+from generation_models import GenerationOperationFingerprint
 from transaction_uow import PaymentExternalOperationCapability, PaymentTransactionCapability
 
 
@@ -162,3 +168,96 @@ def test_postgres_payment_capabilities_match_narrow_runtime_protocols(monkeypatc
 
     assert isinstance(payment, PaymentTransactionCapability)
     assert isinstance(external_operations, PaymentExternalOperationCapability)
+
+
+def _prepared_operation():
+    now = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
+    digest = "a" * 64
+    identity = ExternalOperationIdentity(
+        domain=ExternalOperationDomain.PAYMENT,
+        user_id=7,
+        provider="telegram",
+        operation_type="telegram_stars_invoice",
+        external_reference_hash=digest,
+        reference_algorithm_version="hmac-sha256-v1",
+        reference_key_version="key-v1",
+    )
+    envelope = ExternalOperationEnvelope(
+        operation_id=uuid4(),
+        domain=ExternalOperationDomain.PAYMENT,
+        operation_type="telegram_stars_invoice",
+        provider="telegram",
+        fingerprint=GenerationOperationFingerprint("b" * 64),
+        created_at=now,
+        user_id=7,
+        external_reference_hash=digest,
+        reference_algorithm_version="hmac-sha256-v1",
+        reference_key_version="key-v1",
+    )
+    record = new_external_operation(envelope)
+    audit = ExternalOperationAuditEvent(
+        event_id=uuid4(),
+        operation_id=envelope.operation_id,
+        domain=ExternalOperationDomain.PAYMENT,
+        action_code="operation_prepared",
+        prior_status=None,
+        resulting_status=ExternalOperationStatus.PREPARED,
+        actor_ref_hash=None,
+        evidence_ref_hash=None,
+        created_at=now,
+    )
+    return record, identity, audit
+
+
+def test_prepare_inserts_operation_alias_and_audit_in_same_uow(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    record, identity, audit = _prepared_operation()
+    connection = _Connection([
+        None,  # no existing alias
+        None,  # operation ID is unused
+        {"operation_id": record.envelope.operation_id},  # alias insert verification
+        None,  # audit event ID is unused
+    ])
+    order = _locked_order()
+    order.payment_user_id = 7
+    repository = pg_payment.PostgresPaymentExternalOperationCapability(
+        connection, order
+    )
+
+    result = repository.insert_operation_if_absent(
+        record, aliases=(identity,), audit_event=audit
+    )
+
+    assert result.record is record
+    assert result.created is True
+    statements = [sql for sql, _ in connection.calls]
+    assert any(sql.startswith("INSERT INTO external_operations") for sql in statements)
+    assert any("ON CONFLICT DO NOTHING" in sql for sql in statements)
+    assert any("INSERT INTO external_operation_audit_events" in sql for sql in statements)
+
+
+def test_prepare_rejects_alias_set_for_another_user_before_sql(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    record, identity, audit = _prepared_operation()
+    connection = _Connection()
+    order = _locked_order()
+    order.payment_user_id = 7
+    repository = pg_payment.PostgresPaymentExternalOperationCapability(
+        connection, order
+    )
+    foreign_identity = ExternalOperationIdentity(
+        domain=identity.domain,
+        user_id=8,
+        provider=identity.provider,
+        operation_type=identity.operation_type,
+        external_reference_hash=identity.external_reference_hash,
+        reference_algorithm_version=identity.reference_algorithm_version,
+        reference_key_version=identity.reference_key_version,
+    )
+
+    with pytest.raises(ValueError, match="does not match"):
+        repository.insert_operation_if_absent(
+            record, aliases=(foreign_identity,), audit_event=audit
+        )
+
+    assert connection.calls == []
