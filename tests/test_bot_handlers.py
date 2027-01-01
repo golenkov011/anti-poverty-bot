@@ -76,7 +76,7 @@ def _patch_diagnostic_uow(
     if record is None and progress is not None:
         record = SimpleNamespace(
             answers_json=bot_module.serialize_progress_payload(
-                progress, progress.current_step, progress.last_message_id
+                progress, progress.current_step, getattr(progress, "last_message_id", None)
             ),
             current_step=progress.current_step,
         )
