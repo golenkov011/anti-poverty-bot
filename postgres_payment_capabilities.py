@@ -135,10 +135,10 @@ class PostgresPaymentTransactionCapability:
             raise ValueError("user_id must be a positive integer")
         if self._connection.info.transaction_status != TransactionStatus.INTRANS:
             raise RuntimeError("payment scope requires the active owning transaction")
-        if self._order.fence_user_id != user_id:
-            raise RuntimeError("lock the same user's authorization fence before payment scope")
         if self._order.payment_user_id not in (None, user_id):
             raise RuntimeError("one transaction cannot lock payment scopes for multiple users")
+        if self._order.fence_user_id != user_id:
+            raise RuntimeError("lock the same user's authorization fence before payment scope")
         row = self._connection.execute(self._LOCK_SQL, (user_id,)).fetchone()
         if row is None:
             raise AuthorizationFenceConflict(
