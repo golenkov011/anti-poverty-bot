@@ -98,7 +98,7 @@ class PostgresTransactionSession:
             raise RuntimeError("PostgreSQL transaction capabilities were already built")
         self._capabilities_built = True
         try:
-            return self.capability_builder(self._connection, purpose)
+            return self._capability_builder(self._connection, purpose)
         except Exception:
             raise PostgresTransactionError(
                 "PostgreSQL capability construction failed"
