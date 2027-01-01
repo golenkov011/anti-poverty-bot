@@ -4,6 +4,7 @@ These tests are intentionally skipped unless BOTH opt-in variables are set.
 Never point POSTGRES_TEST_DATABASE_URL at production or the live bot database.
 """
 import asyncio
+from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 import os
 import uuid
