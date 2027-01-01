@@ -354,6 +354,8 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             "('not_applicable','pending','completed','needs_review') "
             "OR (cancellation_reconciliation_status != 'not_applicable' "
             "AND (status != 'processed' OR state != 'canceled')) "
+            "OR (status='processed' AND state='canceled' "
+            "AND cancellation_reconciliation_status='not_applicable') "
             "OR (cancellation_reconciliation_status='needs_review' "
             "AND cancellation_reconciliation_reason IS NULL) "
             "OR (cancellation_reconciliation_status!='needs_review' "

@@ -182,6 +182,23 @@ def test_readiness_fails_on_unknown_extra_migration_receipt(tmp_path):
         check_sqlite_schema_readiness(database, MANIFEST_PATH)
 
 
+def test_readiness_rejects_processed_canceled_receipt_without_reconciliation_marker(tmp_path):
+    database = tmp_path / "missing-cancellation-reconciliation-marker.sqlite3"
+    _seed_ready_database(database)
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            "INSERT INTO telegram_subscription_update_inbox "
+            "(bot_identity,update_id,user_id,payload_digest,digest_algorithm_version,"
+            "digest_key_version,state,received_at,status,processed_at) "
+            "VALUES ('test-bot',1,99,?,'hmac-sha256-v1','V1','canceled',"
+            "'2027-01-01T00:00:00Z','processed','2027-01-01T00:01:00Z')",
+            ("a" * 64,),
+        )
+
+    with pytest.raises(SQLiteSchemaReadinessError, match="inbox data is invalid"):
+        check_sqlite_schema_readiness(database, MANIFEST_PATH)
+
+
 def test_readiness_fails_when_revision_data_is_not_a_positive_integer(tmp_path):
     database = tmp_path / "invalid-revision.sqlite3"
     _seed_ready_database(database)

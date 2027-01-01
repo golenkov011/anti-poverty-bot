@@ -184,4 +184,4 @@ def test_processed_canceled_reconciliation_migration_is_additive_and_backfills_p
     assert "create index idx_telegram_subscription_update_canceled_reconciliation_pending" in sql
     assert "where status='processed'" in sql
     assert "insert into schema_migrations" not in sql
-    assert not re.search(r"^\\s*(begin|commit|rollback)\\b", sql, re.MULTILINE)
+    assert not re.search(r"^\s*(begin|commit|rollback)\b", sql, re.MULTILINE)
