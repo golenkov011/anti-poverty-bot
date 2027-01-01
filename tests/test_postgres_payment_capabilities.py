@@ -317,7 +317,7 @@ def test_postgres_payment_event_receipt_inserts_once_with_boolean_values(monkeyp
     assert params[0] == "charge-123"
     assert params[5] is False
     assert params[6] is None
-    assert params[7].endswith("Z")
+    assert params[7].endswith("+00:00")
 
 
 def test_postgres_payment_event_duplicate_compares_all_immutable_fields(monkeypatch):
@@ -332,7 +332,7 @@ def test_postgres_payment_event_duplicate_compares_all_immutable_fields(monkeypa
             "amount": values["amount"],
             "is_recurring": values["is_recurring"],
             "is_first_recurring": values["is_first_recurring"],
-            "expires_at": pg_payment._dump_dt(values["expires_at"]),
+            "expires_at": pg_payment.PostgresPaymentEventCapability._payment_timestamp(values["expires_at"]),
         }],
     ])
     adapter = pg_payment.PostgresPaymentEventCapability(connection)
