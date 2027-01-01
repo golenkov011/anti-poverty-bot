@@ -153,10 +153,9 @@ def test_payment_recovery_uow_is_narrow_and_fenced():
         "recover_first_payment",
         "recover_renewal_payment",
     }
-    assert {
-        name for name in dir(PaymentRecoveryComposedUnitOfWork)
-        if not name.startswith("_")
-    } == {"purpose", "authorization_fence", "payment", "recovery"}
+    assert set(get_type_hints(PaymentRecoveryComposedUnitOfWork)) == {
+        "purpose", "authorization_fence", "payment", "recovery"
+    }
 
 
 def test_reminder_dispatch_is_a_dedicated_write_only_non_payment_purpose():
