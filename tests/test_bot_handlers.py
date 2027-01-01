@@ -1116,8 +1116,12 @@ def test_privacy_revoke_storage_failure_keeps_confirmation_and_does_not_claim_su
 
 def test_delete_me_requires_confirmation_and_deletes_user_records(monkeypatch):
     deleted = []
-    monkeypatch.setattr(bot_module, "get_subscription_for_cancellation", lambda user_id: None)
-    monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
+    monkeypatch.setattr(bot_module, "begin_account_close", lambda user_id: None)
+    monkeypatch.setattr(bot_module, "get_account_close_subscription_state", lambda user_id: None)
+    monkeypatch.setattr(
+        bot_module, "finalize_account_close",
+        lambda user_id, receipt: deleted.append(user_id),
+    )
 
     async def scenario():
         state = make_state()
@@ -1162,11 +1166,12 @@ def test_delete_me_cancel_preserves_records(monkeypatch):
 
 
 def test_delete_me_storage_failure_does_not_claim_success(monkeypatch):
-    def fail_delete(user_id):
+    def fail_finalize(user_id, receipt):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(bot_module, "get_subscription_for_cancellation", lambda user_id: None)
-    monkeypatch.setattr(bot_module, "delete_account_data", fail_delete)
+    monkeypatch.setattr(bot_module, "begin_account_close", lambda user_id: None)
+    monkeypatch.setattr(bot_module, "get_account_close_subscription_state", lambda user_id: None)
+    monkeypatch.setattr(bot_module, "finalize_account_close", fail_finalize)
 
     async def scenario():
         state = make_state()
