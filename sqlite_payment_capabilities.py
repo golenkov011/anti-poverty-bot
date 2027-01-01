@@ -19,6 +19,7 @@ from external_operation import (
     ExternalOperationDomain,
     ExternalOperationIdentity,
     ExternalOperationIdentityConflict,
+    ExternalOperationLeaseError,
     ExternalOperationRecord,
     ExternalOperationStatus,
     VerifiedExternalOperationEvidence,
