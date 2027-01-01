@@ -324,12 +324,12 @@ class PostgresTransactionSessionFactory:
     def __post_init__(self) -> None:
         if not callable(self.connection_factory):
             raise TypeError("connection_factory must be callable")
-        if not callable(self._capability_builder):
+        if not callable(self.capability_builder):
             raise TypeError("capability_builder must be callable")
 
     def __call__(self) -> TransactionBackendSession:
         try:
-            connection = self._connection_factory()
+            connection = self.connection_factory()
         except Exception:
             raise PostgresTransactionConfigurationError(
                 "PostgreSQL connection factory failed"
@@ -360,5 +360,5 @@ class PostgresTransactionSessionFactory:
 
         return PostgresTransactionSession(
             _connection=connection,
-            _capability_builder=self._capability_builder,
+            _capability_builder=self.capability_builder,
         )
