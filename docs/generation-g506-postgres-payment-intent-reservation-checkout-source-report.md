@@ -23,7 +23,7 @@ Timestamp persistence follows the existing SQLite payment-intent serializer: UTC
 
 ## 3. Tests authored
 
-Added `tests/test_postgres_payment_intent_capabilities.py` with 10 focused test functions (including parameterized invalid-input cases). Coverage includes:
+Added `tests/test_postgres_payment_intent_capabilities.py` with 15 focused test functions (including parameterized invalid-input and stale/future invoice cases). Coverage includes:
 - lock ownership before SQL;
 - stale intent expiration and reservation;
 - second live intent refusal;
@@ -31,6 +31,9 @@ Added `tests/test_postgres_payment_intent_capabilities.py` with 10 focused test 
 - same-query checkout idempotency;
 - changed recurring-consent evidence rejection;
 - active subscription refusal;
+- stale/future invoice rejection and competing live-intent refusal;
+- invalid expected consent evidence rejected before SQL;
+- zero-row definitive-failure update and inactive-transaction rejection;
 - guarded checkout update;
 - pending-only failure update and lock enforcement.
 
