@@ -155,7 +155,7 @@ def test_link_external_operation_is_once_only_and_idempotent():
         linked = occurrences.link_external_operation(item.occurrence_id, operation_id)
         assert linked.external_operation_id == operation_id
         assert occurrences.link_external_operation(item.occurrence_id, operation_id) == linked
-        with pytest.raises(ReminderOccurrenceConflict, match="different ExternalOperation"):
+        with pytest.raises(ReminderOccurrenceConflict, match="another ExternalOperation"):
             occurrences.link_external_operation(item.occurrence_id, uuid4())
     finally:
         connection.rollback()
