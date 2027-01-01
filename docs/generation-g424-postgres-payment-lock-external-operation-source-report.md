@@ -51,13 +51,15 @@ The adapter intentionally implements the narrow `PaymentExternalOperationCapabil
 
 New file: `tests/test_postgres_payment_capabilities.py`.
 
-Eight test functions (11 cases including parameterized invalid IDs) cover:
+Ten test functions (13 cases including parameterized invalid IDs) cover:
 - fence-first payment lock requirement;
 - same-user row-lock SQL and lock-order state;
 - invalid user IDs;
 - cross-user lock rejection;
 - operation access blocked before payment lock;
 - native UUID parameter use;
+- atomic operation/alias/audit preparation;
+- rejection of a foreign-user alias before SQL;
 - narrow runtime protocol conformance.
 
 The tests are authored but have not been executed. No pass count is claimed.
