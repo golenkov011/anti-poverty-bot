@@ -273,7 +273,7 @@ def test_ambiguous_result_is_recorded_when_fence_is_blocked_mid_send(tmp_path):
     ) is not None
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
 
@@ -300,7 +300,7 @@ def test_expired_running_operation_can_be_quarantined_after_fence_block(tmp_path
     ) is not None
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
 
@@ -320,7 +320,7 @@ def test_blocked_fence_prevents_new_reminder_claim(tmp_path):
     manager, path = _manager(tmp_path)
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
 
@@ -339,7 +339,7 @@ def test_blocked_fence_releases_claimed_operation_and_purges_occurrence(tmp_path
     assert claim is not None
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
 
@@ -368,7 +368,7 @@ def test_confirmed_success_after_privacy_revoke_does_not_restore_deleted_schedul
     ) is not None
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
         db.execute("DELETE FROM user_reminders WHERE user_id=?", (USER_ID,))
@@ -398,7 +398,7 @@ def test_pre_send_authorization_releases_and_purges_when_fence_is_blocked(tmp_pa
     assert claim is not None
     with sqlite3.connect(path) as db:
         db.execute(
-            "UPDATE user_authorization_fences SET dispatch_blocked=1 WHERE user_id=?",
+            "UPDATE user_authorization_fences SET dispatch_blocked=1, reason='privacy_revoke' WHERE user_id=?",
             (USER_ID,),
         )
 
