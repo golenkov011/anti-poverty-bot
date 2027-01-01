@@ -143,14 +143,16 @@ def test_external_operation_read_uses_native_uuid_and_payment_scope(monkeypatch)
     assert params == (operation_id,)
 
 
-def test_external_operation_read_rejects_missing_payment_lock_before_sql(monkeypatch):
+def test_external_operation_read_rejects_mismatched_fence_and_payment_users(monkeypatch):
     monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
     connection = _Connection()
+    order = _locked_order()
+    order.payment_user_id = 8
     repository = pg_payment.PostgresPaymentExternalOperationCapability(
-        connection, _locked_order()
+        connection, order
     )
 
-    with pytest.raises(RuntimeError, match="payment scope"):
+    with pytest.raises(RuntimeError, match="do not match"):
         repository.get_operation(uuid4())
 
     assert connection.calls == []
