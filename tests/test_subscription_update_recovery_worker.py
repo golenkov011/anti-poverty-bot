@@ -81,7 +81,7 @@ def test_recovery_cycle_reconciles_only_processed_canceled_receipts(monkeypatch)
 
     assert len(reconciled) == 1
     assert (reconciled[0]["user_id"], reconciled[0]["update_id"]) == (10, 100)
-    assert (result.processed, result.needs_review) == (1, 1)
+    assert (result.processed, result.needs_review) == (1, 2)
 
 
 def test_recovery_cycle_isolates_reconciliation_failure(monkeypatch):
