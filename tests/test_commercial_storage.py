@@ -5654,20 +5654,24 @@ def test_all_payment_recovery_write_entrypoints_fail_closed_without_postgres_ada
         lambda: pytest.fail("PostgreSQL recovery must fail before opening a database connection"),
     )
     operations = (
-        (prepare_payment_recovery_confirmation, ("recovery-charge", 9001)),
-        (claim_payment_recovery_confirmation, ("recovery-charge", 9001, False)),
-        (release_payment_recovery_confirmation, ("recovery-charge", 9001)),
-        (recover_confirmed_first_payment, ("recovery-charge", 9001)),
-        (prepare_payment_renewal_recovery_confirmation, ("renewal-charge", 9001)),
-        (recover_confirmed_renewal_payment, ("renewal-charge", 9001)),
+        (prepare_payment_recovery_confirmation, ("recovery-charge", 9001), {}),
+        (
+            claim_payment_recovery_confirmation,
+            ("recovery-charge", 9001, False),
+            {"bot_identity": "test-bot"},
+        ),
+        (release_payment_recovery_confirmation, ("recovery-charge", 9001), {}),
+        (recover_confirmed_first_payment, ("recovery-charge", 9001), {}),
+        (prepare_payment_renewal_recovery_confirmation, ("renewal-charge", 9001), {}),
+        (recover_confirmed_renewal_payment, ("renewal-charge", 9001), {}),
     )
 
-    for operation, args in operations:
+    for operation, args, kwargs in operations:
         with pytest.raises(
             storage.StorageError,
             match="PostgreSQL payment recovery adapter is not implemented",
         ):
-            operation(*args)
+            operation(*args, **kwargs)
 
 
 
