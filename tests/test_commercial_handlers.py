@@ -497,7 +497,8 @@ def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch)
         commercial, "record_durable_telegram_payment_event",
         lambda **kwargs: recorded.append(kwargs) or True,
     )
-    monkeypatch.setattr(        commercial, "settle_telegram_payment_event",
+    monkeypatch.setattr(
+        commercial, "settle_telegram_payment_event",
         lambda **kwargs: settlements.append(kwargs) or SimpleNamespace(
             status=commercial.PaymentSettlementStatus.REVIEW_REQUIRED,
             plan=None,
