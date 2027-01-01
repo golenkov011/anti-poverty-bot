@@ -120,3 +120,32 @@ def test_external_operation_requires_payment_scope_before_read(monkeypatch):
         repository.get_operation(uuid4())
 
     assert connection.calls == []
+
+def test_external_operation_read_uses_native_uuid_and_payment_scope(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection([()])
+    order = _locked_order()
+    order.payment_user_id = 7
+    repository = pg_payment.PostgresPaymentExternalOperationCapability(
+        connection, order
+    )
+    operation_id = uuid4()
+
+    assert repository.get_operation(operation_id) is None
+
+    sql, params = connection.calls[0]
+    assert "FROM external_operations WHERE operation_id=%s" in sql
+    assert params == (operation_id,)
+
+
+def test_external_operation_read_rejects_missing_payment_lock_before_sql(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection()
+    repository = pg_payment.PostgresPaymentExternalOperationCapability(
+        connection, _locked_order()
+    )
+
+    with pytest.raises(RuntimeError, match="payment scope"):
+        repository.get_operation(uuid4())
+
+    assert connection.calls == []
