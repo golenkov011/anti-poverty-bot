@@ -497,8 +497,7 @@ def test_successful_payment_activation_conflict_is_saved_for_review(monkeypatch)
         commercial, "record_durable_telegram_payment_event",
         lambda **kwargs: recorded.append(kwargs) or True,
     )
-    monkeypatch.setattr(
-        commercial, "settle_telegram_payment_event",
+    monkeypatch.setattr(        commercial, "settle_telegram_payment_event",
         lambda **kwargs: settlements.append(kwargs) or SimpleNamespace(
             status=commercial.PaymentSettlementStatus.REVIEW_REQUIRED,
             plan=None,
@@ -665,7 +664,7 @@ def test_duplicate_payment_already_in_review_is_not_activated(monkeypatch):
     asyncio.run(commercial.successful_payment(message))
 
     assert [item[0] for item in calls] == ["inbox", "settle"]
-    assert "ручную сверку" in message.answers[-1].lower()
+    assert "для ручной сверки" in message.answers[-1].lower()
     assert "не оплачивай повторно" in message.answers[-1].lower()
 
 
@@ -997,7 +996,6 @@ def test_payment_recovery_requires_explicit_auto_renew_state(monkeypatch):
     asyncio.run(commercial.admin_confirm_payment_recovery(message))
     assert "enabled|disabled" in message.answers[0]
     assert claimed == []
-
 
 def test_payment_recovery_failure_releases_only_unresolved_confirmation(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
@@ -1499,7 +1497,6 @@ def test_buy_fails_closed_when_telegram_payment_history_is_unavailable(monkeypat
     assert not hasattr(bot, "create_invoice_link")
     assert any("новый счёт пока не создан" in answer for answer in message.answers)
 
-
 def test_precheckout_requires_atomic_checkout_claim(monkeypatch):
     monkeypatch.setenv("PAYMENTS_ENABLED", "1")
     monkeypatch.setenv("PAYMENTS_TERMS_APPROVED", "1")
@@ -1997,8 +1994,7 @@ def test_already_refunded_command_only_reconciles_local_review_records(monkeypat
         auto_renew=False,
     )
     payment["status"] = "refunded"
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
-    refunds = _stub_refund_service(
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)    refunds = _stub_refund_service(
         monkeypatch, status=refund_service.RefundResultStatus.ALREADY_REFUNDED,
         call_provider=False,
     )
@@ -2497,8 +2493,7 @@ def test_saved_expense_analysis_can_be_viewed_and_deleted(monkeypatch):
     monkeypatch.setattr(commercial, "_require_paid_followup", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("view must not require an active subscription")))
     monkeypatch.setattr(commercial, "get_expense_breakdown", lambda _: {
         "items": [{"category": "Продукты", "amount_kopecks": 1200000}],
-        "updated_at": "2026-12-22T00:00:00+00:00",
-        "expires_at": "2027-01-21T00:00:00+00:00",
+        "updated_at": "2026-12-22T00:00:00+00:00",        "expires_at": "2027-01-21T00:00:00+00:00",
     })
     deleted = []
     monkeypatch.setattr(commercial, "delete_expense_breakdown", lambda user_id: deleted.append(user_id) or True)
@@ -2997,8 +2992,7 @@ def test_ai_pending_queue_command_shows_read_only_reservations(monkeypatch):
 def test_ai_pending_queue_command_fails_closed_on_storage_error(monkeypatch):
     monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
 
-    def fail_read(**kwargs):
-        raise RuntimeError("storage unavailable")
+    def fail_read(**kwargs):        raise RuntimeError("storage unavailable")
 
     monkeypatch.setattr(commercial, "list_pending_ai_requests", fail_read)
     bot = FakeBot()
@@ -3497,8 +3491,7 @@ def test_reminders_time_and_timezone_commands_update_paid_user_schedule(monkeypa
 
     monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
     times, zones = [], []
-    monkeypatch.setattr(commercial, "set_reminder_daily_time", lambda user_id, value: times.append((user_id, value)))
-    monkeypatch.setattr(commercial, "set_reminder_timezone", lambda user_id, value: zones.append((user_id, value)))
+    monkeypatch.setattr(commercial, "set_reminder_daily_time", lambda user_id, value: times.append((user_id, value)))    monkeypatch.setattr(commercial, "set_reminder_timezone", lambda user_id, value: zones.append((user_id, value)))
     time_message = FakeMessage("/reminders time 08:45", FakeBot(), user_id=9125)
     zone_message = FakeMessage("/reminders timezone Europe/Riga", FakeBot(), user_id=9125)
     asyncio.run(commercial.reminders(time_message))
@@ -3997,8 +3990,7 @@ def test_external_operations_queue_is_admin_only_read_only_and_redacted(monkeypa
 
 
 def test_ops_status_is_admin_only_and_does_not_expose_queue_identifiers(monkeypatch):
-    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")
-    calls = []
+    monkeypatch.setenv("ADMIN_TELEGRAM_ID", "9001")    calls = []
     monkeypatch.setattr(
         commercial,
         "get_operational_queue_summary",
