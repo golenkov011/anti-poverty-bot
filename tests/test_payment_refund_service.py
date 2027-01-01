@@ -833,7 +833,7 @@ def test_refund_is_allowed_after_same_chain_cancellation_succeeded(refund_db: Pa
             "VALUES (?,'payment','telegram_subscription_auto_renew_cancel','telegram',?,"
             "NULL,?,'hmac-sha256-v1','V1',?,1,?,'succeeded',1,1,NULL,NULL,NULL,?,?,?,?)",
             (
-                operation_id, USER_ID, "f" * 64, expected_cancellation_fingerprint,
+                operation_id, USER_ID, "f" * 64, expected_cancellation_fingerprint.value,
                 str(workflow_id), NOW.isoformat(), NOW.isoformat(),
                 NOW.isoformat(), NOW.isoformat(),
             ),
