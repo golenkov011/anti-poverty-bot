@@ -121,24 +121,33 @@ def test_expired_running_is_unknown_and_never_automatically_due():
         coordinator.expire_lease(envelope.operation_id, actor_ref_hash=None)
 
 
+def _payment_call(repo, callback, *, user_id=77):
+    with repo.unit_of_work(write=True) as uow:
+        uow.lock_payment_scope(user_id)
+        return callback(uow)
+
+
 def test_reconciliation_requires_complete_verifier_evidence():
     repo = InMemoryExternalOperationRepository()
     now = [NOW]
     coordinator = _coordinator(repo, clock=lambda: now[0])
     envelope = _envelope(ExternalOperationDomain.PAYMENT)
-    coordinator.prepare(
-        envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,),
-    )
-    _, lease = coordinator.claim(envelope.operation_id, owner_id="worker", actor_ref_hash=None)
-    coordinator.mark_running(
-        envelope.operation_id, lease_token=lease.lease_token,
+    _payment_call(repo, lambda uow: coordinator.prepare_in(
+        uow, envelope, actor_ref_hash=None,
+        identity_aliases=(envelope.canonical_identity,),
+    ))
+    _, lease = _payment_call(repo, lambda uow: coordinator.claim_in(
+        uow, envelope.operation_id, owner_id="worker", actor_ref_hash=None,
+    ))
+    _payment_call(repo, lambda uow: coordinator.mark_running_in(
+        uow, envelope.operation_id, lease_token=lease.lease_token,
         fencing_version=lease.fencing_version, actor_ref_hash=None,
-    )
-    coordinator.finish(
-        envelope.operation_id, target=ExternalOperationStatus.UNKNOWN,
+    ))
+    _payment_call(repo, lambda uow: coordinator.finish_in(
+        uow, envelope.operation_id, target=ExternalOperationStatus.UNKNOWN,
         lease_token=lease.lease_token, fencing_version=lease.fencing_version,
         actor_ref_hash=None,
-    )
+    ))
     now[0] = NOW + timedelta(seconds=5)
     evidence = _issue_verified_external_operation_evidence(
         operation_id=envelope.operation_id, provider=envelope.provider,
@@ -147,9 +156,9 @@ def test_reconciliation_requires_complete_verifier_evidence():
         evidence_ref_hash="e" * 64, query_scope_hash="d" * 64,
         pages_fetched=2, observed_at=now[0], query_complete=True,
     )
-    resolved = coordinator.reconcile(
-        envelope.operation_id, evidence=evidence, actor_ref_hash=None,
-    )
+    resolved = _payment_call(repo, lambda uow: coordinator.reconcile_in(
+        uow, envelope.operation_id, evidence=evidence, actor_ref_hash=None,
+    ))
     assert resolved.status is ExternalOperationStatus.RETRYABLE_FAILURE
     assert len(repo.uow.audit_events) == 5
 
@@ -158,19 +167,22 @@ def test_reconciliation_rejects_stale_fencing_version():
     repo = InMemoryExternalOperationRepository()
     coordinator = _coordinator(repo)
     envelope = _envelope(ExternalOperationDomain.PAYMENT)
-    coordinator.prepare(
-        envelope, actor_ref_hash=None, identity_aliases=(envelope.canonical_identity,),
-    )
-    _, lease = coordinator.claim(envelope.operation_id, owner_id="worker", actor_ref_hash=None)
-    coordinator.mark_running(
-        envelope.operation_id, lease_token=lease.lease_token,
+    _payment_call(repo, lambda uow: coordinator.prepare_in(
+        uow, envelope, actor_ref_hash=None,
+        identity_aliases=(envelope.canonical_identity,),
+    ))
+    _, lease = _payment_call(repo, lambda uow: coordinator.claim_in(
+        uow, envelope.operation_id, owner_id="worker", actor_ref_hash=None,
+    ))
+    _payment_call(repo, lambda uow: coordinator.mark_running_in(
+        uow, envelope.operation_id, lease_token=lease.lease_token,
         fencing_version=lease.fencing_version, actor_ref_hash=None,
-    )
-    coordinator.finish(
-        envelope.operation_id, target=ExternalOperationStatus.UNKNOWN,
+    ))
+    _payment_call(repo, lambda uow: coordinator.finish_in(
+        uow, envelope.operation_id, target=ExternalOperationStatus.UNKNOWN,
         lease_token=lease.lease_token, fencing_version=lease.fencing_version,
         actor_ref_hash=None,
-    )
+    ))
     from dataclasses import replace
     from external_operation_repository import ExternalOperationAuditEvent
     current = repo.uow.operations[envelope.operation_id]
@@ -194,6 +206,7 @@ def test_reconciliation_rejects_stale_fencing_version():
     )
     with pytest.raises(ExternalOperationLeaseError):
         with repo.unit_of_work(write=True) as uow:
+            uow.lock_payment_scope(envelope.user_id)
             uow.reconcile_unknown(
                 operation_id=envelope.operation_id,
                 expected_status=ExternalOperationStatus.UNKNOWN,
@@ -208,7 +221,10 @@ def test_payment_and_product_locks_are_never_combined():
     repo = InMemoryExternalOperationRepository()
     coordinator = _coordinator(repo)
     payment = _envelope(ExternalOperationDomain.PAYMENT)
-    coordinator.prepare(payment, actor_ref_hash=None, identity_aliases=(payment.canonical_identity,))
+    _payment_call(repo, lambda uow: coordinator.prepare_in(
+        uow, payment, actor_ref_hash=None,
+        identity_aliases=(payment.canonical_identity,),
+    ))
     assert repo.uow.lock_events == [("payment", 77)]
 
 
