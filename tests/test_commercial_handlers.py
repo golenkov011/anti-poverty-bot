@@ -3588,12 +3588,11 @@ def test_done_command_provides_checkpoint_specific_next_step(monkeypatch, title,
 
     asyncio.run(commercial.mark_task_done(message))
 
-    assert calls == [{
-        "user_id": 9001,
-        "task_id": "checkpoint-task",
-        "privacy_version": commercial.PRIVACY_NOTICE_VERSION,
-        "now": calls[0]["now"],
-    }]
+    assert len(calls) == 1
+    assert calls[0]["user_id"] == 9001
+    assert calls[0]["task_id"] == "checkpoint-task"
+    assert calls[0]["privacy_version"] == commercial.PRIVACY_NOTICE_VERSION
+    assert isinstance(calls[0]["now"], datetime)
     assert expected_text.casefold() in message.answers[-1].casefold()
     assert "4/15" in message.answers[-1]
     if "90 дней" in title:
