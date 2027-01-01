@@ -22,6 +22,7 @@ from bot import (
     start_diag,
 )
 from models import UserAnswers
+from sqlite_migrations import apply_sqlite_migrations
 
 
 class FakeMessage:
@@ -47,6 +48,20 @@ def isolated_sqlite(tmp_path, monkeypatch):
     monkeypatch.delenv("SQLITE_DB_PATH", raising=False)
     storage.init_db()
     init_commercial_db()
+    # Mirror the explicit production bootstrap: USER_DATA UoWs require the
+    # versioned authorization-fence schema, not just legacy application tables.
+    apply_sqlite_migrations(storage.DB_PATH, allow_unversioned_baseline=True)
+    with sqlite3.connect(storage.DB_PATH) as connection:
+        connection.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (101,1,0,'authorized_restore','2026-12-28T12:00:00+00:00')"
+        )
+        connection.execute(
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) "
+            "VALUES (101,'2026-12-28T12:00:00+00:00',?)",
+            (bot_module.PRIVACY_NOTICE_VERSION,),
+        )
     monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: True)
 
 
