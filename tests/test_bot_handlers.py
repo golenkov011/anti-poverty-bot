@@ -1069,6 +1069,7 @@ def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch
 
 def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
     completed = []
+    monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed.append(args[0]) or True)
     _patch_diagnostic_result_delivery(monkeypatch)
 
