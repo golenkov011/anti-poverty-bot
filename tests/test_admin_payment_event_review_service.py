@@ -100,7 +100,10 @@ def test_already_processed_non_refunded_event_is_not_reopened(monkeypatch):
     )
 
     assert result is review_service.PaymentEventReviewStatus.ALREADY_PROCESSED
-    assert calls == []
+    # The fenced UoW must be called to re-read refund/payment evidence under lock.
+    assert len(calls) == 1
+    assert calls[0]["charge_id"] == "charge-sensitive-123"
+    assert calls[0]["user_id"] == 777
 
 
 def test_already_refunded_processed_event_is_reported_as_refunded(monkeypatch):
@@ -118,7 +121,10 @@ def test_already_refunded_processed_event_is_reported_as_refunded(monkeypatch):
     )
 
     assert result is review_service.PaymentEventReviewStatus.ALREADY_REFUNDED
-    assert calls == []
+    # The fenced UoW distinguishes a refunded payment from an ordinary processed event.
+    assert len(calls) == 1
+    assert calls[0]["charge_id"] == "charge-sensitive-123"
+    assert calls[0]["user_id"] == 777
 
 
 def test_existing_review_is_idempotent_and_does_not_rewrite_reason(monkeypatch):
