@@ -858,7 +858,7 @@ def test_database_save_failure_does_not_advance_numeric_question(monkeypatch):
         await p_income(msg, state)
 
         assert await state.get_state() == DiagnosticForm.income.state
-        assert "не удалось сохранить ответ" in msg.answers[-1][0].lower()
+        assert "не удалось безопасно сохранить ответ" in msg.answers[-1][0].lower()
         data = await state.get_data()
         assert data["user_answers"].income == 0
 
