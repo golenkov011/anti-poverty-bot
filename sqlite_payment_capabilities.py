@@ -11,7 +11,7 @@ import hashlib
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from external_operation import (
     ClaimNotStartedProof,
@@ -2884,6 +2884,159 @@ class SQLitePaymentSettlementCapability:
         if updated.rowcount != 1:
             raise RuntimeError("payment event reconciliation compare-and-swap failed")
         return PaymentEventReconciliationStatus.PROCESSED
+
+    def create_premium_plan(
+        self, *, user_id: int, charge_id: str, privacy_version: str,
+        task_titles: tuple[str, ...], due_days: tuple[int, ...], now: datetime,
+    ) -> int:
+        """Create premium follow-up tasks under the caller's fenced payment UoW."""
+        self._require_payment_lock(user_id)
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if (
+            not isinstance(charge_id, str) or not charge_id
+            or charge_id != charge_id.strip() or len(charge_id) > 256
+        ):
+            raise ValueError("charge_id must be a bounded canonical string")
+        if (
+            not isinstance(privacy_version, str) or not privacy_version
+            or privacy_version != privacy_version.strip() or len(privacy_version) > 128
+        ):
+            raise ValueError("privacy_version must be a bounded canonical string")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        if not isinstance(task_titles, (tuple, list)) or not task_titles:
+            raise ValueError("an action plan must contain at least one task")
+        if not isinstance(due_days, (tuple, list)) or len(task_titles) != len(due_days):
+            raise ValueError("task titles and due days must have the same number of items")
+
+        titles = []
+        for title in task_titles:
+            if not isinstance(title, str) or not title.strip() or len(title.strip()) > 500:
+                raise ValueError("every action-plan task must have a bounded non-empty title")
+            titles.append(title.strip())
+        days = []
+        for value in due_days:
+            if type(value) is not int or not 1 <= value <= 90:
+                raise ValueError("each task due day must be between 1 and 90")
+            days.append(value)
+
+        now_text = self._timestamp(now)
+        consent = self._connection.execute(
+            "SELECT version FROM privacy_acceptances WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if consent is None or consent["version"] != privacy_version:
+            return 0
+
+        payment = self._connection.execute(
+            "SELECT user_id,plan,status FROM payments WHERE charge_id=?",
+            (charge_id,),
+        ).fetchone()
+        subscription = self._connection.execute(
+            "SELECT user_id,status,plan,last_payment_charge_id,expires_at "
+            "FROM subscriptions WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+        if (
+            payment is None or payment["user_id"] != user_id
+            or payment["plan"] != "premium" or payment["status"] != "paid"
+            or subscription is None or subscription["user_id"] != user_id
+            or subscription["status"] != "active" or subscription["plan"] != "premium"
+            or subscription["last_payment_charge_id"] != charge_id
+        ):
+            return 0
+        try:
+            expiry = datetime.fromisoformat(subscription["expires_at"])
+        except (TypeError, ValueError):
+            return 0
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if expiry.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+            return 0
+
+        plan_id = uuid5(
+            NAMESPACE_URL,
+            f"antibednost:premium-purchase-plan:v1:{user_id}:{charge_id}",
+        ).hex
+        existing = self._connection.execute(
+            "SELECT user_id,source,created_at,new_task_count FROM action_plan_revisions "
+            "WHERE plan_id=?",
+            (plan_id,),
+        ).fetchone()
+        if existing is not None:
+            rows = self._connection.execute(
+                "SELECT title,due_at FROM action_tasks WHERE plan_id=? ORDER BY title,task_id",
+                (plan_id,),
+            ).fetchall()
+            expected = sorted(
+                (title, self._timestamp(
+                    now if existing["created_at"] is None
+                    else datetime.fromisoformat(existing["created_at"]).replace(
+                        tzinfo=timezone.utc
+                    ) + timedelta(days=day)
+                ))
+                for title, day in zip(titles, days)
+            )
+            actual = sorted((row["title"], row["due_at"]) for row in rows)
+            if (
+                existing["user_id"] != user_id or existing["source"] != "premium_purchase"
+                or existing["new_task_count"] != len(titles) or actual != expected
+            ):
+                raise RuntimeError("premium plan idempotency key is already bound to different plan content")
+            return 0
+
+        orphan = self._connection.execute(
+            "SELECT COUNT(*) AS count FROM action_tasks WHERE plan_id=?",
+            (plan_id,),
+        ).fetchone()
+        if orphan is not None and orphan["count"]:
+            raise RuntimeError("premium plan idempotency key has task rows without a revision")
+
+        previous = self._connection.execute(
+            "SELECT plan_id,SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open_count,"
+            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done_count "
+            "FROM action_tasks WHERE user_id=? AND status IN ('open','done') "
+            "GROUP BY plan_id ORDER BY MAX(created_at) DESC,plan_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        previous_plan_id = previous["plan_id"] if previous else None
+        previous_open = int(previous["open_count"] or 0) if previous else 0
+        previous_done = int(previous["done_count"] or 0) if previous else 0
+
+        self._connection.execute(
+            "UPDATE action_tasks SET status=CASE WHEN status='done' "
+            "THEN 'archived_done' ELSE 'archived' END,task_revision=task_revision+1 "
+            "WHERE user_id=? AND status IN ('open','done')",
+            (user_id,),
+        )
+        self._connection.execute(
+            "UPDATE task_reminders SET enabled=0,schedule_revision=schedule_revision+1 "
+            "WHERE user_id=? AND enabled<>0",
+            (user_id,),
+        )
+        for title, day in zip(titles, days):
+            task_id = uuid4().hex
+            due_at = self._timestamp(now + timedelta(days=day))
+            self._connection.execute(
+                "INSERT INTO action_tasks "
+                "(task_id,user_id,title,due_at,status,created_at,completed_at,plan_id,task_revision) "
+                "VALUES (?,?,?,?,'open',?,NULL,?,1)",
+                (task_id,user_id,title,due_at,now_text,plan_id),
+            )
+            self._connection.execute(
+                "INSERT INTO task_reminders "
+                "(task_id,user_id,enabled,next_at,last_sent_at,schedule_revision) "
+                "VALUES (?,?,1,?,NULL,1)",
+                (task_id,user_id,due_at),
+            )
+        self._connection.execute(
+            "INSERT INTO action_plan_revisions "
+            "(plan_id,user_id,previous_plan_id,source,created_at,previous_open_count,"
+            "previous_done_count,new_task_count) VALUES (?,?,?,'premium_purchase',?,?,?,?)",
+            (plan_id,user_id,previous_plan_id,now_text,previous_open,previous_done,len(titles)),
+        )
+        return len(titles)
 
     def settle_confirmed_payment(
         self, *, charge_id: str, user_id: int, now: datetime,
