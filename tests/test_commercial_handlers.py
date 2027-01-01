@@ -3471,7 +3471,13 @@ def test_carry_archived_task_command_requires_user_selected_days(monkeypatch):
 
     asyncio.run(commercial.carry_archived_task(message))
 
-    assert carried == [(9001, "a" * 32, 7)]
+    assert carried == [{
+        "user_id": 9001,
+        "task_id": "a" * 32,
+        "days_from_today": 7,
+        "privacy_version": commercial.PRIVACY_NOTICE_VERSION,
+        "now": fixed_now,
+    }]
     assert "Задача добавлена в текущий план" in message.answers[-1]
     assert "30.12.2026" in message.answers[-1]
 
@@ -3512,7 +3518,13 @@ def test_reschedule_command_moves_only_requested_task(monkeypatch):
 
     asyncio.run(commercial.reschedule_plan_task(message))
 
-    assert moved == [(9001, "task-123", 7)]
+    assert moved == [{
+        "user_id": 9001,
+        "task_id": "task-123",
+        "days_from_today": 7,
+        "privacy_version": commercial.PRIVACY_NOTICE_VERSION,
+        "now": moved[0]["now"],
+    }]
     assert any("перенесён на 7 дн." in answer for answer in message.answers)
 
 
@@ -3540,7 +3552,7 @@ def test_reminders_interval_command_persists_paid_user_preference(monkeypatch):
     )
     message = FakeMessage("/reminders interval 72", FakeBot(), user_id=9123)
     asyncio.run(commercial.reminders(message))
-    assert intervals == [(9123, 72)]
+    assert intervals == [(9123, {"interval_hours": 72})]
     assert any("72" in answer for answer in message.answers)
 
 
