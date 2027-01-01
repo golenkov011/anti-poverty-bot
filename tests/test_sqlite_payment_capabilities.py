@@ -4,7 +4,12 @@ from datetime import datetime, timezone
 import pytest
 
 import sqlite_payment_capabilities as sqlite_caps
-from transaction_uow import PaymentExternalOperationCapability, TransactionPurpose
+from transaction_uow import (
+    PaymentExternalOperationCapability,
+    PaymentIntentCapability,
+    PaymentSettlementCapability,
+    TransactionPurpose,
+)
 
 
 def _payment_capabilities(connection):
@@ -87,6 +92,17 @@ def test_sqlite_payment_external_operation_adapter_satisfies_full_capability_con
         capabilities.external_operations,
         PaymentExternalOperationCapability,
     )
+
+    connection.rollback()
+    connection.close()
+
+
+def test_sqlite_payment_capability_set_satisfies_payment_intent_and_settlement_contracts():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _payment_capabilities(connection)
+
+    assert isinstance(capabilities.payment_intents, PaymentIntentCapability)
+    assert isinstance(capabilities.settlement, PaymentSettlementCapability)
 
     connection.rollback()
     connection.close()
