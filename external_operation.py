@@ -559,8 +559,11 @@ class ExternalOperationRecord:
         has_lease_owner = self.lease_owner is not None
         has_lease_token = self.lease_token is not None
         has_lease_expiry = self.lease_expires_at is not None
-        if leased and not (has_lease_owner and has_lease_token and has_lease_expiry):
-            raise ValueError("claimed/running records require owner, token and expiry")
+        # A missing expiry can exist in damaged persisted legacy metadata. Keep
+        # owner/token mandatory, but represent the incomplete lease so the owning
+        # workflow can quarantine it as NEEDS_REVIEW instead of crashing on read.
+        if leased and not (has_lease_owner and has_lease_token):
+            raise ValueError("claimed/running records require owner and token")
         if has_lease_owner and (not isinstance(self.lease_owner, str) or not self.lease_owner.strip() or len(self.lease_owner) > 128):
             raise ValueError("lease_owner must be non-empty and at most 128 chars")
         if not leased and (has_lease_owner or has_lease_token or has_lease_expiry):
