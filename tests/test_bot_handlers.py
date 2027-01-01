@@ -1205,7 +1205,7 @@ def test_cancel_handles_postgres_storage_error_without_clearing_fsm(monkeypatch)
         assert (await state.get_data())["user_answers"].income == 70000
         response = msg.answers[-1][0]
         assert "Не удалось отменить диагностику" in response
-        assert "Сохранённый прогресс не удалён" in response
+        assert "Сохранённый прогресс не подтверждён как удалённый" in response
 
     run(scenario())
 
