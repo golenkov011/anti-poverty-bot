@@ -833,6 +833,7 @@ def test_acknowledged_chain_cancel_confirmation_is_retained_and_not_reopened(
     charge = "chain-cancel-reviewed-original"
     payload = "chain-cancel-reviewed-payload"
     expiry = utc_now() + timedelta(days=30)
+    _seed_open_authorization_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
@@ -873,6 +874,7 @@ def test_acknowledged_chain_cancel_history_hides_lifecycle_blocked_users(
     charge = "chain-cancel-blocked-history"
     payload = "chain-cancel-blocked-history-payload"
     expiry = utc_now() + timedelta(days=30)
+    _seed_open_authorization_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
@@ -990,6 +992,7 @@ def test_chain_cancel_confirmation_queue_reports_processing_without_mutation(com
     user_id = 8202
     charge = "chain-cancel-queue-charge"
     payload = "chain-cancel-queue-payload"
+    _seed_open_authorization_fence(user_id)
     assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
