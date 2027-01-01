@@ -507,8 +507,10 @@ def test_renewal_extends_existing_subscription_and_chain(payment_db: Path):
             "recurring_consent_accepted_at,recurring_consent_action_id,"
             "recurring_consent_period_days) "
             "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
-            (CHARGE_FIRST,PAYLOAD,USER_ID,PLAN,"XTR",AMOUNT,NOW.isoformat(),"
-            "CONSENT_VERSION,CONSENT_HASH,NOW.isoformat(),CONSENT_ACTION_ID,30),
+            (
+                CHARGE_FIRST, PAYLOAD, USER_ID, PLAN, "XTR", AMOUNT, NOW.isoformat(),
+                CONSENT_VERSION, CONSENT_HASH, NOW.isoformat(), CONSENT_ACTION_ID, 30,
+            ),
         )
         connection.execute(
             "INSERT INTO subscriptions "
