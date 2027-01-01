@@ -168,8 +168,8 @@ def postgres_user_id(monkeypatch):
     monkeypatch.setenv("ALLOW_LEGACY_MONEY_MIGRATION", "1")
     monkeypatch.setenv("DATABASE_URL", database_url)
 
-    # Negative IDs are valid BIGINT keys and avoid collision with Telegram IDs.
-    user_id = -(uuid.uuid4().int % (2**62))
+    # Use a positive Telegram-style user ID; production paths reject non-positive identities.
+    user_id = (uuid.uuid4().int % (2**62)) + 1
     storage.init_db()
     init_commercial_db()
     try:
