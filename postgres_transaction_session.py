@@ -98,7 +98,7 @@ class PostgresTransactionSession:
             raise RuntimeError("PostgreSQL transaction capabilities were already built")
         self._capabilities_built = True
         try:
-            return self._capability_builder(self._connection, purpose)
+            return self.capability_builder(self._connection, purpose)
         except Exception:
             raise PostgresTransactionError(
                 "PostgreSQL capability construction failed"
@@ -318,11 +318,11 @@ class PostgresTransactionSessionFactory:
     SQL, opening transactions, reading environment variables, or checking schema.
     """
 
-    _connection_factory: ConnectionFactory
-    _capability_builder: CapabilityBuilder
+    connection_factory: ConnectionFactory
+    capability_builder: CapabilityBuilder
 
     def __post_init__(self) -> None:
-        if not callable(self._connection_factory):
+        if not callable(self.connection_factory):
             raise TypeError("connection_factory must be callable")
         if not callable(self._capability_builder):
             raise TypeError("capability_builder must be callable")
