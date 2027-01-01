@@ -21,6 +21,12 @@ import bot as bot_module
 from models import UserAnswers
 from diagnostic import diagnose
 import storage
+
+# PostgreSQL schema setup is shared by the integration-test module. Re-running
+# the full DDL and legacy backfills for every test caused the suite to spend
+# most of its time repeating identical initialization work.
+_POSTGRES_SCHEMA_INITIALIZED = False
+
 from commercial_storage import (
     activate_subscription,
     delete_account_data,
@@ -138,6 +144,7 @@ def test_postgres_test_target_requires_exact_allowlisted_host(
 
 @pytest.fixture
 def postgres_user_id(monkeypatch):
+    global _POSTGRES_SCHEMA_INITIALIZED
     database_url = os.getenv("POSTGRES_TEST_DATABASE_URL", "").strip()
     if not database_url or os.getenv("RUN_POSTGRES_INTEGRATION") != "1":
         pytest.skip(
@@ -170,8 +177,10 @@ def postgres_user_id(monkeypatch):
 
     # Use a positive Telegram-style user ID; production paths reject non-positive identities.
     user_id = (uuid.uuid4().int % (2**62)) + 1
-    storage.init_db()
-    init_commercial_db()
+    if not _POSTGRES_SCHEMA_INITIALIZED:
+        storage.init_db()
+        init_commercial_db()
+        _POSTGRES_SCHEMA_INITIALIZED = True
     try:
         yield user_id
     finally:
