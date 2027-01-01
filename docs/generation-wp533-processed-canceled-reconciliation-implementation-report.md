@@ -24,7 +24,7 @@ The implementation remains source-only. It does not apply migrations or change a
 
 ## Regression coverage authored
 
-- v6 manifest chain, checksum declaration, additive migration structure, and historical backfill behavior.
+- v6 manifest chain, checksum declaration, additive migration structure, and historical backfill behavior, including a focused SQLite migration test that checks processed-canceled rows are backfilled while active and unprocessed rows are not.
 - Schema readiness for v6 columns, constraints, and index.
 - Atomic T2 marker creation for canceled updates; active/failed states remain `not_applicable`.
 - Composite-key pagination across multiple receipts for one user and multiple users.
@@ -37,6 +37,6 @@ The implementation remains source-only. It does not apply migrations or change a
 
 ## Verification status and boundaries
 
-The source and test changes are committed on the integration branch. The repository test suite has **not** been executed in this session: a local repository checkout is unavailable, and GitHub Actions was not launched. Therefore this report does not claim that tests or a build pass.
+The source and test changes are committed on the integration branch. The v6 migration SQL was additionally exercised against an isolated in-memory SQLite database: it applied successfully, backfilled only processed canceled receipts to `pending`, left active and unprocessed receipts at `not_applicable`, and created the partial index. The manifest SHA-256 for the exact v6 artifact was independently recalculated and matched. The repository test suite has **not** been executed in this session: a local repository checkout is unavailable, and GitHub Actions was not launched. Therefore this report does not claim that tests or a build pass.
 
 The migration artifact is committed but has not been applied to any database. No GitHub Actions workflow, production database, Telegram API, payment provider, Neon, Infrlo, merge, or deployment was intentionally invoked.
