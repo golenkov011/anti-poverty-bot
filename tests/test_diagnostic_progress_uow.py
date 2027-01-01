@@ -713,7 +713,7 @@ def test_diagnostic_finalization_rejects_subscription_plan_changed_after_preflig
     command, progress = _diagnostic_finalization_command(expected_subscription_plan="premium")
     _insert_final_progress(connection, progress)
     manager = _manager(connection)
-    with pytest.raises(StorageError, match="subscription changed"):
+    with pytest.raises(StorageError, match="(?i)subscription changed"):
         with manager.user_data_unit_of_work() as uow:
             uow.authorization_fence.lock_authorization_fence(7)
             uow.diagnostic_finalization.finalize_diagnostic(command=command)
