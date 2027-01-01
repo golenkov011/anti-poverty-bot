@@ -36,6 +36,10 @@ EXPIRES_AT = NOW + timedelta(days=29)
 KEY_HEX = "22" * 32
 
 
+def _db_timestamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def _create_database(path: Path) -> None:
     connection = sqlite3.connect(path)
     try:
@@ -412,7 +416,7 @@ def test_operator_acknowledgement_closes_only_exact_needs_review_queue_row(
     assert confirmation["admin_id"] == ADMIN_ID
     assert confirmation["status"] == "acknowledged_unresolved"
     assert confirmation["reviewed_by_admin_id"] == ADMIN_ID
-    assert confirmation["reviewed_at"] == NOW.isoformat()
+    assert confirmation["reviewed_at"] == _db_timestamp(NOW)
     assert _operation(cancellation_db)["status"] == "needs_review"
     _assert_entitlement_unchanged(cancellation_db, auto_renew=1)
 
@@ -471,7 +475,7 @@ def test_concurrent_operator_acknowledgements_are_idempotent(
     )
     assert confirmation[0] == 1
     assert confirmation[1] == ADMIN_ID
-    assert confirmation[2] == NOW.isoformat()
+    assert confirmation[2] == _db_timestamp(NOW)
     assert _operation(cancellation_db)["status"] == "needs_review"
 
 
