@@ -22,6 +22,17 @@ def payment_db(tmp_path, monkeypatch):
     storage.init_db()
     cs.init_commercial_db()
     apply_sqlite_migrations(storage.DB_PATH, allow_unversioned_baseline=True)
+    with storage.get_db() as conn:
+        test_user_ids = (
+            *range(7001, 7036), 7101, 7102, 7103, 7999, 9001,
+        )
+        conn.executemany(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (?,1,0,'authorized_restore',?)",
+            [(user_id, datetime.now(timezone.utc).isoformat()) for user_id in test_user_ids],
+        )
+        conn.commit()
 
 
 def _stub_invoice_operation(monkeypatch, commercial):
