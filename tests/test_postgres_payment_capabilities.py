@@ -12,7 +12,9 @@ from external_operation import (
     ExternalOperationIdentity, ExternalOperationStatus, new_external_operation,
 )
 from generation_models import GenerationOperationFingerprint
-from transaction_uow import PaymentExternalOperationCapability, PaymentTransactionCapability
+from transaction_uow import (
+    PaymentEventCapability, PaymentExternalOperationCapability, PaymentTransactionCapability,
+)
 
 
 class _Status:
@@ -276,3 +278,117 @@ def test_payment_scope_fails_closed_when_lock_row_is_not_returned(monkeypatch):
 
     assert len(connection.calls) == 2
     assert order.payment_user_id is None
+
+
+
+def _payment_event_values():
+    received_at = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
+    expires_at = datetime(2027, 2, 2, 12, 0, tzinfo=timezone.utc)
+    return {
+        "charge_id": "charge-123",
+        "user_id": 7,
+        "payload": "premium-monthly",
+        "currency": "XTR",
+        "amount": 500,
+        "is_recurring": False,
+        "is_first_recurring": None,
+        "expires_at": expires_at,
+        "received_at": received_at,
+    }
+
+
+def test_postgres_payment_event_adapter_satisfies_narrow_protocol(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    adapter = pg_payment.PostgresPaymentEventCapability(_Connection())
+
+    assert isinstance(adapter, PaymentEventCapability)
+
+
+def test_postgres_payment_event_receipt_inserts_once_with_boolean_values(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection([[{}]])
+    adapter = pg_payment.PostgresPaymentEventCapability(connection)
+
+    assert adapter.record_event(**_payment_event_values()) is True
+
+    sql, params = connection.calls[0]
+    assert sql.startswith("INSERT INTO telegram_payment_events")
+    assert "ON CONFLICT (charge_id) DO NOTHING" in sql
+    assert params[0] == "charge-123"
+    assert params[5] is False
+    assert params[6] is None
+    assert params[7].endswith("Z")
+
+
+def test_postgres_payment_event_duplicate_compares_all_immutable_fields(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    values = _payment_event_values()
+    connection = _Connection([
+        [],
+        [{
+            "user_id": values["user_id"],
+            "payload": values["payload"],
+            "currency": values["currency"],
+            "amount": values["amount"],
+            "is_recurring": values["is_recurring"],
+            "is_first_recurring": values["is_first_recurring"],
+            "expires_at": pg_payment._dump_dt(values["expires_at"]),
+        }],
+    ])
+    adapter = pg_payment.PostgresPaymentEventCapability(connection)
+
+    assert adapter.record_event(**values) is False
+    assert len(connection.calls) == 2
+    assert connection.calls[1][1] == ("charge-123",)
+
+
+def test_postgres_payment_event_duplicate_with_changed_identity_fails_closed(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    values = _payment_event_values()
+    existing = {
+        "user_id": 8,
+        "payload": values["payload"],
+        "currency": values["currency"],
+        "amount": values["amount"],
+        "is_recurring": values["is_recurring"],
+        "is_first_recurring": values["is_first_recurring"],
+        "expires_at": pg_payment._dump_dt(values["expires_at"]),
+    }
+    adapter = pg_payment.PostgresPaymentEventCapability(_Connection([[], [existing]]))
+
+    with pytest.raises(ValueError, match="conflicts"):
+        adapter.record_event(**values)
+
+
+def test_postgres_payment_event_status_read_is_transaction_bound(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection([[{"status": "processed"}]])
+    adapter = pg_payment.PostgresPaymentEventCapability(connection)
+
+    assert adapter.get_event_status("charge-123") == "processed"
+    assert connection.calls[0][1] == ("charge-123",)
+
+
+def test_postgres_payment_event_rejects_non_positive_user_before_sql(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection()
+    adapter = pg_payment.PostgresPaymentEventCapability(connection)
+    values = _payment_event_values()
+    values["user_id"] = 0
+
+    with pytest.raises(ValueError, match="positive"):
+        adapter.record_event(**values)
+
+    assert connection.calls == []
+
+
+def test_postgres_payment_event_requires_active_transaction(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection()
+    connection.info.transaction_status = _Status.IDLE
+    adapter = pg_payment.PostgresPaymentEventCapability(connection)
+
+    with pytest.raises(RuntimeError, match="active owning transaction"):
+        adapter.get_event_status("charge-123")
+
+    assert connection.calls == []
