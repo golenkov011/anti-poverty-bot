@@ -5775,7 +5775,13 @@ def test_two_concurrent_recovery_claims_consume_one_confirmation(commercial_db):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         claims = [
-            pool.submit(claim_payment_recovery_confirmation, charge, 9001, True)
+            pool.submit(
+                claim_payment_recovery_confirmation,
+                charge,
+                9001,
+                True,
+                bot_identity="test-bot",
+            )
             for _ in range(2)
         ]
         outcomes = [future.result(timeout=10) for future in claims]
