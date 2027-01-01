@@ -4443,7 +4443,11 @@ def test_ai_request_manual_reconciliation_failed_releases_only_reserve(commercia
     assert tuple(ledger) == ("failed", 0)
 
 
-def test_ai_request_manual_reconciliation_requires_same_admin_and_fresh_confirmation(commercial_db):
+def test_ai_request_manual_reconciliation_requires_same_admin_and_fresh_confirmation(
+    commercial_db, monkeypatch
+):
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
+    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
     request_id = begin_ai_request(9903, 5, 50, "2026-12")
     assert request_id
     assert prepare_ai_request_reconciliation(request_id, 9001) is not None
