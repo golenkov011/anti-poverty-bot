@@ -445,7 +445,7 @@ def test_operator_acknowledgement_is_idempotent_and_preserves_original_review_ti
     )
     assert confirmation["admin_id"] == ADMIN_ID
     assert confirmation["reviewed_by_admin_id"] == ADMIN_ID
-    assert confirmation["reviewed_at"] == NOW.isoformat()
+    assert confirmation["reviewed_at"] == _db_timestamp(NOW)
     assert confirmation["status"] == "acknowledged_unresolved"
 
 
