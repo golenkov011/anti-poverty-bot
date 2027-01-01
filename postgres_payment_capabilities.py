@@ -116,14 +116,17 @@ def _operation_values(record: ExternalOperationRecord) -> tuple:
 class PostgresPaymentTransactionCapability:
     """Acquire the payment lock after the same user's Authorization Fence.
 
-    The fence row is the existing per-user serialization anchor in the approved
-    schema. Re-locking that exact row preserves per-user serialization without
-    inventing an unapproved payment-lock table or migration.
+    The existing payment_user_locks row is the per-user serialization anchor.
+    The row is created idempotently and then locked in this caller-owned
+    transaction, matching the established commercial-storage contract.
     """
 
+    _ENSURE_LOCK_ROW_SQL = (
+        "INSERT INTO payment_user_locks (user_id) VALUES (%s) "
+        "ON CONFLICT (user_id) DO NOTHING"
+    )
     _LOCK_SQL = (
-        "SELECT user_id,authorization_version,dispatch_blocked,reason,updated_at "
-        "FROM user_authorization_fences WHERE user_id=%s FOR UPDATE"
+        "SELECT user_id FROM payment_user_locks WHERE user_id=%s FOR UPDATE"
     )
 
     def __init__(self, connection, order: PostgresTransactionLockOrder) -> None:
@@ -139,13 +142,12 @@ class PostgresPaymentTransactionCapability:
             raise RuntimeError("one transaction cannot lock payment scopes for multiple users")
         if self._order.fence_user_id != user_id:
             raise RuntimeError("lock the same user's authorization fence before payment scope")
+        self._connection.execute(self._ENSURE_LOCK_ROW_SQL, (user_id,))
         row = self._connection.execute(self._LOCK_SQL, (user_id,)).fetchone()
-        if row is None:
+        if row is None or row["user_id"] != user_id:
             raise AuthorizationFenceConflict(
-                "authorization fence is missing; payment scope is blocked"
+                "payment scope lock row is missing or belongs to another user"
             )
-        if row["user_id"] != user_id:
-            raise AuthorizationFenceConflict("payment scope returned another user's fence")
         self._order.payment_user_id = user_id
 
 
