@@ -16,6 +16,27 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
 
 
+def _install_paid_task_completion(monkeypatch, result):
+    calls = []
+
+    def complete_task_and_rebalance(**kwargs):
+        calls.append(kwargs)
+        return result
+
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(
+            lock_authorization_fence=lambda user_id: None,
+        ),
+        paid_followup=SimpleNamespace(
+            complete_task_and_rebalance=complete_task_and_rebalance,
+        ),
+    )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda *_: True)
+    return calls
+
+
 def _install_paid_progress_snapshot(monkeypatch, snapshot):
     uow = SimpleNamespace(
         authorization_fence=SimpleNamespace(
@@ -2170,15 +2191,15 @@ def test_progress_displays_large_balance_and_one_kopeck_delta_exactly(monkeypatc
 
 
 def test_done_command_requires_active_paid_subscription(monkeypatch):
-    completed = []
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
-    monkeypatch.setattr(commercial, "complete_task", lambda user_id, task_id: completed.append(task_id) or True)
+    calls = _install_paid_task_completion(monkeypatch, None)
     message = FakeMessage("/done task-1", FakeBot())
 
     asyncio.run(commercial.mark_task_done(message))
 
-    assert completed == []
-    assert any("платных тарифах" in answer for answer in message.answers)
+    assert len(calls) == 1
+    assert calls[0]["user_id"] == message.from_user.id
+    assert calls[0]["task_id"] == "task-1"
+    assert any("платная функция недоступна" in answer.lower() for answer in message.answers)
 
 
 def test_progress_command_requires_active_paid_subscription(monkeypatch):
@@ -2350,23 +2371,18 @@ def test_task_reminder_is_not_advanced_when_entitlement_check_fails(monkeypatch)
     assert advanced == []
 
 
-def test_done_command_fails_closed_when_subscription_lookup_fails(monkeypatch):
-    completed = []
-
-    def fail_lookup(_):
+def test_done_command_fails_closed_when_paid_followup_uow_fails(monkeypatch):
+    def fail_uow():
         raise RuntimeError("simulated storage outage")
 
-    monkeypatch.setattr(commercial, "get_subscription", fail_lookup)
-    monkeypatch.setattr(
-        commercial, "complete_task",
-        lambda user_id, task_id: completed.append(task_id) or True,
-    )
+    manager = SimpleNamespace(user_data_unit_of_work=fail_uow)
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
     message = FakeMessage("/done task-1", FakeBot())
 
     asyncio.run(commercial.mark_task_done(message))
 
-    assert completed == []
-    assert any("не удалось проверить подписку" in answer.lower() for answer in message.answers)
+    assert len(message.answers) == 1
+    assert "не удалось подтвердить изменение" in message.answers[0].lower()
 
 
 def test_ai_command_fails_closed_when_privacy_consent_lookup_fails(monkeypatch):
@@ -3559,29 +3575,25 @@ def test_telegram_pagination_splits_unexpectedly_large_single_block():
     ],
 )
 def test_done_command_provides_checkpoint_specific_next_step(monkeypatch, title, expected_text):
-    async def allow_paid(*args, **kwargs):
-        return True
-
-    monkeypatch.setattr(commercial, "_require_paid_followup", allow_paid)
-    monkeypatch.setattr(
-        commercial, "get_plan_calendar",
-        lambda user_id: [{
-            "task_id": "checkpoint-task",
-            "title": title,
-            "status": "open",
-        }],
+    calls = _install_paid_task_completion(
+        monkeypatch,
+        SimpleNamespace(
+            task_title=title,
+            done=4,
+            total=15,
+            adjusted_count=0,
+        ),
     )
-    completed = []
-    monkeypatch.setattr(
-        commercial, "complete_task",
-        lambda user_id, task_id: completed.append((user_id, task_id)) or True,
-    )
-    monkeypatch.setattr(commercial, "task_progress", lambda user_id: (4, 15))
     message = FakeMessage("/done checkpoint-task", FakeBot(), user_id=9001)
 
     asyncio.run(commercial.mark_task_done(message))
 
-    assert completed == [(9001, "checkpoint-task")]
+    assert calls == [{
+        "user_id": 9001,
+        "task_id": "checkpoint-task",
+        "privacy_version": commercial.PRIVACY_NOTICE_VERSION,
+        "now": calls[0]["now"],
+    }]
     assert expected_text.casefold() in message.answers[-1].casefold()
     assert "4/15" in message.answers[-1]
     if "90 дней" in title:
