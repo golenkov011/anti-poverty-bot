@@ -40,9 +40,10 @@ def test_sqlite_manifest_has_unique_contiguous_version_chain():
         assert entry["schema_version"] == current_version + 1
         current_version = entry["schema_version"]
 
-    assert current_version == 5
+    assert current_version == 6
     assert keys == [
-        BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY, RECOVERY_KEY, SUBSCRIPTION_INBOX_KEY
+        BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY, RECOVERY_KEY,
+        SUBSCRIPTION_INBOX_KEY, CANCELED_RECONCILIATION_KEY,
     ]
 
 
