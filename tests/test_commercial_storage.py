@@ -5002,7 +5002,7 @@ def test_task_schedule_history_records_repeated_manual_reschedules(commercial_db
     assert history["events"][0]["old_due_at"] == task["due_at"]
     assert history["events"][0]["new_due_at"] == first_due
     assert history["events"][1]["old_due_at"] == first_due
-    assert history["events"][1]["new_due_at"] == (base + timedelta(days=14)).isoformat()
+    assert history["events"][1]["new_due_at"] == (clock[0] + timedelta(days=14)).isoformat()
     with storage.get_db() as conn:
         assert conn.execute(
             "SELECT task_revision FROM action_tasks WHERE task_id=?",
