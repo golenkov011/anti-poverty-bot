@@ -5303,6 +5303,7 @@ def test_ai_request_manual_reconciliation_postgres_locks_request_before_confirma
 
     connection = FakeConnection()
     monkeypatch.setattr(commercial_storage, "_backend", lambda: "postgres")
+    monkeypatch.setattr(storage, "_backend", lambda: "postgres")
     monkeypatch.setattr(
         commercial_storage, "get_db", lambda: FakeConnectionContext(connection)
     )
