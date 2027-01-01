@@ -625,4 +625,4 @@ def test_start_rejects_expired_prepared_invoice_operation(
         )
 
     assert _operation(payment_db, operation_id)["status"] == "prepared"
-    assert _payment_intent(payment_db)["status"] == "pending"
+    assert _payment_intent(payment_db)["status"] == "expired"
