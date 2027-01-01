@@ -397,8 +397,7 @@ def test_privacy_revoke_rolls_back_all_deletions_on_storage_failure(commercial_d
         try:
             return original_delete_product_rows(
                 self, user_id=user_id, tables=tables
-            )
-        finally:
+            )        finally:
             self._connection = connection
 
     monkeypatch.setattr(
@@ -797,8 +796,7 @@ def test_chain_cancel_confirmation_terminal_cleanup_is_allowed_after_fence_block
     charge = "chain-cancel-terminal-cleanup"
     payload = "chain-cancel-terminal-cleanup-payload"
     expiry = utc_now() + timedelta(days=30)
-    _seed_open_authorization_fence(user_id)
-    assert create_payment_intent(user_id, "helper", 300, payload)
+    _seed_open_authorization_fence(user_id)    assert create_payment_intent(user_id, "helper", 300, payload)
     assert activate_subscription(
         charge_id=charge,
         payload=payload,
@@ -1197,7 +1195,6 @@ def test_exact_canceled_provider_receipt_overrides_contradictory_operator_state(
     _record_recovery_subscription_receipt(
         user_id, payload, state="canceled", update_id=8102
     )
-
     assert not claim_payment_recovery_confirmation(
         charge, 9001, True, bot_identity="test-bot"
     )
@@ -1597,8 +1594,7 @@ def test_orphaned_first_payment_recovery_creates_missing_ledger_atomically(comme
 
     assert get_payment_by_charge_id(charge) is None
     candidate = prepare_payment_recovery_confirmation(charge, 9001)
-    assert candidate is not None
-    assert candidate["recovery_mode"] == "missing_payment_record"
+    assert candidate is not None    assert candidate["recovery_mode"] == "missing_payment_record"
     assert not claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
     assert claim_payment_recovery_confirmation(charge, 9001, False, bot_identity='test-bot')
     assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot') is True
@@ -1997,8 +1993,7 @@ def test_refund_only_revokes_subscription_backed_by_refunded_charge(commercial_d
         charge_id="refund-charge-renewal",
         payload="refund-payload",
         user_id=777,
-        plan="helper",
-        currency="XTR",
+        plan="helper",        currency="XTR",
         amount=300,
         expires_at=utc_now() + timedelta(days=60),
         is_first_recurring=False,
@@ -2398,7 +2393,6 @@ def test_ai_reservations_serialize_global_quota_and_budget(commercial_db, monkey
     user_ids = list(range(9100, 9112))
     with ThreadPoolExecutor(max_workers=len(user_ids)) as pool:
         results = list(pool.map(lambda uid: reserve_ai_request(uid, 10, 100), user_ids))
-
     assert sum(results) == 1
 
 
@@ -2797,8 +2791,7 @@ def test_subscription_refund_linkage_migrates_legacy_commercial_schema(
             "INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?)",
             (
                 777, "helper", "active", "2026-12-01T00:00:00+00:00",
-                legacy_expiry, "legacy-charge", "2026-12-01",
-            ),
+                legacy_expiry, "legacy-charge", "2026-12-01",            ),
         )
 
     init_commercial_db()
@@ -3197,8 +3190,7 @@ def test_telegram_payment_event_inbox_is_idempotent_and_tracks_review(commercial
         user_id=8801,
         plan="helper",
         currency="XTR",
-        amount=300,
-        expires_at=event["expires_at"],
+        amount=300,        expires_at=event["expires_at"],
     )
     assert mark_telegram_payment_event_processed("inbox-charge-1") is True
     assert mark_telegram_payment_event_processed("inbox-charge-1") is True
@@ -3597,8 +3589,7 @@ def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db
         ).fetchone()
     assert ledger_payment["currency"] == "XTR"
     assert ledger_payment["amount"] == 777
-    assert get_subscription(user_id) is None
-    assert has_unresolved_payment_activity(user_id)
+    assert get_subscription(user_id) is None    assert has_unresolved_payment_activity(user_id)
 
     assert mark_payment_refund_pending(charge)
     assert mark_payment_refunded(charge)
@@ -3997,8 +3988,7 @@ def test_repeated_diagnostic_archives_old_plan_and_keeps_completion_history(comm
         essential_expenses=28_000,
         discretionary_expenses=9_000,
         debt_payment=5_000,
-        savings=35_000,
-        income_stability="стабильный",
+        savings=35_000,        income_stability="стабильный",
         current_step="complete",
     )
     storage.save_progress(first, "stability")
@@ -4397,8 +4387,7 @@ def test_get_subscription_treats_legacy_naive_expiry_as_utc(commercial_db, monke
 
 
 def test_ai_request_manual_reconciliation_settles_exactly_once(commercial_db, monkeypatch):
-    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")
-    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
+    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "10")    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "2.00")
     request_id = begin_ai_request(9901, 5, 80, "2026-12")
     assert request_id
     prepared = prepare_ai_request_reconciliation(request_id, 9001)
@@ -4797,8 +4786,7 @@ def test_finalize_diagnostic_keeps_all_tasks_and_exact_90_day_checkpoints(commer
         debt_payment=5_000,
         savings=50_000,
         income_stability="стабильный",
-        current_step="complete",
-    )
+        current_step="complete",    )
     storage.save_progress(answers, "stability")
     titles = [f"Приоритетное действие {index}" for index in range(1, 13)]
     titles.extend([
@@ -5197,8 +5185,7 @@ def test_privacy_revoke_retains_payment_audit_records_and_subscription(commercia
             "VALUES (?,?,?,'XTR',300,0,0,'processed','2026-12-23')",
             (charge_id,user_id,payload),
         )
-        conn.execute(
-            "INSERT INTO confirmed_payment_reviews "
+        conn.execute(            "INSERT INTO confirmed_payment_reviews "
             "(charge_id,user_id,payload,currency,amount,is_recurring,is_first_recurring,reason,status,created_at) "
             "VALUES (?,?,?,'XTR',300,0,0,'verified','resolved','2026-12-23')",
             (charge_id,user_id,payload),
@@ -5597,8 +5584,7 @@ def test_payment_recovery_does_not_reassign_confirmation_to_a_different_owner(co
     payload = "recovery-owner-conflict-payload"
     charge = "recovery-owner-conflict-charge"
     _seed_recoverable_confirmed_first_payment(
-        user_id, payload, charge, utc_now() + timedelta(days=30)
-    )
+        user_id, payload, charge, utc_now() + timedelta(days=30)    )
     with storage.get_db() as conn:
         conn.execute(
             "INSERT INTO payment_recovery_confirmations "
@@ -5731,7 +5717,9 @@ def test_recovery_wins_serialization_before_privacy_revoke(commercial_db, monkey
     )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        recovery_future = pool.submit(recover_confirmed_first_payment, charge, 9001)
+        recovery_future = pool.submit(
+            recover_confirmed_first_payment, charge, 9001, bot_identity="test-bot"
+        )
         assert recovery_mutated.wait(timeout=10)
         revoke_future = pool.submit(commercial_storage.revoke_privacy_consent, user_id)
         assert revoke_begin_attempted.wait(timeout=10)
