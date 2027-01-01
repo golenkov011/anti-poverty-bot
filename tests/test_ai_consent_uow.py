@@ -151,9 +151,24 @@ def test_explicit_ai_consent_can_be_recorded_only_with_current_privacy_consent()
     manager = _manager(connection)
     with manager.user_data_unit_of_work() as uow:
         uow.authorization_fence.lock_authorization_fence(7)
-        uow.ai_consent.set_ai_consent(user_id=7, now=NOW)
+        uow.ai_consent.set_ai_consent(
+            user_id=7, privacy_version=PRIVACY_VERSION, now=NOW
+        )
     assert manager
     assert connection.execute("SELECT COUNT(*) FROM ai_consents WHERE user_id=7").fetchone()[0] == 1
+    connection.close()
+
+
+def test_explicit_ai_consent_rejects_a_stale_privacy_version():
+    connection = _connection(ai_consent=False)
+    manager = _manager(connection)
+    with pytest.raises(PermissionError, match="current privacy consent"):
+        with manager.user_data_unit_of_work() as uow:
+            uow.authorization_fence.lock_authorization_fence(7)
+            uow.ai_consent.set_ai_consent(
+                user_id=7, privacy_version="privacy-v0", now=NOW
+            )
+    assert connection.execute("SELECT COUNT(*) FROM ai_consents WHERE user_id=7").fetchone()[0] == 0
     connection.close()
 
 
