@@ -990,6 +990,7 @@ def test_final_result_delivery_retry_does_not_duplicate_finalization(monkeypatch
     finalizations = []
     result = SimpleNamespace(
         plan=["Проверь расходы"],
+        findings=[],
         reserve_months=None,
         debt_ratio=None,
         balance_kopecks=0,
