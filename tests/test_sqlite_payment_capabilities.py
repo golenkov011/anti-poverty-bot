@@ -149,7 +149,6 @@ def test_begin_immediate_serializes_writers_and_rollback_releases_the_lock(tmp_p
 
 
 def _refund_capabilities(connection, *, payment_status="paid"):
-    connection.row_factory = sqlite3.Row
     connection.executescript(
         """
         CREATE TABLE user_authorization_fences (
