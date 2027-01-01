@@ -8,9 +8,10 @@ import postgres_payment_capabilities as pg_payment
 from postgres_authorization_fence import PostgresTransactionLockOrder
 from user_authorization_fence import AuthorizationFenceConflict
 from external_operation import (
-    ExternalOperationAuditEvent, ExternalOperationDomain, ExternalOperationEnvelope,
-    ExternalOperationIdentity, ExternalOperationStatus, new_external_operation,
+    ExternalOperationDomain, ExternalOperationEnvelope, ExternalOperationIdentity,
+    ExternalOperationStatus, new_external_operation,
 )
+from external_operation_repository import ExternalOperationAuditEvent
 from generation_models import GenerationOperationFingerprint
 from transaction_uow import (
     PaymentEventCapability, PaymentExternalOperationCapability, PaymentTransactionCapability,
