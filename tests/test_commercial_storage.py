@@ -9,6 +9,7 @@ from threading import Event
 
 import storage
 import commercial_storage
+from sqlite_user_data_capabilities import SQLiteUserDataLifecycleCapability
 from external_operation import build_external_reference_digest
 from sqlite_migrations import apply_sqlite_migrations
 from models import UserAnswers
@@ -365,14 +366,33 @@ def test_privacy_revoke_rolls_back_all_deletions_on_storage_failure(commercial_d
         )
         conn.commit()
 
-    original_execute = commercial_storage._execute
+    original_delete_product_rows = SQLiteUserDataLifecycleCapability._delete_product_rows
 
-    def fail_before_progress_delete(conn, query, params=()):
-        if query.startswith("DELETE FROM diagnostic_progress"):
-            raise sqlite3.OperationalError("simulated privacy revoke failure")
-        return original_execute(conn, query, params)
+    def fail_before_progress_delete(self, *, user_id, tables):
+        connection = self._connection
 
-    monkeypatch.setattr(commercial_storage, "_execute", fail_before_progress_delete)
+        class FailingConnection:
+            def __getattr__(self, name):
+                return getattr(connection, name)
+
+            def execute(self, query, params=()):
+                if query.startswith("DELETE FROM diagnostic_progress"):
+                    raise sqlite3.OperationalError("simulated privacy revoke failure")
+                return connection.execute(query, params)
+
+        self._connection = FailingConnection()
+        try:
+            return original_delete_product_rows(
+                self, user_id=user_id, tables=tables
+            )
+        finally:
+            self._connection = connection
+
+    monkeypatch.setattr(
+        SQLiteUserDataLifecycleCapability,
+        "_delete_product_rows",
+        fail_before_progress_delete,
+    )
     with pytest.raises(sqlite3.OperationalError, match="simulated privacy revoke failure"):
         revoke_privacy_consent(457)
 
