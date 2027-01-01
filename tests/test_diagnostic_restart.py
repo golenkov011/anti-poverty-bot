@@ -238,12 +238,10 @@ def test_last_result_does_not_show_an_unfinished_profile(isolated_sqlite):
     run(scenario())
 
 
-def test_last_result_requires_current_privacy_consent(isolated_sqlite, monkeypatch):
-    def forbidden_profile_read(user_id):
-        raise AssertionError("Profile must not be read without current consent")
-
-    monkeypatch.setattr(bot_module, "has_privacy_consent", lambda user_id: False)
-    monkeypatch.setattr(bot_module, "get_user", forbidden_profile_read)
+def test_last_result_requires_current_privacy_consent(isolated_sqlite):
+    # The command now authorizes and reads the profile inside one USER_DATA UoW;
+    # revoke the persisted consent instead of patching obsolete legacy helpers.
+    bot_module.revoke_privacy_consent(101)
 
     async def scenario():
         message = FakeMessage("/last_result")
