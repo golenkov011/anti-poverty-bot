@@ -130,7 +130,7 @@ def test_snapshot_requires_same_user_lock_and_reads_exact_row(status):
 
 def test_transition_uses_compare_and_swap_and_returning(status):
     updated_row = _row(version=2, blocked=True, reason="privacy_revoke")
-    connection = _Connection([_row(), updated_row])
+    connection = _Connection([_row(), _row(), updated_row])
     capability, order = _capability(connection)
     capability.lock_authorization_fence(7)
     transition = AuthorizationFenceTransition(
@@ -153,7 +153,7 @@ def test_transition_uses_compare_and_swap_and_returning(status):
 
 
 def test_transition_rejects_stale_version_without_mutating_lock_state(status):
-    connection = _Connection([_row(), None])
+    connection = _Connection([_row(), _row(), None])
     capability, order = _capability(connection)
     capability.lock_authorization_fence(7)
     transition = AuthorizationFenceTransition(
