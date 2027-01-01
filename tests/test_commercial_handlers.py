@@ -3712,20 +3712,20 @@ def test_first_diagnostic_comparison_has_no_false_previous_period():
 
 
 def test_repeat_diagnostic_comparison_reports_direction_and_percentage_points():
-    previous = {
-        "income_kopecks": 10000000,
-        "balance_kopecks": -3500000,
-        "debt_ratio": "0.50",
-        "reserve_months": "0.2",
-        "risk_level": "high",
-    }
-    current = {
-        "income_kopecks": 11000000,
-        "balance_kopecks": 1500000,
-        "debt_ratio": "0.35",
-        "reserve_months": "1.1",
-        "risk_level": "medium",
-    }
+    previous = SimpleNamespace(
+        income_kopecks=10000000,
+        balance_kopecks=-3500000,
+        debt_ratio="0.50",
+        reserve_months="0.2",
+        risk_level="high",
+    )
+    current = SimpleNamespace(
+        income_kopecks=11000000,
+        balance_kopecks=1500000,
+        debt_ratio="0.35",
+        reserve_months="1.1",
+        risk_level="medium",
+    )
     text = bot_module.format_diagnostic_comparison([current, previous])
     assert "положительная динамика денежного баланса" in text
     assert "15.0 п.п. снижение; положительная динамика" in text
@@ -3736,20 +3736,20 @@ def test_repeat_diagnostic_comparison_reports_direction_and_percentage_points():
 
 
 def test_repeat_diagnostic_comparison_marks_missing_metrics_as_unavailable():
-    previous = {
-        "income_kopecks": 10000000,
-        "balance_kopecks": 0,
-        "debt_ratio": None,
-        "reserve_months": None,
-        "risk_level": "medium",
-    }
-    current = {
-        "income_kopecks": 10000000,
-        "balance_kopecks": 0,
-        "debt_ratio": None,
-        "reserve_months": None,
-        "risk_level": "medium",
-    }
+    previous = SimpleNamespace(
+        income_kopecks=10000000,
+        balance_kopecks=0,
+        debt_ratio=None,
+        reserve_months=None,
+        risk_level="medium",
+    )
+    current = SimpleNamespace(
+        income_kopecks=10000000,
+        balance_kopecks=0,
+        debt_ratio=None,
+        reserve_months=None,
+        risk_level="medium",
+    )
     text = bot_module.format_diagnostic_comparison([current, previous])
     assert text.count("недостаточно сопоставимых данных") == 2
     assert "без изменений" in text
