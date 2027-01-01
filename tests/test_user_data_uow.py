@@ -469,7 +469,7 @@ def test_account_close_rejects_no_subscription_receipt_when_subscription_is_acti
     setup.close()
     manager = _manager_for_path(db_path)
 
-    with pytest.raises(ValueError, match="active subscription requires exact cancellation evidence"):
+    with pytest.raises(ValueError, match="active or auto-renewing subscription requires exact cancellation evidence"):
         with manager.user_data_unit_of_work() as uow:
             uow.authorization_fence.lock_authorization_fence(7)
             uow.lifecycle.close_account(
@@ -562,6 +562,8 @@ def test_privacy_revoke_cannot_replace_account_close_fence(tmp_path):
         "UPDATE user_authorization_fences SET authorization_version=2,"
         "dispatch_blocked=1,reason='account_close' WHERE user_id=7"
     )
+    # A committed ACCOUNT_CLOSE transition withdraws privacy consent atomically.
+    setup.execute("DELETE FROM privacy_acceptances WHERE user_id=7")
     setup.commit()
     setup.close()
     manager = _manager_for_path(db_path)
