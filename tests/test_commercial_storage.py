@@ -5142,7 +5142,7 @@ def test_unresolved_external_operation_query_is_bounded_read_only_and_minimal(co
     assert result["count"] == 2
     assert result["limit"] == 1
     assert len(result["items"]) == 1
-    assert result["items"][0]["operation_id"] == "op-unknown"
+    assert result["items"][0]["operation_id"] == "00000000-0000-0000-0000-000000000001"
     assert result["items"][0]["status"] == "unknown"
     assert set(result["items"][0]) == {
         "operation_id", "domain", "operation_type", "provider", "status", "created_at", "updated_at",
