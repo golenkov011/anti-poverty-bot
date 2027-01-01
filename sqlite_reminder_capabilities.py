@@ -54,7 +54,9 @@ def _dump_dt(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _load_dt(value: str) -> datetime:
+def _load_dt(value: str | None) -> datetime | None:
+    if value is None:
+        return None
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("stored reminder timestamp is not timezone-aware")
