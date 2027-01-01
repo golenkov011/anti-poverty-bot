@@ -1994,7 +1994,8 @@ def test_already_refunded_command_only_reconciles_local_review_records(monkeypat
         auto_renew=False,
     )
     payment["status"] = "refunded"
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)    refunds = _stub_refund_service(
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda _: payment)
+    refunds = _stub_refund_service(
         monkeypatch, status=refund_service.RefundResultStatus.ALREADY_REFUNDED,
         call_provider=False,
     )
