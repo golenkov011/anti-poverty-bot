@@ -446,7 +446,7 @@ def test_unrecorded_paid_stars_invoice_is_found_after_first_history_page(monkeyp
             "status": "expired",
         },
     )
-    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_payment_by_charge_id", lambda *_: None)
     bot = FakeBot(transactions=noise + [orphan])
 
     candidates, complete = asyncio.run(commercial._scan_unrecorded_paid_invoices(bot))
