@@ -3583,9 +3583,16 @@ def test_orphan_stars_refund_marker_blocks_checkout_until_refunded(commercial_db
         record_orphan_star_payment_for_refund(charge, user_id, "different-payload", 777)
     payment = get_payment_by_charge_id(charge)
     assert payment["plan"] == "unmatched"
-    assert payment["currency"] == "XTR"
-    assert payment["amount"] == 777
     assert payment["status"] == "paid"
+    # Currency and amount are intentionally not exposed by the public getter.
+    # Verify the durable ledger fields directly without widening that API.
+    with storage.get_db() as conn:
+        ledger_payment = conn.execute(
+            "SELECT currency,amount FROM payments WHERE charge_id=?",
+            (charge,),
+        ).fetchone()
+    assert ledger_payment["currency"] == "XTR"
+    assert ledger_payment["amount"] == 777
     assert get_subscription(user_id) is None
     assert has_unresolved_payment_activity(user_id)
 
