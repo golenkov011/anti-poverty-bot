@@ -2539,6 +2539,7 @@ def test_expense_flow_collects_reports_and_persists_completed_breakdown(monkeypa
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
     saved = []
     monkeypatch.setattr(commercial, "save_expense_breakdown_uow", lambda user_id, items: saved.append((user_id, items)) or {"saved": True})
+    monkeypatch.setattr(commercial, "authorize_sensitive_data_delivery", lambda _: True)
 
     async def paid(*args, **kwargs):
         return True
