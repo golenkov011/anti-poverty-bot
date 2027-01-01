@@ -9,6 +9,7 @@ from threading import Event
 
 import storage
 import commercial_storage
+import sqlite_payment_capabilities
 from sqlite_user_data_capabilities import SQLiteUserDataLifecycleCapability
 from external_operation import build_external_reference_digest
 from sqlite_migrations import apply_sqlite_migrations
@@ -4693,7 +4694,9 @@ def test_legacy_user_reminders_schema_gets_default_interval_migration(tmp_path, 
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(user_reminders)")}
     assert {"interval_hours", "timezone_name", "daily_time"}.issubset(columns)
 
-def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commercial_db):
+def test_first_payment_recovery_uses_confirmation_state_after_user_lock(
+    commercial_db, monkeypatch
+):
     user_id = 8817
     payload = "recovery-lock-reread-payload"
     charge = "recovery-lock-reread-charge"
@@ -4702,18 +4705,24 @@ def test_first_payment_recovery_uses_confirmation_state_after_user_lock(commerci
     assert prepare_payment_recovery_confirmation(charge, 9001) is not None
     assert claim_payment_recovery_confirmation(charge, 9001, True, bot_identity='test-bot')
 
-    # Simulate another operator flow updating the selected renewal state while
-    # recovery is waiting to acquire its per-user lock.
-    with storage.get_db() as conn:
-        conn.execute("DELETE FROM payment_user_locks WHERE user_id=?", (user_id,))
-        conn.execute(
-            "CREATE TRIGGER change_recovery_choice_after_lock "
-            "AFTER INSERT ON payment_user_locks "
-            "WHEN NEW.user_id=8817 BEGIN "
+    # Change the persisted operator choice immediately after the payment-scope
+    # lock is acquired. Recovery must read the confirmation only after this point.
+    original_lock = sqlite_payment_capabilities.SQLitePaymentTransactionCapability.lock_payment_scope
+
+    def change_choice_after_lock(capability, locked_user_id):
+        original_lock(capability, locked_user_id)
+        assert locked_user_id == user_id
+        capability._connection.execute(
             "UPDATE payment_recovery_confirmations SET auto_renew=0 "
-            "WHERE charge_id='recovery-lock-reread-charge'; END"
+            "WHERE charge_id=?",
+            (charge,),
         )
-        conn.commit()
+
+    monkeypatch.setattr(
+        sqlite_payment_capabilities.SQLitePaymentTransactionCapability,
+        "lock_payment_scope",
+        change_choice_after_lock,
+    )
 
     assert recover_confirmed_first_payment(charge, 9001, bot_identity='test-bot')
     subscription = get_subscription(user_id)
