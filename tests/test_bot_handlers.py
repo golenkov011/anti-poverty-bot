@@ -642,7 +642,6 @@ def test_start_does_not_enter_questionnaire_when_postgres_initial_save_fails(mon
     def fail_save(*args):
         raise StorageError("PostgreSQL operation failed")
 
-    _patch_diagnostic_uow(monkeypatch)
     _patch_diagnostic_uow(monkeypatch, save_error=fail_save)
 
     async def scenario():
@@ -722,8 +721,7 @@ def test_impulse_handler_sets_next_state_before_sending_prompt(monkeypatch):
 def test_unknown_saved_step_is_rejected_without_overwriting_progress(monkeypatch):
     progress = UserAnswers(user_id=101, income=75_000, current_step="unknown-step")
     deleted = []
-    _patch_diagnostic_uow(monkeypatch, progress=progress)
-    _patch_diagnostic_uow(monkeypatch, deleted=deleted)
+    _patch_diagnostic_uow(monkeypatch, progress=progress, deleted=deleted)
 
     async def scenario():
         state = make_state()
@@ -764,8 +762,7 @@ def test_duplicate_telegram_message_is_ignored_after_diagnostic_resume(monkeypat
     persisted = []
     progress = UserAnswers(user_id=101, income=70_000, current_step="essential")
     progress.last_message_id = 777
-    _patch_diagnostic_uow(monkeypatch, progress=progress)
-    _patch_diagnostic_uow(monkeypatch, saved=persisted)
+    _patch_diagnostic_uow(monkeypatch, progress=progress, saved=persisted)
 
     async def scenario():
         state = make_state()
