@@ -1710,7 +1710,7 @@ def test_payment_renewal_recovery_commands_are_two_step_admin_only(monkeypatch):
     admin = FakeMessage(f"/payment_renewal_recover {charge}", bot, user_id=9001)
     asyncio.run(commercial.admin_prepare_payment_renewal_recovery(admin))
     assert prepared == [(charge, 9001)]
-    assert "доступ не изменён" in admin.answers[0].lower()
+    assert "текущий доступ пока не изменён" in admin.answers[0].lower()
     assert f"/confirm_payment_renewal_recover {charge}" in admin.answers[0]
 
     confirm_denied = FakeMessage(
