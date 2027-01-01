@@ -198,12 +198,14 @@ def test_recovery_expires_running_operation_to_unknown_without_retry(tmp_path):
             "SELECT status FROM external_operations WHERE operation_id=?",
             (str(claim.operation_id),),
         ).fetchone()[0]
-        occurrence_count = db.execute(
-            "SELECT COUNT(*) FROM reminder_deliveries WHERE occurrence_id=?",
+        occurrence = db.execute(
+            "SELECT occurrence_state FROM reminder_deliveries WHERE occurrence_id=?",
             (str(claim.occurrence_id),),
-        ).fetchone()[0]
+        ).fetchone()
     assert status == ExternalOperationStatus.UNKNOWN.value
-    assert occurrence_count == 0
+    # Keep the occurrence as durable recovery evidence; UNKNOWN must never be retried.
+    assert occurrence is not None
+    assert occurrence[0] == "active"
 
 
 def test_recovery_releases_claim_if_source_is_revoked_before_running(tmp_path):
