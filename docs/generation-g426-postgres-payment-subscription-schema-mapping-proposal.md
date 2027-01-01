@@ -104,7 +104,7 @@ The separate SQLite v5 migration defines two additional tables. Their PostgreSQL
 | `status` | TEXT | NOT NULL | `received`, `processed`, `needs_review`; default `received` |
 | `chain_initial_charge_id` | TEXT | nullable | non-empty when present |
 | `sequence_epoch` | BIGINT | nullable | positive when present |
-| `failure_reason` | TEXT | nullable | bounded by source contract |
+| `failure_reason` | TEXT | nullable | preserve as stored diagnostic text |
 | `processed_at` | TEXT | nullable | required when status is processed |
 
 Primary key: (`bot_identity`, `update_id`).
