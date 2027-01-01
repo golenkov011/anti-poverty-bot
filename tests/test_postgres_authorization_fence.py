@@ -130,6 +130,7 @@ def test_snapshot_requires_same_user_lock_and_reads_exact_row(status):
 
 def test_transition_uses_compare_and_swap_and_returning(status):
     updated_row = _row(version=2, blocked=True, reason="privacy_revoke")
+    updated_row["updated_at"] = "2027-01-02T11:00:00Z"
     connection = _Connection([_row(), _row(), updated_row])
     capability, order = _capability(connection)
     capability.lock_authorization_fence(7)
