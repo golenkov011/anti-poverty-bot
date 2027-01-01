@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 import sqlite_payment_capabilities as sqlite_caps
-from transaction_uow import TransactionPurpose
+from transaction_uow import PaymentExternalOperationCapability, TransactionPurpose
 
 
 def _payment_capabilities(connection):
@@ -74,6 +74,19 @@ def test_repeated_payment_scope_lock_for_the_same_user_is_allowed():
 
     capabilities.payment.lock_payment_scope(1)
     capabilities.payment.lock_payment_scope(1)
+
+    connection.rollback()
+    connection.close()
+
+
+def test_sqlite_payment_external_operation_adapter_satisfies_full_capability_contract():
+    connection = sqlite3.connect(":memory:")
+    capabilities = _payment_capabilities(connection)
+
+    assert isinstance(
+        capabilities.external_operations,
+        PaymentExternalOperationCapability,
+    )
 
     connection.rollback()
     connection.close()
