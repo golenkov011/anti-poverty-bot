@@ -352,7 +352,7 @@ def test_postgres_payment_event_duplicate_with_changed_identity_fails_closed(mon
         "amount": values["amount"],
         "is_recurring": values["is_recurring"],
         "is_first_recurring": values["is_first_recurring"],
-        "expires_at": pg_payment._dump_dt(values["expires_at"]),
+        "expires_at": pg_payment.PostgresPaymentEventCapability._payment_timestamp(values["expires_at"]),
     }
     adapter = pg_payment.PostgresPaymentEventCapability(_Connection([[], [existing]]))
 
