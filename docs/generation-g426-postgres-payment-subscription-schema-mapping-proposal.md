@@ -42,7 +42,8 @@ Preserve the current storage representation unless the adapter contract requires
 
 - BIGINT remains BIGINT.
 - TEXT identifiers, statuses, plan codes, currencies, payloads, consent versions, hashes and timestamps remain TEXT.
-- The legacy SQLite integer booleans in `confirmed_payment_reviews.is_recurring`, `confirmed_payment_reviews.is_first_recurring`, `telegram_payment_events.is_recurring`, `telegram_payment_events.is_first_recurring`, `payment_recovery_confirmations.auto_renew`, and `subscriptions.auto_renew` are candidates for PostgreSQL BOOLEAN/nullable BOOLEAN. This conversion must be explicit in adapter bindings and verified against all consumers; do not silently mix Python bool and integer values.
+- For the PostgreSQL `telegram_payment_events` mapping, `is_recurring` is BOOLEAN NOT NULL and `is_first_recurring` is nullable BOOLEAN. The adapter binds Python bool/None values explicitly. This is a deliberate PostgreSQL-native mapping of the existing SQLite 0/1/NULL contract.
+- The legacy SQLite integer booleans in `confirmed_payment_reviews.is_recurring`, `confirmed_payment_reviews.is_first_recurring`, `payment_recovery_confirmations.auto_renew`, and `subscriptions.auto_renew` remain unresolved candidates for PostgreSQL BOOLEAN/nullable BOOLEAN. Each conversion must be explicit in its adapter bindings and verified against all consumers; do not silently mix Python bool and integer values.
 - `telegram_subscription_chains.auto_renew` remains TEXT because it represents a tri-state string (including `unknown`), not a boolean.
 - Keep all timestamps TEXT with the current UTC ISO serialization until a separate timestamp canonicalization migration is approved.
 - Keep charge IDs and invoice payloads as TEXT in the legacy payment ledger. ExternalOperation identity aliases continue to store only versioned HMAC digests, never raw provider references or HMAC keys.
@@ -154,6 +155,7 @@ It does not contain a PostgreSQL migration/schema artifact for the nine commerci
 
 ## 10. Non-actions
 
+- The T1 payment event adapter source and fake-driver tests are recorded in G427; they are not PG17 integration evidence.
 - No executable PostgreSQL DDL or migration was authored.
 - No Neon/PostgreSQL connection or catalog inspection occurred.
 - No roles, grants, data, seeds, backfills or schema objects were changed.
