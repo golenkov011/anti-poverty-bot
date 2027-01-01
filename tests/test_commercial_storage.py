@@ -1362,7 +1362,7 @@ def test_failed_intent_recovery_does_not_partially_update_on_malformed_payment_c
             "recurring_consent_version,recurring_consent_text_hash,"
             "recurring_consent_accepted_at,recurring_consent_action_id,"
             "recurring_consent_period_days) "
-            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?)",
+            "VALUES (?,?,?,?,?,?,'paid',?,?,?,?,?,?)",
             (
                 charge, payload, user_id, "helper", "XTR", 300,
                 utc_now().isoformat(), "2026-12-29-v1", "malformed",
