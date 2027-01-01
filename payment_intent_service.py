@@ -11,6 +11,7 @@ from external_operation import (
     ExternalOperationDomain,
     ExternalOperationEnvelope,
     ExternalOperationIdentityConflict,
+    ExternalOperationLeaseError,
     ExternalOperationStatus,
     PaymentFingerprintSchema,
     build_payment_operation_fingerprint,
