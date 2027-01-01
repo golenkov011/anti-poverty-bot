@@ -277,7 +277,7 @@ def payment_review_db(tmp_path, monkeypatch):
             "INSERT INTO user_authorization_fences "
             "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
             "VALUES (?,?,?,?,?)",
-            (778, 1, 0, None, "2026-12-29T00:00:00.000000Z"),
+            (778, 0, 1, None, "2026-12-29T00:00:00.000000Z"),
         )
         conn.commit()
 
