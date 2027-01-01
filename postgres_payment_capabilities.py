@@ -673,6 +673,12 @@ class PostgresPaymentEventCapability:
             raise RuntimeError("payment inbox capability requires its active owning transaction")
 
     @staticmethod
+    def _payment_timestamp(value: datetime) -> str:
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("payment timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
     def _validate(
         *, charge_id: str, user_id: int, payload: str, currency: str,
         amount: int, is_recurring: bool, is_first_recurring: bool | None,
@@ -699,8 +705,9 @@ class PostgresPaymentEventCapability:
             raise ValueError("expires_at must be timezone-aware")
         return (
             user_id, payload, currency, amount, is_recurring, is_first_recurring,
-            _dump_dt(expires_at) if expires_at is not None else None,
-            _dump_dt(received_at),
+            PostgresPaymentEventCapability._payment_timestamp(expires_at)
+            if expires_at is not None else None,
+            PostgresPaymentEventCapability._payment_timestamp(received_at),
         )
 
     def record_event(
