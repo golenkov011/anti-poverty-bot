@@ -76,8 +76,8 @@ def test_payment_scope_locks_dedicated_payment_user_row(monkeypatch):
 
     capability.lock_payment_scope(7)
 
-    sql, params = connection.calls[0]
     insert_sql, insert_params = connection.calls[0]
+    sql, params = connection.calls[1]
     assert "INSERT INTO payment_user_locks" in insert_sql
     assert "ON CONFLICT (user_id) DO NOTHING" in insert_sql
     assert insert_params == (7,)
