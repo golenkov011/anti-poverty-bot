@@ -2788,10 +2788,13 @@ def test_subscription_refund_linkage_migrates_legacy_commercial_schema(
             "INSERT INTO payments VALUES "
             "('legacy-charge','legacy-payload',777,'helper','XTR',300,'2026-12-01')"
         )
+        legacy_expiry = (utc_now() + timedelta(days=30)).isoformat()
         conn.execute(
-            "INSERT INTO subscriptions VALUES "
-            "(777,'helper','active','2026-12-01T00:00:00+00:00',"
-            "'2027-01-01T00:00:00+00:00','legacy-charge','2026-12-01')"
+            "INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?)",
+            (
+                777, "helper", "active", "2026-12-01T00:00:00+00:00",
+                legacy_expiry, "legacy-charge", "2026-12-01",
+            ),
         )
 
     init_commercial_db()
