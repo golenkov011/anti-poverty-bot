@@ -5661,9 +5661,17 @@ def test_all_payment_recovery_write_entrypoints_fail_closed_without_postgres_ada
             {"bot_identity": "test-bot"},
         ),
         (release_payment_recovery_confirmation, ("recovery-charge", 9001), {}),
-        (recover_confirmed_first_payment, ("recovery-charge", 9001), {}),
+        (
+            recover_confirmed_first_payment,
+            ("recovery-charge", 9001),
+            {"bot_identity": "test-bot"},
+        ),
         (prepare_payment_renewal_recovery_confirmation, ("renewal-charge", 9001), {}),
-        (recover_confirmed_renewal_payment, ("renewal-charge", 9001), {}),
+        (
+            recover_confirmed_renewal_payment,
+            ("renewal-charge", 9001),
+            {"bot_identity": "test-bot"},
+        ),
     )
 
     for operation, args, kwargs in operations:
