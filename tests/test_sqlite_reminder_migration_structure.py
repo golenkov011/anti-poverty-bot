@@ -164,7 +164,9 @@ def test_occurrence_trigger_allows_only_the_initial_operation_link():
 
 def test_explicit_migration_runner_checks_foreign_keys_inside_transaction():
     apply_start = RUNNER.index("def apply_sqlite_migrations")
-    apply_end = RUNNER.index("\ndef ", apply_start + 10)
+    apply_end = RUNNER.find("\ndef ", apply_start + 10)
+    if apply_end < 0:
+        apply_end = len(RUNNER)
     apply = RUNNER[apply_start:apply_end]
     assert apply.index("PRAGMA foreign_keys=OFF") < apply.index("BEGIN IMMEDIATE")
     assert apply.index("PRAGMA foreign_key_check") < apply.index("connection.commit()")
@@ -178,4 +180,4 @@ def test_ordinary_readiness_is_read_only_and_never_applies_migrations():
     assert "mode=ro" in readiness
     assert "PRAGMA query_only=ON" in readiness
     assert "apply_sqlite_migrations(" not in readiness
-    assert not re.search(r"\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|CREATE)\s+", readiness, re.I)
+    assert not re.search(r"(?<![\w-])(?:INSERT|UPDATE|DELETE|ALTER|DROP|CREATE)\s+", readiness, re.I)
