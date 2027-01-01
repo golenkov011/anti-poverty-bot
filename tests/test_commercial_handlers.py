@@ -2654,7 +2654,7 @@ def test_expense_analysis_is_blocked_without_active_subscription(monkeypatch):
     from aiogram.fsm.storage.base import StorageKey
 
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda _: True)
-    monkeypatch.setattr(commercial, "get_subscription", lambda *_: True)
+    monkeypatch.setattr(commercial, "get_subscription", lambda *_: None)
     storage = MemoryStorage()
     state = FSMContext(storage=storage, key=StorageKey(bot_id=1, chat_id=9001, user_id=9001))
     message = FakeMessage("/expenses", FakeBot(), user_id=9001)
