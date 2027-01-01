@@ -67,6 +67,77 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def _patch_diagnostic_uow(
+    monkeypatch, *, progress=None, read_error=None, save_error=None,
+    delete_error=None, saved=None, deleted=None, reads=None, raw_record=None,
+):
+    """Provide the current consent-fenced USER_DATA boundary to handler tests."""
+    record = raw_record
+    if record is None and progress is not None:
+        record = SimpleNamespace(
+            answers_json=bot_module.serialize_progress_payload(
+                progress, progress.current_step, progress.last_message_id
+            ),
+            current_step=progress.current_step,
+        )
+
+    class FakeDiagnosticProgress:
+        def get_progress_record(self, *, user_id, privacy_version):
+            if reads is not None:
+                reads.append(user_id)
+            if read_error is not None:
+                if isinstance(read_error, BaseException):
+                    raise read_error
+                read_error(user_id)
+            return record
+
+        def save_progress_record(
+            self, *, user_id, answers_json, current_step, privacy_version
+        ):
+            if save_error is not None:
+                if isinstance(save_error, BaseException):
+                    raise save_error
+                save_error(user_id, answers_json, current_step, privacy_version)
+            answers = bot_module.deserialize_progress_record(
+                user_id, answers_json, current_step
+            )
+            if saved is not None:
+                saved.append((answers, current_step, answers.last_message_id))
+            return True
+
+        def delete_progress_record(self, *, user_id):
+            if delete_error is not None:
+                if isinstance(delete_error, BaseException):
+                    raise delete_error
+                delete_error(user_id)
+            if deleted is not None:
+                deleted.append(user_id)
+            return True
+
+    class FakeFence:
+        def lock_authorization_fence(self, user_id):
+            return None
+
+    class FakeUnitOfWork:
+        def __enter__(self):
+            self.authorization_fence = FakeFence()
+            self.diagnostic_progress = FakeDiagnosticProgress()
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    class FakeManager:
+        def user_data_unit_of_work(self):
+            return FakeUnitOfWork()
+
+    manager = FakeManager()
+    monkeypatch.setattr(
+        bot_module, "_user_data_transaction_manager", lambda: manager
+    )
+    return manager
+
+
 @pytest.fixture(autouse=True)
 def assume_existing_test_users_have_accepted_privacy_notice(monkeypatch):
     # Existing diagnostic-flow tests model users who already completed the consent step.
@@ -269,11 +340,7 @@ def test_privacy_withdrawal_requires_confirmation_and_clears_state(monkeypatch):
 def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
     saved_progress = []
     completed_users = []
-    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: None)
-    monkeypatch.setattr(
-        bot_module, "save_progress",
-        lambda answers, step, message_id=None: saved_progress.append((step, answers.current_step, message_id)),
-    )
+    _patch_diagnostic_uow(monkeypatch, saved=saved_progress)
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
 
     async def scenario():
@@ -332,7 +399,7 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
 
 def test_invalid_numeric_answer_does_not_advance_or_save(monkeypatch):
     saved = []
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+    _patch_diagnostic_uow(monkeypatch, saved=saved)
 
     async def scenario():
         state = make_state()
@@ -352,7 +419,7 @@ def test_sub_kopeck_or_malformed_amount_does_not_advance_or_save(
     invalid_amount, monkeypatch
 ):
     saved = []
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+    _patch_diagnostic_uow(monkeypatch, saved=saved)
 
     async def scenario():
         state = make_state()
@@ -373,7 +440,7 @@ def test_sub_kopeck_or_malformed_amount_does_not_advance_or_save(
 
 def test_start_resumes_saved_progress(monkeypatch):
     progress = UserAnswers(user_id=101, income=75000, current_step="discretionary")
-    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
+    _patch_diagnostic_uow(monkeypatch, progress=progress)
 
     async def scenario():
         state = make_state()
@@ -390,7 +457,7 @@ def test_start_resumes_saved_progress(monkeypatch):
 
 def test_cancel_clears_only_unfinished_progress(monkeypatch):
     deleted = []
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+    _patch_diagnostic_uow(monkeypatch, deleted=deleted)
 
     async def scenario():
         state = make_state()
@@ -417,7 +484,7 @@ def test_invalid_binary_answer_does_not_advance_or_save(
     handler, state_name, monkeypatch
 ):
     saved = []
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+    _patch_diagnostic_uow(monkeypatch, saved=saved)
 
     async def scenario():
         state = make_state()
@@ -454,7 +521,7 @@ def test_invalid_stability_answer_does_not_complete_profile(monkeypatch):
 
 def test_start_command_clears_memory_state_but_preserves_saved_progress(monkeypatch):
     deleted = []
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+    _patch_diagnostic_uow(monkeypatch, deleted=deleted)
 
     async def scenario():
         state = make_state()
@@ -512,7 +579,7 @@ def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
     handler, state_name, field, monkeypatch
 ):
     saved = []
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: saved.append(args))
+    _patch_diagnostic_uow(monkeypatch, saved=saved)
 
     async def scenario():
         state = make_state()
@@ -554,7 +621,7 @@ def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch)
 def test_state_advances_before_telegram_prompt_is_sent(
     handler, initial_state, next_state, answer_text, monkeypatch
 ):
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: None)
+    _patch_diagnostic_uow(monkeypatch)
 
     class FailingMessage(FakeMessage):
         async def answer(self, text, **kwargs):
@@ -575,8 +642,8 @@ def test_start_does_not_enter_questionnaire_when_postgres_initial_save_fails(mon
     def fail_save(*args):
         raise StorageError("PostgreSQL operation failed")
 
-    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: None)
-    monkeypatch.setattr(bot_module, "save_progress", fail_save)
+    _patch_diagnostic_uow(monkeypatch)
+    _patch_diagnostic_uow(monkeypatch, save_error=fail_save)
 
     async def scenario():
         state = make_state()
@@ -596,10 +663,8 @@ def test_start_does_not_overwrite_progress_when_storage_read_fails(monkeypatch):
     def fail_read(user_id):
         raise StorageError("PostgreSQL operation failed")
 
-    monkeypatch.setattr(bot_module, "get_progress", fail_read)
-    monkeypatch.setattr(
-        bot_module, "persist_progress",
-        lambda *args, **kwargs: attempted_saves.append(args),
+    _patch_diagnostic_uow(
+        monkeypatch, read_error=fail_read, saved=attempted_saves
     )
 
     async def scenario():
@@ -616,11 +681,11 @@ def test_start_does_not_overwrite_progress_when_storage_read_fails(monkeypatch):
 
 def test_corrupt_saved_progress_is_reported_without_automatic_deletion(monkeypatch):
     deleted = []
-    monkeypatch.setattr(
-        bot_module, "get_progress",
-        lambda user_id: (_ for _ in ()).throw(ProgressDataError("bad saved data")),
+    _patch_diagnostic_uow(
+        monkeypatch, raw_record=SimpleNamespace(
+            answers_json='{"invalid":', current_step="income"
+        ), deleted=deleted,
     )
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
 
     async def scenario():
         state = make_state()
@@ -635,7 +700,7 @@ def test_corrupt_saved_progress_is_reported_without_automatic_deletion(monkeypat
 
 
 def test_impulse_handler_sets_next_state_before_sending_prompt(monkeypatch):
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: None)
+    _patch_diagnostic_uow(monkeypatch)
 
     class FailingMessage(FakeMessage):
         async def answer(self, text, **kwargs):
@@ -657,8 +722,8 @@ def test_impulse_handler_sets_next_state_before_sending_prompt(monkeypatch):
 def test_unknown_saved_step_is_rejected_without_overwriting_progress(monkeypatch):
     progress = UserAnswers(user_id=101, income=75_000, current_step="unknown-step")
     deleted = []
-    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+    _patch_diagnostic_uow(monkeypatch, progress=progress)
+    _patch_diagnostic_uow(monkeypatch, deleted=deleted)
 
     async def scenario():
         state = make_state()
@@ -675,7 +740,7 @@ def test_unknown_saved_step_is_rejected_without_overwriting_progress(monkeypatch
 
 def test_duplicate_telegram_message_is_ignored_after_question_advanced(monkeypatch):
     persisted = []
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
+    _patch_diagnostic_uow(monkeypatch, saved=persisted)
 
     async def scenario():
         state = make_state()
@@ -699,8 +764,8 @@ def test_duplicate_telegram_message_is_ignored_after_diagnostic_resume(monkeypat
     persisted = []
     progress = UserAnswers(user_id=101, income=70_000, current_step="essential")
     progress.last_message_id = 777
-    monkeypatch.setattr(bot_module, "get_progress", lambda user_id: progress)
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
+    _patch_diagnostic_uow(monkeypatch, progress=progress)
+    _patch_diagnostic_uow(monkeypatch, saved=persisted)
 
     async def scenario():
         state = make_state()
@@ -720,7 +785,7 @@ def test_duplicate_telegram_message_is_ignored_after_diagnostic_resume(monkeypat
 
 def test_same_answer_text_with_new_telegram_message_id_is_processed(monkeypatch):
     persisted = []
-    monkeypatch.setattr(bot_module, "save_progress", lambda *args: persisted.append(args))
+    _patch_diagnostic_uow(monkeypatch, saved=persisted)
 
     async def scenario():
         state = make_state()
@@ -742,10 +807,7 @@ def test_same_answer_text_with_new_telegram_message_id_is_processed(monkeypatch)
 
 def test_repeated_start_button_does_not_restart_active_diagnostic(monkeypatch):
     progress_reads = []
-    monkeypatch.setattr(
-        bot_module, "get_progress",
-        lambda user_id: progress_reads.append(user_id),
-    )
+    _patch_diagnostic_uow(monkeypatch, reads=progress_reads)
 
     async def scenario():
         state = make_state()
@@ -768,7 +830,7 @@ def test_database_save_failure_does_not_advance_numeric_question(monkeypatch):
     def fail_save(*args):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(bot_module, "save_progress", fail_save)
+    _patch_diagnostic_uow(monkeypatch, save_error=fail_save)
 
     async def scenario():
         state = make_state()
@@ -806,7 +868,7 @@ def test_database_save_failure_preserves_every_question_and_fsm_answers(
     def fail_save(*args):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(bot_module, "save_progress", fail_save)
+    _patch_diagnostic_uow(monkeypatch, save_error=fail_save)
 
     async def scenario():
         state = make_state()
@@ -845,7 +907,7 @@ def test_postgres_storage_error_keeps_question_and_answers_unchanged(
     def fail_save(*args):
         raise StorageError("PostgreSQL operation failed")
 
-    monkeypatch.setattr(bot_module, "save_progress", fail_save)
+    _patch_diagnostic_uow(monkeypatch, save_error=fail_save)
 
     async def scenario():
         state = make_state()
@@ -1105,7 +1167,7 @@ def test_cancel_handles_postgres_storage_error_without_clearing_fsm(monkeypatch)
     def fail_delete(user_id):
         raise StorageError("PostgreSQL operation failed")
 
-    monkeypatch.setattr(bot_module, "delete_progress", fail_delete)
+    _patch_diagnostic_uow(monkeypatch, delete_error=fail_delete)
 
     async def scenario():
         state = make_state()
@@ -1131,7 +1193,7 @@ def test_cancel_of_account_action_does_not_delete_diagnostic_progress(
     pending_state, monkeypatch
 ):
     deleted = []
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+    _patch_diagnostic_uow(monkeypatch, deleted=deleted)
 
     async def scenario():
         state = make_state()
@@ -1201,7 +1263,7 @@ def test_cancel_paid_financial_wizard_preserves_saved_diagnostic_progress(
     wizard_state, monkeypatch
 ):
     deleted = []
-    monkeypatch.setattr(bot_module, "delete_progress", deleted.append)
+    _patch_diagnostic_uow(monkeypatch, deleted=deleted)
 
     async def scenario():
         state = make_state()
