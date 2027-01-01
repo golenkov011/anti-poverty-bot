@@ -1465,7 +1465,7 @@ def list_telegram_subscription_chains(
             return _execute(
                 conn,
                 "SELECT initial_charge_id,user_id,plan,currency,amount,last_charge_id,"
-                "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at "
+                "starts_at,expires_at,auto_renew,state,created_at,updated_at "
                 "FROM telegram_subscription_chains "
                 "ORDER BY created_at DESC LIMIT ?",
                 (limit,),
@@ -1473,7 +1473,7 @@ def list_telegram_subscription_chains(
         return _execute(
             conn,
             "SELECT initial_charge_id,user_id,plan,currency,amount,last_charge_id,"
-            "starts_at,expires_at,auto_renew,state,review_reason,created_at,updated_at "
+            "starts_at,expires_at,auto_renew,state,created_at,updated_at "
             "FROM telegram_subscription_chains WHERE user_id=? "
             "ORDER BY created_at DESC LIMIT ?",
             (user_id, limit),
