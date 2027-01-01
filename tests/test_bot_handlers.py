@@ -140,6 +140,17 @@ def _patch_diagnostic_uow(
     return manager
 
 
+def _patch_diagnostic_result_delivery(monkeypatch):
+    """Keep handler tests independent from consent and snapshot storage reads."""
+    monkeypatch.setattr(
+        bot_module, "get_financial_snapshots_with_consent",
+        lambda user_id, limit: [],
+    )
+    monkeypatch.setattr(
+        bot_module, "authorize_sensitive_data_delivery", lambda user_id: True
+    )
+
+
 @pytest.fixture(autouse=True)
 def assume_existing_test_users_have_accepted_privacy_notice(monkeypatch):
     # Existing diagnostic-flow tests model users who already completed the consent step.
@@ -346,6 +357,7 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
     # This handler test covers orchestration, not the commercial subscription database.
     monkeypatch.setattr(bot_module, "get_subscription", lambda user_id: None)
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
+    _patch_diagnostic_result_delivery(monkeypatch)
 
     async def scenario():
         state = make_state()
@@ -386,17 +398,18 @@ def test_full_ten_question_flow_saves_profile_and_clears_progress(monkeypatch):
         assert profile.debt_payment == 15000
         assert profile.savings == 50000
         assert profile.income_stability == "нестабильный"
-        assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[-1][0]
-        assert "ВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:" in final_message.answers[-1][0]
-        assert "Приоритет — срочность отдельной проблемы" in final_message.answers[-1][0]
-        assert "Нестабильный доход" in final_message.answers[-1][0]
-        assert "Основание: Доход нестабилен" in final_message.answers[-1][0]
-        assert "средний приоритет" in final_message.answers[-1][0]
-        assert "Уровень риска: низкий" in final_message.answers[-1][0]
-        assert "Долговая нагрузка: 15%" in final_message.answers[-1][0]
-        assert "15%%" not in final_message.answers[-1][0]
-        assert "1. Планировать расходы исходя из консервативной оценки дохода" in final_message.answers[-1][0]
+        assert "ПЛАН ДЕЙСТВИЙ:" in final_message.answers[0][0]
+        assert "ВЫЯВЛЕННЫЕ ПРОБЛЕМЫ И СИГНАЛЫ:" in final_message.answers[0][0]
+        assert "Приоритет — срочность отдельной проблемы" in final_message.answers[0][0]
+        assert "Нестабильный доход" in final_message.answers[0][0]
+        assert "Основание: Доход нестабилен" in final_message.answers[0][0]
+        assert "средний приоритет" in final_message.answers[0][0]
+        assert "Уровень риска: низкий" in final_message.answers[0][0]
+        assert "Долговая нагрузка: 15%" in final_message.answers[0][0]
+        assert "15%%" not in final_message.answers[0][0]
+        assert "1. Планировать расходы исходя из консервативной оценки дохода" in final_message.answers[0][0]
         assert len(saved_progress) == 10
+        assert len(final_message.answers) == 2
 
     run(scenario())
 
@@ -603,6 +616,7 @@ def test_binary_handlers_accept_lowercase_and_surrounding_spaces(
 def test_stability_handler_accepts_lowercase_and_surrounding_spaces(monkeypatch):
     completed_users = []
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed_users.append(args[0]) or True)
+    _patch_diagnostic_result_delivery(monkeypatch)
 
     async def scenario():
         state = make_state()
@@ -987,6 +1001,7 @@ def test_final_result_delivery_retry_does_not_duplicate_finalization(monkeypatch
         return len(finalizations) == 1
 
     monkeypatch.setattr(bot_module, "finalize_diagnostic", finalize_once)
+    _patch_diagnostic_result_delivery(monkeypatch)
 
     class FailFirstDelivery(FakeMessage):
         def __init__(self, text, message_id):
@@ -1016,7 +1031,7 @@ def test_final_result_delivery_retry_does_not_duplicate_finalization(monkeypatch
 
         assert len(finalizations) == 2
         assert await state.get_state() is None
-        assert len(msg.answers) == 1
+        assert len(msg.answers) == 2
         assert "РЕЗУЛЬТАТ ДИАГНОСТИКИ" in msg.answers[0][0]
 
     run(scenario())
@@ -1052,6 +1067,7 @@ def test_calculation_failure_does_not_save_or_clear_previous_profile(monkeypatch
 def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
     completed = []
     monkeypatch.setattr(bot_module, "finalize_diagnostic", lambda *args, **kwargs: completed.append(args[0]) or True)
+    _patch_diagnostic_result_delivery(monkeypatch)
 
     async def scenario():
         state = make_state()
@@ -1062,7 +1078,7 @@ def test_zero_income_report_does_not_show_fake_debt_percentage(monkeypatch):
 
         await p_stability(msg, state)
 
-        report = msg.answers[-1][0]
+        report = msg.answers[0][0]
         assert "Уровень риска: высокий" in report
         assert "Долговая нагрузка: не рассчитывается (доход равен нулю)" in report
         assert "Долговая нагрузка: 100%" not in report
