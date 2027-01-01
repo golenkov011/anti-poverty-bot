@@ -1322,10 +1322,19 @@ def test_delete_me_uses_unified_cancellation_service_before_deleting_records(mon
         "expires_at": "2027-01-21T00:00:00+00:00",
         "auto_renew": 1,
     }
+    monkeypatch.setattr(bot_module, "begin_account_close", lambda user_id: None)
     monkeypatch.setattr(
-        bot_module, "get_subscription_for_cancellation", lambda _: subscription
+        bot_module, "get_account_close_subscription_state",
+        lambda user_id: {
+            "subscription": subscription,
+            "chain_auto_renew": "enabled",
+            "chain_state": "active",
+        },
     )
-    monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
+    monkeypatch.setattr(
+        bot_module, "finalize_account_close",
+        lambda user_id, receipt: deleted.append(user_id),
+    )
 
     async def cancel_subscription(**kwargs):
         provider_calls.append(kwargs)
@@ -1352,7 +1361,7 @@ def test_delete_me_uses_unified_cancellation_service_before_deleting_records(mon
         assert service_calls[0].user_id == 101
         assert service_calls[0].initial_charge_id == "original-charge"
         assert service_calls[0].actor_id == 101
-        assert service_calls[0].actor_kind is CancellationActorKind.USER
+        assert service_calls[0].actor_kind is CancellationActorKind.ACCOUNT_CLOSE
         assert provider_calls == [{
             "user_id": 101,
             "telegram_payment_charge_id": "original-charge",
@@ -1380,10 +1389,19 @@ def test_delete_me_keeps_records_when_cancellation_service_is_uncertain(monkeypa
         "expires_at": "2027-01-21T00:00:00+00:00",
         "auto_renew": 1,
     }
+    monkeypatch.setattr(bot_module, "begin_account_close", lambda user_id: None)
     monkeypatch.setattr(
-        bot_module, "get_subscription_for_cancellation", lambda _: subscription
+        bot_module, "get_account_close_subscription_state",
+        lambda user_id: {
+            "subscription": subscription,
+            "chain_auto_renew": "enabled",
+            "chain_state": "active",
+        },
     )
-    monkeypatch.setattr(bot_module, "delete_account_data", deleted.append)
+    monkeypatch.setattr(
+        bot_module, "finalize_account_close",
+        lambda user_id, receipt: deleted.append(user_id),
+    )
 
     async def cancel_subscription(**kwargs):
         provider_calls.append(kwargs)
@@ -1409,7 +1427,7 @@ def test_delete_me_keeps_records_when_cancellation_service_is_uncertain(monkeypa
         assert provider_calls == []
         assert deleted == []
         assert await state.get_state() == AccountActions.delete_confirmation.state
-        assert "удаление в базе не подтверждено" in msg.answers[-1][0].lower()
+        assert "удаление пока не завершено" in msg.answers[-1][0].lower()
 
     run(scenario())
 
