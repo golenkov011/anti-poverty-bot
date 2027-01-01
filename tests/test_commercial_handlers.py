@@ -3225,21 +3225,30 @@ async def test_terms_callback_fails_closed_when_acceptance_storage_fails(monkeyp
 
 @pytest.mark.asyncio
 async def test_ai_request_fails_closed_for_unknown_subscription_plan(monkeypatch):
-    monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: True)
-    monkeypatch.setattr(commercial, "get_subscription", lambda user_id: {"plan": "legacy_unknown"})
-    monkeypatch.setattr(commercial, "has_ai_consent", lambda user_id: True)
-    monkeypatch.setattr(commercial, "ai_is_configured", lambda: True)
-    monkeypatch.setenv("AI_MONTHLY_GLOBAL_LIMIT", "100")
-    monkeypatch.setenv("AI_MONTHLY_BUDGET_RUB", "100")
-    monkeypatch.setattr(
-        commercial, "get_user",
-        lambda user_id: (_ for _ in ()).throw(AssertionError("unknown plan must be rejected before profile access")),
+    from contextlib import nullcontext
+
+    profile_reads = []
+    uow = SimpleNamespace(
+        authorization_fence=SimpleNamespace(lock_authorization_fence=lambda user_id: None),
+        privacy_consent=SimpleNamespace(
+            authorize_sensitive_data_delivery=lambda **kwargs: True,
+        ),
+        ai_consent=SimpleNamespace(has_ai_consent=lambda **kwargs: True),
+        paid_followup=SimpleNamespace(
+            get_progress_snapshot=lambda **kwargs: SimpleNamespace(plan="legacy_unknown"),
+        ),
+        diagnostic_progress=SimpleNamespace(
+            get_completed_profile=lambda **kwargs: profile_reads.append(kwargs),
+        ),
     )
+    manager = SimpleNamespace(user_data_unit_of_work=lambda: nullcontext(uow))
+    monkeypatch.setattr(commercial, "_user_data_transaction_manager", lambda: manager)
     message = FakeMessage("/ask вопрос", FakeBot(), user_id=9013)
 
     await commercial.ask_ai(message)
 
     assert "не удалось подтвердить тариф" in message.answers[-1].lower()
+    assert profile_reads == []
 
 def test_calendar_command_shows_weekly_tasks_and_progress(monkeypatch):
     from datetime import datetime, timedelta, timezone
