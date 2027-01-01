@@ -143,7 +143,7 @@ def test_transition_uses_compare_and_swap_and_returning(status):
 
     updated = capability.transition_authorization_fence(transition)
 
-    sql, params = connection.calls[1]
+    sql, params = connection.calls[2]
     assert "WHERE user_id=%s AND authorization_version=%s" in sql
     assert "RETURNING" in sql
     assert params[-2:] == (7, 1)
