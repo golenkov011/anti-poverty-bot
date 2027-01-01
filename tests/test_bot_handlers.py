@@ -897,7 +897,7 @@ def test_database_save_failure_preserves_every_question_and_fsm_answers(
         await handler(msg, state)
 
         assert await state.get_state() == initial_state.state
-        assert "не удалось сохранить ответ" in msg.answers[-1][0].lower()
+        assert "не удалось безопасно сохранить ответ" in msg.answers[-1][0].lower()
         data = await state.get_data()
         assert data["user_answers"] == original
 
@@ -936,7 +936,7 @@ def test_postgres_storage_error_keeps_question_and_answers_unchanged(
         await handler(msg, state)
 
         assert await state.get_state() == initial_state.state
-        assert "не удалось сохранить ответ" in msg.answers[-1][0].lower()
+        assert "не удалось безопасно сохранить ответ" in msg.answers[-1][0].lower()
         assert (await state.get_data())["user_answers"] == original
 
     run(scenario())
