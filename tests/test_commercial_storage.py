@@ -4121,7 +4121,7 @@ def test_finalize_diagnostic_rejects_invalid_tenth_answer(commercial_db):
 
 
 def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_failure(
-    commercial_db, monkeypatch
+    commercial_db
 ):
     user_id = 55102
     _seed_open_authorization_fence(user_id)
@@ -4142,18 +4142,19 @@ def test_finalize_diagnostic_rolls_back_profile_progress_snapshot_and_tasks_on_f
     )
     storage.save_progress(answers, "stability")
     result = diagnose(answers)
-    original_execute = commercial_storage._execute
+    # Finalization writes through the SQLite UoW capability directly, not
+    # commercial_storage._execute. Inject the failure at the database boundary
+    # so the test exercises the real transaction and rollback path.
+    with storage.get_db() as conn:
+        conn.execute(
+            "CREATE TRIGGER reject_diagnostic_task_insert "
+            "BEFORE INSERT ON action_tasks "
+            "BEGIN SELECT RAISE(ABORT,'simulated task insert failure'); END"
+        )
+        conn.commit()
 
-    def failing_execute(conn, query, params=()):
-        if query.startswith("INSERT INTO action_tasks"):
-            raise sqlite3.OperationalError("simulated task insert failure")
-        return original_execute(conn, query, params)
-
-    monkeypatch.setattr(commercial_storage, "_execute", failing_execute)
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(sqlite3.IntegrityError, match="simulated task insert failure"):
         finalize_diagnostic(answers, result, list(result.plan), horizon_days=30)
-
-    monkeypatch.setattr(commercial_storage, "_execute", original_execute)
     assert storage.get_user(user_id) == previous
     restored_progress = storage.get_progress(user_id)
     assert restored_progress is not None
