@@ -1,4 +1,5 @@
 import pytest
+from typing import get_type_hints
 
 from transaction_uow import (
     PaymentExternalOperationCapability, PaymentComposedUnitOfWork,
