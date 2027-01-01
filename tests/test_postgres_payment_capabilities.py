@@ -124,7 +124,7 @@ def test_external_operation_requires_payment_scope_before_read(monkeypatch):
 
 def test_external_operation_read_uses_native_uuid_and_payment_scope(monkeypatch):
     monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
-    connection = _Connection([()])
+    connection = _Connection([])
     order = _locked_order()
     order.payment_user_id = 7
     repository = pg_payment.PostgresPaymentExternalOperationCapability(
