@@ -68,22 +68,20 @@ def test_payment_scope_requires_same_user_fence_before_sql(monkeypatch):
     assert connection.calls == []
 
 
-def test_payment_scope_locks_same_users_fence_row(monkeypatch):
+def test_payment_scope_locks_dedicated_payment_user_row(monkeypatch):
     monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
-    connection = _Connection([{
-        "user_id": 7,
-        "authorization_version": 1,
-        "dispatch_blocked": False,
-        "reason": "authorized_restore",
-        "updated_at": "2027-01-02T10:00:00Z",
-    }])
+    connection = _Connection([None, {"user_id": 7}])
     order = _locked_order()
     capability = pg_payment.PostgresPaymentTransactionCapability(connection, order)
 
     capability.lock_payment_scope(7)
 
     sql, params = connection.calls[0]
-    assert "user_authorization_fences" in sql
+    insert_sql, insert_params = connection.calls[0]
+    assert "INSERT INTO payment_user_locks" in insert_sql
+    assert "ON CONFLICT (user_id) DO NOTHING" in insert_sql
+    assert insert_params == (7,)
+    assert "payment_user_locks" in sql
     assert "WHERE user_id=%s FOR UPDATE" in sql
     assert params == (7,)
     assert order.payment_user_id == 7
@@ -263,3 +261,16 @@ def test_prepare_rejects_alias_set_for_another_user_before_sql(monkeypatch):
         )
 
     assert connection.calls == []
+
+
+def test_payment_scope_fails_closed_when_lock_row_is_not_returned(monkeypatch):
+    monkeypatch.setattr(pg_payment, "TransactionStatus", _Status)
+    connection = _Connection([None, None])
+    order = _locked_order()
+    capability = pg_payment.PostgresPaymentTransactionCapability(connection, order)
+
+    with pytest.raises(AuthorizationFenceConflict, match="payment scope lock row"):
+        capability.lock_payment_scope(7)
+
+    assert len(connection.calls) == 2
+    assert order.payment_user_id is None
