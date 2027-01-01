@@ -166,7 +166,7 @@ def test_start_shows_separate_consent_button_and_button_records_consent(monkeypa
 
         assert len(msg.answers) == 3
         assert "УВЕДОМЛЕНИЕ О ДАННЫХ" in msg.answers[1][0]
-        assert "2026-12-22-savings-planning-v5" in msg.answers[1][0]
+        assert bot_module.PRIVACY_NOTICE_VERSION in msg.answers[1][0]
         assert "остатки задолженности" in msg.answers[1][0]
         assert "не записывается" in msg.answers[1][0]
         assert "черновик диалога" in msg.answers[1][0]
