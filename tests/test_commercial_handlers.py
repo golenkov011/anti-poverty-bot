@@ -1650,7 +1650,7 @@ def test_reminder_worker_skips_stale_due_item_after_consent_revoked(monkeypatch)
     monkeypatch.setattr(commercial, "get_due_reminders", lambda: [9001])
     monkeypatch.setattr(commercial, "has_privacy_consent", lambda user_id: False)
     monkeypatch.setattr(commercial, "is_reminder_due", lambda user_id: True)
-    monkeypatch.setattr(commercial, "set_reminders", lambda user_id, enabled: disabled.append((user_id, enabled)))
+    monkeypatch.setattr(commercial, "update_reminder_settings_uow", lambda user_id, *, enabled: disabled.append((user_id, enabled)))
 
     async def stop_worker(_):
         raise asyncio.CancelledError
