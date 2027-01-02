@@ -33,14 +33,6 @@
       "expected_predecessor_version": 2,
       "schema_version": 3,
       "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
-    },
-    {
-      "migration_key": "g518_reminder_deliveries",
-      "path": "migrations/postgres_reminder_deliveries_v4.sql",
-      "sha256": "638f884e3abfdff078b7fbc160deb6e0003687e06f7933039d1d3b504da27487",
-      "expected_predecessor_version": 3,
-      "schema_version": 4,
-      "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
     }
   ],
   "rules": {
@@ -52,7 +44,7 @@
   },
   "approval_boundary": "The user authorized the ledger bootstrap and migrations only on Neon project little-dawn-86154256, branch br-rough-king-bhj6emv5 (antibednost-test-2026-12-21). This does not authorize production changes, runtime backend activation, role/grant changes, merge, or deployment.",
   "approval": {
-    "generation": "G518",
+    "generation": "G517",
     "owner_confirmation": "2027-01-02",
     "approved_scope": [
       "ledger bootstrap and exact G374/G395 immutable artifacts on the isolated test branch",
@@ -62,13 +54,7 @@
       "G517 expected predecessor schema version 2",
       "G517 resulting schema version 3",
       "G517 exact raw-byte SHA-256 4883ebf3bc4bf84531eca109c1a01df83a3ed5f94d1a7fd85dc97cf328b417c1",
-      "isolated schema verification only",
-      "G518 exact immutable PostgreSQL reminder_deliveries DDL artifact",
-      "G518 migration key g518_reminder_deliveries",
-      "G518 expected predecessor schema version 3",
-      "G518 resulting schema version 4",
-      "G518 exact raw-byte SHA-256 638f884e3abfdff078b7fbc160deb6e0003687e06f7933039d1d3b504da27487",
-      "isolated reminder schema verification only"
+      "isolated schema verification only"
     ],
     "execution_authorized": true,
     "target": {
