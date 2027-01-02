@@ -440,3 +440,71 @@ def test_v6_migration_backfills_only_processed_canceled_receipts(tmp_path):
         ).fetchall()
     assert rows == [(1, "pending"), (2, "not_applicable"),
                     (3, "not_applicable"), (4, "not_applicable")]
+
+
+def test_sqlite_v7_accepts_anonymizable_ai_operation_and_preserves_audit_invariants(tmp_path):
+    database = tmp_path / "ai-operation-v7.sqlite3"
+    _seed_legacy_application_tables(database)
+
+    assert apply_sqlite_migrations(
+        database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
+    ) == 7
+
+    with sqlite3.connect(database) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO external_operations ("
+            "operation_id,domain,operation_type,provider,user_id,generation_id,"
+            "external_reference_hash,reference_algorithm_version,reference_key_version,"
+            "fingerprint_hash,fingerprint_schema_version,workflow_id,status,attempt_count,"
+            "fencing_version,lease_owner,lease_token,lease_expires_at,created_at,"
+            "envelope_created_at,updated_at,completed_at"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "ai-op-1", "ai", "ai_message_response", "telegram", 123, None,
+                None, None, None, "a" * 64, 1, None, "prepared", 0, 0,
+                None, None, None, "2027-01-03T00:00:00Z",
+                "2027-01-03T00:00:00Z", "2027-01-03T00:00:00Z", None,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO external_operation_identity_aliases ("
+            "domain,user_id,provider,operation_type,external_reference_hash,"
+            "reference_algorithm_version,reference_key_version,operation_id,created_at"
+            ") VALUES ('ai',123,'telegram','ai_message_response',?,'hmac-sha256-v1','V1',"
+            "'ai-op-1','2027-01-03T00:00:00Z')",
+            ("b" * 64,),
+        )
+        conn.execute(
+            "INSERT INTO external_operation_audit_events ("
+            "event_id,operation_id,domain,action_code,prior_status,resulting_status,"
+            "actor_ref_hash,evidence_ref_hash,created_at"
+            ") VALUES ('ai-audit-1','ai-op-1','ai','prepared',NULL,'prepared',NULL,NULL,"
+            "'2027-01-03T00:00:00Z')"
+        )
+        conn.execute(
+            "UPDATE external_operations SET user_id=NULL WHERE operation_id='ai-op-1'"
+        )
+        assert conn.execute(
+            "SELECT user_id,domain FROM external_operations WHERE operation_id='ai-op-1'"
+        ).fetchone() == (None, "ai")
+        assert conn.execute(
+            "SELECT user_id FROM external_operation_identity_aliases WHERE operation_id='ai-op-1'"
+        ).fetchone() == (123,)
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            conn.execute(
+                "UPDATE external_operation_audit_events SET action_code='changed' "
+                "WHERE event_id='ai-audit-1'"
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO external_operations ("
+                "operation_id,domain,operation_type,provider,user_id,generation_id,"
+                "external_reference_hash,reference_algorithm_version,reference_key_version,"
+                "fingerprint_hash,fingerprint_schema_version,status,attempt_count,fencing_version,"
+                "created_at,envelope_created_at,updated_at"
+                ") VALUES ('ai-invalid','ai','ai_message_response','telegram',123,NULL,?,"
+                "'hmac-sha256-v1','V1',?,1,'prepared',0,0,'t','t','t')",
+                ("c" * 64, "d" * 64),
+            )
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
