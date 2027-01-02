@@ -1131,7 +1131,7 @@ class PostgresUserDataDiagnosticFinalizationCapability(
                 )
                 if expires_at > command.now.astimezone(timezone.utc):
                     active_subscription_plan = str(subscription["plan"])
-            except (KeyError, TypeError, ValueError, OverflowError):
+            except (KeyError, TypeError, ValueError, OverflowError, RuntimeError):
                 raise StorageError(
                     "Subscription state cannot be verified during diagnostic finalization"
                 ) from None
