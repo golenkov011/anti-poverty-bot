@@ -349,3 +349,55 @@ def test_archived_open_tasks_rejects_malformed_persisted_row():
         capability.get_archived_open_tasks(
             user_id=7, privacy_version="2027-01", now=now, limit=25
         )
+
+
+
+def test_progress_snapshot_returns_task_and_financial_metrics():
+    from transaction_uow import PaidFollowupProgressSnapshot
+
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"plan": "monthly", "expires_at": "2027-02-01T00:00:00+00:00"},
+        [
+            {"due_at": "2027-01-01T00:00:00+00:00", "status": "done",
+             "completed_at": "2027-01-01T12:00:00+00:00"},
+            {"due_at": "2027-01-01T00:00:00+00:00", "status": "done",
+             "completed_at": "2027-01-03T00:00:00+00:00"},
+            {"due_at": "2027-01-01T00:00:00+00:00", "status": "open",
+             "completed_at": None},
+        ],
+        [{"task_id": "a" * 32, "title": "Сдвиг срока", "change_count": 2}],
+        [{"recorded_at": "2027-01-02T00:00:00+00:00",
+          "income_kopecks": 15000000, "balance_kopecks": -250000,
+          "debt_ratio": "0.35", "reserve_months": "1.5", "risk_level": "medium"}],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.get_progress_snapshot(
+        user_id=7, privacy_version="2027-01", now=now
+    )
+
+    assert result == PaidFollowupProgressSnapshot(
+        plan="monthly", done=2, total=3, completed_on_time=1,
+        completed_late=1, open_overdue=1, average_late_days=2.0,
+        repeated_tasks=(("a" * 32, "Сдвиг срока", 2),),
+        financial_snapshots=((
+            "2027-01-02T00:00:00+00:00", 15000000, -250000,
+            0.35, 1.5, "medium",
+        ),),
+    )
+    assert connection.calls[-2][1] == (7,)
+    assert connection.calls[-1][1] == (7,)
+
+
+def test_progress_snapshot_denies_without_paid_access():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.get_progress_snapshot(
+        user_id=7, privacy_version="2027-01", now=now
+    ) is None
+    assert len(connection.calls) == 1
