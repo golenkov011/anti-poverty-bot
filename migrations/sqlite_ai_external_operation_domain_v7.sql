@@ -6,7 +6,7 @@
 -- Identity aliases remain user-linked and must be deleted on revoke/account closure.
 -- Retention duration is intentionally not defined by this schema migration.
 
-CREATE TABLE external_operations_v3 (
+CREATE TABLE external_operations_v7 (
     operation_id TEXT NOT NULL PRIMARY KEY,
     domain TEXT NOT NULL CHECK (domain IN ('product', 'payment', 'operational', 'ai')),
     operation_type TEXT NOT NULL
