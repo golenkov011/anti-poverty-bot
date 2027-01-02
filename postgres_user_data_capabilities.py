@@ -9,6 +9,7 @@ from psycopg.pq import TransactionStatus
 from postgres_authorization_fence import PostgresTransactionLockOrder
 from transaction_uow import (
     DiagnosticProfileSnapshot,
+    FinancialHistorySnapshot,
     DiagnosticProgressRecord,
     UserPrivacyAcceptance,
     UserTaskSnapshot,
@@ -269,4 +270,62 @@ class PostgresUserDataDiagnosticProgressCapability(
             (user_id,),
         )
         return True
+
+class PostgresUserDataFinancialHistoryCapability(
+    PostgresUserDataPrivacyConsentCapability
+):
+    """Read bounded financial snapshots under current privacy consent."""
+
+    def get_snapshots(
+        self, *, user_id: int, privacy_version: str, limit: int
+    ) -> tuple[FinancialHistorySnapshot, ...] | None:
+        self._require_user_transaction(user_id)
+        self._validate_privacy_version(privacy_version, bounded=True)
+        if type(limit) is not int or not 1 <= limit <= 12:
+            raise ValueError("financial history limit must be between 1 and 12")
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=%s",
+            (user_id,),
+        ).fetchone()
+        if fence is None:
+            return None
+        fence = self._mapping(fence, "authorization fence")
+        if fence.get("dispatch_blocked") is not False:
+            return None
+        acceptance = self._connection.execute(
+            "SELECT 1 AS present FROM privacy_acceptances "
+            "WHERE user_id=%s AND version=%s",
+            (user_id, privacy_version),
+        ).fetchone()
+        if acceptance is None:
+            return None
+        rows = self._connection.execute(
+            "SELECT recorded_at,income_kopecks,balance_kopecks,debt_ratio,"
+            "reserve_months,risk_level FROM financial_snapshots "
+            "WHERE user_id=%s ORDER BY recorded_at DESC LIMIT %s",
+            (user_id, limit),
+        ).fetchall()
+        result = []
+        for row in rows:
+            row = self._mapping(row, "financial snapshot")
+            try:
+                result.append(
+                    FinancialHistorySnapshot(
+                        recorded_at=str(row["recorded_at"]),
+                        income_kopecks=int(row["income_kopecks"]),
+                        balance_kopecks=int(row["balance_kopecks"]),
+                        debt_ratio=(
+                            str(row["debt_ratio"])
+                            if row["debt_ratio"] is not None else None
+                        ),
+                        reserve_months=(
+                            str(row["reserve_months"])
+                            if row["reserve_months"] is not None else None
+                        ),
+                        risk_level=str(row["risk_level"]),
+                    )
+                )
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise RuntimeError("persisted financial snapshot row is invalid") from None
+        return tuple(result)
 
