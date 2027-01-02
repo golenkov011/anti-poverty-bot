@@ -43,7 +43,7 @@ def _seed_ready_database(path, manifest=None):
             "external_reference_hash TEXT, reference_algorithm_version TEXT, reference_key_version TEXT, "
             "CHECK (operation_type != 'telegram_reminder_send' OR "
             "(domain = 'operational' AND user_id IS NOT NULL AND generation_id IS NULL)), "
-            "CHECK (domain != 'ai' OR (operation_type = 'ai_message_response' AND "
+            "CHECK (domain <> 'ai' OR (operation_type = 'ai_message_response' AND "
             "provider = 'telegram' AND generation_id IS NULL AND external_reference_hash IS NULL "
             "AND reference_algorithm_version IS NULL AND reference_key_version IS NULL)))"
         )
@@ -169,7 +169,7 @@ def test_readiness_is_read_only(tmp_path):
     _seed_ready_database(database)
     before = database.read_bytes()
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 6
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 7
     assert database.read_bytes() == before
 
 
@@ -262,11 +262,11 @@ def test_manual_migration_applies_exact_chain_and_is_idempotent(tmp_path):
 
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 6
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 6
+    ) == 7
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 7
     assert apply_sqlite_migrations(
         database, allow_unversioned_baseline=True, manifest_path=MANIFEST_PATH
-    ) == 6
+    ) == 7
 
 
 def test_manual_migration_refuses_partial_unversioned_external_schema(tmp_path):
