@@ -50,7 +50,7 @@
       "file": "sqlite_ai_external_operation_domain_v7.sql",
       "predecessor_schema_version": 6,
       "schema_version": 7,
-      "sha256": "d9583857b8ba01c763550e897e17ab6ac6ae1d7b7b92236f9dbeab3c03474d60"
+      "sha256": "6cff98b64dc257aba44e2352773f4db08b9cea7311723eb6bfa737169049bdf3"
     }
   ]
 }
