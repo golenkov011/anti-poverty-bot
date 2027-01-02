@@ -47,6 +47,8 @@ jobs:
             tests/test_postgres_user_data_reminder_settings.py \
             tests/test_postgres_user_data_diagnostic_finalization.py \
             tests/test_postgres_user_data_paid_followup.py
+            tests/test_ai_provider_contracts.py \
+            tests/test_ai_cost_evidence.py
 
       - name: Run full Python test suite
         if: inputs.test_suite == 'full'
