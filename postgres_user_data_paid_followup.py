@@ -652,6 +652,75 @@ class PostgresUserDataPaidFollowupCapability:
         )
         return True
 
+    def carry_forward_archived_task(
+        self, *, user_id: int, task_id: str, days_from_today: int,
+        privacy_version: str, now: datetime
+    ) -> str | None:
+        """Copy one user-confirmed archived task into the active plan atomically."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
+            raise ValueError("Carried task due date must be between 1 and 30 days")
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+            raise ValueError("Invalid archived task identifier")
+
+        now_utc = self._utc_now(now)
+        now_iso = now_utc.isoformat()
+        due_at = (now_utc + timedelta(days=days_from_today)).isoformat()
+        archived = self._connection.execute(
+            "SELECT title FROM action_tasks WHERE user_id=%s AND task_id=%s "
+            "AND status='archived'",
+            (user_id, task_id),
+        ).fetchone()
+        if archived is None:
+            return None
+        archived = self._mapping(archived, "archived task to carry forward")
+        title = archived.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise RuntimeError("persisted archived task title is invalid")
+
+        active = self._connection.execute(
+            "SELECT plan_id FROM action_tasks WHERE user_id=%s "
+            "AND status IN ('open','done') ORDER BY created_at DESC,task_id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if active is None:
+            return None
+        active = self._mapping(active, "active plan")
+        plan_id = active.get("plan_id")
+        if not isinstance(plan_id, str) or not plan_id:
+            raise RuntimeError("persisted active plan identity is invalid")
+
+        duplicate = self._connection.execute(
+            "SELECT 1 AS present FROM action_tasks WHERE user_id=%s AND plan_id=%s "
+            "AND status IN ('open','done') AND lower(trim(title))=lower(trim(%s)) LIMIT 1",
+            (user_id, plan_id, title),
+        ).fetchone()
+        if duplicate is not None:
+            return None
+
+        new_task_id = uuid.uuid4().hex
+        inserted = self._connection.execute(
+            "INSERT INTO action_tasks "
+            "(task_id,user_id,title,due_at,status,created_at,completed_at,"
+            "schedule_locked,plan_id,supersedes_task_id) "
+            "VALUES (%s,%s,%s,%s,'open',%s,NULL,TRUE,%s,%s) "
+            "ON CONFLICT DO NOTHING",
+            (new_task_id, user_id, title, due_at, now_iso, plan_id, task_id),
+        )
+        if inserted.rowcount != 1:
+            return None
+
+        self._connection.execute(
+            "INSERT INTO task_reminders "
+            "(task_id,user_id,enabled,next_at,last_sent_at) "
+            "VALUES (%s,%s,TRUE,%s,NULL)",
+            (new_task_id, user_id, due_at),
+        )
+        return new_task_id
+
     def get_task_schedule_history(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
     ) -> TaskScheduleHistorySnapshot | None:
