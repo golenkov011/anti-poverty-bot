@@ -701,3 +701,105 @@ def test_reschedule_task_rejects_invalid_days(days):
             privacy_version="2027-01", now=now,
         )
     assert len(connection.calls) == 3
+
+
+def test_carry_forward_archived_task_creates_locked_task_and_reminder():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    archived_task_id = "a" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"title": "Сократить расходы"},
+        {"plan_id": "b" * 32},
+        None,  # no active-plan duplicate
+        [{}],  # insert carried task
+        [{}],  # reminder insert
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    new_task_id = capability.carry_forward_archived_task(
+        user_id=7, task_id=archived_task_id, days_from_today=4,
+        privacy_version="2027-01", now=now,
+    )
+
+    assert isinstance(new_task_id, str) and len(new_task_id) == 32
+    insert_sql, insert_params = connection.calls[6]
+    assert "schedule_locked,plan_id,supersedes_task_id" in insert_sql
+    assert "'open'" in insert_sql and "ON CONFLICT DO NOTHING" in insert_sql
+    assert insert_params == (
+        new_task_id, 7, "Сократить расходы", "2027-01-06T12:00:00+00:00",
+        "2027-01-02T12:00:00+00:00", "b" * 32, archived_task_id,
+    )
+    reminder_sql, reminder_params = connection.calls[7]
+    assert "INSERT INTO task_reminders" in reminder_sql
+    assert reminder_params == (
+        new_task_id, 7, "2027-01-06T12:00:00+00:00"
+    )
+
+
+def test_carry_forward_archived_task_rejects_duplicate_in_active_plan():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"title": "  Сократить расходы "},
+        {"plan_id": "b" * 32},
+        {"present": 1},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.carry_forward_archived_task(
+        user_id=7, task_id="a" * 32, days_from_today=4,
+        privacy_version="2027-01", now=now,
+    ) is None
+    assert len(connection.calls) == 6
+
+
+def test_carry_forward_archived_task_requires_existing_active_plan():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"title": "Сократить расходы"},
+        None,
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.carry_forward_archived_task(
+        user_id=7, task_id="a" * 32, days_from_today=4,
+        privacy_version="2027-01", now=now,
+    ) is None
+    assert len(connection.calls) == 5
+
+
+def test_carry_forward_archived_task_denies_without_paid_access():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.carry_forward_archived_task(
+        user_id=7, task_id="a" * 32, days_from_today=4,
+        privacy_version="2027-01", now=now,
+    ) is None
+    assert len(connection.calls) == 1
+
+
+@pytest.mark.parametrize("days", [0, 31, True, 2.5])
+def test_carry_forward_archived_task_rejects_invalid_days(days):
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    with pytest.raises(ValueError, match="between 1 and 30"):
+        capability.carry_forward_archived_task(
+            user_id=7, task_id="a" * 32, days_from_today=days,
+            privacy_version="2027-01", now=now,
+        )
+    assert len(connection.calls) == 3
