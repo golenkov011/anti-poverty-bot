@@ -12,6 +12,7 @@ from transaction_uow import (
     ArchivedTaskSnapshot,
     PlanHistorySnapshot,
     PaidFollowupProgressSnapshot,
+    PaidFollowupTaskCompletionResult,
     TaskScheduleEventSnapshot,
     TaskScheduleHistorySnapshot,
     UserTaskSnapshot,
@@ -508,6 +509,91 @@ class PostgresUserDataPaidFollowupCapability:
                     due = candidate
             cursor = max(cursor, due + timedelta(days=1))
         return changed
+
+    def complete_task_and_rebalance(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> PaidFollowupTaskCompletionResult | None:
+        """Complete one owned open task and adapt the remaining calendar atomically."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+            raise ValueError("Invalid task identifier")
+
+        task = self._connection.execute(
+            "SELECT title FROM action_tasks "
+            "WHERE user_id=%s AND task_id=%s AND status='open'",
+            (user_id, task_id),
+        ).fetchone()
+        if task is None:
+            counts = self._connection.execute(
+                "SELECT COUNT(*) AS total,"
+                "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done "
+                "FROM action_tasks WHERE user_id=%s AND status IN ('open','done')",
+                (user_id,),
+            ).fetchone()
+            counts = self._mapping(counts, "task completion counts")
+            try:
+                return PaidFollowupTaskCompletionResult(
+                    task_title=None,
+                    done=int(counts["done"] or 0),
+                    total=int(counts["total"] or 0),
+                    adjusted_count=0,
+                )
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise RuntimeError("persisted task completion counts are invalid") from None
+
+        task = self._mapping(task, "open task")
+        title = task.get("title")
+        if not isinstance(title, str):
+            raise RuntimeError("persisted open task title is invalid")
+
+        now_utc = self._utc_now(now)
+        completed_at = now_utc.isoformat()
+        updated = self._connection.execute(
+            "UPDATE action_tasks SET status='done',completed_at=%s,"
+            "task_revision=task_revision+1 "
+            "WHERE user_id=%s AND task_id=%s AND status='open'",
+            (completed_at, user_id, task_id),
+        )
+        if updated.rowcount != 1:
+            return PaidFollowupTaskCompletionResult(
+                task_title=None, done=0, total=0, adjusted_count=0
+            )
+
+        self._connection.execute(
+            "UPDATE task_reminders SET enabled=FALSE,"
+            "schedule_revision=schedule_revision+CASE "
+            "WHEN enabled IS TRUE THEN 1 ELSE 0 END "
+            "WHERE task_id=%s AND user_id=%s",
+            (task_id, user_id),
+        )
+
+        adjusted_count = self.rebalance_overdue_tasks(
+            user_id=user_id, privacy_version=privacy_version, now=now_utc
+        )
+        if adjusted_count is None:
+            raise RuntimeError(
+                "paid follow-up access changed during task completion transaction"
+            )
+
+        counts = self._connection.execute(
+            "SELECT COUNT(*) AS total,"
+            "SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done "
+            "FROM action_tasks WHERE user_id=%s AND status IN ('open','done')",
+            (user_id,),
+        ).fetchone()
+        counts = self._mapping(counts, "task completion counts")
+        try:
+            return PaidFollowupTaskCompletionResult(
+                task_title=title,
+                done=int(counts["done"] or 0),
+                total=int(counts["total"] or 0),
+                adjusted_count=adjusted_count,
+            )
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise RuntimeError("persisted task completion counts are invalid") from None
 
     def get_task_schedule_history(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
