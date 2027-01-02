@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SUPPORTED_SCHEMA_VERSION = 6
+SUPPORTED_SCHEMA_VERSION = 7
 _KEY_PATTERN = re.compile(r"\d{8}_\d{3}_[a-z0-9_]+\Z")
 _REQUIRED_LEDGER_COLUMNS = {"migration_key", "checksum", "applied_at", "schema_version"}
 _REQUIRED_EXTERNAL_OPERATION_TABLES = {
@@ -450,6 +450,39 @@ def check_sqlite_schema_readiness(database_path, manifest_path=None):
             or "generation_id is null" not in operation_sql
         ):
             raise SQLiteSchemaReadinessError("Reminder ExternalOperation scope constraint is missing")
+        ai_domain_contract = (
+            "('product', 'payment', 'operational', 'ai')",
+            "domain <> 'ai'",
+            "operation_type = 'ai_message_response'",
+            "provider = 'telegram'",
+            "external_reference_hash is null",
+            "reference_algorithm_version is null",
+            "reference_key_version is null",
+        )
+        if any(token not in operation_sql for token in ai_domain_contract):
+            raise SQLiteSchemaReadinessError("AI ExternalOperation schema constraints are missing")
+        for table_name in (
+            "external_operation_identity_aliases",
+            "external_operation_audit_events",
+        ):
+            schema_row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                (table_name,),
+            ).fetchone()
+            table_sql = " ".join((schema_row["sql"] or "").casefold().split()) if schema_row else ""
+            if "('product', 'payment', 'operational', 'ai')" not in table_sql:
+                raise SQLiteSchemaReadinessError(
+                    f"AI ExternalOperation domain is missing from {table_name}"
+                )
+        invalid_ai_operations = connection.execute(
+            "SELECT 1 FROM external_operations WHERE domain='ai' AND ("
+            "operation_type!='ai_message_response' OR provider!='telegram' "
+            "OR generation_id IS NOT NULL OR external_reference_hash IS NOT NULL "
+            "OR reference_algorithm_version IS NOT NULL OR reference_key_version IS NOT NULL"
+            ") LIMIT 1"
+        ).fetchone()
+        if invalid_ai_operations is not None:
+            raise SQLiteSchemaReadinessError("AI ExternalOperation data is invalid")
 
         for table_name, required_columns in _REQUIRED_REVISION_COLUMNS.items():
             table_columns = {
