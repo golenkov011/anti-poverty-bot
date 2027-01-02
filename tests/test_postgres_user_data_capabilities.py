@@ -16,6 +16,7 @@ class _Status:
 class _Cursor:
     def __init__(self, rows=()):
         self.rows = list(rows)
+        self.rowcount = len(self.rows)
 
     def fetchone(self):
         return self.rows.pop(0) if self.rows else None
@@ -376,4 +377,148 @@ def test_financial_history_rejects_invalid_limit_before_sql(monkeypatch, limit):
         )
 
     assert connection.calls == []
+
+def test_save_expense_breakdown_requires_current_paid_access(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+    ])
+    capability = pg_user_data.PostgresUserDataExpenseBreakdownCapability(
+        connection, _locked_order()
+    )
+    now = datetime(2027, 1, 2, 10, 0, tzinfo=timezone.utc)
+
+    result = capability.save_breakdown(
+        user_id=7,
+        items=(("Жильё", 150000), ("Еда", 80000)),
+        privacy_version="2027-01",
+        now=now,
+    )
+
+    assert result is True
+    sql, params = connection.calls[3]
+    assert "ON CONFLICT(user_id) DO UPDATE" in sql
+    assert params[0] == 7
+    assert '"category": "Жильё"' in params[1]
+    assert params[2] == now.isoformat()
+
+
+def test_save_expense_breakdown_denies_expired_or_missing_subscription(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        None,
+    ])
+    capability = pg_user_data.PostgresUserDataExpenseBreakdownCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.save_breakdown(
+        user_id=7,
+        items=(("Еда", 80000),),
+        privacy_version="2027-01",
+        now=datetime(2027, 1, 2, 10, 0, tzinfo=timezone.utc),
+    )
+
+    assert result is None
+    assert len(connection.calls) == 3
+
+
+def test_get_expense_breakdown_reads_only_under_current_consent(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {
+            "data_json": '[{"category":"Еда","amount_kopecks":80000}]',
+            "updated_at": "2027-01-02T10:00:00+00:00",
+            "expires_at": "2027-02-01T10:00:00+00:00",
+        },
+    ])
+    capability = pg_user_data.PostgresUserDataExpenseBreakdownCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.get_breakdown(
+        user_id=7,
+        privacy_version="2027-01",
+        now=datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc),
+    )
+
+    assert result.items == (("Еда", 80000),)
+    assert result.updated_at == datetime(2027, 1, 2, 10, 0, tzinfo=timezone.utc)
+
+
+def test_get_expense_breakdown_deletes_expired_record(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {
+            "data_json": '[{"category":"Еда","amount_kopecks":80000}]',
+            "updated_at": "2026-12-01T10:00:00+00:00",
+            "expires_at": "2027-01-01T10:00:00+00:00",
+        },
+        (),
+    ])
+    capability = pg_user_data.PostgresUserDataExpenseBreakdownCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.get_breakdown(
+        user_id=7,
+        privacy_version="2027-01",
+        now=datetime(2027, 1, 2, 11, 0, tzinfo=timezone.utc),
+    )
+
+    assert result is None
+    assert connection.calls[3][0].startswith(
+        "DELETE FROM expense_breakdowns WHERE user_id=%s AND expires_at<=%s"
+    )
+    assert connection.calls[3][1][0] == 7
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        (),
+        (("Еда", 1), (" еда ", 2)),
+        (("Еда", -1),),
+        ((" " * 2, 1),),
+        (("Категория" * 5, 1),),
+    ],
+)
+def test_save_expense_breakdown_rejects_invalid_items_before_sql(monkeypatch, items):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection()
+    capability = pg_user_data.PostgresUserDataExpenseBreakdownCapability(
+        connection, _locked_order()
+    )
+
+    with pytest.raises(ValueError):
+        capability.save_breakdown(
+            user_id=7,
+            items=items,
+            privacy_version="2027-01",
+            now=datetime(2027, 1, 2, 10, 0, tzinfo=timezone.utc),
+        )
+
+    assert connection.calls == []
+
+
+def test_delete_expense_breakdown_remains_available_after_revoke(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([{"deleted": 1}])
+    capability = pg_user_data.PostgresUserDataExpenseBreakdownCapability(
+        connection, _locked_order(blocked=True)
+    )
+
+    assert capability.delete_breakdown(user_id=7) is True
+    assert connection.calls[0] == (
+        "DELETE FROM expense_breakdowns WHERE user_id=%s",
+        (7,),
+    )
 
