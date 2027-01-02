@@ -1,0 +1,60 @@
+{
+  "format_version": 1,
+  "status": "APPROVED_DESIGN_ONLY_NOT_AUTHORIZED_FOR_EXECUTION",
+  "baseline": {
+    "schema_version": 0,
+    "ledger_bootstrap": {
+      "path": "migrations/postgres_schema_migrations_ledger_v1.sql",
+      "sha256": "ac49351b99cda9a74553dbad79a5a3b3643997a318381367b9dcdc70d3046a57",
+      "installation": "separately approved bootstrap; not self-recorded"
+    }
+  },
+  "migrations": [
+    {
+      "migration_key": "g374_user_authorization_fence",
+      "path": "migrations/postgres_user_authorization_fence_v1.sql",
+      "sha256": "e1bba4f729146cb9c05fa682cc42da7cd5902000f645abac383b25b438fa939f",
+      "expected_predecessor_version": 0,
+      "schema_version": 1,
+      "status": "APPROVED_DESIGN_ONLY_NOT_AUTHORIZED_FOR_EXECUTION"
+    },
+    {
+      "migration_key": "g395_external_operation_schema",
+      "path": "migrations/postgres_external_operation_schema_v2.sql",
+      "sha256": "d907fe6047d8675c00432944f5f305278232a98c2b0ac1faf1d343b0b8145e3a",
+      "expected_predecessor_version": 1,
+      "schema_version": 2,
+      "status": "APPROVED_DESIGN_ONLY_NOT_AUTHORIZED_FOR_EXECUTION"
+    }
+  ],
+  "rules": {
+    "hash": "SHA-256 over exact raw UTF-8 bytes",
+    "encoding": "UTF-8 without BOM; LF line endings",
+    "linear_chain": "schema_version must equal expected_predecessor_version + 1",
+    "immutability": "migration artifacts and assigned keys are append-only after approval/execution",
+    "timestamp": "applied_at must be canonical UTC YYYY-MM-DDTHH:MM:SSZ; runner must additionally validate calendar/time ranges"
+  },
+  "approval_boundary": "G395 owner approval accepts only the exact immutable source artifacts and migration identity for design/source-control purposes. It does not authorize target inspection, ledger bootstrap, migration execution, runner implementation, production use, merge, or deployment.",
+  "approval": {
+    "generation": "G395",
+    "owner_confirmation": "2026-12-28",
+    "approved_scope": [
+      "postgres_external_operation_schema_v2.sql exact immutable PostgreSQL 17 DDL artifact",
+      "four generic ExternalOperation tables for PRODUCT, PAYMENT and OPERATIONAL domains",
+      "all ten declared secondary indexes",
+      "three RESTRICT foreign keys",
+      "append-only audit trigger function and UPDATE/DELETE/TRUNCATE triggers",
+      "G395 migration key g395_external_operation_schema",
+      "G395 expected predecessor schema version 1",
+      "G395 resulting schema version 2",
+      "G395 exact raw-byte SHA-256 d907fe6047d8675c00432944f5f305278232a98c2b0ac1faf1d343b0b8145e3a",
+      "static structural tests only"
+    ],
+    "execution_authorized": false,
+    "target_inspection_authorized": false,
+    "ledger_bootstrap_authorized": false,
+    "migration_execution_authorized": false,
+    "runner_implementation_authorized": false,
+    "production_use_authorized": false
+  }
+}

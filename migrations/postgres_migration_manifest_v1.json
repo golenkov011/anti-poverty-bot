@@ -1,0 +1,48 @@
+{
+  "format_version": 1,
+  "status": "APPROVED_DESIGN_ONLY_NOT_AUTHORIZED_FOR_EXECUTION",
+  "baseline": {
+    "schema_version": 0,
+    "ledger_bootstrap": {
+      "path": "migrations/postgres_schema_migrations_ledger_v1.sql",
+      "sha256": "ac49351b99cda9a74553dbad79a5a3b3643997a318381367b9dcdc70d3046a57",
+      "installation": "separately approved bootstrap; not self-recorded"
+    }
+  },
+  "migrations": [
+    {
+      "migration_key": "g374_user_authorization_fence",
+      "path": "migrations/postgres_user_authorization_fence_v1.sql",
+      "sha256": "e1bba4f729146cb9c05fa682cc42da7cd5902000f645abac383b25b438fa939f",
+      "expected_predecessor_version": 0,
+      "schema_version": 1,
+      "status": "APPROVED_DESIGN_ONLY_NOT_AUTHORIZED_FOR_EXECUTION"
+    }
+  ],
+  "rules": {
+    "hash": "SHA-256 over exact raw UTF-8 bytes",
+    "encoding": "UTF-8 without BOM; LF line endings",
+    "linear_chain": "schema_version must equal expected_predecessor_version + 1",
+    "immutability": "migration artifacts and assigned keys are append-only after approval/execution",
+    "timestamp": "applied_at must be canonical UTC YYYY-MM-DDTHH:MM:SSZ; runner must additionally validate calendar/time ranges"
+  },
+  "approval_boundary": "Owner approval accepts the exact immutable artifacts and G374 identity for design/source-control purposes only. It does not authorize target inspection, ledger bootstrap, migration execution, runner implementation, production use, merge, or deployment.",
+  "approval": {
+    "generation": "G376",
+    "owner_confirmation": "2026-12-28",
+    "approved_scope": [
+      "postgres_schema_migrations_ledger_v1.sql exact immutable DDL artifact",
+      "G374 migration key g374_user_authorization_fence",
+      "G374 expected predecessor schema version 0",
+      "G374 resulting schema version 1",
+      "G374 exact raw-byte SHA-256 e1bba4f729146cb9c05fa682cc42da7cd5902000f645abac383b25b438fa939f",
+      "ledger bootstrap exact raw-byte SHA-256 ac49351b99cda9a74553dbad79a5a3b3643997a318381367b9dcdc70d3046a57"
+    ],
+    "execution_authorized": false,
+    "target_inspection_authorized": false,
+    "ledger_bootstrap_authorized": false,
+    "migration_execution_authorized": false,
+    "runner_implementation_authorized": false,
+    "production_use_authorized": false
+  }
+}

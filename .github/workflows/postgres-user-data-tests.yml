@@ -1,0 +1,38 @@
+name: PostgreSQL USER_DATA unit tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-user-data-unit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run PostgreSQL USER_DATA adapter unit tests
+        run: |
+          pytest -q --tb=short \
+            tests/test_postgres_user_data_capabilities.py \
+            tests/test_postgres_user_data_lifecycle.py \
+            tests/test_postgres_user_data_reminder_settings.py \
+            tests/test_postgres_user_data_diagnostic_finalization.py

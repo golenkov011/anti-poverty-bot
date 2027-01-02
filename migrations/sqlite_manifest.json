@@ -1,0 +1,49 @@
+{
+  "format_version": 1,
+  "backend": "sqlite",
+  "canonical_migration_key_format": "YYYYMMDD_NNN_short_slug",
+  "migrations": [
+    {
+      "migration_key": "20261230_001_sqlite_external_operation",
+      "file": "sqlite_external_operation_schema_v1.sql",
+      "predecessor_schema_version": 0,
+      "schema_version": 1,
+      "sha256": "611ecd2774083065c4eacace61c2417867bfc85e733bf009a573320bfabf5835"
+    },
+    {
+      "migration_key": "20261230_002_reminder_source_revisions",
+      "file": "sqlite_reminder_source_revisions_v2.sql",
+      "predecessor_schema_version": 1,
+      "schema_version": 2,
+      "sha256": "c0bd42734836ece09e6f8300344768710092373ace9677cdcf1844e839b5dd1e"
+    },
+    {
+      "migration_key": "20261230_003_reminder_occurrence_external_operation_scope",
+      "file": "sqlite_reminder_occurrence_external_operation_v3.sql",
+      "predecessor_schema_version": 2,
+      "schema_version": 3,
+      "sha256": "3248c4c12eb4fd9323a41712f4bcf72e09fbeb92c5eeaadf6be691d24c5ddac9"
+    },
+    {
+      "migration_key": "20261230_004_payment_recovery_evidence_provenance",
+      "file": "sqlite_payment_recovery_evidence_provenance_v4.sql",
+      "predecessor_schema_version": 3,
+      "schema_version": 4,
+      "sha256": "66d6ee5b8a2888f8d8b1614db589da2ca76e49e137f5b7c98373b4754ba65597"
+    },
+    {
+      "migration_key": "20261230_005_telegram_subscription_update_inbox",
+      "file": "sqlite_telegram_subscription_update_inbox_v5.sql",
+      "predecessor_schema_version": 4,
+      "schema_version": 5,
+      "sha256": "6b28bdb7451e31fb1656ea6eb72eb5031576c98cd2366908261924a4bf28ca61"
+    },
+    {
+      "migration_key": "20270101_001_processed_canceled_reconciliation",
+      "file": "sqlite_processed_canceled_reconciliation_v6.sql",
+      "predecessor_schema_version": 5,
+      "schema_version": 6,
+      "sha256": "067a7d53e1eb2fe6b4c453898132c4922d1e00adbb2ab80dc37fc08da93baed3"
+    }
+  ]
+}

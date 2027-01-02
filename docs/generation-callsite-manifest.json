@@ -1,0 +1,992 @@
+{
+  "manifest_version": 1,
+  "description": "Static baseline of direct calls to imported module-level storage functions. Caller/count coverage only; not a full call graph or generation-fence proof.",
+  "source_ref": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "source_blobs": {
+    "bot.py": "e1e035661546697cdfb589c70104fbf21d64ebe9",
+    "commercial.py": "09f496b1bf98b6ab05451ef1773a2513f8d98253",
+    "main.py": "64856fc238d3542f00304d78e63886ea6d90741c"
+  },
+  "callsites": [
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "accept_privacy_consent",
+      "caller": "cmd_accept_privacy",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "storage",
+      "api": "delete_progress",
+      "caller": "cmd_cancel",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_financial_snapshots",
+      "caller": "cmd_financial_history",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "cmd_financial_history",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "storage",
+      "api": "get_user",
+      "caller": "cmd_last_result",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "cmd_last_result",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "list_tasks",
+      "caller": "cmd_last_result",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "cmd_start",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "delete_account_data",
+      "caller": "confirm_delete_me",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_subscription_for_cancellation",
+      "caller": "confirm_delete_me",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "mark_subscription_cancelled",
+      "caller": "confirm_delete_me",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "revoke_privacy_consent",
+      "caller": "confirm_privacy_revoke",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "finalize_diagnostic",
+      "caller": "p_stability",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_financial_snapshots",
+      "caller": "p_stability",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "p_stability",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "storage",
+      "api": "save_progress",
+      "caller": "persist_progress",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "require_current_privacy_consent",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "storage",
+      "api": "get_progress",
+      "caller": "start_diag",
+      "count": 1
+    },
+    {
+      "source": "bot.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "start_diag",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "create_payment_intent",
+      "caller": "_buy",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "_buy",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription_for_cancellation",
+      "caller": "_buy",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_accepted_terms",
+      "caller": "_buy",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_unresolved_payment_activity",
+      "caller": "_buy",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_payment_intent_failed",
+      "caller": "_buy",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "_require_debt_plan_access",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "_require_expense_privacy_consent",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "_require_paid_followup",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "_require_savings_plan_access",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "_scan_multiple_paid_invoice_payloads",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "_scan_unrecorded_paid_invoices",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "_scan_unrecorded_paid_invoices",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "accept_terms",
+      "caller": "accept_terms_callback",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_pending_ai_requests",
+      "caller": "admin_ai_requests_pending",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_chain_cancel_confirmations",
+      "caller": "admin_chain_cancel_pending",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_ai_request_reconciliation",
+      "caller": "admin_confirm_ai_request_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "reconcile_ai_request",
+      "caller": "admin_confirm_ai_request_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_chain_cancel_confirmation",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "finish_chain_cancel_confirmation",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 3
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_subscription_chain",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_subscription_chain_cancelled",
+      "caller": "admin_confirm_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "recover_confirmed_first_payment",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "release_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_renewal_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "recover_confirmed_renewal_payment",
+      "caller": "admin_confirm_payment_renewal_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "release_payment_recovery_confirmation",
+      "caller": "admin_confirm_payment_renewal_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_operational_queue_summary",
+      "caller": "admin_ops_status",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "admin_ops_status",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event",
+      "caller": "admin_payment_event_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_payment_event_review",
+      "caller": "admin_payment_event_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_confirmed_payment_for_review",
+      "caller": "admin_payment_event_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_pending_telegram_payment_events",
+      "caller": "admin_payment_events",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_payment_recovery_confirmations",
+      "caller": "admin_payment_recovery_pending",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_confirmed_payment_reviews",
+      "caller": "admin_payment_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_ai_request_reconciliation",
+      "caller": "admin_prepare_ai_request_review",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_subscription_chain",
+      "caller": "admin_prepare_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_chain_cancel_confirmation",
+      "caller": "admin_prepare_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "admin_prepare_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event",
+      "caller": "admin_prepare_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_payment_recovery_confirmation",
+      "caller": "admin_prepare_payment_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "prepare_payment_renewal_recovery_confirmation",
+      "caller": "admin_prepare_payment_renewal_recovery",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "finish_chain_cancel_confirmation",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_subscription_chain",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_chain_cancel_confirmations",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_subscription_chain_cancelled",
+      "caller": "admin_reconcile_chain_cancellation",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "reconcile_payment_event_as_processed",
+      "caller": "admin_reconcile_payment_event",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_by_charge_id",
+      "caller": "admin_refund",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_payment_refund_pending",
+      "caller": "admin_refund",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_payment_refunded",
+      "caller": "admin_refund",
+      "count": 3
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_subscription_cancelled",
+      "caller": "admin_refund",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_orphan_star_payment_for_refund",
+      "caller": "admin_refund",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_telegram_subscription_chains",
+      "caller": "admin_subscription_chains",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "ai_consent",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_ai_consent",
+      "caller": "ai_consent",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "revoke_ai_consent",
+      "caller": "ai_revoke",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "begin_ai_request",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "storage",
+      "api": "get_user",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_ai_consent",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "settle_ai_request_by_id",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "ask_ai",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "cancel_subscription",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription_for_cancellation",
+      "caller": "cancel_subscription",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_subscription_cancelled",
+      "caller": "cancel_subscription",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "carry_forward_archived_task",
+      "caller": "carry_archived_task",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "carry_archived_task",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "delete_expense_breakdown",
+      "caller": "delete_saved_expense_analysis",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "save_expense_breakdown",
+      "caller": "finish_expense_analysis",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "complete_task",
+      "caller": "mark_task_done",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_calendar",
+      "caller": "mark_task_done",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "rebalance_overdue_tasks",
+      "caller": "mark_task_done",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "task_progress",
+      "caller": "mark_task_done",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "plans",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "advance_reminder",
+      "caller": "reminder_worker",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "advance_task_reminder",
+      "caller": "reminder_worker",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "cleanup_expired_expense_breakdowns",
+      "caller": "reminder_worker",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_due_reminders",
+      "caller": "reminder_worker",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_due_task_reminders",
+      "caller": "reminder_worker",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_subscription",
+      "caller": "reminder_worker",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_privacy_consent",
+      "caller": "reminder_worker",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "is_reminder_due",
+      "caller": "reminder_worker",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "is_task_reminder_due",
+      "caller": "reminder_worker",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminders",
+      "caller": "reminder_worker",
+      "count": 4
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_reminder_settings",
+      "caller": "reminders",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminder_daily_time",
+      "caller": "reminders",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminder_interval_hours",
+      "caller": "reminders",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminder_timezone",
+      "caller": "reminders",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "set_reminders",
+      "caller": "reminders",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "reschedule_task",
+      "caller": "reschedule_plan_task",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_archived_open_tasks",
+      "caller": "show_archived_plan_tasks",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "list_tasks",
+      "caller": "show_plan",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_calendar",
+      "caller": "show_plan_calendar",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "rebalance_overdue_tasks",
+      "caller": "show_plan_calendar",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "utc_now",
+      "caller": "show_plan_calendar",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_history",
+      "caller": "show_plan_history",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_financial_snapshots",
+      "caller": "show_progress",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_plan_adherence",
+      "caller": "show_progress",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_repeatedly_rescheduled_tasks",
+      "caller": "show_progress",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "task_progress",
+      "caller": "show_progress",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_task_schedule_history",
+      "caller": "show_task_schedule_history",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "sync_subscription_auto_renew",
+      "caller": "subscription_updated",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "activate_subscription",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "add_plan_tasks",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_telegram_payment_event_status",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "storage",
+      "api": "get_user",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_payment_event_processed",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "mark_telegram_payment_event_review",
+      "caller": "successful_payment",
+      "count": 3
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_confirmed_payment_for_review",
+      "caller": "successful_payment",
+      "count": 2
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "record_telegram_payment_event",
+      "caller": "successful_payment",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "claim_payment_intent_for_checkout",
+      "caller": "validate_pre_checkout",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_payment_intent",
+      "caller": "validate_pre_checkout",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "has_accepted_terms",
+      "caller": "validate_pre_checkout",
+      "count": 1
+    },
+    {
+      "source": "commercial.py",
+      "module": "commercial_storage",
+      "api": "get_expense_breakdown",
+      "caller": "view_expense_analysis",
+      "count": 1
+    },
+    {
+      "source": "main.py",
+      "module": "commercial_storage",
+      "api": "init_commercial_db",
+      "caller": "main",
+      "count": 1
+    },
+    {
+      "source": "main.py",
+      "module": "storage",
+      "api": "init_db",
+      "caller": "main",
+      "count": 1
+    }
+  ]
+}

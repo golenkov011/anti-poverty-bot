@@ -1,0 +1,2241 @@
+{
+  "manifest_version": 1,
+  "status": "DRAFT — derived from static source; not approved for runtime readiness or migration",
+  "source_ref": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "source_blobs": {
+    "storage.py": "c09a051b452123071991cea517d53b124185d91b",
+    "commercial_storage.py": "b0a823cebfc5ed294a3828258175a1f857768c2e",
+    "docs/generation-g25-table-ownership-manifest.json": "d2ca5a3b53655f27f58bd1c3bd99ab20b9d7e355"
+  },
+  "counts": {
+    "persistent_tables": 25,
+    "commercial_indexes": 9,
+    "proposed_generation_objects": 11
+  },
+  "semantics": {
+    "schema_version": "physical schema draft version; unrelated to storage.SCHEMA_VERSION (diagnostic JSON payload version)",
+    "sqlite_postgres": "backend-specific differences must be validated by read-only catalog extraction before this draft can become an exact physical manifest",
+    "constraints": "Column metadata distinguishes declared NOT NULL from backend-effective NOT NULL. PostgreSQL PRIMARY KEY enforces NOT NULL. SQLite only exact INTEGER PRIMARY KEY is rowid-backed; other PK declarations may not enforce NOT NULL unless explicitly declared. Primary keys and named indexes are represented; no FK/CHECK constraints were found in current CREATE TABLE DDL snippets; this is not proof of absence across live DBs.",
+    "migration_artifacts": [
+      "user_answers_v2 is a temporary SQLite money-migration staging table, not a persistent table"
+    ],
+    "quarantine": [
+      "ai_usage",
+      "ai_requests",
+      "ai_request_reconciliation_confirmations",
+      "ai_consents"
+    ],
+    "limitations": [
+      "SQLite non-INTEGER PRIMARY KEY nullability semantics may differ from PostgreSQL; require explicit NOT NULL parity decision",
+      "SQLite declared BIGINT uses INTEGER affinity but is not identical to PostgreSQL BIGINT metadata",
+      "init_commercial_db combines create, alter, backfill and commit",
+      "no live database metadata inspected",
+      "Partial unique index predicates are included in the draft; live catalog normalization is still required.",
+      "Several commercial SQLite declarations use TEXT PRIMARY KEY or BIGINT PRIMARY KEY without explicit NOT NULL; PostgreSQL enforces NOT NULL for PKs but SQLite rowid-table behavior may permit NULL. Require explicit NOT NULL migration and parity review."
+    ]
+  },
+  "tables": [
+    {
+      "name": "diagnostic_progress",
+      "source": "storage.py:init_db",
+      "ownership": "PRODUCT",
+      "ownership_status": "provisional",
+      "primary_key": [
+        "user_id"
+      ],
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "INTEGER",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "answers_json",
+          "declared_type": "TEXT",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "current_step",
+          "declared_type": "TEXT",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "backend_differences": {
+        "sqlite": {
+          "user_id": "INTEGER"
+        },
+        "postgres": {
+          "user_id": "BIGINT"
+        }
+      }
+    },
+    {
+      "name": "user_answers",
+      "source": "storage.py:_sqlite_create_user_table + init_db",
+      "ownership": "PRODUCT",
+      "ownership_status": "provisional",
+      "primary_key": [
+        "user_id"
+      ],
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "INTEGER",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "income_kopecks",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "essential_expenses_kopecks",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "discretionary_expenses_kopecks",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "debt_payment_kopecks",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "savings_kopecks",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "has_overdue",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "tracks_expenses",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "has_budget",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "impulse_spending",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "income_stability",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'stable'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "current_step",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'start'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "backend_differences": {
+        "sqlite": {
+          "user_id": "INTEGER PRIMARY KEY",
+          "flags": "INTEGER"
+        },
+        "postgres": {
+          "user_id": "BIGINT PRIMARY KEY",
+          "flags": "BOOLEAN",
+          "money": "BIGINT"
+        }
+      }
+    },
+    {
+      "name": "payment_intents",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "payload",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "plan",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "currency",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "amount",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "checkout_claimed_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "checkout_query_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "payload"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "payment_user_locks",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "payments",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "charge_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "payload",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "plan",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "currency",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "amount",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'paid'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "charge_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "telegram_subscription_chains",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "initial_charge_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "invoice_payload",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "plan",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "currency",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "amount",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "last_charge_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "starts_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "expires_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "auto_renew",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'unknown'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "state",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'unknown'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "review_reason",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "updated_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "initial_charge_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "subscription_cancel_confirmations",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "initial_charge_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "admin_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'pending'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "initial_charge_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "confirmed_payment_reviews",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "charge_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "payload",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "currency",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "amount",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "is_recurring",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "is_first_recurring",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "expires_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "reason",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'needs_review'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "resolved_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "charge_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "telegram_payment_events",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "charge_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "payload",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "currency",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "amount",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "is_recurring",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "is_first_recurring",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "expires_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'received'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "failure_reason",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "received_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "processed_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "charge_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "payment_recovery_confirmations",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "charge_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "admin_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "auto_renew",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'pending'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "charge_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "subscriptions",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "plan",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "starts_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "expires_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "telegram_charge_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "auto_renew",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "1",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "last_payment_charge_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "''",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "updated_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "PAYMENT",
+      "ownership_status": "review"
+    },
+    {
+      "name": "financial_snapshots",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "snapshot_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "recorded_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "income_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "balance_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "debt_ratio",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "reserve_months",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "risk_level",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "snapshot_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "action_tasks",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "task_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "title",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "due_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "completed_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "schedule_locked",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "plan_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "''",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "supersedes_task_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "task_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "task_schedule_events",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "event_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "task_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "old_due_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "new_due_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "source",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "event_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "action_plan_revisions",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "plan_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "previous_plan_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "source",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "previous_open_count",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "previous_done_count",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "new_task_count",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "plan_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "plan_diagnostic_links",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "plan_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "snapshot_id",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "recorded_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "income_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "balance_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "debt_ratio",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "reserve_months",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "risk_level",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "plan_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "review"
+    },
+    {
+      "name": "user_reminders",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "enabled",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "next_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "updated_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "interval_hours",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "default_sql": "24",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "timezone_name",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'UTC'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "daily_time",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'09:00'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "task_reminders",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "task_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "enabled",
+          "declared_type": "INTEGER",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "next_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "last_sent_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "task_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "ai_consents",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "consented_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "CONSENT_EVIDENCE",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "privacy_acceptances",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "accepted_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "version",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "CONSENT_EVIDENCE",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "terms_acceptances",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "accepted_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "version",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "CONSENT_EVIDENCE",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "ai_usage",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "period",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "request_count",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "input_tokens",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "output_tokens",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "cost_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id",
+        "period"
+      ],
+      "ownership": "MIXED_QUARANTINE",
+      "ownership_status": "blocked"
+    },
+    {
+      "name": "expense_breakdowns",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "data_json",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "updated_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "expires_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        }
+      ],
+      "primary_key": [
+        "user_id"
+      ],
+      "ownership": "PRODUCT",
+      "ownership_status": "confirmed"
+    },
+    {
+      "name": "ai_request_reconciliation_confirmations",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "request_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "admin_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "default_sql": "'pending'",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "outcome",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "input_tokens",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "output_tokens",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "actual_cost_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "request_id"
+      ],
+      "ownership": "MIXED_QUARANTINE",
+      "ownership_status": "blocked"
+    },
+    {
+      "name": "ai_requests",
+      "source": "commercial_storage.py:init_commercial_db",
+      "columns": [
+        {
+          "name": "request_id",
+          "declared_type": "TEXT",
+          "primary_key": true,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": true
+          }
+        },
+        {
+          "name": "user_id",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "period",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "reserve_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "status",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "created_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "settled_at",
+          "declared_type": "TEXT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "input_tokens",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "output_tokens",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "default_sql": "0",
+          "declared_not_null": true,
+          "effective_not_null": {
+            "sqlite": true,
+            "postgres": true
+          }
+        },
+        {
+          "name": "actual_cost_kopecks",
+          "declared_type": "BIGINT",
+          "primary_key": false,
+          "declared_not_null": false,
+          "effective_not_null": {
+            "sqlite": false,
+            "postgres": false
+          }
+        }
+      ],
+      "primary_key": [
+        "request_id"
+      ],
+      "ownership": "MIXED_QUARANTINE",
+      "ownership_status": "blocked"
+    }
+  ],
+  "indexes": [
+    {
+      "name": "idx_action_plan_revisions_previous",
+      "table": "action_plan_revisions",
+      "unique": true,
+      "definition": "previous_plan_id WHERE previous_plan_id IS NOT NULL",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_action_tasks_supersedes",
+      "table": "action_tasks",
+      "unique": true,
+      "definition": "supersedes_task_id WHERE supersedes_task_id IS NOT NULL",
+      "source": "commercial_storage.py:init_commercial_db additive migration"
+    },
+    {
+      "name": "idx_plan_diagnostic_links_user",
+      "table": "plan_diagnostic_links",
+      "unique": false,
+      "definition": "user_id,recorded_at",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_subscription_chains_last_charge",
+      "table": "telegram_subscription_chains",
+      "unique": false,
+      "definition": "last_charge_id",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_subscription_chains_user_payload",
+      "table": "telegram_subscription_chains",
+      "unique": false,
+      "definition": "user_id,invoice_payload",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_subscription_chains_user_state",
+      "table": "telegram_subscription_chains",
+      "unique": false,
+      "definition": "user_id,state",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_task_reminders_due",
+      "table": "task_reminders",
+      "unique": false,
+      "definition": "enabled,next_at",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_task_schedule_events_user_task",
+      "table": "task_schedule_events",
+      "unique": false,
+      "definition": "user_id,task_id,created_at",
+      "source": "commercial_storage.py:init_commercial_db"
+    },
+    {
+      "name": "idx_telegram_payment_events_status_received",
+      "table": "telegram_payment_events",
+      "unique": false,
+      "definition": "status,received_at",
+      "source": "commercial_storage.py:init_commercial_db"
+    }
+  ]
+}

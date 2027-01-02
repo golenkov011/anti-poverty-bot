@@ -1,0 +1,587 @@
+{
+  "manifest_version": 1,
+  "status": "provisional static table ownership proposal; not owner-approved schema",
+  "source_ref": "integration/final-diagnostic-polling-postgres-2026-12-21",
+  "source_manifest_blob": "557acb4f11775682713730859655586932706a3d",
+  "note": "Function-level labels are evidence only. This table-level manifest proposes one owner class per table; rows marked review/blocked/new require explicit owner/architecture approval before DDL or migration.",
+  "tables": [
+    {
+      "table_name": "user_answers",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "generation-scoped profile",
+      "key_strategy": "composite(user_id,generation_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 6,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "user_answers_v2",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "review",
+      "purpose": "legacy migration/intermediate profile table",
+      "key_strategy": "quarantine_or_drop_after_schema_review",
+      "migration_action": "inspect_schema",
+      "source_manifest_function_count": 1,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "diagnostic_progress",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "unfinished diagnostic state",
+      "key_strategy": "composite(user_id,generation_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 6,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "financial_snapshots",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "completed diagnostic snapshots",
+      "key_strategy": "composite(user_id,generation_id,snapshot_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 3,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "action_plan_revisions",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "plan revision history",
+      "key_strategy": "composite(user_id,generation_id,plan_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 3,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "plan_diagnostic_links",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "review",
+      "purpose": "link between plan and diagnostic",
+      "key_strategy": "composite generation owner FK",
+      "migration_action": "inspect_schema",
+      "source_manifest_function_count": 2,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "action_tasks",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "plan tasks",
+      "key_strategy": "composite(user_id,generation_id,task_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 19,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "task_schedule_events",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "task schedule audit/history",
+      "key_strategy": "composite generation owner FK",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 4,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "task_reminders",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "task reminder schedule",
+      "key_strategy": "composite(user_id,generation_id,task_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 11,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "user_reminders",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "user reminder preferences/schedule",
+      "key_strategy": "composite(user_id,generation_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 13,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "expense_breakdowns",
+      "proposed_owner_class": "PRODUCT",
+      "approval_status": "confirmed",
+      "purpose": "completed expense report; 30-day expiry",
+      "key_strategy": "composite(user_id,generation_id)",
+      "migration_action": "backfill_after_D07",
+      "source_manifest_function_count": 4,
+      "generation_scope": "generation_scoped",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-07",
+        "D-08"
+      ]
+    },
+    {
+      "table_name": "ai_consents",
+      "proposed_owner_class": "CONSENT_EVIDENCE",
+      "approval_status": "confirmed",
+      "purpose": "AI provider consent projection",
+      "key_strategy": "append_only_evidence_migration",
+      "migration_action": "separate_consent_ledger",
+      "source_manifest_function_count": 3,
+      "generation_scope": "separate_consent_evidence",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-03",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "privacy_acceptances",
+      "proposed_owner_class": "CONSENT_EVIDENCE",
+      "approval_status": "confirmed",
+      "purpose": "primary privacy consent projection",
+      "key_strategy": "append_only_evidence_migration",
+      "migration_action": "separate_consent_ledger",
+      "source_manifest_function_count": 2,
+      "generation_scope": "separate_consent_evidence",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-03",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "terms_acceptances",
+      "proposed_owner_class": "CONSENT_EVIDENCE",
+      "approval_status": "confirmed",
+      "purpose": "terms acceptance projection",
+      "key_strategy": "append_only_evidence_migration",
+      "migration_action": "separate_consent_ledger",
+      "source_manifest_function_count": 2,
+      "generation_scope": "separate_consent_evidence",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-03",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "payments",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "payment source of truth",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 14,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "payment_intents",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "checkout intents",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 9,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "payment_recovery_confirmations",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "payment recovery workflow",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 8,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "payment_user_locks",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "payment concurrency mutex",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 12,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "confirmed_payment_reviews",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "payment event review",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 11,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "telegram_payment_events",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "Telegram payment inbox",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 12,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "telegram_subscription_chains",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "recurring subscription charge chain",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 14,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "subscription_cancel_confirmations",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "confirmed",
+      "purpose": "subscription cancellation workflow",
+      "key_strategy": "payment keys only",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 4,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": false,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "subscriptions",
+      "proposed_owner_class": "PAYMENT",
+      "approval_status": "review",
+      "purpose": "subscription/entitlement source; mixed function labels",
+      "key_strategy": "payment source; read-only entitlement projection to PRODUCT",
+      "migration_action": "keep_separate",
+      "source_manifest_function_count": 16,
+      "generation_scope": "payment_bounded_context",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-04"
+      ]
+    },
+    {
+      "table_name": "ai_usage",
+      "proposed_owner_class": "MIXED_QUARANTINE",
+      "approval_status": "blocked",
+      "purpose": "global monthly spend + user quota aggregate",
+      "key_strategy": "split global spend and per-generation quota",
+      "migration_action": "quarantine_until_split",
+      "source_manifest_function_count": 9,
+      "generation_scope": "unresolved_no_backfill",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-05",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "ai_requests",
+      "proposed_owner_class": "MIXED_QUARANTINE",
+      "approval_status": "blocked",
+      "purpose": "provider request reservation/reconciliation",
+      "key_strategy": "separate spend ledger from external operation journal",
+      "migration_action": "quarantine_until_split",
+      "source_manifest_function_count": 7,
+      "generation_scope": "unresolved_no_backfill",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-05",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "ai_request_reconciliation_confirmations",
+      "proposed_owner_class": "MIXED_QUARANTINE",
+      "approval_status": "blocked",
+      "purpose": "AI request manual reconciliation",
+      "key_strategy": "must reference AI request and external operation safely",
+      "migration_action": "quarantine_until_split",
+      "source_manifest_function_count": 5,
+      "generation_scope": "unresolved_no_backfill",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-05",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "user_data_generations",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "generation lifecycle registry",
+      "key_strategy": "user_id + generation_id; lifecycle row",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "generation_user_locks",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "per-user lifecycle mutex",
+      "key_strategy": "user_id primary lock key",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "generation_operations",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "durable lifecycle operations",
+      "key_strategy": "operation_id; generation composite owner when PRODUCT",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "generation_operation_steps",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "durable operation steps and leases",
+      "key_strategy": "step_id; operation_id FK",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "generation_operation_audit",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "append-only operation audit",
+      "key_strategy": "event_id; operation_id FK",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "generation_notification_outbox",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "post-completion notifications",
+      "key_strategy": "notification_id; unique(operation_id,kind)",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "external_deletion_ledger_or_tombstones",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "independent deletion tombstones/ledger",
+      "key_strategy": "external event identity; user ref protected by HMAC/opaque key",
+      "migration_action": "external_provider_decision_D01",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-01",
+        "D-02",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "immutable_consent_evidence_ledger",
+      "proposed_owner_class": "CONSENT_EVIDENCE",
+      "approval_status": "new",
+      "purpose": "append-only consent grant/revoke evidence",
+      "key_strategy": "event_id; generation/user reference; key custody D02",
+      "migration_action": "new_schema_after_D03",
+      "source_manifest_function_count": 0,
+      "generation_scope": "separate_consent_evidence",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-03",
+        "D-02"
+      ]
+    },
+    {
+      "table_name": "external_operations",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "generic provider side-effect lifecycle across PRODUCT/PAYMENT/OPERATIONAL domains; not a billing source of truth",
+      "key_strategy": "operation_id PK; domain checks; PRODUCT requires user_id+generation_id; PAYMENT requires user_id and forbids generation_id; OPERATIONAL global or paired scope",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-02",
+        "D-03",
+        "D-04",
+        "D-05",
+        "D-08",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "external_operation_audit",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "append-only audit for generic external side-effect transitions",
+      "key_strategy": "event_id PK; operation_id FK to external_operations; immutable event references",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-02",
+        "D-03",
+        "D-08",
+        "D-09"
+      ]
+    },
+    {
+      "table_name": "external_operation_notifications",
+      "proposed_owner_class": "OPERATIONAL",
+      "approval_status": "new",
+      "purpose": "notification outbox for external operation outcomes, separate from business completion",
+      "key_strategy": "notification_id PK; unique(operation_id,notification_kind)",
+      "migration_action": "new_schema",
+      "source_manifest_function_count": 0,
+      "generation_scope": "operational_control_plane",
+      "owner_approval_required": true,
+      "decisions": [
+        "D-02",
+        "D-03",
+        "D-08",
+        "D-09"
+      ]
+    }
+  ],
+  "notes": "Function-level labels are evidence only. This table-level manifest proposes one owner class per table; rows marked review/blocked/new require explicit owner/architecture approval before DDL or migration. G29 distinguishes generation lifecycle journal (generation_operations/steps) from generic external side-effect journal (external_operations/audit/notifications)."
+}

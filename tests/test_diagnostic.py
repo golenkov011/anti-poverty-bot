@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from diagnostic import RISK_LEVEL_LABELS, diagnose
 from models import UserAnswers
 
@@ -20,11 +22,41 @@ def base(**overrides):
     return UserAnswers(**data)
 
 
+def test_cash_flow_keeps_exact_kopeck_precision():
+    result = diagnose(
+        base(
+            income=1_000.01,
+            essential_expenses=100.02,
+            discretionary_expenses=0.03,
+            debt_payment=0.04,
+            savings=500.00,
+        )
+    )
+
+    assert result.balance == Decimal("899.92")
+
+
+def test_debt_threshold_uses_exact_decimal_ratio():
+    result = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=100.00,
+            debt_payment=300.00,
+            savings=500.00,
+        )
+    )
+
+    assert result.debt_ratio == Decimal('0.3')
+    assert "moderate_debt" in {finding.code for finding in result.findings}
+    assert "high_debt" not in {finding.code for finding in result.findings}
+
+
 def test_healthy_profile_has_low_risk_and_preventive_plan():
     result = diagnose(base())
     assert result.balance == 30_000
     assert result.level == "low"
-    assert result.debt_ratio == 0.1
+    assert result.debt_ratio == Decimal('0.1')
     assert result.findings == []
     assert result.plan
     assert len(result.plan) <= 6
@@ -43,7 +75,7 @@ def test_unstable_income_in_low_risk_profile_still_has_action_plan():
         )
     )
     assert result.level == "low"
-    assert result.balance == 45_000.50
+    assert result.balance == Decimal("45000.50")
     assert "unstable_income" in {item.code for item in result.findings}
     assert result.plan
     assert any("консервативной оценки дохода" in action for action in result.plan)
@@ -62,6 +94,55 @@ def test_high_debt_and_overdue_raise_risk():
     assert "high_debt" in codes
     assert "overdue" in codes
     assert result.level == "high"
+
+
+def test_debt_thresholds_are_exact_at_fifty_percent():
+    below = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=100.00,
+            debt_payment=499.99,
+            savings=500.00,
+        )
+    )
+    at_threshold = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=100.00,
+            debt_payment=500.00,
+            savings=500.00,
+        )
+    )
+
+    assert "high_debt" not in {finding.code for finding in below.findings}
+    assert "high_debt" in {finding.code for finding in at_threshold.findings}
+
+
+def test_reserve_quarter_month_threshold_is_exact():
+    below = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=0,
+            debt_payment=0,
+            savings=24.99,
+        )
+    )
+    at_threshold = diagnose(
+        base(
+            income=1_000.00,
+            essential_expenses=100.00,
+            discretionary_expenses=0,
+            debt_payment=0,
+            savings=25.00,
+        )
+    )
+
+    assert "no_reserve" in {finding.code for finding in below.findings}
+    assert "no_reserve" not in {finding.code for finding in at_threshold.findings}
+    assert "small_reserve" in {finding.code for finding in at_threshold.findings}
 
 
 def test_unstable_income_in_russian_is_detected():
@@ -268,30 +349,26 @@ def test_reserve_is_not_calculated_from_debt_payments_without_living_costs():
 
 
 
-def test_overflow_in_derived_financial_calculations_is_rejected():
+def test_money_range_is_enforced_before_diagnostic_calculation():
     import pytest
+    from decimal import Decimal
+    from models import MAX_MONEY_KOPECKS
 
-    with pytest.raises(ValueError, match="supported calculation range"):
-        diagnose(
-            base(
-                income=1.0,
-                essential_expenses=1.7e308,
-                discretionary_expenses=0,
-                debt_payment=1.7e308,
-                savings=1,
-            )
-        )
+    with pytest.raises(ValueError, match="supported database range"):
+        base(income=Decimal(MAX_MONEY_KOPECKS) / 100 + 1)
 
-    with pytest.raises(ValueError, match="supported calculation range"):
-        diagnose(
-            base(
-                income=1e-308,
-                essential_expenses=0,
-                discretionary_expenses=0,
-                debt_payment=1.7e308,
-                savings=1,
-            )
-        )
+    maximum = UserAnswers(
+        user_id=999,
+        income_kopecks=MAX_MONEY_KOPECKS,
+        essential_expenses_kopecks=MAX_MONEY_KOPECKS,
+        discretionary_expenses_kopecks=0,
+        debt_payment_kopecks=0,
+        savings_kopecks=MAX_MONEY_KOPECKS,
+    )
+    result = diagnose(maximum)
+    assert result.balance_kopecks == 0
+    assert result.debt_ratio == Decimal(0)
+    assert result.reserve_months == Decimal(1)
 
 
 def test_numeric_text_is_rejected_as_financial_input():
@@ -367,3 +444,54 @@ def test_risk_level_and_summary_are_displayed_in_russian():
             ("high", high),
         )
     )
+
+
+def test_calculated_balance_must_fit_signed_64_bit_storage():
+    import pytest
+
+    boundary = UserAnswers(
+        user_id=1030,
+        income_kopecks=0,
+        essential_expenses_kopecks=3_000_000_000_000_000_000,
+        discretionary_expenses_kopecks=3_000_000_000_000_000_000,
+        debt_payment_kopecks=3_000_000_000_000_000_000,
+    )
+    result = diagnose(boundary)
+    assert result.balance_kopecks == -9_000_000_000_000_000_000
+
+    overflow = UserAnswers(
+        user_id=1031,
+        income_kopecks=0,
+        essential_expenses_kopecks=3_100_000_000_000_000_000,
+        discretionary_expenses_kopecks=3_100_000_000_000_000_000,
+        debt_payment_kopecks=3_100_000_000_000_000_000,
+    )
+    with pytest.raises(ValueError, match="signed 64-bit database range"):
+        diagnose(overflow)
+
+def test_overdue_alone_gets_high_action_priority_without_overstating_total_risk():
+    result = diagnose(base(has_overdue=True))
+
+    overdue = next(item for item in result.findings if item.code == "overdue")
+    assert overdue.severity == "high"
+    # The overall score is cumulative; one high-priority finding does not
+    # automatically mean that the whole financial profile is high risk.
+    assert result.level == "medium"
+    assert result.plan[0] == "Уточнить у кредиторов текущую сумму и статус задолженности"
+
+
+def test_negative_cash_flow_prioritizes_stabilization_before_debt_acceleration():
+    result = diagnose(
+        base(
+            income=100_000,
+            essential_expenses=80_000,
+            discretionary_expenses=30_000,
+            debt_payment=10_000,
+            savings=100_000,
+        )
+    )
+
+    negative = next(item for item in result.findings if item.code == "negative_balance")
+    assert negative.severity == "high"
+    assert result.plan[0] == "В первую очередь обеспечить обязательные расходы"
+    assert not any("досроч" in action.lower() for action in result.plan)

@@ -1,0 +1,102 @@
+"""Admin-only orchestration for promoting one durable Telegram payment event to review.
+
+The durable state transition remains owned by payment_confirmation_service and
+its fenced payment UoW. This module adds a Telegram-independent entry point,
+typed outcomes, and bounded HMAC references for operator/request attribution.
+"""
+from __future__ import annotations
+
+from commercial_storage import get_telegram_payment_event
+from external_operation import build_external_reference_digest
+from payment_confirmation_service import promote_telegram_payment_event_to_review
+from transaction_uow import PaymentEventReviewStatus
+from payment_hmac_keyring import load_payment_hmac_keyring
+
+
+def _validate_request(
+    *,
+    charge_id: str,
+    actor_id: int,
+    request_chat_id: int,
+    request_message_id: int,
+) -> None:
+    if (
+        not isinstance(charge_id, str)
+        or not charge_id
+        or charge_id != charge_id.strip()
+        or len(charge_id) > 256
+    ):
+        raise ValueError("charge_id must be canonical, non-empty and bounded")
+    if type(actor_id) is not int or actor_id <= 0:
+        raise ValueError("actor_id must be a positive integer")
+    if type(request_chat_id) is not int or request_chat_id == 0:
+        raise ValueError("request_chat_id must be a non-zero integer")
+    if type(request_message_id) is not int or request_message_id <= 0:
+        raise ValueError("request_message_id must be a positive integer")
+
+
+def _audit_reason(*, actor_id: int, chat_id: int, message_id: int) -> str:
+    keyring = load_payment_hmac_keyring()
+    common = {
+        "key": keyring.active_key,
+        "key_version": keyring.active_version,
+        "provider": "telegram",
+    }
+    actor = build_external_reference_digest(
+        **common,
+        reference_kind="admin-actor",
+        provider_reference=str(actor_id),
+    )
+    request = build_external_reference_digest(
+        **common,
+        reference_kind="admin-request",
+        provider_reference=f"{chat_id}:{message_id}",
+    )
+    reason = (
+        "Admin payment event review; "
+        f"actor_ref={actor.algorithm_version}:{actor.key_version}:{actor.value}; "
+        f"request_ref={request.algorithm_version}:{request.key_version}:{request.value}"
+    )
+    if len(reason) > 500:
+        raise ValueError("admin payment review audit reason exceeds storage limit")
+    return reason
+
+
+def promote_payment_event_to_review(
+    *,
+    charge_id: str,
+    actor_id: int,
+    request_chat_id: int,
+    request_message_id: int,
+) -> PaymentEventReviewStatus:
+    """Promote one exact inbox event through the existing fenced review capability.
+
+    The caller must authenticate and authorize actor_id. Here it is used only
+    for bounded audit attribution; it is not an authorization credential.
+    """
+    _validate_request(
+        charge_id=charge_id,
+        actor_id=actor_id,
+        request_chat_id=request_chat_id,
+        request_message_id=request_message_id,
+    )
+    event = get_telegram_payment_event(charge_id)
+    if event is None:
+        return PaymentEventReviewStatus.NOT_FOUND
+    user_id = event["user_id"]
+    if type(user_id) is not int or user_id <= 0 or event["charge_id"] != charge_id:
+        return PaymentEventReviewStatus.NOT_REVIEWABLE
+
+    reason = _audit_reason(
+        actor_id=actor_id,
+        chat_id=request_chat_id,
+        message_id=request_message_id,
+    )
+    result = promote_telegram_payment_event_to_review(
+        charge_id=charge_id,
+        user_id=user_id,
+        reason=reason,
+    )
+    if not isinstance(result, PaymentEventReviewStatus):
+        raise TypeError("payment review capability returned an invalid status")
+    return result
