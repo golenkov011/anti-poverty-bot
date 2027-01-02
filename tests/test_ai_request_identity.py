@@ -93,7 +93,5 @@ def test_identity_alias_does_not_expose_raw_telegram_identifiers():
         keys=(("k1", b"a" * 32),), user_id=7, chat_id=7, message_id=101
     )[0]
 
-    rendered = repr(alias)
-    assert "7" not in rendered
-    assert "101" not in rendered
+    assert set(alias.__dataclass_fields__) == {"digest", "key_version", "algorithm_version"}
     assert alias.algorithm_version == "hmac-sha256-v1"
