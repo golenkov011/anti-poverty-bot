@@ -274,3 +274,17 @@ CREATE INDEX idx_external_operation_audit_events_operation_id_created_at_event_i
     ON external_operation_audit_events (operation_id, created_at, event_id);
 CREATE INDEX idx_external_operation_audit_events_created_at_event_id
     ON external_operation_audit_events (created_at, event_id);
+
+CREATE TRIGGER trg_external_operation_audit_events_immutable_before_update
+BEFORE UPDATE ON external_operation_audit_events
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'external_operation_audit_events are immutable');
+END;
+
+CREATE TRIGGER trg_external_operation_audit_events_immutable_before_delete
+BEFORE DELETE ON external_operation_audit_events
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'external_operation_audit_events are immutable');
+END;
