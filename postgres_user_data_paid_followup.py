@@ -7,6 +7,7 @@ from psycopg.pq import TransactionStatus
 
 from postgres_authorization_fence import PostgresTransactionLockOrder
 from transaction_uow import (
+    ArchivedTaskSnapshot,
     PlanHistorySnapshot,
     TaskScheduleEventSnapshot,
     TaskScheduleHistorySnapshot,
@@ -236,6 +237,46 @@ class PostgresUserDataPaidFollowupCapability:
                 )
             except (KeyError, TypeError, ValueError, OverflowError):
                 raise RuntimeError("persisted plan history row is invalid") from None
+        return tuple(result)
+
+
+
+    def get_archived_open_tasks(
+        self, *, user_id: int, privacy_version: str, now: datetime, limit: int
+    ) -> tuple[ArchivedTaskSnapshot, ...] | None:
+        """Read uncarried archived tasks only under current consent and paid access."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("archived task limit must be between 1 and 100")
+        rows = self._connection.execute(
+            "SELECT archived.task_id,archived.plan_id,archived.title,archived.due_at,"
+            "archived.created_at,archived.schedule_locked "
+            "FROM action_tasks AS archived WHERE archived.user_id=%s "
+            "AND archived.status='archived' AND NOT EXISTS ("
+            "SELECT 1 FROM action_tasks AS carried "
+            "WHERE carried.supersedes_task_id=archived.task_id) "
+            "ORDER BY archived.created_at DESC,archived.due_at,archived.task_id LIMIT %s",
+            (user_id, limit),
+        ).fetchall()
+        result = []
+        for row in rows:
+            row = self._mapping(row, "archived task")
+            try:
+                result.append(
+                    ArchivedTaskSnapshot(
+                        task_id=str(row["task_id"]),
+                        plan_id=str(row["plan_id"]),
+                        title=str(row["title"]),
+                        due_at=str(row["due_at"]),
+                        created_at=str(row["created_at"]),
+                        schedule_locked=bool(row["schedule_locked"]),
+                    )
+                )
+            except (KeyError, TypeError, ValueError):
+                raise RuntimeError("persisted archived task row is invalid") from None
         return tuple(result)
 
 
