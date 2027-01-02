@@ -1,7 +1,9 @@
 """PostgreSQL paid-follow-up USER_DATA capability, built incrementally."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import re
+import uuid
 
 from psycopg.pq import TransactionStatus
 
@@ -412,9 +414,6 @@ class PostgresUserDataPaidFollowupCapability:
             user_id=user_id, privacy_version=privacy_version, now=now
         ):
             return None
-        from datetime import timedelta
-        import re
-
         now_utc = self._utc_now(now)
         rows = self._connection.execute(
             "SELECT task_id,title,due_at,schedule_locked FROM action_tasks "
@@ -501,7 +500,7 @@ class PostgresUserDataPaidFollowupCapability:
                         "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
                         "VALUES (%s,%s,%s,%s,%s,'adaptive',%s)",
                         (
-                            __import__("uuid").uuid4().hex, row["task_id"], user_id,
+                            uuid.uuid4().hex, row["task_id"], user_id,
                             row["due_at"], new_due_at, now_utc.isoformat(),
                         ),
                     )
