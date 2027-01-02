@@ -478,3 +478,100 @@ def test_progress_snapshot_denies_without_paid_access():
         user_id=7, privacy_version="2027-01", now=now
     ) is None
     assert len(connection.calls) == 1
+
+
+
+def test_complete_task_and_rebalance_completes_task_disables_reminder_and_returns_counts():
+    from transaction_uow import PaidFollowupTaskCompletionResult
+
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    task_id = "e" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"title": "Составить бюджет"},
+        [{}],  # task completion CAS
+        [{}],  # disable reminder
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [],  # no remaining overdue tasks to rebalance
+        {"done": 2, "total": 5},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.complete_task_and_rebalance(
+        user_id=7, task_id=task_id, privacy_version="2027-01", now=now
+    )
+
+    assert result == PaidFollowupTaskCompletionResult(
+        task_title="Составить бюджет", done=2, total=5, adjusted_count=0
+    )
+    completion_sql, completion_params = connection.calls[4]
+    assert "status='done'" in completion_sql
+    assert "completed_at=%s" in completion_sql
+    assert "task_revision=task_revision+1" in completion_sql
+    assert completion_params == (now.isoformat(), 7, task_id)
+    reminder_sql, reminder_params = connection.calls[5]
+    assert "enabled=FALSE" in reminder_sql
+    assert "WHEN enabled IS TRUE THEN 1" in reminder_sql
+    assert reminder_params == (task_id, 7)
+    assert "SELECT COUNT(*) AS total" in connection.calls[-1][0]
+
+
+def test_complete_task_and_rebalance_returns_counts_when_task_is_not_open():
+    from transaction_uow import PaidFollowupTaskCompletionResult
+
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        None,
+        {"done": 3, "total": 6},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.complete_task_and_rebalance(
+        user_id=7, task_id="f" * 32, privacy_version="2027-01", now=now
+    )
+
+    assert result == PaidFollowupTaskCompletionResult(
+        task_title=None, done=3, total=6, adjusted_count=0
+    )
+    assert len(connection.calls) == 5
+
+
+def test_complete_task_and_rebalance_returns_empty_result_on_completion_cas_miss():
+    from transaction_uow import PaidFollowupTaskCompletionResult
+
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"title": "Проверить расходы"},
+        [],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.complete_task_and_rebalance(
+        user_id=7, task_id="a" * 32, privacy_version="2027-01", now=now
+    )
+
+    assert result == PaidFollowupTaskCompletionResult(
+        task_title=None, done=0, total=0, adjusted_count=0
+    )
+    assert len(connection.calls) == 5
+
+
+def test_complete_task_and_rebalance_denies_without_paid_access():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.complete_task_and_rebalance(
+        user_id=7, task_id="b" * 32, privacy_version="2027-01", now=now
+    ) is None
+    assert len(connection.calls) == 1
