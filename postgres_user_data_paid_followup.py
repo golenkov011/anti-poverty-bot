@@ -404,6 +404,112 @@ class PostgresUserDataPaidFollowupCapability:
         )
 
 
+    def rebalance_overdue_tasks(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> int | None:
+        """Move overdue unlocked tasks without crossing fixed schedule barriers."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        from datetime import timedelta
+        import re
+
+        now_utc = self._utc_now(now)
+        rows = self._connection.execute(
+            "SELECT task_id,title,due_at,schedule_locked FROM action_tasks "
+            "WHERE user_id=%s AND status='open' "
+            "ORDER BY due_at,created_at,task_id",
+            (user_id,),
+        ).fetchall()
+        if not rows:
+            return 0
+
+        checkpoint_re = re.compile(
+            r"^Контрольная точка\\s+(30|60|90)\\s+дней:", re.IGNORECASE
+        )
+        parsed = []
+        fixed_barriers = []
+        has_overdue = False
+        for raw_row in rows:
+            row = self._mapping(raw_row, "schedule task")
+            try:
+                due = row["due_at"]
+                if isinstance(due, str):
+                    due = datetime.fromisoformat(due.replace("Z", "+00:00"))
+                if not isinstance(due, datetime):
+                    raise ValueError
+                if due.tzinfo is None or due.utcoffset() is None:
+                    due = due.replace(tzinfo=timezone.utc)
+                due = due.astimezone(timezone.utc)
+                title = row["title"]
+                if not isinstance(title, str):
+                    raise ValueError
+                is_checkpoint = bool(checkpoint_re.match(title.strip()))
+                is_locked = row["schedule_locked"]
+                if type(is_locked) is not bool and is_locked not in (0, 1):
+                    raise ValueError
+                is_locked = bool(is_locked)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise RuntimeError("persisted schedule task row is invalid") from None
+            parsed.append((row, due, is_checkpoint, is_locked))
+            if (is_checkpoint or is_locked) and due > now_utc:
+                fixed_barriers.append(due)
+            if due < now_utc and not is_locked and not is_checkpoint:
+                has_overdue = True
+
+        if not has_overdue:
+            return 0
+        fixed_barriers.sort()
+        cursor = now_utc + timedelta(days=1)
+        changed = 0
+        for row, due, is_checkpoint, is_locked in parsed:
+            if is_checkpoint or is_locked:
+                cursor = max(cursor, due + timedelta(days=1))
+                continue
+            if due < cursor:
+                candidate = cursor
+                next_barrier = next(
+                    (
+                        point for point in fixed_barriers
+                        if point > now_utc and candidate.date() >= point.date()
+                    ),
+                    None,
+                )
+                if next_barrier is not None:
+                    candidate = next_barrier - timedelta(days=1)
+                if candidate < cursor or candidate <= due or candidate <= now_utc:
+                    cursor = max(cursor, due + timedelta(days=1))
+                    continue
+                new_due_at = candidate.isoformat()
+                updated = self._connection.execute(
+                    "UPDATE action_tasks SET due_at=%s,task_revision=task_revision+1 "
+                    "WHERE task_id=%s AND user_id=%s AND status='open' "
+                    "AND due_at=%s AND schedule_locked=FALSE",
+                    (new_due_at, row["task_id"], user_id, row["due_at"]),
+                )
+                if updated.rowcount == 1:
+                    self._connection.execute(
+                        "UPDATE task_reminders SET next_at=%s,last_sent_at=NULL,"
+                        "schedule_revision=schedule_revision+CASE "
+                        "WHEN next_at<>%s THEN 1 ELSE 0 END "
+                        "WHERE task_id=%s AND user_id=%s",
+                        (new_due_at, new_due_at, row["task_id"], user_id),
+                    )
+                    self._connection.execute(
+                        "INSERT INTO task_schedule_events "
+                        "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+                        "VALUES (%s,%s,%s,%s,%s,'adaptive',%s)",
+                        (
+                            __import__("uuid").uuid4().hex, row["task_id"], user_id,
+                            row["due_at"], new_due_at, now_utc.isoformat(),
+                        ),
+                    )
+                    changed += 1
+                    due = candidate
+            cursor = max(cursor, due + timedelta(days=1))
+        return changed
+
     def get_task_schedule_history(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
     ) -> TaskScheduleHistorySnapshot | None:
