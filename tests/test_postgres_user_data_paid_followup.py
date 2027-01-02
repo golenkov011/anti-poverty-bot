@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from postgres_authorization_fence import PostgresTransactionLockOrder
-from transaction_uow import UserTaskSnapshot
+from transaction_uow import ArchivedTaskSnapshot, UserTaskSnapshot
 from postgres_user_data_paid_followup import PostgresUserDataPaidFollowupCapability
 
 
@@ -264,3 +264,88 @@ def test_task_schedule_history_returns_none_for_missing_owned_task():
 
     assert result is None
     assert len(connection.calls) == 4
+
+
+
+def test_archived_open_tasks_returns_only_uncarried_owned_tasks():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    task_id = "f" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [{
+            "task_id": task_id,
+            "plan_id": "a" * 32,
+            "title": "Разобрать старые расходы",
+            "due_at": "2026-12-20T00:00:00+00:00",
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "schedule_locked": True,
+        }],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.get_archived_open_tasks(
+        user_id=7, privacy_version="2027-01", now=now, limit=25
+    )
+
+    assert result == (
+        ArchivedTaskSnapshot(
+            task_id=task_id,
+            plan_id="a" * 32,
+            title="Разобрать старые расходы",
+            due_at="2026-12-20T00:00:00+00:00",
+            created_at="2026-12-01T00:00:00+00:00",
+            schedule_locked=True,
+        ),
+    )
+    sql, params = connection.calls[-1]
+    assert "archived.status='archived'" in sql
+    assert "NOT EXISTS" in sql
+    assert "carried.supersedes_task_id=archived.task_id" in sql
+    assert "ORDER BY archived.created_at DESC,archived.due_at,archived.task_id" in sql
+    assert params == (7, 25)
+
+
+def test_archived_open_tasks_denies_without_paid_access():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.get_archived_open_tasks(
+        user_id=7, privacy_version="2027-01", now=now, limit=25
+    ) is None
+    assert len(connection.calls) == 1
+
+
+@pytest.mark.parametrize("limit", [0, 101, True, 1.5])
+def test_archived_open_tasks_rejects_invalid_limit(limit):
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    with pytest.raises(ValueError, match="between 1 and 100"):
+        capability.get_archived_open_tasks(
+            user_id=7, privacy_version="2027-01", now=now, limit=limit
+        )
+    assert len(connection.calls) == 3
+
+
+def test_archived_open_tasks_rejects_malformed_persisted_row():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [{"task_id": "a" * 32}],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    with pytest.raises(RuntimeError, match="persisted archived task row is invalid"):
+        capability.get_archived_open_tasks(
+            user_id=7, privacy_version="2027-01", now=now, limit=25
+        )
