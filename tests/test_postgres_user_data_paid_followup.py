@@ -158,7 +158,7 @@ def test_plan_history_returns_prior_plan_and_diagnostic_projection():
     assert result[0].diagnostic_income_kopecks == 15000000
     assert result[0].diagnostic_debt_ratio == 0.2
     assert connection.calls[-1][1] == (7, 10)
-    assert "LEFT JOIN action_plan_revisions" not in connection.calls[-1][0]
+    assert "LEFT JOIN action_plan_revisions AS revision" in connection.calls[-1][0]
     assert "LEFT JOIN plan_diagnostic_links" in connection.calls[-1][0]
 
 
