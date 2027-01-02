@@ -9,6 +9,7 @@ from postgres_authorization_fence import PostgresTransactionLockOrder
 from transaction_uow import (
     ArchivedTaskSnapshot,
     PlanHistorySnapshot,
+    PaidFollowupProgressSnapshot,
     TaskScheduleEventSnapshot,
     TaskScheduleHistorySnapshot,
     UserTaskSnapshot,
@@ -278,6 +279,129 @@ class PostgresUserDataPaidFollowupCapability:
             except (KeyError, TypeError, ValueError):
                 raise RuntimeError("persisted archived task row is invalid") from None
         return tuple(result)
+
+
+
+    def get_progress_snapshot(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> PaidFollowupProgressSnapshot | None:
+        """Return one authorized paid-progress projection from the caller-owned UoW."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        now_utc = self._utc_now(now)
+        subscription = self._connection.execute(
+            "SELECT plan FROM subscriptions WHERE user_id=%s AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return None
+        subscription = self._mapping(subscription, "subscription")
+
+        task_rows = self._connection.execute(
+            "SELECT due_at,status,completed_at FROM action_tasks "
+            "WHERE user_id=%s AND status IN ('open','done')",
+            (user_id,),
+        ).fetchall()
+        done = sum(1 for row in task_rows if self._mapping(row, "progress task").get("status") == "done")
+        total = len(task_rows)
+        completed_on_time = 0
+        completed_late = 0
+        open_overdue = 0
+        late_seconds = []
+        for raw_row in task_rows:
+            row = self._mapping(raw_row, "progress task")
+            try:
+                due_at = row["due_at"]
+                if isinstance(due_at, str):
+                    due_at = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+                if not isinstance(due_at, datetime):
+                    continue
+                if due_at.tzinfo is None or due_at.utcoffset() is None:
+                    due_at = due_at.replace(tzinfo=timezone.utc)
+                due_at = due_at.astimezone(timezone.utc)
+                if row["status"] == "done":
+                    completed_at = row["completed_at"]
+                    if not completed_at:
+                        continue
+                    if isinstance(completed_at, str):
+                        completed_at = datetime.fromisoformat(
+                            completed_at.replace("Z", "+00:00")
+                        )
+                    if not isinstance(completed_at, datetime):
+                        continue
+                    if completed_at.tzinfo is None or completed_at.utcoffset() is None:
+                        completed_at = completed_at.replace(tzinfo=timezone.utc)
+                    delay = (completed_at.astimezone(timezone.utc) - due_at).total_seconds()
+                    if delay > 0:
+                        completed_late += 1
+                        late_seconds.append(delay)
+                    else:
+                        completed_on_time += 1
+                elif due_at < now_utc:
+                    open_overdue += 1
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+
+        average_late_days = (
+            round(sum(late_seconds) / len(late_seconds) / 86400, 1)
+            if late_seconds else 0.0
+        )
+        repeated_rows = self._connection.execute(
+            "SELECT tasks.task_id,tasks.title,COUNT(events.event_id) AS change_count "
+            "FROM action_tasks AS tasks JOIN task_schedule_events AS events "
+            "ON events.task_id=tasks.task_id AND events.user_id=tasks.user_id "
+            "WHERE tasks.user_id=%s AND tasks.status='open' AND events.source='manual' "
+            "GROUP BY tasks.task_id,tasks.title "
+            "HAVING COUNT(events.event_id)>=2 "
+            "ORDER BY change_count DESC,tasks.due_at,tasks.task_id LIMIT 5",
+            (user_id,),
+        ).fetchall()
+        repeated_tasks = tuple(
+            (
+                str(self._mapping(row, "repeated task")["task_id"]),
+                str(self._mapping(row, "repeated task")["title"]),
+                int(self._mapping(row, "repeated task")["change_count"]),
+            )
+            for row in repeated_rows
+        )
+        snapshot_rows = self._connection.execute(
+            "SELECT recorded_at,income_kopecks,balance_kopecks,debt_ratio,"
+            "reserve_months,risk_level FROM financial_snapshots "
+            "WHERE user_id=%s ORDER BY recorded_at DESC LIMIT 2",
+            (user_id,),
+        ).fetchall()
+        financial_snapshots = []
+        for raw_row in snapshot_rows:
+            row = self._mapping(raw_row, "financial snapshot")
+            try:
+                financial_snapshots.append((
+                    str(row["recorded_at"]),
+                    int(row["income_kopecks"]) if row["income_kopecks"] is not None else None,
+                    int(row["balance_kopecks"]),
+                    float(row["debt_ratio"]) if row["debt_ratio"] is not None else None,
+                    float(row["reserve_months"]) if row["reserve_months"] is not None else None,
+                    str(row["risk_level"]),
+                ))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise RuntimeError("persisted financial snapshot row is invalid") from None
+
+        try:
+            plan = str(subscription["plan"])
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError("persisted subscription plan is invalid") from None
+        return PaidFollowupProgressSnapshot(
+            plan=plan,
+            done=done,
+            total=total,
+            completed_on_time=completed_on_time,
+            completed_late=completed_late,
+            open_overdue=open_overdue,
+            average_late_days=average_late_days,
+            repeated_tasks=repeated_tasks,
+            financial_snapshots=tuple(financial_snapshots),
+        )
 
 
     def get_task_schedule_history(
