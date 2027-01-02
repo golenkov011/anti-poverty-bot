@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+import re
 
 
 class InvocationMarkerState(StrEnum):
@@ -178,8 +179,8 @@ class ProviderCallResult:
                 raise ValueError("local tariff calculation requires a provider response")
             if self.usage.status is not UsageEvidenceStatus.COMPLETE:
                 raise ValueError("local tariff calculation requires complete usage")
-            if self.reported_model is not None and self.reported_model != self.requested_model:
-                raise ValueError("reported model mismatch blocks local tariff calculation")
+            if self.reported_model != self.requested_model:
+                raise ValueError("exact reported model match is required for local tariff calculation")
         if cost_class is CostEvidenceClass.PROVIDER_REPORTED_AMOUNT:
             if self.call_outcome is not ProviderCallOutcome.RESPONSE_RECEIVED:
                 raise ValueError("provider-reported amount requires a provider response")
@@ -195,10 +196,17 @@ def classify_evidence_replay(
     *, existing_digest: str | None, incoming_digest: str
 ) -> EvidenceReplayDecision:
     """Compare opaque canonical digests; never accepts or stores raw provider payload."""
-    _bounded_text(incoming_digest, "incoming_digest", 256)
+    for value, field in (
+        (incoming_digest, "incoming_digest"),
+        (existing_digest, "existing_digest"),
+    ):
+        if value is not None and (
+            not isinstance(value, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None
+        ):
+            raise ValueError(f"{field} must be a canonical SHA-256 digest")
     if existing_digest is None:
         return EvidenceReplayDecision.FIRST_SEEN
-    _bounded_text(existing_digest, "existing_digest", 256)
     if existing_digest == incoming_digest:
         return EvidenceReplayDecision.DUPLICATE
     return EvidenceReplayDecision.CONFLICT
