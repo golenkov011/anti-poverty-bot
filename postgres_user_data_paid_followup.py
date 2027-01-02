@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from psycopg.pq import TransactionStatus
 
 from postgres_authorization_fence import PostgresTransactionLockOrder
-from transaction_uow import UserTaskSnapshot
+from transaction_uow import PlanHistorySnapshot, UserTaskSnapshot
 
 
 class PostgresUserDataPaidFollowupCapability:
@@ -131,4 +131,104 @@ class PostgresUserDataPaidFollowupCapability:
                 )
             except (KeyError, TypeError, ValueError):
                 raise RuntimeError("persisted active task row is invalid") from None
+        return tuple(result)
+
+
+    def get_plan_history(
+        self, *, user_id: int, privacy_version: str, now: datetime, limit: int
+    ) -> tuple[PlanHistorySnapshot, ...] | None:
+        """Read prior plan summaries and linked diagnostic facts under paid access."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("plan history limit must be between 1 and 20")
+        rows = self._connection.execute(
+            "SELECT tasks.plan_id,MIN(tasks.created_at) AS created_at,COUNT(*) AS total, "
+            "SUM(CASE WHEN tasks.status='archived_done' THEN 1 ELSE 0 END) AS completed, "
+            "MIN(tasks.due_at) AS first_due_at,MAX(tasks.due_at) AS last_due_at, "
+            "revision.source AS next_revision_source,revision.created_at AS revised_at, "
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count, "
+            "MAX(link.recorded_at) AS diagnostic_recorded_at, "
+            "MAX(link.snapshot_id) AS diagnostic_snapshot_id, "
+            "MAX(link.income_kopecks) AS diagnostic_income_kopecks, "
+            "MAX(link.balance_kopecks) AS diagnostic_balance_kopecks, "
+            "MAX(link.debt_ratio) AS diagnostic_debt_ratio, "
+            "MAX(link.reserve_months) AS diagnostic_reserve_months, "
+            "MAX(link.risk_level) AS diagnostic_risk_level "
+            "FROM action_tasks AS tasks LEFT JOIN action_plan_revisions AS revision "
+            "ON revision.previous_plan_id=tasks.plan_id "
+            "LEFT JOIN plan_diagnostic_links AS link "
+            "ON link.plan_id=tasks.plan_id AND link.user_id=tasks.user_id "
+            "WHERE tasks.user_id=%s AND tasks.status IN ('archived','archived_done') "
+            "GROUP BY tasks.plan_id,revision.source,revision.created_at,"
+            "revision.previous_open_count,revision.previous_done_count,revision.new_task_count "
+            "ORDER BY created_at DESC,tasks.plan_id DESC LIMIT %s",
+            (user_id, limit),
+        ).fetchall()
+        result = []
+        for row in rows:
+            row = self._mapping(row, "plan history")
+            try:
+                result.append(
+                    PlanHistorySnapshot(
+                        plan_id=str(row["plan_id"]),
+                        created_at=str(row["created_at"]),
+                        total=int(row["total"] or 0),
+                        completed=int(row["completed"] or 0),
+                        first_due_at=str(row["first_due_at"]),
+                        last_due_at=str(row["last_due_at"]),
+                        next_revision_source=(
+                            str(row["next_revision_source"])
+                            if row["next_revision_source"] is not None else None
+                        ),
+                        revised_at=(
+                            str(row["revised_at"])
+                            if row["revised_at"] is not None else None
+                        ),
+                        previous_open_count=(
+                            int(row["previous_open_count"])
+                            if row["previous_open_count"] is not None else None
+                        ),
+                        previous_done_count=(
+                            int(row["previous_done_count"])
+                            if row["previous_done_count"] is not None else None
+                        ),
+                        new_task_count=(
+                            int(row["new_task_count"])
+                            if row["new_task_count"] is not None else None
+                        ),
+                        diagnostic_recorded_at=(
+                            str(row["diagnostic_recorded_at"])
+                            if row["diagnostic_recorded_at"] is not None else None
+                        ),
+                        diagnostic_snapshot_id=(
+                            str(row["diagnostic_snapshot_id"])
+                            if row["diagnostic_snapshot_id"] is not None else None
+                        ),
+                        diagnostic_income_kopecks=(
+                            int(row["diagnostic_income_kopecks"])
+                            if row["diagnostic_income_kopecks"] is not None else None
+                        ),
+                        diagnostic_balance_kopecks=(
+                            int(row["diagnostic_balance_kopecks"])
+                            if row["diagnostic_balance_kopecks"] is not None else None
+                        ),
+                        diagnostic_debt_ratio=(
+                            float(row["diagnostic_debt_ratio"])
+                            if row["diagnostic_debt_ratio"] is not None else None
+                        ),
+                        diagnostic_reserve_months=(
+                            float(row["diagnostic_reserve_months"])
+                            if row["diagnostic_reserve_months"] is not None else None
+                        ),
+                        diagnostic_risk_level=(
+                            str(row["diagnostic_risk_level"])
+                            if row["diagnostic_risk_level"] is not None else None
+                        ),
+                    )
+                )
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise RuntimeError("persisted plan history row is invalid") from None
         return tuple(result)
