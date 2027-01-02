@@ -89,7 +89,7 @@ def test_local_tariff_calculation_is_not_provider_billing_confirmation():
 
 
 def test_model_mismatch_cannot_reuse_requested_model_tariff():
-    with pytest.raises(ValueError, match="model mismatch"):
+    with pytest.raises(ValueError, match="reported model mismatch"):
         _result(reported_model="other-model")
 
 
