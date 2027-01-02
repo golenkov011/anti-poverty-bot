@@ -26,7 +26,7 @@ from generation_models import GenerationOperationFingerprint
 AI_EXTERNAL_OPERATION_TYPE = "ai_message_response"
 AI_EXTERNAL_OPERATION_PROVIDER = "telegram"
 AI_EXTERNAL_OPERATION_FINGERPRINT_VERSION = 1
-_SAFE_ROUTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\\Z")
+_SAFE_ROUTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}\Z")
 
 
 @dataclass(frozen=True, slots=True)
