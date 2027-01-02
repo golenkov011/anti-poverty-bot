@@ -2,6 +2,15 @@ name: Python tests
 
 on:
   workflow_dispatch:
+    inputs:
+      test_suite:
+        description: "Choose the test suite"
+        required: true
+        type: choice
+        options:
+          - full
+          - user_data
+        default: full
 
 permissions:
   contents: read
@@ -29,10 +38,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run full Python test suite and report all failures
+      - name: Run focused PostgreSQL USER_DATA adapter tests
+        if: inputs.test_suite == 'user_data'
+        run: |
+          pytest -q --tb=short \
+            tests/test_postgres_user_data_capabilities.py \
+            tests/test_postgres_user_data_lifecycle.py \
+            tests/test_postgres_user_data_reminder_settings.py \
+            tests/test_postgres_user_data_diagnostic_finalization.py
+
+      - name: Run full Python test suite
+        if: inputs.test_suite == 'full'
         run: pytest -q --tb=short
 
       - name: Run PostgreSQL integration tests when a test URL is configured
+        if: inputs.test_suite == 'full'
         env:
           RUN_POSTGRES_INTEGRATION: ${{ secrets.POSTGRES_TEST_DATABASE_URL != '' && '1' || '0' }}
           POSTGRES_TEST_DATABASE_URL: ${{ secrets.POSTGRES_TEST_DATABASE_URL }}
