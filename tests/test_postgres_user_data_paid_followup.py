@@ -575,3 +575,45 @@ def test_complete_task_and_rebalance_denies_without_paid_access():
         user_id=7, task_id="b" * 32, privacy_version="2027-01", now=now
     ) is None
     assert len(connection.calls) == 1
+
+
+def test_complete_task_and_rebalance_includes_calendar_adjustments_in_result():
+    from transaction_uow import PaidFollowupTaskCompletionResult
+
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    completed_task_id = "c" * 32
+    overdue_task_id = "d" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"title": "Закрыть старую задачу"},
+        [{}],  # completion CAS
+        [{}],  # reminder disable
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [{
+            "task_id": overdue_task_id,
+            "title": "Следующая задача",
+            "due_at": "2027-01-01T12:00:00+00:00",
+            "schedule_locked": False,
+        }],
+        [{}],  # rebalance task CAS
+        [{}],  # reminder projection
+        [{}],  # schedule audit
+        {"done": 1, "total": 2},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.complete_task_and_rebalance(
+        user_id=7, task_id=completed_task_id, privacy_version="2027-01", now=now
+    )
+
+    assert result == PaidFollowupTaskCompletionResult(
+        task_title="Закрыть старую задачу", done=1, total=2, adjusted_count=1
+    )
+    assert connection.calls[-4][1] == (
+        "2027-01-03T12:00:00+00:00", overdue_task_id, 7,
+        "2027-01-01T12:00:00+00:00",
+    )
