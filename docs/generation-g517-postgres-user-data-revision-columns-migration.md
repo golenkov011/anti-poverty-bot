@@ -25,7 +25,19 @@ This does not authorize production use, runtime activation, role/grant changes, 
 
 ## Execution evidence
 
-The G374 Authorization Fence and G395 ExternalOperation artifacts were applied in the same isolated branch transaction with the immutable migration ledger bootstrap. Their receipts were inserted at schema versions 1 and 2. G517 is prepared as schema version 3 and must be applied only after the manifest and exact artifact checksum are verified.
+The G374 Authorization Fence and G395 ExternalOperation artifacts were applied in the isolated branch transaction with the immutable migration ledger bootstrap. Their receipts were inserted at schema versions 1 and 2. G517 was then applied in a separate transaction after checking the v3 manifest entry and exact SQL artifact presence. Its receipt was inserted at schema version 3 with checksum `4883ebf3bc4bf84531eca109c1a01df83a3ed5f94d1a7fd85dc97cf328b417c1`.
+
+## Verification
+
+Read-only catalog verification after application confirmed:
+
+- exactly three migration receipts, at schema versions 1, 2 and 3;
+- `action_tasks.task_revision`, `task_reminders.schedule_revision` and `user_reminders.schedule_revision` are `BIGINT NOT NULL DEFAULT 1`;
+- all three positive-value CHECK constraints exist;
+- the fence and ExternalOperation tables exist and contain zero rows;
+- no user fence rows were seeded and no application data was modified by G517.
+
+The Neon test branch is running PostgreSQL 18.7. This is not a claim of PostgreSQL 17 verification; the CI integration workflow's configured test URL must be checked against its intended test target before interpreting a run as validation of this exact branch.
 
 ## Compatibility boundary
 
