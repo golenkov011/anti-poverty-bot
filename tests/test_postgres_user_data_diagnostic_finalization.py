@@ -78,6 +78,7 @@ def _command():
 
 def _progress():
     payload = json.loads(_command().answers_json)
+    payload["schema_version"] = 2
     payload["current_step"] = "stability"
     payload["last_message_id"] = 123
     return {
