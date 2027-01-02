@@ -32,7 +32,7 @@
       "sha256": "4883ebf3bc4bf84531eca109c1a01df83a3ed5f94d1a7fd85dc97cf328b417c1",
       "expected_predecessor_version": 2,
       "schema_version": 3,
-      "status": "AUTHORIZED_FOR_ISOLATED_TEST_BRANCH_ONLY"
+      "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
     }
   ],
   "rules": {
