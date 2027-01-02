@@ -1,0 +1,84 @@
+{
+  "format_version": 1,
+  "status": "APPROVED_FOR_ISOLATED_TEST_EXECUTION_ONLY",
+  "baseline": {
+    "schema_version": 0,
+    "ledger_bootstrap": {
+      "path": "migrations/postgres_schema_migrations_ledger_v1.sql",
+      "sha256": "ac49351b99cda9a74553dbad79a5a3b3643997a318381367b9dcdc70d3046a57",
+      "installation": "separately approved bootstrap; not self-recorded"
+    }
+  },
+  "migrations": [
+    {
+      "migration_key": "g374_user_authorization_fence",
+      "path": "migrations/postgres_user_authorization_fence_v1.sql",
+      "sha256": "e1bba4f729146cb9c05fa682cc42da7cd5902000f645abac383b25b438fa939f",
+      "expected_predecessor_version": 0,
+      "schema_version": 1,
+      "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
+    },
+    {
+      "migration_key": "g395_external_operation_schema",
+      "path": "migrations/postgres_external_operation_schema_v2.sql",
+      "sha256": "d907fe6047d8675c00432944f5f305278232a98c2b0ac1faf1d343b0b8145e3a",
+      "expected_predecessor_version": 1,
+      "schema_version": 2,
+      "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
+    },
+    {
+      "migration_key": "g517_user_data_revision_columns",
+      "path": "migrations/postgres_user_data_revision_columns_v3.sql",
+      "sha256": "4883ebf3bc4bf84531eca109c1a01df83a3ed5f94d1a7fd85dc97cf328b417c1",
+      "expected_predecessor_version": 2,
+      "schema_version": 3,
+      "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
+    },
+    {
+      "migration_key": "g518_reminder_deliveries",
+      "path": "migrations/postgres_reminder_deliveries_v4.sql",
+      "sha256": "638f884e3abfdff078b7fbc160deb6e0003687e06f7933039d1d3b504da27487",
+      "expected_predecessor_version": 3,
+      "schema_version": 4,
+      "status": "APPLIED_TO_ISOLATED_TEST_BRANCH_ONLY"
+    }
+  ],
+  "rules": {
+    "hash": "SHA-256 over exact raw UTF-8 bytes",
+    "encoding": "UTF-8 without BOM; LF line endings",
+    "linear_chain": "schema_version must equal expected_predecessor_version + 1",
+    "immutability": "migration artifacts and assigned keys are append-only after approval/execution",
+    "timestamp": "applied_at must be canonical UTC YYYY-MM-DDTHH:MM:SSZ; runner must additionally validate calendar/time ranges"
+  },
+  "approval_boundary": "The user authorized the ledger bootstrap and migrations only on Neon project little-dawn-86154256, branch br-rough-king-bhj6emv5 (antibednost-test-2026-12-21). This does not authorize production changes, runtime backend activation, role/grant changes, merge, or deployment.",
+  "approval": {
+    "generation": "G518",
+    "owner_confirmation": "2027-01-02",
+    "approved_scope": [
+      "ledger bootstrap and exact G374/G395 immutable artifacts on the isolated test branch",
+      "G517 exact immutable PostgreSQL DDL artifact",
+      "three USER_DATA revision columns and positive-value constraints",
+      "G517 migration key g517_user_data_revision_columns",
+      "G517 expected predecessor schema version 2",
+      "G517 resulting schema version 3",
+      "G517 exact raw-byte SHA-256 4883ebf3bc4bf84531eca109c1a01df83a3ed5f94d1a7fd85dc97cf328b417c1",
+      "isolated schema verification only",
+      "G518 exact immutable PostgreSQL reminder_deliveries DDL artifact",
+      "G518 migration key g518_reminder_deliveries",
+      "G518 expected predecessor schema version 3",
+      "G518 resulting schema version 4",
+      "G518 exact raw-byte SHA-256 638f884e3abfdff078b7fbc160deb6e0003687e06f7933039d1d3b504da27487",
+      "isolated reminder schema verification only"
+    ],
+    "execution_authorized": true,
+    "target": {
+      "project_id": "little-dawn-86154256",
+      "branch_id": "br-rough-king-bhj6emv5",
+      "branch_name": "antibednost-test-2026-12-21",
+      "database": "neondb"
+    },
+    "production_use_authorized": false,
+    "runtime_activation_authorized": false,
+    "role_or_grant_changes_authorized": false
+  }
+}
