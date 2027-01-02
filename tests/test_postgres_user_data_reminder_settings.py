@@ -122,6 +122,8 @@ def test_enable_reminders_requires_paid_access_and_sets_next_occurrence(monkeypa
         {"present": 1},
         {"expires_at": "2027-02-01T00:00:00+00:00"},
         None,
+        None,
+        {"interval_hours": 24, "timezone_name": "UTC", "daily_time": "09:00", "enabled": 1},
     ])
     result = _capability(connection).update_settings(
         user_id=7,
