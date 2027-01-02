@@ -360,6 +360,7 @@ def test_progress_snapshot_returns_task_and_financial_metrics():
         {"dispatch_blocked": False},
         {"present": 1},
         {"plan": "monthly", "expires_at": "2027-02-01T00:00:00+00:00"},
+        {"plan": "monthly"},
         [
             {"due_at": "2027-01-01T00:00:00+00:00", "status": "done",
              "completed_at": "2027-01-01T12:00:00+00:00"},
