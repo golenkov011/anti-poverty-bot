@@ -168,7 +168,7 @@ class ProviderCallResult:
                 CostEvidenceClass.RESERVATION_ESTIMATE,
                 CostEvidenceClass.UNKNOWN_AMOUNT,
             }:
-                raise ValueError("provider cost cannot be confirmed without a response")
+                raise ValueError("provider cost cannot be confirmed without a provider response")
             if self.usage.status not in {
                 UsageEvidenceStatus.MISSING,
                 UsageEvidenceStatus.NOT_APPLICABLE,
@@ -180,16 +180,18 @@ class ProviderCallResult:
             if self.usage.status is not UsageEvidenceStatus.COMPLETE:
                 raise ValueError("local tariff calculation requires complete usage")
             if self.reported_model != self.requested_model:
-                raise ValueError("exact reported model match is required for local tariff calculation")
+                raise ValueError("reported model mismatch: exact model match is required for local tariff calculation")
         if cost_class is CostEvidenceClass.PROVIDER_REPORTED_AMOUNT:
             if self.call_outcome is not ProviderCallOutcome.RESPONSE_RECEIVED:
                 raise ValueError("provider-reported amount requires a provider response")
+        if (
+            cost_class is CostEvidenceClass.PROVIDER_BILLING_CONFIRMED
+            and self.human_evidence is HumanEvidenceKind.OPERATOR_ATTESTED
+        ):
+            raise ValueError("operator attestation cannot become provider billing confirmation")
         if cost_class is CostEvidenceClass.PROVIDER_BILLING_CONFIRMED:
             if self.human_evidence is not HumanEvidenceKind.PROVIDER_VERIFIED:
                 raise ValueError("billing confirmation requires provider-verified evidence")
-        if self.human_evidence is HumanEvidenceKind.OPERATOR_ATTESTED:
-            if cost_class is CostEvidenceClass.PROVIDER_BILLING_CONFIRMED:
-                raise ValueError("operator attestation cannot become provider billing confirmation")
 
 
 def classify_evidence_replay(
