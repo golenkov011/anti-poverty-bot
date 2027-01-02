@@ -210,17 +210,36 @@ def test_unknown_cost_cannot_carry_a_fabricated_zero_or_provenance():
 
 def test_evidence_replay_is_idempotent_for_same_digest():
     assert classify_evidence_replay(
-        existing_digest="sha256:abc", incoming_digest="sha256:abc"
+        existing_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", incoming_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ) is EvidenceReplayDecision.DUPLICATE
 
 
 def test_conflicting_evidence_digest_is_not_silently_overwritten():
     assert classify_evidence_replay(
-        existing_digest="sha256:abc", incoming_digest="sha256:def"
+        existing_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", incoming_digest="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     ) is EvidenceReplayDecision.CONFLICT
 
 
 def test_first_evidence_is_distinguished_from_duplicate():
     assert classify_evidence_replay(
-        existing_digest=None, incoming_digest="sha256:abc"
+        existing_digest=None, incoming_digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ) is EvidenceReplayDecision.FIRST_SEEN
+
+
+def test_missing_reported_model_blocks_local_tariff_calculation():
+    with pytest.raises(ValueError, match="exact reported model match"):
+        _result(reported_model=None)
+
+
+def test_evidence_replay_requires_canonical_digest_not_raw_or_arbitrary_text():
+    with pytest.raises(ValueError, match="canonical SHA-256"):
+        classify_evidence_replay(
+            existing_digest=None, incoming_digest="provider-response-id"
+        )
+
+
+def test_existing_evidence_digest_must_also_be_canonical():
+    with pytest.raises(ValueError, match="canonical SHA-256"):
+        classify_evidence_replay(
+            existing_digest="raw-payload", incoming_digest="sha256:"+"a"*64
+        )
