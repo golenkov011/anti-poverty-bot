@@ -38,12 +38,17 @@ def _seed_ready_database(path, manifest=None):
             )
         conn.execute(
             "CREATE TABLE external_operations (operation_id TEXT PRIMARY KEY, "
-            "domain TEXT, operation_type TEXT, user_id INTEGER, generation_id TEXT, "
+            "domain TEXT CHECK (domain IN ('product', 'payment', 'operational', 'ai')), "
+            "operation_type TEXT, provider TEXT, user_id INTEGER, generation_id TEXT, "
+            "external_reference_hash TEXT, reference_algorithm_version TEXT, reference_key_version TEXT, "
             "CHECK (operation_type != 'telegram_reminder_send' OR "
-            "(domain = 'operational' AND user_id IS NOT NULL AND generation_id IS NULL)))"
+            "(domain = 'operational' AND user_id IS NOT NULL AND generation_id IS NULL)), "
+            "CHECK (domain != 'ai' OR (operation_type = 'ai_message_response' AND "
+            "provider = 'telegram' AND generation_id IS NULL AND external_reference_hash IS NULL "
+            "AND reference_algorithm_version IS NULL AND reference_key_version IS NULL)))"
         )
-        conn.execute("CREATE TABLE external_operation_identity_aliases (operation_id TEXT PRIMARY KEY)")
-        conn.execute("CREATE TABLE external_operation_audit_events (event_id TEXT PRIMARY KEY)")
+        conn.execute("CREATE TABLE external_operation_identity_aliases (operation_id TEXT PRIMARY KEY, domain TEXT CHECK (domain IN ('product', 'payment', 'operational', 'ai')))")
+        conn.execute("CREATE TABLE external_operation_audit_events (event_id TEXT PRIMARY KEY, domain TEXT CHECK (domain IN ('product', 'payment', 'operational', 'ai')))")
         conn.execute("CREATE TABLE external_operation_notifications (notification_id TEXT PRIMARY KEY)")
         conn.execute("CREATE TABLE user_authorization_fences (user_id INTEGER PRIMARY KEY)")
         conn.execute(
@@ -106,7 +111,7 @@ def test_readiness_accepts_exact_supported_sqlite_schema(tmp_path):
     database = tmp_path / "ready.sqlite3"
     _seed_ready_database(database)
 
-    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 6
+    assert check_sqlite_schema_readiness(database, MANIFEST_PATH) == 7
 
 
 def test_readiness_fails_when_migration_ledger_is_missing(tmp_path):
