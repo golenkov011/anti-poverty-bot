@@ -617,3 +617,87 @@ def test_complete_task_and_rebalance_includes_calendar_adjustments_in_result():
         "2027-01-03T12:00:00+00:00", overdue_task_id, 7,
         "2027-01-01T12:00:00+00:00",
     )
+
+
+def test_reschedule_task_updates_task_audit_and_reminder_atomically():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    task_id = "9" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {"due_at": "2027-01-03T12:00:00+00:00"},
+        [{}],  # task CAS
+        [{}],  # schedule audit
+        [{}],  # reminder upsert
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.reschedule_task(
+        user_id=7, task_id=task_id, days_from_today=5,
+        privacy_version="2027-01", now=now,
+    ) is True
+
+    task_sql, task_params = connection.calls[4]
+    assert "schedule_locked=TRUE" in task_sql
+    assert "task_revision=task_revision+1" in task_sql
+    assert task_params == (
+        "2027-01-07T12:00:00+00:00", 7, task_id,
+        "2027-01-03T12:00:00+00:00", "2027-01-07T12:00:00+00:00",
+    )
+    audit_sql, audit_params = connection.calls[5]
+    assert "'manual'" in audit_sql
+    assert audit_params[1:5] == (
+        task_id, 7, "2027-01-03T12:00:00+00:00", "2027-01-07T12:00:00+00:00"
+    )
+    reminder_sql, reminder_params = connection.calls[6]
+    assert "ON CONFLICT(task_id) DO UPDATE" in reminder_sql
+    assert "schedule_revision=task_reminders.schedule_revision+CASE" in reminder_sql
+    assert reminder_params == (task_id, 7, "2027-01-07T12:00:00+00:00")
+
+
+def test_reschedule_task_returns_false_when_task_is_not_open():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        None,
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.reschedule_task(
+        user_id=7, task_id="8" * 32, days_from_today=3,
+        privacy_version="2027-01", now=now,
+    ) is False
+    assert len(connection.calls) == 4
+
+
+def test_reschedule_task_denies_without_paid_access():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.reschedule_task(
+        user_id=7, task_id="7" * 32, days_from_today=3,
+        privacy_version="2027-01", now=now,
+    ) is None
+    assert len(connection.calls) == 1
+
+
+@pytest.mark.parametrize("days", [0, 31, True, 1.5])
+def test_reschedule_task_rejects_invalid_days(days):
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    with pytest.raises(ValueError, match="between 1 and 30"):
+        capability.reschedule_task(
+            user_id=7, task_id="6" * 32, days_from_today=days,
+            privacy_version="2027-01", now=now,
+        )
+    assert len(connection.calls) == 3
