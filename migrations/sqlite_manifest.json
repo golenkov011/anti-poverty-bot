@@ -44,6 +44,13 @@
       "predecessor_schema_version": 5,
       "schema_version": 6,
       "sha256": "067a7d53e1eb2fe6b4c453898132c4922d1e00adbb2ab80dc37fc08da93baed3"
+    },
+    {
+      "migration_key": "20270103_001_sqlite_ai_external_operation_domain",
+      "file": "sqlite_ai_external_operation_domain_v7.sql",
+      "predecessor_schema_version": 6,
+      "schema_version": 7,
+      "sha256": "d9583857b8ba01c763550e897e17ab6ac6ae1d7b7b92236f9dbeab3c03474d60"
     }
   ]
 }
