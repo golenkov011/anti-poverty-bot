@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
-import json
 
 from psycopg.pq import TransactionStatus
 
@@ -14,12 +13,16 @@ from user_data_preference_contracts import ExpenseBreakdownSnapshot
 from transaction_uow import (
     AccountCloseCancellationOutcome,
     AccountCloseCancellationReceipt,
-
     DiagnosticProfileSnapshot,
     FinancialHistorySnapshot,
     DiagnosticProgressRecord,
     UserPrivacyAcceptance,
     UserTaskSnapshot,
+)
+from user_authorization_fence import (
+    AuthorizationFenceReason,
+    AuthorizationFenceTransition,
+    UserAuthorizationFenceRecord,
 )
 
 
