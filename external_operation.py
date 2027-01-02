@@ -26,6 +26,7 @@ class ExternalOperationDomain(StrEnum):
     PRODUCT = "product"
     PAYMENT = "payment"
     OPERATIONAL = "operational"
+    AI = "ai"
 
 
 REMINDER_SEND_OPERATION_TYPE = "telegram_reminder_send"
@@ -472,6 +473,15 @@ class ExternalOperationEnvelope:
         elif self.domain is ExternalOperationDomain.PAYMENT:
             if self.generation_id is not None:
                 raise ValueError("PAYMENT operation must not be scoped to product generation")
+        elif self.domain is ExternalOperationDomain.AI:
+            if self.generation_id is not None:
+                raise ValueError("AI operation must not be scoped to product generation")
+            if any(value is not None for value in (
+                self.external_reference_hash,
+                self.reference_algorithm_version,
+                self.reference_key_version,
+            )):
+                raise ValueError("AI operation identity must be stored only in versioned aliases")
         elif self.operation_type == REMINDER_SEND_OPERATION_TYPE:
             if self.user_id is None:
                 raise ValueError("reminder operation must be user-scoped")
