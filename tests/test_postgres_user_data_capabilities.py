@@ -183,3 +183,139 @@ def test_capability_requires_active_transaction(monkeypatch):
         _capability(connection).get_privacy_acceptance(user_id=7)
 
     assert connection.calls == []
+
+def test_save_progress_requires_current_consent_and_uses_postgres_upsert(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+    ])
+    capability = pg_user_data.PostgresUserDataDiagnosticProgressCapability(
+        connection, _locked_order()
+    )
+    answers = '{"user_id":7,"current_step":"income"}'
+
+    result = capability.save_progress_record(
+        user_id=7,
+        answers_json=answers,
+        current_step="income",
+        privacy_version="2027-01",
+    )
+
+    assert result is True
+    sql, params = connection.calls[2]
+    assert "ON CONFLICT(user_id) DO UPDATE" in sql
+    assert params == (7, answers, "income")
+
+
+def test_save_progress_denies_missing_consent_without_write(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([{"dispatch_blocked": False}, None])
+    capability = pg_user_data.PostgresUserDataDiagnosticProgressCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.save_progress_record(
+        user_id=7,
+        answers_json='{"user_id":7,"current_step":"income"}',
+        current_step="income",
+        privacy_version="2027-01",
+    )
+
+    assert result is False
+    assert len(connection.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("answers_json", "current_step"),
+    [
+        ("not-json", "income"),
+        ('[]', "income"),
+        ('{"user_id":8,"current_step":"income"}', "income"),
+        ('{"user_id":7,"current_step":"debt"}', "income"),
+    ],
+)
+def test_save_progress_rejects_invalid_or_foreign_payload_before_sql(
+    monkeypatch, answers_json, current_step
+):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection()
+    capability = pg_user_data.PostgresUserDataDiagnosticProgressCapability(
+        connection, _locked_order()
+    )
+
+    with pytest.raises(ValueError):
+        capability.save_progress_record(
+            user_id=7,
+            answers_json=answers_json,
+            current_step=current_step,
+            privacy_version="2027-01",
+        )
+
+    assert connection.calls == []
+
+
+def test_get_progress_record_requires_consent_and_maps_record(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"answers_json": '{"user_id":7}', "current_step": "income"},
+    ])
+    capability = pg_user_data.PostgresUserDataDiagnosticProgressCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.get_progress_record(user_id=7, privacy_version="2027-01")
+
+    assert result.user_id == 7
+    assert result.current_step == "income"
+    assert result.answers_json == '{"user_id":7}'
+
+
+def test_completed_profile_maps_native_postgres_boolean_columns(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {
+            "user_id": 7,
+            "income_kopecks": 5000000,
+            "essential_expenses_kopecks": 2000000,
+            "discretionary_expenses_kopecks": 500000,
+            "debt_payment_kopecks": 1000000,
+            "savings_kopecks": 1500000,
+            "has_overdue": True,
+            "tracks_expenses": False,
+            "has_budget": True,
+            "impulse_spending": False,
+            "income_stability": "stable",
+            "current_step": "complete",
+        },
+    ])
+    capability = pg_user_data.PostgresUserDataDiagnosticProgressCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.get_completed_profile(user_id=7, privacy_version="2027-01")
+
+    assert result.user_id == 7
+    assert result.income_kopecks == 5000000
+    assert result.has_overdue is True
+    assert result.tracks_expenses is False
+    assert result.has_budget is True
+    assert result.current_step == "complete"
+
+
+def test_delete_progress_remains_available_after_consent_revocation(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection()
+    capability = pg_user_data.PostgresUserDataDiagnosticProgressCapability(
+        connection, _locked_order(blocked=True)
+    )
+
+    assert capability.delete_progress_record(user_id=7) is True
+    assert connection.calls == [
+        ("DELETE FROM diagnostic_progress WHERE user_id=%s", (7,))
+    ]
+
