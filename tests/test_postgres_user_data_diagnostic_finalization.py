@@ -188,3 +188,36 @@ def test_diagnostic_finalization_rejects_mismatched_progress_without_writes(monk
         _capability(connection).finalize_diagnostic(command=_command())
 
     assert len(connection.calls) == 4
+
+def test_diagnostic_finalization_exact_retry_returns_false_without_new_plan(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        None,
+        None,
+        {
+            "income_kopecks": 5000000,
+            "essential_expenses_kopecks": 2000000,
+            "discretionary_expenses_kopecks": 500000,
+            "debt_payment_kopecks": 1000000,
+            "savings_kopecks": 1500000,
+            "has_overdue": False,
+            "tracks_expenses": True,
+            "has_budget": True,
+            "impulse_spending": False,
+            "income_stability": "stable",
+            "current_step": "complete",
+        },
+        {"snapshot_id": "b" * 32},
+    ])
+
+    result = _capability(connection).finalize_diagnostic(command=_command())
+
+    assert result is False
+    assert len(connection.calls) == 6
+    assert not any(
+        sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+        for sql, _ in connection.calls
+    )
+
