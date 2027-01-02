@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 
 from psycopg.pq import TransactionStatus
 
 from postgres_authorization_fence import PostgresTransactionLockOrder
-from transaction_uow import UserPrivacyAcceptance, UserTaskSnapshot
+from transaction_uow import (
+    DiagnosticProfileSnapshot,
+    DiagnosticProgressRecord,
+    UserPrivacyAcceptance,
+    UserTaskSnapshot,
+)
 
 
 class PostgresUserDataPrivacyConsentCapability:
@@ -140,3 +146,127 @@ class PostgresUserDataPrivacyConsentCapability:
             except (KeyError, TypeError, ValueError):
                 raise RuntimeError("persisted active task row is invalid") from None
         return tuple(result)
+
+class PostgresUserDataDiagnosticProgressCapability(
+    PostgresUserDataPrivacyConsentCapability
+):
+    """Persist diagnostic progress and read completed profiles under current consent."""
+
+    def _has_current_consent(self, user_id: int, privacy_version: str) -> bool:
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=%s",
+            (user_id,),
+        ).fetchone()
+        if fence is None:
+            return False
+        fence = self._mapping(fence, "authorization fence")
+        if fence.get("dispatch_blocked") is not False:
+            return False
+        acceptance = self._connection.execute(
+            "SELECT 1 AS present FROM privacy_acceptances "
+            "WHERE user_id=%s AND version=%s",
+            (user_id, privacy_version),
+        ).fetchone()
+        return acceptance is not None
+
+    def save_progress_record(
+        self, *, user_id: int, answers_json: str, current_step: str,
+        privacy_version: str
+    ) -> bool:
+        self._require_user_transaction(user_id)
+        self._validate_privacy_version(privacy_version, bounded=True)
+        if not isinstance(answers_json, str) or not answers_json or len(answers_json) > 65536:
+            raise ValueError("diagnostic progress JSON must be bounded and non-empty")
+        if not isinstance(current_step, str) or not current_step or len(current_step) > 64:
+            raise ValueError("diagnostic progress step must be bounded and non-empty")
+        try:
+            payload = json.loads(answers_json)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise ValueError("diagnostic progress must be valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ValueError("diagnostic progress JSON must be an object")
+        if type(payload.get("user_id")) is not int or payload["user_id"] != user_id:
+            raise ValueError("diagnostic progress user_id does not match its database key")
+        if payload.get("current_step") != current_step:
+            raise ValueError("diagnostic progress step does not match its JSON payload")
+        if not self._has_current_consent(user_id, privacy_version):
+            return False
+        self._connection.execute(
+            "INSERT INTO diagnostic_progress (user_id,answers_json,current_step) "
+            "VALUES (%s,%s,%s) ON CONFLICT(user_id) DO UPDATE SET "
+            "answers_json=excluded.answers_json,current_step=excluded.current_step",
+            (user_id, answers_json, current_step),
+        )
+        return True
+
+    def get_progress_record(
+        self, *, user_id: int, privacy_version: str
+    ) -> DiagnosticProgressRecord | None:
+        self._require_user_transaction(user_id)
+        self._validate_privacy_version(privacy_version, bounded=True)
+        if not self._has_current_consent(user_id, privacy_version):
+            return None
+        row = self._connection.execute(
+            "SELECT answers_json,current_step FROM diagnostic_progress WHERE user_id=%s",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        row = self._mapping(row, "diagnostic progress")
+        try:
+            answers_json = row["answers_json"]
+            current_step = row["current_step"]
+            if not isinstance(answers_json, str) or not isinstance(current_step, str):
+                raise ValueError("progress fields are not text")
+            return DiagnosticProgressRecord(
+                user_id=user_id,
+                answers_json=answers_json,
+                current_step=current_step,
+            )
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError("persisted diagnostic progress row is invalid") from None
+
+    def get_completed_profile(
+        self, *, user_id: int, privacy_version: str
+    ) -> DiagnosticProfileSnapshot | None:
+        self._require_user_transaction(user_id)
+        self._validate_privacy_version(privacy_version, bounded=True)
+        if not self._has_current_consent(user_id, privacy_version):
+            return None
+        row = self._connection.execute(
+            "SELECT user_id,income_kopecks,essential_expenses_kopecks,"
+            "discretionary_expenses_kopecks,debt_payment_kopecks,savings_kopecks,"
+            "has_overdue,tracks_expenses,has_budget,impulse_spending,"
+            "income_stability,current_step FROM user_answers "
+            "WHERE user_id=%s AND current_step='complete'",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        row = self._mapping(row, "completed diagnostic profile")
+        try:
+            return DiagnosticProfileSnapshot(
+                user_id=int(row["user_id"]),
+                income_kopecks=int(row["income_kopecks"] or 0),
+                essential_expenses_kopecks=int(row["essential_expenses_kopecks"] or 0),
+                discretionary_expenses_kopecks=int(row["discretionary_expenses_kopecks"] or 0),
+                debt_payment_kopecks=int(row["debt_payment_kopecks"] or 0),
+                savings_kopecks=int(row["savings_kopecks"] or 0),
+                has_overdue=bool(row["has_overdue"]),
+                tracks_expenses=bool(row["tracks_expenses"]),
+                has_budget=bool(row["has_budget"]),
+                impulse_spending=bool(row["impulse_spending"]),
+                income_stability=str(row["income_stability"] or "stable"),
+                current_step=str(row["current_step"] or "start"),
+            )
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise RuntimeError("persisted completed diagnostic profile is invalid") from None
+
+    def delete_progress_record(self, *, user_id: int) -> bool:
+        self._require_user_transaction(user_id)
+        self._connection.execute(
+            "DELETE FROM diagnostic_progress WHERE user_id=%s",
+            (user_id,),
+        )
+        return True
+
