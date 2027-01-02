@@ -17,6 +17,7 @@ OCCURRENCE_KEY = "20261230_003_reminder_occurrence_external_operation_scope"
 RECOVERY_KEY = "20261230_004_payment_recovery_evidence_provenance"
 SUBSCRIPTION_INBOX_KEY = "20261230_005_telegram_subscription_update_inbox"
 CANCELED_RECONCILIATION_KEY = "20270101_001_processed_canceled_reconciliation"
+AI_EXTERNAL_OPERATION_KEY = "20270103_001_sqlite_ai_external_operation_domain"
 
 
 def _manifest():
@@ -41,10 +42,10 @@ def test_sqlite_manifest_has_unique_contiguous_version_chain():
         assert entry["schema_version"] == current_version + 1
         current_version = entry["schema_version"]
 
-    assert current_version == 6
+    assert current_version == 7
     assert keys == [
         BASELINE_KEY, REVISION_KEY, OCCURRENCE_KEY, RECOVERY_KEY,
-        SUBSCRIPTION_INBOX_KEY, CANCELED_RECONCILIATION_KEY,
+        SUBSCRIPTION_INBOX_KEY, CANCELED_RECONCILIATION_KEY, AI_EXTERNAL_OPERATION_KEY,
     ]
 
 
