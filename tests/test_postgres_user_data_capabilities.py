@@ -319,3 +319,61 @@ def test_delete_progress_remains_available_after_consent_revocation(monkeypatch)
         ("DELETE FROM diagnostic_progress WHERE user_id=%s", (7,))
     ]
 
+def test_financial_history_requires_consent_and_applies_bounded_limit(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        [{
+            "recorded_at": "2027-01-02T09:00:00Z",
+            "income_kopecks": 5000000,
+            "balance_kopecks": 1500000,
+            "debt_ratio": "0.2",
+            "reserve_months": "1.5",
+            "risk_level": "medium",
+        }],
+    ])
+    capability = pg_user_data.PostgresUserDataFinancialHistoryCapability(
+        connection, _locked_order()
+    )
+
+    result = capability.get_snapshots(
+        user_id=7, privacy_version="2027-01", limit=6
+    )
+
+    assert len(result) == 1
+    assert result[0].income_kopecks == 5000000
+    assert result[0].risk_level == "medium"
+    assert connection.calls[2][1] == (7, 6)
+
+
+def test_financial_history_denies_blocked_fence_without_reading_snapshots(monkeypatch):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = pg_user_data.PostgresUserDataFinancialHistoryCapability(
+        connection, _locked_order(blocked=True)
+    )
+
+    result = capability.get_snapshots(
+        user_id=7, privacy_version="2027-01", limit=6
+    )
+
+    assert result is None
+    assert len(connection.calls) == 1
+
+
+@pytest.mark.parametrize("limit", [0, -1, 13, True, "6"])
+def test_financial_history_rejects_invalid_limit_before_sql(monkeypatch, limit):
+    monkeypatch.setattr(pg_user_data, "TransactionStatus", _Status)
+    connection = _Connection()
+    capability = pg_user_data.PostgresUserDataFinancialHistoryCapability(
+        connection, _locked_order()
+    )
+
+    with pytest.raises(ValueError, match="between 1 and 12"):
+        capability.get_snapshots(
+            user_id=7, privacy_version="2027-01", limit=limit
+        )
+
+    assert connection.calls == []
+
