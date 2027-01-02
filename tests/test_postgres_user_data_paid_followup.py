@@ -194,3 +194,73 @@ def test_plan_history_denies_expired_subscription_without_reading_history():
 
     assert result is None
     assert len(connection.calls) == 3
+
+
+def test_task_schedule_history_returns_only_owned_task_and_ordered_events():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    task_id = "d" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        {
+            "task_id": task_id,
+            "title": "Проверить расходы",
+            "status": "open",
+            "due_at": "2027-01-08T00:00:00+00:00",
+        },
+        [{
+            "old_due_at": "2027-01-05T00:00:00+00:00",
+            "new_due_at": "2027-01-08T00:00:00+00:00",
+            "source": "user",
+            "created_at": "2027-01-02T10:00:00+00:00",
+        }],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.get_task_schedule_history(
+        user_id=7, task_id=task_id, privacy_version="2027-01", now=now
+    )
+
+    assert result.task_id == task_id
+    assert result.title == "Проверить расходы"
+    assert len(result.events) == 1
+    assert result.events[0].source == "user"
+    assert connection.calls[-2][1] == (7, task_id)
+    assert connection.calls[-1][1] == (7, task_id)
+    assert "ORDER BY created_at,event_id" in connection.calls[-1][0]
+
+
+def test_task_schedule_history_rejects_invalid_identifier_before_task_query():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    with pytest.raises(ValueError, match="Invalid task identifier"):
+        capability.get_task_schedule_history(
+            user_id=7, task_id="not-a-task", privacy_version="2027-01", now=now
+        )
+
+    assert len(connection.calls) == 3
+
+
+def test_task_schedule_history_returns_none_for_missing_owned_task():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        None,
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.get_task_schedule_history(
+        user_id=7, task_id="e" * 32, privacy_version="2027-01", now=now
+    )
+
+    assert result is None
+    assert len(connection.calls) == 4
