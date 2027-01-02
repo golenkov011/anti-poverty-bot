@@ -194,6 +194,7 @@ def test_close_account_requires_exact_disabled_provider_chain(monkeypatch):
         {"auto_renew": "disabled", "state": "active"},
     ])
     capability, _, fence = _lifecycle(connection, record=record)
+    fence.lock_authorization_fence(7)
     receipt = AccountCloseCancellationReceipt(
         user_id=7,
         outcome=AccountCloseCancellationOutcome.SUCCEEDED,
@@ -232,6 +233,7 @@ def test_close_account_rejects_mismatched_cancellation_receipt(monkeypatch):
     )
     connection = _Connection()
     capability, _, fence = _lifecycle(connection, record=record)
+    fence.lock_authorization_fence(7)
     receipt = AccountCloseCancellationReceipt(
         user_id=8,
         outcome=AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION,
@@ -269,6 +271,7 @@ def test_close_account_no_subscription_requires_no_unknown_provider_chain(monkey
         {"initial_charge_id": "chain-unknown"},
     ])
     capability, _, fence = _lifecycle(connection, record=record)
+    fence.lock_authorization_fence(7)
     receipt = AccountCloseCancellationReceipt(
         user_id=7,
         outcome=AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION,
