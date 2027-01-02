@@ -721,7 +721,7 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert mark_payment_refunded(first_charge)
     assert get_payment_by_charge_id(first_charge)["status"] == "refunded"
     assert get_subscription(user_id) is not None
-    chain = list_telegram_subscription_chains(user_id)[0]
+    chain = get_telegram_subscription_chain(first_charge)
     assert chain["state"] == "review_required"
     assert first_charge in chain["review_reason"]
 
@@ -729,7 +729,7 @@ def test_postgres_refund_only_revokes_the_matching_subscription_charge(
     assert mark_payment_refunded(renewal_charge)
     assert get_payment_by_charge_id(renewal_charge)["status"] == "refunded"
     assert get_subscription(user_id) is None
-    chain = list_telegram_subscription_chains(user_id)[0]
+    chain = get_telegram_subscription_chain(first_charge)
     assert chain["state"] == "review_required"
     assert renewal_charge in chain["review_reason"]
 
@@ -1397,6 +1397,7 @@ def test_postgres_telegram_payment_event_inbox_is_idempotent(postgres_user_id):
         "expires_at": utc_now() + timedelta(days=30),
     }
 
+    assert create_payment_intent(user_id, "helper", 300, event["payload"]) is True
     assert record_telegram_payment_event(**event) is True
     assert record_telegram_payment_event(**event) is False
     assert get_telegram_payment_event_status(charge) == "received"
@@ -1404,6 +1405,15 @@ def test_postgres_telegram_payment_event_inbox_is_idempotent(postgres_user_id):
     assert get_telegram_payment_event_status(charge) == "needs_review"
     rows = list_pending_telegram_payment_events()
     assert any(row["charge_id"] == charge and row["status"] == "needs_review" for row in rows)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=event["payload"],
+        user_id=user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=event["expires_at"],
+    ) is True
     assert mark_telegram_payment_event_processed(charge) is True
     assert mark_telegram_payment_event_processed(charge) is True
     assert not any(row["charge_id"] == charge for row in list_pending_telegram_payment_events())
@@ -1538,6 +1548,8 @@ def test_postgres_delayed_renewal_preserves_disabled_auto_renew(postgres_user_id
 def test_postgres_unresolved_payment_activity_guard(postgres_user_id):
     charge = f"postgres-unresolved-payment:{abs(postgres_user_id)}"
     payload = f"postgres-unresolved-payload:{abs(postgres_user_id)}"
+    expiry = utc_now() + timedelta(days=30)
+    assert create_payment_intent(postgres_user_id, "helper", 300, payload)
     assert record_telegram_payment_event(
         charge_id=charge,
         payload=payload,
@@ -1546,9 +1558,18 @@ def test_postgres_unresolved_payment_activity_guard(postgres_user_id):
         amount=300,
         is_recurring=True,
         is_first_recurring=True,
-        expires_at=utc_now() + timedelta(days=30),
+        expires_at=expiry,
     )
     assert has_unresolved_payment_activity(postgres_user_id)
+    assert activate_subscription(
+        charge_id=charge,
+        payload=payload,
+        user_id=postgres_user_id,
+        plan="helper",
+        currency="XTR",
+        amount=300,
+        expires_at=expiry,
+    )
     assert mark_telegram_payment_event_processed(charge)
     assert not has_unresolved_payment_activity(postgres_user_id)
 
@@ -1790,7 +1811,7 @@ def test_postgres_progress_rejects_json_step_mismatch_without_deleting_row(postg
         )
         conn.commit()
 
-    with pytest.raises(storage.ProgressDataError, match="does not match"):
+    with pytest.raises(storage.ProgressDataError, match="Saved diagnostic progress is invalid"):
         storage.get_progress(user_id)
 
     with storage.get_db() as conn:
@@ -1816,7 +1837,7 @@ def test_postgres_progress_rejects_unsupported_step_without_deleting_row(postgre
         )
         conn.commit()
 
-    with pytest.raises(storage.ProgressDataError, match="unsupported"):
+    with pytest.raises(storage.ProgressDataError, match="Saved diagnostic progress is invalid"):
         storage.get_progress(user_id)
 
     with storage.get_db() as conn:
