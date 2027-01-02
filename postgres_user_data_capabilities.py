@@ -12,6 +12,9 @@ from models import MAX_MONEY_KOPECKS
 from postgres_authorization_fence import PostgresTransactionLockOrder
 from user_data_preference_contracts import ExpenseBreakdownSnapshot
 from transaction_uow import (
+    AccountCloseCancellationOutcome,
+    AccountCloseCancellationReceipt,
+
     DiagnosticProfileSnapshot,
     FinancialHistorySnapshot,
     DiagnosticProgressRecord,
@@ -514,4 +517,286 @@ class PostgresUserDataExpenseBreakdownCapability(
             (user_id,),
         )
         return cursor.rowcount > 0
+
+class PostgresUserDataLifecycleCapability:
+    """Atomic fence transitions and privacy/account-close deletion in one UoW."""
+
+    _REVOKE_TABLES = (
+        "privacy_acceptances", "user_answers", "diagnostic_progress",
+        "financial_snapshots", "plan_diagnostic_links", "task_reminders",
+        "task_schedule_events", "action_tasks", "action_plan_revisions",
+        "user_reminders", "ai_consents", "ai_usage", "ai_requests",
+        "expense_breakdowns", "payment_intents", "payment_recovery_confirmations",
+        "reminder_deliveries",
+    )
+    _CLOSE_TABLES = (
+        "task_reminders", "task_schedule_events", "action_tasks",
+        "plan_diagnostic_links", "action_plan_revisions", "user_reminders",
+        "ai_consents", "ai_usage", "ai_requests", "terms_acceptances",
+        "privacy_acceptances", "expense_breakdowns", "payment_intents",
+        "payment_recovery_confirmations", "financial_snapshots",
+        "diagnostic_progress", "user_answers", "reminder_deliveries",
+    )
+
+    def __init__(self, connection, order: PostgresTransactionLockOrder, authorization_fence) -> None:
+        if connection is None or not callable(getattr(connection, "execute", None)):
+            raise TypeError("connection must provide execute()")
+        if not isinstance(order, PostgresTransactionLockOrder):
+            raise TypeError("order must be a PostgresTransactionLockOrder")
+        if not callable(getattr(authorization_fence, "lock_authorization_fence", None)):
+            raise TypeError("authorization_fence must provide lock_authorization_fence()")
+        if not callable(getattr(authorization_fence, "transition_authorization_fence", None)):
+            raise TypeError("authorization_fence must provide transition_authorization_fence()")
+        self._connection = connection
+        self._order = order
+        self._authorization_fence = authorization_fence
+
+    def _require_active(self) -> None:
+        try:
+            status = self._connection.info.transaction_status
+        except Exception:
+            raise RuntimeError("PostgreSQL transaction status is unavailable") from None
+        if status != TransactionStatus.INTRANS:
+            raise RuntimeError(
+                "PostgreSQL lifecycle capability requires its active owning transaction"
+            )
+
+    def _require_fence(
+        self,
+        transition: AuthorizationFenceTransition,
+        reason: AuthorizationFenceReason,
+    ) -> None:
+        self._require_active()
+        if not isinstance(transition, AuthorizationFenceTransition):
+            raise TypeError("transition must be an AuthorizationFenceTransition")
+        if transition.reason is not reason or not transition.dispatch_blocked:
+            raise ValueError("lifecycle transition has an invalid reason or dispatch state")
+        if self._order.fence_user_id != transition.user_id:
+            raise RuntimeError(
+                "authorization fence must be locked first for user-data lifecycle"
+            )
+
+    @staticmethod
+    def _validate_user_and_time(user_id: int, now: datetime) -> None:
+        if type(user_id) is not int or user_id <= 0:
+            raise ValueError("user_id must be a positive integer")
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+
+    @staticmethod
+    def _timestamp(now: datetime) -> str:
+        return (
+            now.astimezone(timezone.utc).isoformat(timespec="microseconds")
+            .replace("+00:00", "Z")
+        )
+
+    @staticmethod
+    def _mapping(row, label: str) -> dict:
+        if not isinstance(row, dict):
+            raise RuntimeError(f"persisted {label} row has an invalid mapping")
+        return row
+
+    def _lock_or_create_blocked_fence(
+        self, *, user_id: int, now: datetime
+    ) -> UserAuthorizationFenceRecord:
+        """Create only a fail-closed version-zero fence; never bootstrap allowed state."""
+        self._validate_user_and_time(user_id, now)
+        self._require_active()
+        if self._order.fence_user_id not in (None, user_id):
+            raise RuntimeError(
+                "one transaction cannot lock authorization fences for multiple users"
+            )
+        self._connection.execute(
+            "INSERT INTO user_authorization_fences "
+            "(user_id,authorization_version,dispatch_blocked,reason,updated_at) "
+            "VALUES (%s,0,TRUE,NULL,%s) ON CONFLICT (user_id) DO NOTHING",
+            (user_id, self._timestamp(now)),
+        )
+        return self._authorization_fence.lock_authorization_fence(user_id)
+
+    def accept_privacy_consent_for_user(
+        self, *, user_id: int, version: str, now: datetime
+    ) -> None:
+        """Persist explicit consent and restore only a non-closed account."""
+        self._validate_user_and_time(user_id, now)
+        acceptance = UserPrivacyAcceptance(
+            user_id=user_id, accepted_at=now, version=version
+        )
+        record = self._lock_or_create_blocked_fence(user_id=user_id, now=now)
+        if record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE:
+            raise RuntimeError("account close is irreversible")
+        if record.dispatch_blocked:
+            transition = AuthorizationFenceTransition(
+                user_id=user_id,
+                expected_version=record.authorization_version,
+                reason=AuthorizationFenceReason.AUTHORIZED_RESTORE,
+                dispatch_blocked=False,
+                updated_at=now,
+            )
+            self._authorization_fence.transition_authorization_fence(transition)
+        self._connection.execute(
+            "INSERT INTO privacy_acceptances (user_id,accepted_at,version) "
+            "VALUES (%s,%s,%s) ON CONFLICT (user_id) DO UPDATE SET "
+            "accepted_at=excluded.accepted_at,version=excluded.version",
+            (user_id, self._timestamp(acceptance.accepted_at), acceptance.version),
+        )
+
+    def revoke_privacy_consent_for_user(
+        self, *, user_id: int, now: datetime
+    ) -> None:
+        """Block dispatch, record privacy revoke and erase revocable product data."""
+        record = self._lock_or_create_blocked_fence(user_id=user_id, now=now)
+        if record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE:
+            raise RuntimeError("account close is already in progress")
+        transition = AuthorizationFenceTransition(
+            user_id=user_id,
+            expected_version=record.authorization_version,
+            reason=AuthorizationFenceReason.PRIVACY_REVOKE,
+            dispatch_blocked=True,
+            updated_at=now,
+        )
+        self.revoke_privacy_consent(transition=transition)
+
+    def begin_account_close_for_user(
+        self, *, user_id: int, now: datetime
+    ) -> UserAuthorizationFenceRecord:
+        """Block dispatch before external cancellation; retain data until verified."""
+        record = self._lock_or_create_blocked_fence(user_id=user_id, now=now)
+        if (
+            record.dispatch_blocked
+            and record.reason is AuthorizationFenceReason.ACCOUNT_CLOSE
+        ):
+            self._connection.execute(
+                "DELETE FROM privacy_acceptances WHERE user_id=%s",
+                (user_id,),
+            )
+            return record
+        transition = AuthorizationFenceTransition(
+            user_id=user_id,
+            expected_version=record.authorization_version,
+            reason=AuthorizationFenceReason.ACCOUNT_CLOSE,
+            dispatch_blocked=True,
+            updated_at=now,
+        )
+        updated = self._authorization_fence.transition_authorization_fence(transition)
+        self._connection.execute(
+            "DELETE FROM privacy_acceptances WHERE user_id=%s",
+            (user_id,),
+        )
+        return updated
+
+    def _delete_product_rows(self, *, user_id: int, tables: tuple[str, ...]) -> None:
+        # Fixed allowlist excludes payments, subscriptions, ExternalOperation and audit evidence.
+        self._connection.execute(
+            "DELETE FROM ai_request_reconciliation_confirmations "
+            "WHERE request_id IN (SELECT request_id FROM ai_requests WHERE user_id=%s)",
+            (user_id,),
+        )
+        if "reminder_deliveries" in tables:
+            self._connection.execute(
+                "DELETE FROM reminder_deliveries WHERE user_id=%s AND ("
+                "external_operation_id IS NULL OR NOT EXISTS ("
+                "SELECT 1 FROM external_operations eo "
+                "WHERE eo.operation_id=reminder_deliveries.external_operation_id "
+                "AND eo.status IN ('claimed','running')))",
+                (user_id,),
+            )
+        for table in tables:
+            if table == "reminder_deliveries":
+                continue
+            self._connection.execute(
+                f"DELETE FROM {table} WHERE user_id=%s",
+                (user_id,),
+            )
+
+    def revoke_privacy_consent(
+        self, *, transition: AuthorizationFenceTransition
+    ) -> None:
+        self._require_fence(transition, AuthorizationFenceReason.PRIVACY_REVOKE)
+        self._authorization_fence.transition_authorization_fence(transition)
+        self._delete_product_rows(
+            user_id=transition.user_id, tables=self._REVOKE_TABLES
+        )
+
+    def close_account(
+        self,
+        *,
+        transition: AuthorizationFenceTransition,
+        cancellation: AccountCloseCancellationReceipt,
+        now: datetime,
+    ) -> None:
+        """Erase product data only after exact terminal subscription cancellation proof."""
+        self._require_fence(transition, AuthorizationFenceReason.ACCOUNT_CLOSE)
+        if not isinstance(cancellation, AccountCloseCancellationReceipt):
+            raise TypeError("cancellation must be an AccountCloseCancellationReceipt")
+        if cancellation.user_id != transition.user_id:
+            raise ValueError("cancellation receipt does not match the account owner")
+        if (
+            not isinstance(now, datetime)
+            or now.tzinfo is None
+            or now.utcoffset() is None
+        ):
+            raise ValueError("now must be timezone-aware")
+
+        if cancellation.outcome is AccountCloseCancellationOutcome.NO_ACTIVE_SUBSCRIPTION:
+            subscription = self._connection.execute(
+                "SELECT status,auto_renew FROM subscriptions WHERE user_id=%s",
+                (transition.user_id,),
+            ).fetchone()
+            if subscription is not None:
+                subscription = self._mapping(subscription, "subscription")
+                if subscription["status"] == "active" or bool(subscription["auto_renew"]):
+                    raise ValueError(
+                        "active or auto-renewing subscription requires exact cancellation evidence"
+                    )
+            active_chain = self._connection.execute(
+                "SELECT initial_charge_id FROM telegram_subscription_chains "
+                "WHERE user_id=%s AND (auto_renew IN ('enabled','unknown') "
+                "OR state IN ('unknown','review_required')) LIMIT 1",
+                (transition.user_id,),
+            ).fetchone()
+            if active_chain is not None:
+                raise ValueError(
+                    "enabled or unknown provider chain requires exact cancellation evidence"
+                )
+        else:
+            subscription = self._connection.execute(
+                "SELECT telegram_charge_id,auto_renew FROM subscriptions WHERE user_id=%s",
+                (transition.user_id,),
+            ).fetchone()
+            if subscription is None:
+                raise ValueError(
+                    "cancellation receipt does not match the current subscription chain"
+                )
+            subscription = self._mapping(subscription, "subscription")
+            if subscription["telegram_charge_id"] != cancellation.initial_charge_id:
+                raise ValueError(
+                    "cancellation receipt does not match the current subscription chain"
+                )
+            if bool(subscription["auto_renew"]):
+                raise ValueError("local subscription auto-renew is not confirmed disabled")
+            chain = self._connection.execute(
+                "SELECT auto_renew,state FROM telegram_subscription_chains "
+                "WHERE user_id=%s AND initial_charge_id=%s",
+                (transition.user_id, cancellation.initial_charge_id),
+            ).fetchone()
+            if chain is None:
+                raise ValueError(
+                    "provider chain is missing or not locally confirmed disabled"
+                )
+            chain = self._mapping(chain, "subscription chain")
+            if chain["auto_renew"] != "disabled" or chain["state"] != "active":
+                raise ValueError(
+                    "provider chain is missing or not locally confirmed disabled"
+                )
+
+        self._authorization_fence.transition_authorization_fence(transition)
+        self._delete_product_rows(
+            user_id=transition.user_id, tables=self._CLOSE_TABLES
+        )
+        self._connection.execute(
+            "UPDATE subscriptions SET status='cancelled',auto_renew=0,updated_at=%s "
+            "WHERE user_id=%s",
+            (self._timestamp(now), transition.user_id),
+        )
 
