@@ -1,15 +1,20 @@
 """PostgreSQL USER_DATA adapters scoped to the caller-owned transaction."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, time
 import json
+import re
 
 from psycopg.pq import TransactionStatus
 
 from models import MAX_MONEY_KOPECKS
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from postgres_authorization_fence import PostgresTransactionLockOrder
-from user_data_preference_contracts import ExpenseBreakdownSnapshot
+from user_data_preference_contracts import (
+    ExpenseBreakdownSnapshot,
+    ReminderSettingsSnapshot,
+)
 from transaction_uow import (
     AccountCloseCancellationOutcome,
     AccountCloseCancellationReceipt,
@@ -802,4 +807,257 @@ class PostgresUserDataLifecycleCapability:
             "WHERE user_id=%s",
             (self._timestamp(now), transition.user_id),
         )
+
+class PostgresUserDataReminderSettingsCapability(
+    PostgresUserDataPrivacyConsentCapability
+):
+    """Read and update reminder preferences under the same user's consent fence."""
+
+    _DEFAULT_INTERVAL_HOURS = 24
+    _DEFAULT_TIMEZONE = "UTC"
+    _DEFAULT_DAILY_TIME = "09:00"
+    _ALLOWED_INTERVALS = frozenset({24, 48, 72, 168})
+
+    def _has_current_consent(self, user_id: int, privacy_version: str) -> bool:
+        self._validate_privacy_version(privacy_version, bounded=True)
+        fence = self._connection.execute(
+            "SELECT dispatch_blocked FROM user_authorization_fences WHERE user_id=%s",
+            (user_id,),
+        ).fetchone()
+        if fence is None:
+            return False
+        fence = self._mapping(fence, "authorization fence")
+        if fence.get("dispatch_blocked") is not False:
+            return False
+        acceptance = self._connection.execute(
+            "SELECT 1 AS present FROM privacy_acceptances "
+            "WHERE user_id=%s AND version=%s",
+            (user_id, privacy_version),
+        ).fetchone()
+        return acceptance is not None
+
+    def _has_paid_access(
+        self, *, user_id: int, privacy_version: str, now: datetime
+    ) -> bool:
+        now_utc = self._utc_now(now)
+        if not self._has_current_consent(user_id, privacy_version):
+            return False
+        subscription = self._connection.execute(
+            "SELECT expires_at FROM subscriptions "
+            "WHERE user_id=%s AND status='active'",
+            (user_id,),
+        ).fetchone()
+        if subscription is None:
+            return False
+        subscription = self._mapping(subscription, "subscription")
+        expires_at = PostgresUserDataExpenseBreakdownCapability._parse_timestamp(
+            subscription.get("expires_at"), "subscription expiry"
+        )
+        return expires_at > now_utc
+
+    @staticmethod
+    def _utc_now(now: datetime) -> datetime:
+        if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        return now.astimezone(timezone.utc)
+
+    @staticmethod
+    def _next_daily_reminder_at(
+        now: datetime, interval_hours: int, timezone_name: str, daily_time: str
+    ) -> datetime:
+        try:
+            zone = ZoneInfo(timezone_name)
+            target_time = time.fromisoformat(daily_time)
+        except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+            raise ValueError("Invalid reminder timezone or local time") from exc
+        local_now = now.astimezone(zone)
+        candidate = datetime.combine(
+            local_now.date(), target_time, tzinfo=zone
+        )
+        if candidate <= local_now:
+            candidate = datetime.combine(
+                local_now.date() + timedelta(days=interval_hours // 24),
+                target_time,
+                tzinfo=zone,
+            )
+        normalized = candidate.astimezone(timezone.utc).astimezone(zone)
+        if normalized.replace(tzinfo=None) != candidate.replace(tzinfo=None):
+            candidate = normalized
+        return candidate.astimezone(timezone.utc)
+
+    def _read_settings(self, user_id: int) -> ReminderSettingsSnapshot:
+        row = self._connection.execute(
+            "SELECT interval_hours,timezone_name,daily_time,enabled "
+            "FROM user_reminders WHERE user_id=%s",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return ReminderSettingsSnapshot(
+                interval_hours=self._DEFAULT_INTERVAL_HOURS,
+                timezone_name=self._DEFAULT_TIMEZONE,
+                daily_time=self._DEFAULT_DAILY_TIME,
+                enabled=False,
+            )
+        row = self._mapping(row, "reminder settings")
+        try:
+            return ReminderSettingsSnapshot(
+                interval_hours=int(row["interval_hours"]),
+                timezone_name=str(row["timezone_name"]),
+                daily_time=str(row["daily_time"]),
+                enabled=bool(row["enabled"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError("persisted reminder settings row is invalid") from None
+
+    def get_settings(
+        self, *, user_id: int, privacy_version: str
+    ) -> ReminderSettingsSnapshot | None:
+        self._require_user_transaction(user_id)
+        self._validate_privacy_version(privacy_version, bounded=True)
+        if not self._has_current_consent(user_id, privacy_version):
+            return None
+        return self._read_settings(user_id)
+
+    def update_settings(
+        self, *, user_id: int, privacy_version: str, now: datetime,
+        enabled: bool | None = None, interval_hours: int | None = None,
+        timezone_name: str | None = None, daily_time: str | None = None,
+    ) -> ReminderSettingsSnapshot | None:
+        self._require_user_transaction(user_id)
+        now_utc = self._utc_now(now)
+        supplied = sum(
+            value is not None
+            for value in (enabled, interval_hours, timezone_name, daily_time)
+        )
+        if supplied != 1:
+            raise ValueError("exactly one reminder setting must be updated")
+        now_text = now_utc.isoformat()
+
+        if enabled is not None:
+            if type(enabled) is not bool:
+                raise ValueError("enabled must be bool")
+            if not enabled:
+                self._connection.execute(
+                    "UPDATE user_reminders SET enabled=0,updated_at=%s,"
+                    "schedule_revision=schedule_revision+1 "
+                    "WHERE user_id=%s AND enabled<>0",
+                    (now_text, user_id),
+                )
+                if self._has_current_consent(user_id, privacy_version):
+                    return self._read_settings(user_id)
+                return ReminderSettingsSnapshot(
+                    interval_hours=self._DEFAULT_INTERVAL_HOURS,
+                    timezone_name=self._DEFAULT_TIMEZONE,
+                    daily_time=self._DEFAULT_DAILY_TIME,
+                    enabled=False,
+                )
+            if not self._has_paid_access(
+                user_id=user_id, privacy_version=privacy_version, now=now_utc
+            ):
+                return None
+            current = self._read_settings(user_id)
+            next_at = self._next_daily_reminder_at(
+                now_utc, current.interval_hours,
+                current.timezone_name, current.daily_time,
+            )
+            self._connection.execute(
+                "INSERT INTO user_reminders "
+                "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time,schedule_revision) "
+                "VALUES (%s,1,%s,%s,%s,%s,%s,1) ON CONFLICT (user_id) DO UPDATE SET "
+                "schedule_revision=user_reminders.schedule_revision+CASE "
+                "WHEN user_reminders.enabled<>1 OR user_reminders.next_at<>excluded.next_at "
+                "THEN 1 ELSE 0 END,"
+                "enabled=1,next_at=excluded.next_at,updated_at=excluded.updated_at",
+                (
+                    user_id, next_at.isoformat(), now_text, current.interval_hours,
+                    current.timezone_name, current.daily_time,
+                ),
+            )
+            return self._read_settings(user_id)
+
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now_utc
+        ):
+            return None
+
+        current = self._read_settings(user_id)
+        next_interval = current.interval_hours
+        next_timezone = current.timezone_name
+        next_daily_time = current.daily_time
+        changed_interval = False
+
+        if interval_hours is not None:
+            if type(interval_hours) is not int or interval_hours not in self._ALLOWED_INTERVALS:
+                raise ValueError("Reminder interval must be 24, 48, 72 or 168 hours")
+            next_interval = interval_hours
+            changed_interval = True
+        elif timezone_name is not None:
+            if not isinstance(timezone_name, str) or not timezone_name.strip():
+                raise ValueError("Reminder timezone is required")
+            next_timezone = timezone_name.strip()
+            try:
+                ZoneInfo(next_timezone)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError("Unknown IANA timezone") from exc
+        elif daily_time is not None:
+            if not isinstance(daily_time, str) or not re.fullmatch(
+                r"(?:[01]\d|2[0-3]):[0-5]\d", daily_time
+            ):
+                raise ValueError("Reminder time must use HH:MM")
+            parsed_time = time.fromisoformat(daily_time)
+            if parsed_time.second or parsed_time.microsecond or parsed_time.tzinfo is not None:
+                raise ValueError("Reminder time must use HH:MM without a timezone offset")
+            next_daily_time = parsed_time.strftime("%H:%M")
+
+        next_at = (
+            self._next_daily_reminder_at(
+                now_utc, next_interval, next_timezone, next_daily_time
+            )
+            if current.enabled else now_utc + timedelta(hours=next_interval)
+        )
+        self._connection.execute(
+            "INSERT INTO user_reminders "
+            "(user_id,enabled,next_at,updated_at,interval_hours,timezone_name,daily_time,schedule_revision) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,1) ON CONFLICT (user_id) DO UPDATE SET "
+            "schedule_revision=user_reminders.schedule_revision+CASE "
+            "WHEN user_reminders.interval_hours<>excluded.interval_hours "
+            "OR user_reminders.timezone_name<>excluded.timezone_name "
+            "OR user_reminders.daily_time<>excluded.daily_time "
+            "OR (user_reminders.enabled=1 AND user_reminders.next_at<>excluded.next_at) "
+            "THEN 1 ELSE 0 END,"
+            "interval_hours=excluded.interval_hours,timezone_name=excluded.timezone_name,"
+            "daily_time=excluded.daily_time,next_at=excluded.next_at,updated_at=excluded.updated_at",
+            (
+                user_id, int(current.enabled), next_at.isoformat(), now_text,
+                next_interval, next_timezone, next_daily_time,
+            ),
+        )
+
+        if changed_interval:
+            sent = self._connection.execute(
+                "SELECT tr.task_id,tr.last_sent_at FROM task_reminders tr "
+                "JOIN action_tasks at ON at.task_id=tr.task_id AND at.user_id=tr.user_id "
+                "WHERE tr.user_id=%s AND tr.enabled=1 AND tr.last_sent_at IS NOT NULL "
+                "AND at.status='open'",
+                (user_id,),
+            ).fetchall()
+            for reminder in sent:
+                reminder = self._mapping(reminder, "task reminder")
+                last_sent = PostgresUserDataExpenseBreakdownCapability._parse_timestamp(
+                    reminder.get("last_sent_at"), "task reminder last_sent_at"
+                )
+                next_task_at = (
+                    last_sent + timedelta(hours=next_interval)
+                ).isoformat()
+                self._connection.execute(
+                    "UPDATE task_reminders SET next_at=%s,"
+                    "schedule_revision=schedule_revision+CASE "
+                    "WHEN next_at<>%s THEN 1 ELSE 0 END "
+                    "WHERE task_id=%s AND user_id=%s AND enabled=1",
+                    (
+                        next_task_at, next_task_at,
+                        reminder["task_id"], user_id,
+                    ),
+                )
+        return self._read_settings(user_id)
 
