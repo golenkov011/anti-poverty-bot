@@ -116,3 +116,81 @@ def test_plan_calendar_denies_missing_consent_without_reading_tasks():
 
     assert result is None
     assert len(connection.calls) == 2
+
+
+def test_plan_history_returns_prior_plan_and_diagnostic_projection():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    history = {
+        "plan_id": "b" * 32,
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "total": 5,
+        "completed": 2,
+        "first_due_at": "2026-12-02T00:00:00+00:00",
+        "last_due_at": "2026-12-10T00:00:00+00:00",
+        "next_revision_source": "diagnostic_refresh",
+        "revised_at": "2026-12-15T00:00:00+00:00",
+        "previous_open_count": 3,
+        "previous_done_count": 2,
+        "new_task_count": 4,
+        "diagnostic_recorded_at": "2026-12-01T00:00:00+00:00",
+        "diagnostic_snapshot_id": "c" * 32,
+        "diagnostic_income_kopecks": 15000000,
+        "diagnostic_balance_kopecks": 2500000,
+        "diagnostic_debt_ratio": 0.2,
+        "diagnostic_reserve_months": 1.5,
+        "diagnostic_risk_level": "medium",
+    }
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [history],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.get_plan_history(
+        user_id=7, privacy_version="2027-01", now=now, limit=10
+    )
+
+    assert len(result) == 1
+    assert result[0].plan_id == "b" * 32
+    assert result[0].completed == 2
+    assert result[0].diagnostic_income_kopecks == 15000000
+    assert result[0].diagnostic_debt_ratio == 0.2
+    assert connection.calls[-1][1] == (7, 10)
+    assert "LEFT JOIN action_plan_revisions" not in connection.calls[-1][0]
+    assert "LEFT JOIN plan_diagnostic_links" in connection.calls[-1][0]
+
+
+def test_plan_history_rejects_invalid_limit_before_history_query():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    with pytest.raises(ValueError, match="between 1 and 20"):
+        capability.get_plan_history(
+            user_id=7, privacy_version="2027-01", now=now, limit=21
+        )
+
+    assert len(connection.calls) == 3
+
+
+def test_plan_history_denies_expired_subscription_without_reading_history():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-01-02T11:59:59+00:00"},
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.get_plan_history(
+        user_id=7, privacy_version="2027-01", now=now, limit=10
+    )
+
+    assert result is None
+    assert len(connection.calls) == 3
