@@ -34,4 +34,5 @@ jobs:
           pytest -q --tb=short \
             tests/test_postgres_user_data_capabilities.py \
             tests/test_postgres_user_data_lifecycle.py \
-            tests/test_postgres_user_data_reminder_settings.py
+            tests/test_postgres_user_data_reminder_settings.py \\
+            tests/test_postgres_user_data_diagnostic_finalization.py
