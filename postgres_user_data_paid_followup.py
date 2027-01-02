@@ -6,7 +6,12 @@ from datetime import datetime, timezone
 from psycopg.pq import TransactionStatus
 
 from postgres_authorization_fence import PostgresTransactionLockOrder
-from transaction_uow import PlanHistorySnapshot, UserTaskSnapshot
+from transaction_uow import (
+    PlanHistorySnapshot,
+    TaskScheduleEventSnapshot,
+    TaskScheduleHistorySnapshot,
+    UserTaskSnapshot,
+)
 
 
 class PostgresUserDataPaidFollowupCapability:
@@ -232,3 +237,47 @@ class PostgresUserDataPaidFollowupCapability:
             except (KeyError, TypeError, ValueError, OverflowError):
                 raise RuntimeError("persisted plan history row is invalid") from None
         return tuple(result)
+
+
+    def get_task_schedule_history(
+        self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
+    ) -> TaskScheduleHistorySnapshot | None:
+        """Read an owned task and chronological schedule events under paid access."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        import re
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+            raise ValueError("Invalid task identifier")
+        task = self._connection.execute(
+            "SELECT task_id,title,status,due_at FROM action_tasks "
+            "WHERE user_id=%s AND task_id=%s",
+            (user_id, task_id),
+        ).fetchone()
+        if task is None:
+            return None
+        task = self._mapping(task, "owned task")
+        rows = self._connection.execute(
+            "SELECT old_due_at,new_due_at,source,created_at FROM task_schedule_events "
+            "WHERE user_id=%s AND task_id=%s ORDER BY created_at,event_id",
+            (user_id, task_id),
+        ).fetchall()
+        try:
+            return TaskScheduleHistorySnapshot(
+                task_id=str(task["task_id"]),
+                title=str(task["title"]),
+                status=str(task["status"]),
+                due_at=str(task["due_at"]),
+                events=tuple(
+                    TaskScheduleEventSnapshot(
+                        old_due_at=str(row["old_due_at"]),
+                        new_due_at=str(row["new_due_at"]),
+                        source=str(row["source"]),
+                        created_at=str(row["created_at"]),
+                    )
+                    for row in (self._mapping(row, "task schedule event") for row in rows)
+                ),
+            )
+        except (KeyError, TypeError, ValueError):
+            raise RuntimeError("persisted task schedule history is invalid") from None
