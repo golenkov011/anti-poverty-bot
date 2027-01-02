@@ -37,7 +37,7 @@ Read-only catalog verification after application confirmed:
 - the fence and ExternalOperation tables exist and contain zero rows;
 - no user fence rows were seeded and no application data was modified by G517.
 
-The Neon test branch is running PostgreSQL 18.7. This is not a claim of PostgreSQL 17 verification; the CI integration workflow's configured test URL must be checked against its intended test target before interpreting a run as validation of this exact branch.
+The Neon test branch is running PostgreSQL 18.7. The host allowlisted in the GitHub Actions integration workflow (`ep-floral-night-bhgqckkb.c-10.eu-central-1.aws.neon.tech`) resolves to this exact branch. This is not a claim of PostgreSQL 17 verification; the CI run will validate this test branch on PostgreSQL 18.7.
 
 ## Compatibility boundary
 
