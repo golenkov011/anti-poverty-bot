@@ -352,6 +352,82 @@ def test_archived_open_tasks_rejects_malformed_persisted_row():
 
 
 
+
+def test_rebalance_overdue_tasks_moves_unlocked_task_and_updates_reminder_audit():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    task_id = "1" * 32
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [{
+            "task_id": task_id,
+            "title": "Составить бюджет",
+            "due_at": "2027-01-01T12:00:00+00:00",
+            "schedule_locked": False,
+        }],
+        [{}],  # task update
+        [{}],  # reminder projection
+        [{}],  # schedule audit
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    result = capability.rebalance_overdue_tasks(
+        user_id=7, privacy_version="2027-01", now=now
+    )
+
+    assert result == 1
+    task_sql, task_params = connection.calls[-3]
+    assert "task_revision=task_revision+1" in task_sql
+    assert "schedule_locked=FALSE" in task_sql
+    assert task_params == (
+        "2027-01-03T12:00:00+00:00", task_id, 7,
+        "2027-01-01T12:00:00+00:00",
+    )
+    reminder_sql, reminder_params = connection.calls[-2]
+    assert "schedule_revision=schedule_revision+CASE" in reminder_sql
+    assert reminder_params == (
+        "2027-01-03T12:00:00+00:00",
+        "2027-01-03T12:00:00+00:00",
+        task_id, 7,
+    )
+    audit_sql, audit_params = connection.calls[-1]
+    assert "'adaptive'" in audit_sql
+    assert audit_params[1:3] == (task_id, 7)
+
+
+def test_rebalance_overdue_tasks_does_not_move_future_or_locked_tasks():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([
+        {"dispatch_blocked": False},
+        {"present": 1},
+        {"expires_at": "2027-02-01T00:00:00+00:00"},
+        [{
+            "task_id": "2" * 32,
+            "title": "Контрольная точка 30 дней: итоги",
+            "due_at": "2027-01-05T12:00:00+00:00",
+            "schedule_locked": True,
+        }],
+    ])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.rebalance_overdue_tasks(
+        user_id=7, privacy_version="2027-01", now=now
+    ) == 0
+    assert len(connection.calls) == 4
+
+
+def test_rebalance_overdue_tasks_denies_without_paid_access():
+    now = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+    connection = _Connection([{"dispatch_blocked": True}])
+    capability = PostgresUserDataPaidFollowupCapability(connection, _order())
+
+    assert capability.rebalance_overdue_tasks(
+        user_id=7, privacy_version="2027-01", now=now
+    ) is None
+    assert len(connection.calls) == 1
+
+
 def test_progress_snapshot_returns_task_and_financial_metrics():
     from transaction_uow import PaidFollowupProgressSnapshot
 
