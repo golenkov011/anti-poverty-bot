@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 
 _ALGORITHM_VERSION = "hmac-sha256-v1"
-_KEY_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\\Z")
+_KEY_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 
 
 @dataclass(frozen=True, slots=True)
