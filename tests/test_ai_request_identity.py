@@ -2,7 +2,9 @@ import pytest
 
 from ai_request_identity import (
     AIRequestIdentityAlias,
+    AIRequestHMACKeyring,
     build_ai_request_identity_aliases,
+    load_ai_request_hmac_keyring,
 )
 
 
@@ -95,3 +97,53 @@ def test_identity_alias_does_not_expose_raw_telegram_identifiers():
 
     assert set(alias.__dataclass_fields__) == {"digest", "key_version", "algorithm_version"}
     assert alias.algorithm_version == "hmac-sha256-v1"
+
+
+
+def test_ai_hmac_keyring_loads_active_and_retained_versions():
+    ring = load_ai_request_hmac_keyring({
+        "AI_REQUEST_HMAC_ACTIVE_VERSION": "k2",
+        "AI_REQUEST_HMAC_KEY_k1": (b"a" * 32).hex(),
+        "AI_REQUEST_HMAC_KEY_k2": (b"b" * 32).hex(),
+    })
+
+    assert isinstance(ring, AIRequestHMACKeyring)
+    assert ring.active_version == "k2"
+    assert tuple(version for version, _ in ring.keys) == ("k1", "k2")
+
+
+def test_ai_hmac_keyring_fails_closed_without_active_version():
+    with pytest.raises(ValueError, match="ACTIVE_VERSION"):
+        load_ai_request_hmac_keyring({
+            "AI_REQUEST_HMAC_KEY_k1": (b"a" * 32).hex(),
+        })
+
+
+def test_ai_hmac_keyring_fails_closed_when_active_key_is_not_retained():
+    with pytest.raises(ValueError, match="not retained"):
+        load_ai_request_hmac_keyring({
+            "AI_REQUEST_HMAC_ACTIVE_VERSION": "k2",
+            "AI_REQUEST_HMAC_KEY_k1": (b"a" * 32).hex(),
+        })
+
+
+def test_ai_hmac_keyring_rejects_malformed_hex_and_short_keys():
+    with pytest.raises(ValueError, match="hexadecimal"):
+        load_ai_request_hmac_keyring({
+            "AI_REQUEST_HMAC_ACTIVE_VERSION": "k1",
+            "AI_REQUEST_HMAC_KEY_k1": "not-hex",
+        })
+    with pytest.raises(ValueError, match="32 bytes"):
+        load_ai_request_hmac_keyring({
+            "AI_REQUEST_HMAC_ACTIVE_VERSION": "k1",
+            "AI_REQUEST_HMAC_KEY_k1": b"short".hex(),
+        })
+
+
+def test_ai_hmac_keyring_repr_does_not_expose_secret_material():
+    ring = AIRequestHMACKeyring(
+        active_version="k1",
+        keys=(("k1", b"secret-material" * 3),),
+    )
+
+    assert "secret-material" not in repr(ring)
