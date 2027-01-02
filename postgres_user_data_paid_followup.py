@@ -595,6 +595,63 @@ class PostgresUserDataPaidFollowupCapability:
         except (KeyError, TypeError, ValueError, OverflowError):
             raise RuntimeError("persisted task completion counts are invalid") from None
 
+    def reschedule_task(
+        self, *, user_id: int, task_id: str, days_from_today: int,
+        privacy_version: str, now: datetime
+    ) -> bool | None:
+        """Move one owned open task and its reminder within the caller's transaction."""
+        if not self._has_paid_access(
+            user_id=user_id, privacy_version=privacy_version, now=now
+        ):
+            return None
+        if type(days_from_today) is not int or not 1 <= days_from_today <= 30:
+            raise ValueError("Task reschedule must be between 1 and 30 days")
+        if not isinstance(task_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", task_id):
+            raise ValueError("Invalid task identifier")
+
+        now_utc = self._utc_now(now)
+        new_due_at = (now_utc + timedelta(days=days_from_today)).isoformat()
+        current = self._connection.execute(
+            "SELECT due_at FROM action_tasks "
+            "WHERE user_id=%s AND task_id=%s AND status='open'",
+            (user_id, task_id),
+        ).fetchone()
+        if current is None:
+            return False
+        current = self._mapping(current, "task to reschedule")
+        old_due_at = current.get("due_at")
+        if not isinstance(old_due_at, str) or not old_due_at:
+            raise RuntimeError("persisted task due date is invalid")
+
+        updated = self._connection.execute(
+            "UPDATE action_tasks SET due_at=%s,schedule_locked=TRUE,"
+            "task_revision=task_revision+1 "
+            "WHERE user_id=%s AND task_id=%s AND status='open' AND due_at=%s "
+            "AND (due_at<>%s OR schedule_locked IS NOT TRUE)",
+            (new_due_at, user_id, task_id, old_due_at, new_due_at),
+        )
+        if updated.rowcount != 1:
+            return False
+
+        self._connection.execute(
+            "INSERT INTO task_schedule_events "
+            "(event_id,task_id,user_id,old_due_at,new_due_at,source,created_at) "
+            "VALUES (%s,%s,%s,%s,%s,'manual',%s)",
+            (uuid.uuid4().hex, task_id, user_id, old_due_at, new_due_at, now_utc.isoformat()),
+        )
+        self._connection.execute(
+            "INSERT INTO task_reminders "
+            "(task_id,user_id,enabled,next_at,last_sent_at,schedule_revision) "
+            "VALUES (%s,%s,TRUE,%s,NULL,1) "
+            "ON CONFLICT(task_id) DO UPDATE SET "
+            "schedule_revision=task_reminders.schedule_revision+CASE "
+            "WHEN task_reminders.enabled IS NOT TRUE "
+            "OR task_reminders.next_at<>EXCLUDED.next_at THEN 1 ELSE 0 END,"
+            "user_id=EXCLUDED.user_id,enabled=TRUE,next_at=EXCLUDED.next_at,last_sent_at=NULL",
+            (task_id, user_id, new_due_at),
+        )
+        return True
+
     def get_task_schedule_history(
         self, *, user_id: int, task_id: str, privacy_version: str, now: datetime
     ) -> TaskScheduleHistorySnapshot | None:
